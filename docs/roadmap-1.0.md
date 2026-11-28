@@ -1,0 +1,198 @@
+# Roadmap bis 1.0: Zettel schließt die Steuer ab
+
+Stand 2026-11-28, geprüft gegen `release/v0.26` (0.26.0-rc.1, Schema 33). „Beleg“ nennt die Stelle im Code, an der eine Lücke sichtbar ist. Steuerliche Angaben sind Orientierung aus den unten genannten Quellen, keine Steuerberatung; wo eine Angabe nur aus Sekundärquellen stammt, steht „prüfen“.
+
+## Ziel
+
+Die gesamte Zettelwirtschaft eines Solo-Selbstständigen in einem Tool: vom Beleg bis zur abgegebenen Meldung. Heute bereitet Zettel UStVA und Anlage EÜR zum Abtippen vor, und beide Auswertungen sagen selbst, was ihnen fehlt (`src/routes/EuerReport.svelte:159`, `src/routes/UstvaReport.svelte:169`).
+
+**1.0 ist erreicht, wenn** je ein Testmandant mit Regelbesteuerung und mit § 19 UStG ein volles Geschäftsjahr in Zettel abschließt: Alle Meldungen, die für ihn anfallen, stimmen mit einer von Hand gerechneten Referenz überein, sind abgegeben oder als abgegeben vermerkt, und keine Zahl wurde außerhalb von Zettel nachgetragen.
+
+## Entscheidungen
+
+| Thema | Stand | Inhalt |
+|---|---|---|
+| Steuer abschließen ist das 1.0-Ziel | entschieden (2026-11-28) | Die Steuerlücken sind das Gate für 1.0. |
+| ELSTER | entschieden (2026-11-28) | Der Direktversand über ERiC gehört zum 1.0-Gate. XML-Datei für die UStVA, Ausfüllhilfe und Abgabevermerk sind der Zwischenstand davor. Details unter „ELSTER“. |
+| Zielgruppe | Arbeitsannahme | Einzelunternehmer und Freiberufler mit EÜR, Regelbesteuerung oder § 19, Ist- oder Soll-Versteuerung. Nicht: Bilanzierung, GmbH/UG, Lohn. |
+| Private Einkommensteuererklärung | entschieden (2026-11-28): draußen | Zettel liefert den Gewinn und die Anlage EÜR samt AVEÜR. Mantelbogen, Vorsorge und Anlage S/G bleiben in ELSTER. |
+| Gewerbesteuererklärung | entschieden (2026-11-28): draußen | Zettel rechnet die Gewerbesteuer für die Rücklage (`src/lib/tax/trade.ts`) und nennt den Gewerbeertrag. Ob unter dem Freibetrag von 24.500 € eine Erklärung nötig ist, beantworten die Quellen unterschiedlich (prüfen). |
+| Belege als Foto oder Scan | entschieden (2026-11-28) | Bilder und gescannte PDFs werden als Beleg angenommen und archiviert. Betrag, Datum und Lieferant schlägt die Texterkennung des Betriebssystems vor (Windows, macOS), der Nutzer bestätigt; unter Linux von Hand. Tesseract bleibt draußen. |
+| Kassenbuch | entschieden (2026-11-28): nein | Barzahlungen sind Vorgänge mit Zahlungsart „bar“. |
+| Server | entschieden (2026-11-28): nach 1.0 | Bis dahin die Naht offenhalten und einen Eingangsordner bauen. Details unter „Server“. |
+| Kostenpflichtiges (Code-Signing, Apple-Konto, Steuerberatung) | vertagt | 7.1 und 5.6 sind damit für 1.0 nicht zugesagt; die Entscheidung muss vor 1.0 fallen. |
+
+Arbeitsannahmen sind so gewählt, dass die Arbeit anfangen kann; jede lässt sich noch kippen.
+
+## Arbeitspakete
+
+Reihenfolge ist die Baureihenfolge. Paket 1 und 2 machen die Zahlen vollständig; ohne sie übermittelt Paket 4 nur schneller etwas Falsches.
+
+### Paket 1: Zahlen vollständig
+
+| Nr. | Lücke | Beleg | Zu tun |
+|---|---|---|---|
+| 1.1 | **Anlagevermögen und AfA.** Die Anlage AVEÜR ist Pflichtbestandteil der EÜR. GWG gibt es nur als Ausgabenkategorie. | `src/lib/reports/euer-form.ts:67` (Zeile 130/131/136 ist `filledBy: "none"`); keine Anlagen-Tabelle in `src/lib/db/migrations/` | Anlageverzeichnis (Anschaffung, Kosten, Nutzungsdauer, Abgang), aus einer Ausgabe heraus anlegbar. Lineare AfA monatsgenau, degressive AfA für Anschaffungen vom 1.7.2025 bis 31.12.2027 (höchstens das Dreifache der linearen, höchstens 30 %), GWG und Sammelposten (Grenzen und Nutzungsdauern vor dem Bau an der Quelle prüfen). EÜR-Zeilen 130/131/136 und AVEÜR füllen, DATEV-Konten ergänzen. |
+| 1.2 | **Zahlungen an das und vom Finanzamt** (EÜR Kz 141 und 186, ESt- und GewSt-Vorauszahlungen). `tax_prepayments` kennt nur Jahr, Quartal und Betrag für die Rücklage. | `euer-form.ts` (`NOT_RECORDED_HINT`), `src/lib/db/schema.ts:504` | Steuerzahlungen als eigene Vorgänge mit Datum, Steuerart und Zeitraum. USt-Zahlungen füllen Kz 141/186, Vorauszahlungen die Rücklage. Aus dem Bank-Abgleich zuordenbar (Paket 2). |
+| 1.3 | **Geld ohne Rechnung oder Beleg:** Einnahmen ohne Ausgangsrechnung, Privatentnahmen und -einlagen, Barzahlungen. Eine Ausgabe braucht zwingend einen Lieferanten. | `schema.ts:395` (`vendor_id NOT NULL`); keine Tabelle für sonstige Einnahmen oder Kasse | Sonstige Einnahmen und Ausgaben ohne Geschäftspartner erfassen, Privatentnahmen und -einlagen (erfolgsneutral) kennzeichnen. Kein Kassenbuch: Barzahlungen sind Vorgänge mit Zahlungsart „bar“. |
+| 1.4 | **Beschränkt abziehbare und pauschale Ausgaben:** Bewirtung, Geschenke, Homeoffice-Pauschale (6 € je Tag, höchstens 1.260 € im Jahr), Verpflegungsmehraufwand, Fahrtkosten, private Nutzung. | `euer-form.ts` (`EUER_LINES` kennt nur unbeschränkt abziehbare Zeilen); kein Treffer für diese Begriffe in `src/` | Die fehlenden EÜR-Zeilen der Formulare 2025 und 2026 ergänzen, Kategorien mit Abzugsquote, Pauschalen als erfassbare Vorgänge ohne Beleg (Tage, Kilometer). Sätze und Zeilennummern vor dem Bau am amtlichen Vordruck prüfen. |
+| 1.5 | **Eigene Ausgabenkategorien** lassen sich nicht anlegen; nur die EÜR-Zeile je Kategorie ist wählbar. | `src/lib/db/expense-categories.ts` kennt nur `listCategories`, `accountForSkr` und `setCategoryEuerKz`; README-Roadmap | Kategorien anlegen, umbenennen, archivieren, mit SKR03/SKR04-Konto und EÜR-Zeile. |
+| 1.6 | **Kleinunternehmer-Grenze** (25.000 € Vorjahr, 100.000 € laufend) wird nicht überwacht. | nur in `COMPLIANCE.md` erwähnt | Umsatz gegen beide Grenzen auf der Übersicht, Warnung vor dem Überschreiten, Hinweis auf den Wechsel zur Regelbesteuerung ab dem Umsatz, der die 100.000 € überschreitet (prüfen). |
+| 1.7 | **Der Kleinunternehmer-Status hat auf der Ausgabenseite keine Zeit.** Rechnungen tragen ihn je Beleg, Ausgaben folgen der aktuellen Einstellung. Ein Wechsel verändert die EÜR abgeschlossener Jahre. | `schema.ts:165` (je Rechnung), `src/lib/reports/euer-load.ts:120` (Einstellung) | Status mit Gültigkeitsbeginn führen oder je Ausgabe festhalten; EÜR und UStVA werten den Status zum Belegdatum aus. Gehört mit 1.6 zusammen. |
+
+**Fertig, wenn** die Anlage EÜR beider Testmandanten ohne Hinweis „selbst ergänzen“ auskommt und die Summen der Referenz entsprechen.
+
+### Paket 2: Bank als Wahrheit, Belege vollständig
+
+| Nr. | Lücke | Beleg | Zu tun |
+|---|---|---|---|
+| 2.1 | **Der Bank-Abgleich kennt nur Geldeingänge auf Rechnungen.** Kontoumsätze werden nicht gespeichert. | `src/lib/bank/match.ts` (nur `InvoiceListRow`); kein Treffer für `expense` in `src/lib/bank` und `BankImport.svelte`; in den Migrationen keine Tabelle für Kontoumsätze, nur `invoice_payments.bank_transaction_id` | Konten und Umsätze speichern (Wiedererkennung über `bankBookingKey`). Jeder Umsatz wird einer Rechnung, einer Ausgabe, einer Steuerzahlung (1.2), einer Privatbewegung (1.3) oder „kein Betriebsvorgang“ zugeordnet. Offene Umsätze sind die Vollständigkeitsprüfung für den Jahresabschluss (4.4). |
+| 2.2 | **Ausgaben haben ein einziges Zahlungsdatum,** keine Teilzahlungen, keine Zahlungsart. | `schema.ts:391` (`paid_date`) | Zahlungen je Ausgabe wie bei Rechnungen (`invoice_payments` als Vorbild), EÜR nach Abflussdatum je Zahlung. |
+| 2.3 | **Keine wiederkehrenden Ausgaben** (Miete, Abos). | kein Treffer | Vorlagen wie bei wiederkehrenden Rechnungen, per Klick erzeugt oder aus dem Bankumsatz vorgeschlagen. |
+| 2.4 | **Belege nur als PDF.** Reine XML-E-Rechnungen lassen sich nicht als Ausgabe übernehmen, UBL wird nicht gelesen, Bilder gar nicht. Die Empfangspflicht für E-Rechnungen gilt seit 2025. | `src/routes/parts/expense/PdfDropZone.svelte:49`, `dropped-files.ts:8`, `sidecar/invoice/extract.py:33` (nur CII) | XML (CII und UBL) als Ausgabe einlesen und das Original archivieren; Bilder und Scans als Beleg annehmen, wobei die Texterkennung des Betriebssystems (Windows.Media.Ocr, Apple Vision; Verfügbarkeit und Güte vor dem Bau prüfen) Betrag, Datum und Lieferant vorschlägt und der Nutzer bestätigt; unter Linux und bei schlechter Erkennung von Hand; mehrere Dateien auf einmal. |
+| 2.5 | **Eingangsordner fehlt.** Belege kommen nur per Drag-and-drop in die App. | kein Treffer | Ein überwachter Ordner unter dem Dokumente-Root: Was dort landet, erscheint als „zu erfassen“. Löst Belege vom Handy über einen synchronisierten Ordner, ohne Server. |
+| 2.6 | **Kein Live-Bankabruf.** Import nur aus CAMT.053- und MT940-Dateien. | Issue #146 | Nicht 1.0-kritisch, wenn 2.1 steht. FinTS braucht eine Produktregistrierung bei der Deutschen Kreditwirtschaft. |
+
+**Fertig, wenn** ein importierter Jahreskontoauszug keinen offenen Umsatz mehr hat und jede Ausgabe einen archivierten Beleg trägt.
+
+### Paket 3: Umsatzsteuer komplett
+
+| Nr. | Lücke | Beleg | Zu tun |
+|---|---|---|---|
+| 3.1 | **UStVA nur je Quartal.** | `src/routes/UstvaReport.svelte`, Typ `Quarter` in `src/lib/reports/ustva.ts`; in den Einstellungen nur `vat_accounting` (`schema.ts:107`) | Voranmeldungszeitraum (Monat, Quartal, keiner) als Einstellung, Bericht je Zeitraum. |
+| 3.2 | **Kennzahlen 47, 85 und 67** (Steuer und Vorsteuer aus § 13b) trägt der Nutzer nach; dieselbe Steuer fehlt in der EÜR-Zeile 185. Betrifft jeden mit Rechnungen von Google, AWS oder GitHub. | Kopfkommentar `ustva.ts`, `euer-form.ts:88` | Steuer und Vorsteuer aus § 13b rechnen und ausweisen, in UStVA und EÜR. |
+| 3.3 | **Innergemeinschaftlicher Erwerb (89/93/61), Sondervorauszahlung (39), Dauerfristverlängerung und Korrekturen aus Vorzeiträumen** fehlen. | `UstvaReport.svelte:169`; kein Treffer für die Kennzahlen in `src/lib/reports/ustva.ts` | Warenbezug aus der EU an der Ausgabe kennzeichnen, Kennzahlen ergänzen; Dauerfristverlängerung als Einstellung mit Sondervorauszahlung; berichtigte Voranmeldung, wenn sich ein abgegebener Zeitraum ändert. |
+| 3.4 | **Kleinunternehmer mit § 13b-Bezügen** müssen für diese Umsätze eine Voranmeldung abgeben und die Steuer zahlen, ohne Vorsteuerabzug (Sekundärquellen, prüfen). | `ustva.ts:260` (Ausgangsseite zählt bei § 19 nicht); ob der Bericht diesen Fall richtig führt, ist ungeprüft | Fall mit Testmandant § 19 abdecken: nur 46/47 und 84/85, keine 67. |
+| 3.5 | **Keine Zusammenfassende Meldung.** Zettel stellt innergemeinschaftliche Reverse-Charge-Rechnungen aus, die Daten liegen vor (`reverse_charge_type = intra_eu`, USt-IdNr. am Kunden). | kein Treffer in `src/`, `sidecar/`, `cli/` | Meldung je Zeitraum und USt-IdNr., getrennt nach Lieferung und sonstiger Leistung; Ausgabe für BZSt-Online-Portal oder ELSTER (Importformat prüfen, die gefundene Anleitung ist von 2015). USt-IdNr. des Kunden wird Pflicht bei `intra_eu`. |
+| 3.6 | **Keine Umsatzsteuer-Jahreserklärung.** Kleinunternehmer sind seit dem Veranlagungszeitraum 2024 grundsätzlich befreit, mit Ausnahmen (prüfen). | kein Treffer | Jahreswerte aus den Voranmeldungen plus Jahreskorrekturen in der Ordnung des Vordrucks. |
+
+**Fertig, wenn** jede Kennzahl beider Testmandanten ohne Nachtragen stimmt und zu den Belegen dahinter führt.
+
+### Paket 4: Abgabe und Jahresabschluss
+
+| Nr. | Lücke | Beleg | Zu tun |
+|---|---|---|---|
+| 4.1 | **Nichts wird übermittelt.** Ausgabe ist CSV zum Abtippen. | `ustva.ts` (CSV), `EuerReport.svelte` | Stufe 1 und 2 unter „ELSTER“. |
+| 4.2 | **Keine Abgabe wird festgehalten.** | Suche nach Festschreibung, Periodensperre, Transferticket: nur das Rechnungssiegel und das DATEV-Kennzeichen (`src/lib/export/datev.ts:441`) | Je Meldung: abgegebene Werte, Datum, Weg, Transferticket, Protokoll-PDF. Append-only wie `invoice_seals`, im Änderungsprotokoll. |
+| 4.3 | **Keine Periodensperre.** Belege eines gemeldeten Zeitraums lassen sich still ändern. | wie 4.2 | Nach der Abgabe sind Belege des Zeitraums nur noch über Korrektur änderbar; eine Änderung erzeugt den Hinweis auf eine berichtigte Meldung. |
+| 4.4 | **Kein „Jahr abschließen“.** | kein Treffer | Geführter Ablauf: offene Bankumsätze, Ausgaben ohne Beleg oder Kategorie, Entwürfe, fehlende Voranmeldungen, AfA gebucht, dann EÜR, USt-Erklärung und Jahresarchiv (Belege, Auswertungen, Prüfsummen). |
+| 4.5 | **Keine Steuertermine.** Die Aufgabenliste kennt Mahnen, wiederkehrende Rechnungen, Angebote, Wiedervorlagen, Zeiten und Entwürfe. | `src/routes/parts/dashboard/todo.ts` | Termine für Voranmeldung, ZM, Vorauszahlungen und Jahreserklärungen aus den Einstellungen ableiten, erledigt durch 4.2. |
+| 4.6 | **Rücklage rechnet an den echten Zahlen vorbei,** solange 1.1 bis 1.4 fehlen. | `src/lib/dashboard/tax.ts` | Rücklage auf den EÜR-Gewinn umstellen, sobald Paket 1 steht. |
+
+**Fertig, wenn** beide Testmandanten ihr Jahr über den geführten Ablauf abschließen und jede Meldung mit Nachweis in Zettel liegt.
+
+### Paket 5: Prüfungsfestigkeit
+
+| Nr. | Lücke | Beleg | Zu tun |
+|---|---|---|---|
+| 5.1 | **Kein Export für die Datenüberlassung an die Betriebsprüfung** (Z3). Es gibt DATEV-Export und Protokoll-CSV; der DATEV-Stapel bucht keine Zahlungen. | kein Treffer für GDPdU/`index.xml`; `docs/datev-export.md` | Export im Beschreibungsstandard (`index.xml` plus CSV) für Rechnungen, Ausgaben, Zahlungen, Anlagen, Stammdaten und Protokoll. Der Standard ist für Software freiwillig, die Zugriffsart wählt das Finanzamt. |
+| 5.2 | **Änderungsprotokoll deckt Angebote, wiederkehrende Rechnungen und Zeiterfassung nicht ab;** neue Tabellen aus Paket 1 bis 4 kämen dazu. | `COMPLIANCE.md`, `tools/gen_audit_triggers.py` (`AUDITED_TABLES`) | Jede neue steuerrelevante Tabelle auditieren; für die drei bestehenden bewusst entscheiden. |
+| 5.3 | **Stammdaten sind nicht versioniert** (der aktuelle Stand überschreibt den alten). | `COMPLIANCE.md` | Reicht mit dem Änderungsprotokoll, solange Belege Snapshots tragen; Lieferanten-Snapshot an Ausgaben gibt es, für neue Vorgänge beibehalten. |
+| 5.4 | **Teil-Wiederherstellung kennt nur Kunden, Rechnungen und Einstellungen.** | `src-tauri/src/backup.rs:116` (`PartialRestoreSections`) | Neue Tabellen einem Bereich zuordnen oder die Teil-Wiederherstellung auf „alles oder nichts“ für steuerrelevante Daten begrenzen. |
+| 5.5 | **Verfahrensdokumentation ist eine Vorlage zum Ausfüllen.** | `docs/verfahrensdokumentation.md` | Aus den Einstellungen vorbefüllt erzeugen; neue Abläufe (Bank, Anlagen, Abgabe) aufnehmen. |
+| 5.6 | **Steuerlogik ist nicht fachlich geprüft.** | `COMPLIANCE.md` („nach bestem Wissen“) | Vor 1.0 beide Testjahre von einer Steuerberatung gegenrechnen lassen (kostet Geld). |
+
+### Paket 6: Rechnungsseite
+
+Kein Steuer-Gate, aber für 1.0 erwartet.
+
+| Nr. | Lücke | Beleg | Zu tun |
+|---|---|---|---|
+| 6.1 | **Abschlags- und Schlussrechnungen** fehlen. | kein Treffer im Code | Abschlagsrechnung mit Bezug zum Auftrag, Schlussrechnung mit Abzug der Abschläge, im XML korrekt abgebildet. |
+| 6.2 | **Kein Import.** Ohne ihn steigt kein Bestandsnutzer um. | kein Treffer | CSV für Kunden, Lieferanten, Katalog; Übernahme alter Jahre als Belege mit Summen (lexoffice, sevDesk) mindestens als archivierte PDFs plus Eröffnungswerte (offene Posten, Anlagen-Restwerte). |
+| 6.3 | **Verzugszinsen sind ein Handeingabefeld.** | `src/routes/ReminderEdit.svelte:450` | Vorschlag aus Basiszinssatz, Verzugstagen und Betrag. |
+| 6.4 | **Profile BASIC und EXTENDED werden nicht geprüft.** | `COMPLIANCE.md` | Prüfen oder als „ungeprüft“ aus der Auswahl nehmen. |
+| 6.5 | **Englische Oberfläche** fehlt. | README-Roadmap; kein i18n-Paket | Für 1.0 nicht nötig (Zielgruppe deutsch), bewusst danach. |
+| 6.6 | **Offene Gestaltungsfragen aus 0.26:** Stempel „Bezahlt“, Belege im dunklen Design, „Exportieren“ in Listen, Anzeige verworfener Entwürfe. | im Konzept zu 0.26 vorgesehen, nicht gebaut | Je Punkt entscheiden oder streichen. |
+
+### Paket 7: Auslieferung und Vertrauen
+
+| Nr. | Lücke | Beleg | Zu tun |
+|---|---|---|---|
+| 7.1 | **Installer unsigniert** (Windows SmartScreen, macOS nicht notarisiert). Signiert wird nur das Update. | `.github/workflows/build.yml:204` (nur `TAURI_SIGNING_*`) | Windows-Zertifikat und Apple-Entwicklerkonto (kostet Geld), Signieren und Notarisieren im Build. |
+| 7.2 | **macOS und Linux brauchen Systempakete** (Pango, Cairo) für WeasyPrint; unter macOS heißt das Homebrew. | `README.md` (Install) | Bibliotheken mitliefern oder Typst dort zum Standard machen (`settings.pdf_renderer`, Standard ist WeasyPrint: `src/lib/sidecar/payload.ts:105`). |
+| 7.3 | **Plattformen:** macOS Intel ist abgeschaltet, Linux gibt es nur als `.deb`. | `build.yml:87` bis `:95`, `:201` | Für 1.0 festlegen und in der README sagen, was unterstützt ist. |
+| 7.4 | **Keine Tests gegen die laufende App.** Vitest, Pytest und cargo test decken Logik ab; der Rauchtest des eingefrorenen Sidecars schickt nur `ping`. | kein Playwright/WebDriver in `package.json` und `.github/workflows` | Ein durchgehender Lauf je Release: Rechnung ausstellen, PDF, Zahlung, Ausgabe, UStVA, EÜR gegen die gebaute App; jede Sidecar-Methode im Rauchtest. |
+| 7.5 | **Keine Anwenderdoku und keine Projektseite.** `docs/` ist technisch. | `docs/`, kein `homepage` in `package.json` | Handbuch für die Abläufe aus Paket 1 bis 4 (auch als Hilfe in der App) und eine Seite mit Download. |
+| 7.6 | **Stabilitätsversprechen für 1.0 fehlt.** | – | Festlegen, was ab 1.0 stabil bleibt: Datenbank (nur Vorwärtsmigrationen, Backup älterer Versionen lesbar), Siegelformat, CLI-Ausgabe mit `--json`. |
+| 7.7 | **0.26 ist noch Release Candidate.** | `gh release list`: `v0.26.0-rc.1` | Stabil veröffentlichen, bevor Paket 1 beginnt. |
+
+## Was jedes Paket mitziehen muss
+
+Aus `CLAUDE.md`, hier als Prüfliste je Änderung:
+
+- **Migration:** die vier Stellen plus `EXPECTED_SCHEMA` in `cli/zettel.py`.
+- **Auditierte Tabellen:** Trigger neu erzeugen (`tools/gen_audit_triggers.py`); bei `invoices`/`invoice_items` die Siegel-Entscheidung.
+- **CLI:** Fachlogik spiegeln, Paritätsfälle in `sidecar/tests/fixtures/invoice-parity.json`.
+- **Backup:** Voll-Backup trägt neue Tabellen automatisch, Teil-Wiederherstellung und „Daten löschen“ (`danger.ts`) nicht.
+- **DATEV-Export:** neue Vorgänge mit Konten (`docs/datev-export.md`).
+- **Doku:** `COMPLIANCE.md`, `PRIVACY.md` (sobald Zettel für ELSTER oder Bank ins Netz geht), `docs/verfahrensdokumentation.md`, README.
+- **Navigation:** neue Seiten in `src/lib/navigation.ts`, Routen im Lint-Test.
+- **Geld:** Cent als Integer, Rundung wie `computeLineTotal`.
+
+## ELSTER
+
+Was die Quellen hergeben:
+
+- **XML-Upload in Mein ELSTER** ist eine offizielle Funktion („Hochladen von Formulardaten“), aber nur für die UStVA und die Mitteilung nach § 146a AO. Hochgeladen wird der Nutzdatenteil ab `Anmeldungssteuern`, Zeichensatz ISO-8859-15. Für USt-Erklärung, EÜR und ZM gibt es das nicht.
+- **ERiC** ist eine kostenlose C-Bibliothek der Steuerverwaltung. Der Weg: als Hersteller registrieren, Prüfung durch das Bayerische Landesamt für Steuern, Zugang zum Entwicklerbereich, ERiC laden, Hersteller-ID beantragen.
+- **Lizenz (aus der Doku von Haben, nicht aus dem Vertrag selbst, prüfen):** ERiC darf nicht weitergegeben werden, Haben lädt es deshalb auf Wunsch des Nutzers von `download.elster.de`. Der Hersteller leistet Support, hält die Mindestversion ein und zeigt dem Nutzer vor der ersten Übermittlung die Datenschutzhinweise. Bei Verstößen kann die ID gesperrt werden. Wer die Software verändert weitergibt, braucht eine eigene ID. Die frühere Test-ID ist gesperrt, schon das Prüfen braucht die eigene.
+- **Unterschied zu Haben:** Dort ist jeder Betreiber selbst Hersteller. Zettel wird als fertige App ausgeliefert, also wäre der Maintainer der Hersteller und alle Nutzer der offiziellen Builds senden mit seiner ID (anzunehmen, im Vertrag prüfen). Forks bräuchten eine eigene.
+- **Der Nutzer braucht** für ERiC ein ELSTER-Konto mit Zertifikatsdatei und PIN; ELSTER Secure reicht nur für das Portal.
+- **Ausfüllen im Portal ohne Hersteller-ID:** Haben liefert dafür eine Browser-Erweiterung, die in Mein ELSTER alle vier Formulare (UStVA, USt-Erklärung, Anlage EÜR, Einkommensteuer) über die amtlichen Feldkennungen befüllt und nie selbst klickt oder absendet. Derselbe Weg stünde Zettel offen: Die Ausfüllhilfe aus Stufe 1 liefert die Werte je Feldkennung, eine Erweiterung trägt sie ein.
+
+Plan:
+
+1. **Stufe 1, ohne Abhängigkeit:** UStVA als XML-Datei für den Upload; für USt-Erklärung, EÜR mit AVEÜR und ZM eine Ausfüllhilfe in der Reihenfolge des Formulars mit Feldkennungen; Abgabevermerk (4.2) für alles. Die Zahlen sind damit vollständig und nachgewiesen, die Jahreserklärungen tippt der Nutzer aber weiter im Portal ein.
+   - **Stufe 1b, optional:** eine Browser-Erweiterung, die die Ausfüllhilfe in Mein ELSTER einträgt. Kein Vertrag nötig, aber ein zweites Auslieferungsartefakt, das jedem Formularwechsel folgen muss.
+2. **Stufe 2, nach Vertrag und ID:** Direktversand über ERiC aus Rust heraus. ERiC wird nach Zustimmung geladen, nie mit dem Installer oder im Repository ausgeliefert. Zuerst UStVA, dann EÜR mit AVEÜR und USt-Erklärung. Welche Plattformen das ERiC-Paket abdeckt, steht im Entwicklerbereich.
+3. **Abnahme:** Stufe 2 gehört zum 1.0-Gate (entschieden 2026-11-28). Stufe 1 ist der Zwischenstand, mit dem Zettel schon vorher nutzbar abschließt; Stufe 1b entfällt, wenn Stufe 2 steht. Für die ZM ist der Weg über ERiC noch zu prüfen.
+
+## Jährliche Pflege
+
+Sobald Zettel Erklärungen abgibt, ist das ein fester Release-Schritt pro Jahr:
+
+- ESt-Tarif (`src/lib/tax/income.ts:18`, hinterlegt 2024 bis 2026).
+- Anlage EÜR und AVEÜR (`euer-form.ts:108` und `:132`, hinterlegt 2025 und 2026; der Vordruck erscheint im Spätsommer).
+- UStVA- und USt-Erklärungsvordruck, ZM-Format.
+- Pauschalen, Grenzen, AfA-Regeln.
+- ERiC-Mindestversion, KoSIT-Regelwerk.
+
+## Nicht Teil von 1.0
+
+Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererklärung, Kassenbuch, mitgeliefertes OCR (Tesseract), SMTP-Versand, englische Oberfläche, Server, Live-Bankabruf, OSS-Verfahren für EU-Privatkunden, Investitionsabzugsbetrag und Sonderabschreibungen.
+
+## Server
+
+Ein Server ist nicht falsch, aber er gehört hinter 1.0.
+
+- **Was er bringt:** Belege vom Handy, mehrere Geräte, Lesezugang für die Steuerberatung, Bankabruf und wiederkehrende Vorgänge im Hintergrund.
+- **Was er kostet:** Anmeldung, TLS, Updates und Backups eines Dienstes mit Finanzdaten. Er widerspricht dem heutigen Versprechen („kein Server, an den etwas gesendet werden könnte“) und der Regel „Keine Backend-HTTP-Server“.
+- **Lage im Code:** Die DB-Schicht ist TypeScript hinter drei Funktionen (`select`, `execute`, `insert` in `src/lib/db/client.ts`) und läuft in den Tests bereits auf `node:sqlite` (`src/lib/db/sqlite-test-db.ts`). Sidecar und Validator sind eigene Prozesse. Die Routen rufen die DB-Schicht aber direkt aus dem WebView auf, und rund 35 Tauri-Commands (Backup, Mandanten, Mail, Dateien) sind für den Desktop geschrieben. Mit einem Server darf die Logik nicht im Browser bleiben.
+- **Bis 1.0 offenhalten:** DB-Zugriffe nur über `client.ts`, Fachlogik in `src/lib` statt in Komponenten.
+- **Zwischenlösung:** der Eingangsordner (2.5).
+- **Danach:** „Zettel Server“ als dieselbe Fachlogik ohne Fenster, für eine Person auf eigenem Rechner oder NAS. Die Desktop-App bleibt der Standard.
+
+## Einordnung gegen Haben
+
+`Speicherstadt/haben` ist das Vergleichsprojekt (Web-App für den eigenen Server, AGPL-3.0, seit Oktober 2026, 851 Sterne am 2026-11-28, nach eigener Angabe Beta). Sein README nennt fast alles aus Paket 1 bis 4 als vorhanden, dazu doppelte Buchführung, Lohn und GmbH; geprüft ist davon nichts. Seine ELSTER-Doku ist die beste öffentliche Beschreibung der Wege und oben verwertet. Code wird nicht übernommen (AGPL gegen MIT). Zettels Unterschied bleibt: Doppelklick statt Docker.
+
+## Braucht den Maintainer
+
+1. **Hersteller-Registrierung bei ELSTER** anstoßen (`elster.de/eportal/infoseite/entwickler`, Produktname „Zettel“), danach Lizenzvertrag lesen und Hersteller-ID beantragen. Das Formular (`elster.de/elsterweb/registrierung-entwickler`) verlangt Name, Firma, E-Mail-Adresse, Webseite und eine Begründung; ERiC, die Schnittstellenbeschreibungen und die Anträge liegen hinter der Anmeldung, ein Anspruch auf Zugang besteht nicht. Kostet nichts, dauert Tage bis Wochen und liegt auf dem kritischen Pfad für 1.0: Ohne eigene ID prüft ERiC nicht einmal.
+2. **ELSTER-Konto mit Zertifikatsdatei** für Tests (Aktivierung per Brief).
+3. **Vertagt:** Zertifikate für Windows und Apple (7.1) und die Gegenrechnung durch eine Steuerberatung (5.6). Beides kostet Geld und muss vor 1.0 entschieden sein.
+4. **Zielgruppe** (letzte Arbeitsannahme oben) bestätigen.
+
+## Quellen
+
+- ELSTER-Hilfe „Hochladen von Formulardaten“: https://www.elster.de/eportal/helpGlobal?themaGlobal=ustva_upload
+- ELSTER für Entwickler: https://www.elster.de/eportal/infoseite/entwickler
+- Haben, ELSTER einrichten und Abgabewege: https://haben.app/einrichtung-elster.html, https://haben.app/elster-abgabe.html
+- Anlage EÜR, § 60 Abs. 4 EStDV: https://www.haufe.de/id/beitrag/gewinnermittlung-nach-estg-238-vordruck-zur-einnahmenueberschussrechnung-anlage-euer-HI12069575.html
+- Kleinunternehmer und Jahreserklärung: https://www.ihk.de/lippe-detmold/hauptnavigation/beraten-und-informieren/steuern/kleinunternehmerregelung-6420918
+- Kleinunternehmer und § 13b: https://forum.elster.de/anwenderforum/forum/elster-webanwendungen/mein-elster/365807-umsatzsteuervoranmeldung-mit-„reverse-charge-verfahren“-als-kleinunternehmer
+- Zusammenfassende Meldung, Importformat: https://download.elster.de/bop/importsheet/Benutzeranleitung_ZM_Import.pdf
+- Degressive AfA 2025 bis 2027: https://www.bundesregierung.de/breg-de/aktuelles/wachstumsbooster-2351752
+- Gewerbesteuererklärung, § 25 GewStDV: https://www.gesetze-im-internet.de/gewstdv_1955/__25.html
+- GoBD, Datenüberlassung: https://www.lfst.bayern.de/fileadmin/RESSOURCEN/INFORMATIONEN/Steuerinfos/Weitere_Themen/Aussenpruefung/2024-03-11-aenderung-gobd.pdf
