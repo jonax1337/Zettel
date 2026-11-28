@@ -175,7 +175,7 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 - **Keine Online-Banking-Anbindung** — der Bank-Import liest CAMT.053-/MT940-Dateien lokal ein, keine Live-Verbindung zur Bank
 - **Keine Cloud, kein Sync, keine Mobile-App** — bewusst nicht in Scope
 - **Kein SMTP** — Zettel übergibt die Rechnung samt PDF an dein Mail-Programm, versendet wird dort
-- **Kein Tesseract-OCR** — gescannte Belege funktionieren nicht und sollen es auch nicht
+- **Kein Tesseract-OCR** — gescannte Belege funktionieren bisher nicht; geplant ist die Texterkennung des Betriebssystems, kein mitgeliefertes OCR
 - **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
 
 Noch nicht drin, aber das Ziel für 1.0: die Abgabe an ELSTER. Bis dahin bereitet Zettel UStVA und Anlage EÜR vor, du tippst ab oder gibst die Werte dem Steuerberater (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).

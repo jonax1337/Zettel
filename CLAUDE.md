@@ -116,13 +116,13 @@ Dev-Python-Lookup: `ZETTEL_PYTHON` → `sidecar/.venv` → `python` im PATH. **G
 - **Alle `git`/`pnpm`/`gh`/`cargo`/`tauri`-Commands via PowerShell.** WSL-bash ist OK für Read/Edit/Write und read-only `git`/`grep`, aber nicht für `pnpm install` (Linux-native rollup-Binaries im `node_modules` brechen den Windows-Build).
 
 ## Richtung bis 1.0
-Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Reihenfolge und Arbeitsannahmen stehen in `docs/roadmap-1.0.md`; schließt eine Änderung dort eine Lücke oder kippt eine Annahme, die Roadmap mitziehen. Was dort „Arbeitsannahme“ heißt (ELSTER-Weg, Abgrenzung, Belege als Bild, Server), ist nicht entschieden: danach bauen, aber nicht als Regel behandeln. Bis eine Abgabe gebaut ist, sagen UI und Doku weiter „bereitet vor“.
+Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Reihenfolge und Arbeitsannahmen stehen in `docs/roadmap-1.0.md`; schließt eine Änderung dort eine Lücke oder kippt eine Annahme, die Roadmap mitziehen. Die Tabelle „Entscheidungen“ dort trennt Entschiedenes von Arbeitsannahmen; Arbeitsannahmen nicht als Regel behandeln. Bis eine Abgabe gebaut ist, sagen UI und Doku weiter „bereitet vor“.
 
 ## Don't
 - Keine Backend-HTTP-Server — alles ist Tauri-Commands oder direkt SQLite. Keine Telemetrie.
 - Kein React, kein SvelteKit, kein styled-components.
 - Money niemals als float.
-- Kein Tesseract (Scan-OCR ist Non-Goal).
+- Kein Tesseract und kein anderes mitgeliefertes OCR; Texterkennung für Belege nur über das Betriebssystem (Roadmap 2.4).
 - ERiC (ELSTER-Bibliothek) nicht ins Repo oder in den Installer legen, solange der Lizenzvertrag nicht gelesen ist; nach bisheriger Recherche erlaubt er keine Weitergabe (`docs/roadmap-1.0.md`, Abschnitt ELSTER).
 - Kein SMTP; Versand nur per Übergabe an das Mail-Programm (`mail.rs`).
 - Inhalt einer geshippten Migration niemals nachträglich ändern.

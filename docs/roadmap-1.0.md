@@ -13,12 +13,14 @@ Die gesamte Zettelwirtschaft eines Solo-Selbstständigen in einem Tool: vom Bele
 | Thema | Stand | Inhalt |
 |---|---|---|
 | Steuer abschließen ist das 1.0-Ziel | entschieden (2026-11-28) | Die Steuerlücken sind das Gate für 1.0. |
-| ELSTER | Arbeitsannahme | Stufe 1: XML-Datei für die UStVA plus Ausfüllhilfe und Abgabevermerk für alle Meldungen. Stufe 2: Direktversand über ERiC, sobald Hersteller-ID und Lizenzvertrag vorliegen. Ob Stufe 1 für 1.0 reicht, ist offen. Details unter „ELSTER“. |
+| ELSTER | entschieden (2026-11-28) | Der Direktversand über ERiC gehört zum 1.0-Gate. XML-Datei für die UStVA, Ausfüllhilfe und Abgabevermerk sind der Zwischenstand davor. Details unter „ELSTER“. |
 | Zielgruppe | Arbeitsannahme | Einzelunternehmer und Freiberufler mit EÜR, Regelbesteuerung oder § 19, Ist- oder Soll-Versteuerung. Nicht: Bilanzierung, GmbH/UG, Lohn. |
-| Private Einkommensteuererklärung | Arbeitsannahme: draußen | Zettel liefert den Gewinn und die Anlage EÜR samt AVEÜR. Mantelbogen, Vorsorge und Anlage S/G bleiben in ELSTER. |
-| Gewerbesteuererklärung | Arbeitsannahme: draußen | Zettel rechnet die Gewerbesteuer für die Rücklage (`src/lib/tax/trade.ts`) und nennt den Gewerbeertrag. Ob unter dem Freibetrag von 24.500 € eine Erklärung nötig ist, beantworten die Quellen unterschiedlich (prüfen). |
-| Belege als Foto oder Scan | Arbeitsannahme | Bilder und gescannte PDFs werden als Beleg angenommen und archiviert, die Werte werden von Hand erfasst. Texterkennung bleibt draußen („Kein Tesseract“ gilt weiter). |
-| Server | Arbeitsannahme: nach 1.0 | Bis dahin die Naht offenhalten und einen Eingangsordner bauen. Details unter „Server“. |
+| Private Einkommensteuererklärung | entschieden (2026-11-28): draußen | Zettel liefert den Gewinn und die Anlage EÜR samt AVEÜR. Mantelbogen, Vorsorge und Anlage S/G bleiben in ELSTER. |
+| Gewerbesteuererklärung | entschieden (2026-11-28): draußen | Zettel rechnet die Gewerbesteuer für die Rücklage (`src/lib/tax/trade.ts`) und nennt den Gewerbeertrag. Ob unter dem Freibetrag von 24.500 € eine Erklärung nötig ist, beantworten die Quellen unterschiedlich (prüfen). |
+| Belege als Foto oder Scan | entschieden (2026-11-28) | Bilder und gescannte PDFs werden als Beleg angenommen und archiviert. Betrag, Datum und Lieferant schlägt die Texterkennung des Betriebssystems vor (Windows, macOS), der Nutzer bestätigt; unter Linux von Hand. Tesseract bleibt draußen. |
+| Kassenbuch | entschieden (2026-11-28): nein | Barzahlungen sind Vorgänge mit Zahlungsart „bar“. |
+| Server | entschieden (2026-11-28): nach 1.0 | Bis dahin die Naht offenhalten und einen Eingangsordner bauen. Details unter „Server“. |
+| Kostenpflichtiges (Code-Signing, Apple-Konto, Steuerberatung) | vertagt | 7.1 und 5.6 sind damit für 1.0 nicht zugesagt; die Entscheidung muss vor 1.0 fallen. |
 
 Arbeitsannahmen sind so gewählt, dass die Arbeit anfangen kann; jede lässt sich noch kippen.
 
@@ -32,7 +34,7 @@ Reihenfolge ist die Baureihenfolge. Paket 1 und 2 machen die Zahlen vollständig
 |---|---|---|---|
 | 1.1 | **Anlagevermögen und AfA.** Die Anlage AVEÜR ist Pflichtbestandteil der EÜR. GWG gibt es nur als Ausgabenkategorie. | `src/lib/reports/euer-form.ts:67` (Zeile 130/131/136 ist `filledBy: "none"`); keine Anlagen-Tabelle in `src/lib/db/migrations/` | Anlageverzeichnis (Anschaffung, Kosten, Nutzungsdauer, Abgang), aus einer Ausgabe heraus anlegbar. Lineare AfA monatsgenau, degressive AfA für Anschaffungen vom 1.7.2025 bis 31.12.2027 (höchstens das Dreifache der linearen, höchstens 30 %), GWG und Sammelposten (Grenzen und Nutzungsdauern vor dem Bau an der Quelle prüfen). EÜR-Zeilen 130/131/136 und AVEÜR füllen, DATEV-Konten ergänzen. |
 | 1.2 | **Zahlungen an das und vom Finanzamt** (EÜR Kz 141 und 186, ESt- und GewSt-Vorauszahlungen). `tax_prepayments` kennt nur Jahr, Quartal und Betrag für die Rücklage. | `euer-form.ts` (`NOT_RECORDED_HINT`), `src/lib/db/schema.ts:504` | Steuerzahlungen als eigene Vorgänge mit Datum, Steuerart und Zeitraum. USt-Zahlungen füllen Kz 141/186, Vorauszahlungen die Rücklage. Aus dem Bank-Abgleich zuordenbar (Paket 2). |
-| 1.3 | **Geld ohne Rechnung oder Beleg:** Einnahmen ohne Ausgangsrechnung, Privatentnahmen und -einlagen, Barzahlungen. Eine Ausgabe braucht zwingend einen Lieferanten. | `schema.ts:395` (`vendor_id NOT NULL`); keine Tabelle für sonstige Einnahmen oder Kasse | Sonstige Einnahmen und Ausgaben ohne Geschäftspartner erfassen, Privatentnahmen und -einlagen (erfolgsneutral) kennzeichnen. Kassenbuch nur, wenn Barumsätze zur Zielgruppe gehören (offen; bis dahin als Zahlungsart „bar“ an der Ausgabe). |
+| 1.3 | **Geld ohne Rechnung oder Beleg:** Einnahmen ohne Ausgangsrechnung, Privatentnahmen und -einlagen, Barzahlungen. Eine Ausgabe braucht zwingend einen Lieferanten. | `schema.ts:395` (`vendor_id NOT NULL`); keine Tabelle für sonstige Einnahmen oder Kasse | Sonstige Einnahmen und Ausgaben ohne Geschäftspartner erfassen, Privatentnahmen und -einlagen (erfolgsneutral) kennzeichnen. Kein Kassenbuch: Barzahlungen sind Vorgänge mit Zahlungsart „bar“. |
 | 1.4 | **Beschränkt abziehbare und pauschale Ausgaben:** Bewirtung, Geschenke, Homeoffice-Pauschale (6 € je Tag, höchstens 1.260 € im Jahr), Verpflegungsmehraufwand, Fahrtkosten, private Nutzung. | `euer-form.ts` (`EUER_LINES` kennt nur unbeschränkt abziehbare Zeilen); kein Treffer für diese Begriffe in `src/` | Die fehlenden EÜR-Zeilen der Formulare 2025 und 2026 ergänzen, Kategorien mit Abzugsquote, Pauschalen als erfassbare Vorgänge ohne Beleg (Tage, Kilometer). Sätze und Zeilennummern vor dem Bau am amtlichen Vordruck prüfen. |
 | 1.5 | **Eigene Ausgabenkategorien** lassen sich nicht anlegen; nur die EÜR-Zeile je Kategorie ist wählbar. | `src/lib/db/expense-categories.ts` kennt nur `listCategories`, `accountForSkr` und `setCategoryEuerKz`; README-Roadmap | Kategorien anlegen, umbenennen, archivieren, mit SKR03/SKR04-Konto und EÜR-Zeile. |
 | 1.6 | **Kleinunternehmer-Grenze** (25.000 € Vorjahr, 100.000 € laufend) wird nicht überwacht. | nur in `COMPLIANCE.md` erwähnt | Umsatz gegen beide Grenzen auf der Übersicht, Warnung vor dem Überschreiten, Hinweis auf den Wechsel zur Regelbesteuerung ab dem Umsatz, der die 100.000 € überschreitet (prüfen). |
@@ -47,7 +49,7 @@ Reihenfolge ist die Baureihenfolge. Paket 1 und 2 machen die Zahlen vollständig
 | 2.1 | **Der Bank-Abgleich kennt nur Geldeingänge auf Rechnungen.** Kontoumsätze werden nicht gespeichert. | `src/lib/bank/match.ts` (nur `InvoiceListRow`); kein Treffer für `expense` in `src/lib/bank` und `BankImport.svelte`; in den Migrationen keine Tabelle für Kontoumsätze, nur `invoice_payments.bank_transaction_id` | Konten und Umsätze speichern (Wiedererkennung über `bankBookingKey`). Jeder Umsatz wird einer Rechnung, einer Ausgabe, einer Steuerzahlung (1.2), einer Privatbewegung (1.3) oder „kein Betriebsvorgang“ zugeordnet. Offene Umsätze sind die Vollständigkeitsprüfung für den Jahresabschluss (4.4). |
 | 2.2 | **Ausgaben haben ein einziges Zahlungsdatum,** keine Teilzahlungen, keine Zahlungsart. | `schema.ts:391` (`paid_date`) | Zahlungen je Ausgabe wie bei Rechnungen (`invoice_payments` als Vorbild), EÜR nach Abflussdatum je Zahlung. |
 | 2.3 | **Keine wiederkehrenden Ausgaben** (Miete, Abos). | kein Treffer | Vorlagen wie bei wiederkehrenden Rechnungen, per Klick erzeugt oder aus dem Bankumsatz vorgeschlagen. |
-| 2.4 | **Belege nur als PDF.** Reine XML-E-Rechnungen lassen sich nicht als Ausgabe übernehmen, UBL wird nicht gelesen, Bilder gar nicht. Die Empfangspflicht für E-Rechnungen gilt seit 2025. | `src/routes/parts/expense/PdfDropZone.svelte:49`, `dropped-files.ts:8`, `sidecar/invoice/extract.py:33` (nur CII) | XML (CII und UBL) als Ausgabe einlesen und das Original archivieren; Bilder und Scans als Beleg annehmen (Werte von Hand); mehrere Dateien auf einmal. |
+| 2.4 | **Belege nur als PDF.** Reine XML-E-Rechnungen lassen sich nicht als Ausgabe übernehmen, UBL wird nicht gelesen, Bilder gar nicht. Die Empfangspflicht für E-Rechnungen gilt seit 2025. | `src/routes/parts/expense/PdfDropZone.svelte:49`, `dropped-files.ts:8`, `sidecar/invoice/extract.py:33` (nur CII) | XML (CII und UBL) als Ausgabe einlesen und das Original archivieren; Bilder und Scans als Beleg annehmen, wobei die Texterkennung des Betriebssystems (Windows.Media.Ocr, Apple Vision; Verfügbarkeit und Güte vor dem Bau prüfen) Betrag, Datum und Lieferant vorschlägt und der Nutzer bestätigt; unter Linux und bei schlechter Erkennung von Hand; mehrere Dateien auf einmal. |
 | 2.5 | **Eingangsordner fehlt.** Belege kommen nur per Drag-and-drop in die App. | kein Treffer | Ein überwachter Ordner unter dem Dokumente-Root: Was dort landet, erscheint als „zu erfassen“. Löst Belege vom Handy über einen synchronisierten Ordner, ohne Server. |
 | 2.6 | **Kein Live-Bankabruf.** Import nur aus CAMT.053- und MT940-Dateien. | Issue #146 | Nicht 1.0-kritisch, wenn 2.1 steht. FinTS braucht eine Produktregistrierung bei der Deutschen Kreditwirtschaft. |
 
@@ -144,7 +146,7 @@ Plan:
 1. **Stufe 1, ohne Abhängigkeit:** UStVA als XML-Datei für den Upload; für USt-Erklärung, EÜR mit AVEÜR und ZM eine Ausfüllhilfe in der Reihenfolge des Formulars mit Feldkennungen; Abgabevermerk (4.2) für alles. Die Zahlen sind damit vollständig und nachgewiesen, die Jahreserklärungen tippt der Nutzer aber weiter im Portal ein.
    - **Stufe 1b, optional:** eine Browser-Erweiterung, die die Ausfüllhilfe in Mein ELSTER einträgt. Kein Vertrag nötig, aber ein zweites Auslieferungsartefakt, das jedem Formularwechsel folgen muss.
 2. **Stufe 2, nach Vertrag und ID:** Direktversand über ERiC aus Rust heraus. ERiC wird nach Zustimmung geladen, nie mit dem Installer oder im Repository ausgeliefert. Zuerst UStVA, dann EÜR mit AVEÜR und USt-Erklärung. Welche Plattformen das ERiC-Paket abdeckt, steht im Entwicklerbereich.
-3. **Offen für die Abnahme:** Reicht Stufe 1 für 1.0, oder gehört der Direktversand der Jahreserklärungen zum Gate? Mit Stufe 1 allein bleibt bei USt-Erklärung, EÜR und ZM das Abtippen. Empfehlung: Stufe 2 gehört zum Gate, Stufe 1 ist der Zwischenstand, mit dem Zettel schon vorher nutzbar abschließt.
+3. **Abnahme:** Stufe 2 gehört zum 1.0-Gate (entschieden 2026-11-28). Stufe 1 ist der Zwischenstand, mit dem Zettel schon vorher nutzbar abschließt; Stufe 1b entfällt, wenn Stufe 2 steht. Für die ZM ist der Weg über ERiC noch zu prüfen.
 
 ## Jährliche Pflege
 
@@ -158,7 +160,7 @@ Sobald Zettel Erklärungen abgibt, ist das ein fester Release-Schritt pro Jahr:
 
 ## Nicht Teil von 1.0
 
-Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererklärung, Texterkennung, SMTP-Versand, englische Oberfläche, Server, Live-Bankabruf, OSS-Verfahren für EU-Privatkunden, Investitionsabzugsbetrag und Sonderabschreibungen.
+Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererklärung, Kassenbuch, mitgeliefertes OCR (Tesseract), SMTP-Versand, englische Oberfläche, Server, Live-Bankabruf, OSS-Verfahren für EU-Privatkunden, Investitionsabzugsbetrag und Sonderabschreibungen.
 
 ## Server
 
@@ -177,11 +179,10 @@ Ein Server ist nicht falsch, aber er gehört hinter 1.0.
 
 ## Braucht den Maintainer
 
-1. **Gate-Frage ELSTER:** Reicht XML plus Ausfüllhilfe für 1.0, oder gehört der Direktversand über ERiC dazu (siehe „ELSTER“, Punkt 3)?
-2. **Hersteller-Registrierung bei ELSTER** anstoßen (`elster.de/eportal/infoseite/entwickler`, Produktname „Zettel“), danach Lizenzvertrag lesen und Hersteller-ID beantragen. Kostet nichts, dauert Tage bis Wochen und liegt auf dem kritischen Pfad: Ohne eigene ID prüft ERiC nicht einmal.
-3. **ELSTER-Konto mit Zertifikatsdatei** für Tests (Aktivierung per Brief).
-4. **Zertifikate** für Windows und Apple (7.1), **Steuerberatung** für die Gegenrechnung (5.6): beides kostet Geld.
-5. **Arbeitsannahmen** oben bestätigen oder kippen, vor allem Einkommensteuer, Gewerbesteuer und Kassenbuch.
+1. **Hersteller-Registrierung bei ELSTER** anstoßen (`elster.de/eportal/infoseite/entwickler`, Produktname „Zettel“), danach Lizenzvertrag lesen und Hersteller-ID beantragen. Kostet nichts, dauert Tage bis Wochen und liegt auf dem kritischen Pfad für 1.0: Ohne eigene ID prüft ERiC nicht einmal.
+2. **ELSTER-Konto mit Zertifikatsdatei** für Tests (Aktivierung per Brief).
+3. **Vertagt:** Zertifikate für Windows und Apple (7.1) und die Gegenrechnung durch eine Steuerberatung (5.6). Beides kostet Geld und muss vor 1.0 entschieden sein.
+4. **Zielgruppe** (letzte Arbeitsannahme oben) bestätigen.
 
 ## Quellen
 
