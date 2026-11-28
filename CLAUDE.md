@@ -115,14 +115,18 @@ Dev-Python-Lookup: `ZETTEL_PYTHON` → `sidecar/.venv` → `python` im PATH. **G
 - Feature-Arbeit auf `release/vX.Y`-Branches via PR (Squash-Merge); `main` = letztes shipped Release; konsolidierender PR `release/vX.Y → main` beim Release. Conventional Commits.
 - **Alle `git`/`pnpm`/`gh`/`cargo`/`tauri`-Commands via PowerShell.** WSL-bash ist OK für Read/Edit/Write und read-only `git`/`grep`, aber nicht für `pnpm install` (Linux-native rollup-Binaries im `node_modules` brechen den Windows-Build).
 
+## Richtung bis 1.0
+Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Reihenfolge und Arbeitsannahmen stehen in `docs/roadmap-1.0.md`; schließt eine Änderung dort eine Lücke oder kippt eine Annahme, die Roadmap mitziehen. Was dort „Arbeitsannahme“ heißt (ELSTER-Weg, Abgrenzung, Belege als Bild, Server), ist nicht entschieden: danach bauen, aber nicht als Regel behandeln. Bis eine Abgabe gebaut ist, sagen UI und Doku weiter „bereitet vor“.
+
 ## Don't
 - Keine Backend-HTTP-Server — alles ist Tauri-Commands oder direkt SQLite. Keine Telemetrie.
 - Kein React, kein SvelteKit, kein styled-components.
 - Money niemals als float.
-- Kein Tesseract (Scan-OCR ist Non-Goal). Kein ELSTER-Upload (würde den GoBD-Disclaimer aufweichen).
+- Kein Tesseract (Scan-OCR ist Non-Goal).
+- ERiC (ELSTER-Bibliothek) nicht ins Repo oder in den Installer legen, solange der Lizenzvertrag nicht gelesen ist; nach bisheriger Recherche erlaubt er keine Weitergabe (`docs/roadmap-1.0.md`, Abschnitt ELSTER).
 - Kein SMTP; Versand nur per Übergabe an das Mail-Programm (`mail.rs`).
 - Inhalt einer geshippten Migration niemals nachträglich ändern.
 - Niemals ein neues `WebviewWindow` für Formulare öffnen.
 
 ## Further reading
-`CHANGELOG.md` · `docs/datev-export.md` · `docs/auto-update-setup.md` · `docs/verfahrensdokumentation.md` · `CONTRIBUTING.md`
+`CHANGELOG.md` · `docs/roadmap-1.0.md` · `docs/datev-export.md` · `docs/auto-update-setup.md` · `docs/verfahrensdokumentation.md` · `CONTRIBUTING.md`

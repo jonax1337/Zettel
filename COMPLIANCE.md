@@ -129,11 +129,11 @@ Zettel unterstützt den Kleinunternehmer-Modus als First-Class-Feature. Der Schw
 
 ## Umsatzsteuer-Voranmeldung (UStVA)
 
-Zettel **bereitet vor**, aber **versendet nicht**. Der UStVA-Report (Auswertung → UStVA) zeigt die Kennzahlen 81/86/41/21/66 pro Quartal. Diese werden in das ELSTER-Formular oder beim Steuerberater eingetragen. Ein automatischer Upload an ELSTER ist **bewusst nicht implementiert**, weil das eine eigene Zertifizierung erfordern und die rechtliche Verantwortung verschieben würde.
+Zettel **bereitet vor**, aber **versendet nicht**. Der UStVA-Report (Auswertung → UStVA) zeigt die Kennzahlen 81/86/41/21/43/45/46/84/66 pro Quartal (für § 13b-Bezüge nur die Bemessungsgrundlage; die Steuer in 47/85 und die Vorsteuer in 67 ergänzt du selbst). Diese werden in das ELSTER-Formular oder beim Steuerberater eingetragen. Eine Übermittlung an ELSTER ist **noch nicht implementiert**; sie ist das Ziel für 1.0 (siehe [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md)). Die Verantwortung für die abgegebenen Werte bleibt auch dann bei dir.
 
 ## Anlage EÜR
 
-Auswertung → „Anlage EÜR" fasst Betriebseinnahmen und Betriebsausgaben eines Jahres zusammen, sortiert nach den Zeilen des amtlichen Vordrucks. Wie bei der UStVA gilt: Zettel **bereitet vor**, du **tippst die Werte in ELSTER ab** oder gibst sie dem Steuerberater; ein Upload ist **bewusst nicht implementiert**.
+Auswertung → „Anlage EÜR" fasst Betriebseinnahmen und Betriebsausgaben eines Jahres zusammen, sortiert nach den Zeilen des amtlichen Vordrucks. Wie bei der UStVA gilt: Zettel **bereitet vor**, du **tippst die Werte in ELSTER ab** oder gibst sie dem Steuerberater; ein Upload ist **noch nicht implementiert** (geplant, siehe [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md)).
 
 - **Zahlungsdatum (Zufluss/Abfluss):** Maßgeblich ist, wann Geld fließt, nicht das Rechnungsdatum. Eine Rechnung zählt anteilig in den Jahren, in denen Zahlungen darauf erfasst sind. Stornorechnungen mindern die Einnahmen erst, wenn die Erstattung als Zahlung auf der Stornorechnung erfasst ist.
 - **Nicht enthalten:** AfA, Anlagevermögen, private Nutzung, USt-Zahlungen und -Erstattungen ans Finanzamt sowie Sonderfälle. Diese Posten trägst du selbst nach bzw. klärst sie mit dem Steuerberater.

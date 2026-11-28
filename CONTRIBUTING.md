@@ -121,11 +121,12 @@ Bitte vor Feature-Requests checken, dass dein Vorschlag kein explizites Non-Goal
 
 - Vollständige Buchhaltung / Konten-Plan / Jahresabschluss
 - Online-Banking-Anbindung (der lokale Import von CAMT.053-/MT940-Dateien existiert bereits)
-- ELSTER-Upload, UStVA-Versand
 - Cloud-Sync, Mobile-App
 - SMTP-Versand der Rechnungen (Zettel übergibt PDF und Empfänger an das lokale Mail-Programm, siehe `mail.rs`; ein eigener Mailversand ist ein Non-Goal)
 - Scan-OCR (Tesseract)
 - Telemetrie
+
+Kein Non-Goal mehr: die Abgabe an ELSTER. Sie ist das Ziel für 1.0, Stand und Reihenfolge stehen in [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md).
 
 ## Code of Conduct
 

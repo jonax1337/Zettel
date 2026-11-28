@@ -100,7 +100,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
 - **Bank-Import** für CAMT.053 (XML) und MT940 (Text) mit Auto-Match auf Rechnungsnummer / Betrag / Kunde
 - **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände und Stornos in einem Buchungsstapel
-- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/66 pro Quartal, zum Abtippen)
+- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/84/66 pro Quartal, zum Abtippen)
 - **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026), zum Abtippen in ELSTER; Export als CSV
 - **Zeiterfassung** mit Projekten je Kunde, Timer oder Handeingabe und Abrechnung der Zeiten als Rechnungsentwurf; „Offene Zeiten abrechnen“ rechnet alle noch nicht abgerechneten Einträge der aktuellen Ansicht in einem Schritt ab
 - **Mahnungen** als eigene Dokumentenklasse mit Nummernkreis `MA-…`, Eskalations-Strip pro Rechnung; Mahnungen und wiederkehrende Rechnungen sind Reiter im Bereich Rechnungen
@@ -173,11 +173,12 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 
 - **Keine vollständige Buchhaltung** (kein doppelter Eintrag, kein Konten-Plan, kein Jahresabschluss)
 - **Keine Online-Banking-Anbindung** — der Bank-Import liest CAMT.053-/MT940-Dateien lokal ein, keine Live-Verbindung zur Bank
-- **Kein ELSTER-Upload** und kein UStVA-Versand — Zettel bereitet vor, du tippst ab oder gibst es dem Steuerberater
 - **Keine Cloud, kein Sync, keine Mobile-App** — bewusst nicht in Scope
 - **Kein SMTP** — Zettel übergibt die Rechnung samt PDF an dein Mail-Programm, versendet wird dort
 - **Kein Tesseract-OCR** — gescannte Belege funktionieren nicht und sollen es auch nicht
 - **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
+
+Noch nicht drin, aber das Ziel für 1.0: die Abgabe an ELSTER. Bis dahin bereitet Zettel UStVA und Anlage EÜR vor, du tippst ab oder gibst die Werte dem Steuerberater (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).
 
 ## Architektur
 
@@ -244,7 +245,7 @@ Vollständige Plattform-Voraussetzungen (GTK3-Runtime auf Windows, Tauri-System-
 
 ## Roadmap
 
-Geplant — siehe [Issues](https://github.com/jonax1337/zettel/issues) und [Discussions](https://github.com/jonax1337/zettel/discussions). Größere Themen, die in Diskussion sind:
+Ziel für 1.0: Zettel schließt die Steuer ab, vom Beleg bis zur abgegebenen Meldung. Was dafür fehlt und in welcher Reihenfolge es kommt, steht in [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md). Einzelne Vorhaben: [Issues](https://github.com/jonax1337/zettel/issues) und [Discussions](https://github.com/jonax1337/zettel/discussions). Größere Themen daraus:
 
 - Englische UI (PDF auf Englisch existiert seit v0.16, die App-UI ist noch nur Deutsch)
 - AfA / Anlageverzeichnis (die Anlage EÜR enthält AfA und Anlagevermögen bislang nicht)
