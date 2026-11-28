@@ -179,7 +179,7 @@ Ein Server ist nicht falsch, aber er gehört hinter 1.0.
 
 ## Braucht den Maintainer
 
-1. **Hersteller-Registrierung bei ELSTER** anstoßen (`elster.de/eportal/infoseite/entwickler`, Produktname „Zettel“), danach Lizenzvertrag lesen und Hersteller-ID beantragen. Kostet nichts, dauert Tage bis Wochen und liegt auf dem kritischen Pfad für 1.0: Ohne eigene ID prüft ERiC nicht einmal.
+1. **Hersteller-Registrierung bei ELSTER** anstoßen (`elster.de/eportal/infoseite/entwickler`, Produktname „Zettel“), danach Lizenzvertrag lesen und Hersteller-ID beantragen. Das Formular (`elster.de/elsterweb/registrierung-entwickler`) verlangt Name, Firma, E-Mail-Adresse, Webseite und eine Begründung; ERiC, die Schnittstellenbeschreibungen und die Anträge liegen hinter der Anmeldung, ein Anspruch auf Zugang besteht nicht. Kostet nichts, dauert Tage bis Wochen und liegt auf dem kritischen Pfad für 1.0: Ohne eigene ID prüft ERiC nicht einmal.
 2. **ELSTER-Konto mit Zertifikatsdatei** für Tests (Aktivierung per Brief).
 3. **Vertagt:** Zertifikate für Windows und Apple (7.1) und die Gegenrechnung durch eine Steuerberatung (5.6). Beides kostet Geld und muss vor 1.0 entschieden sein.
 4. **Zielgruppe** (letzte Arbeitsannahme oben) bestätigen.
