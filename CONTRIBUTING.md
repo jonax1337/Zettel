@@ -39,7 +39,7 @@ Beim ersten Start wird die SQLite-DB im OS-AppData-Verzeichnis angelegt (`%APPDA
 
 ### Sandbox-Modus
 
-Zum Ausprobieren ohne Echtdaten: in Settings → Daten den Sandbox-Modus aktivieren. Eine separate DB (`zettel-sandbox.db`) wird verwendet, ein Banner ist in der App sichtbar.
+Zum Ausprobieren ohne Echtdaten: unter Einstellungen → Daten und Backup den Sandbox-Modus aktivieren. Eine separate DB (`zettel-sandbox.db`) wird verwendet, ein Banner ist in der App sichtbar.
 
 ## Architektur in 60 Sekunden
 
@@ -121,11 +121,12 @@ Bitte vor Feature-Requests checken, dass dein Vorschlag kein explizites Non-Goal
 
 - Vollständige Buchhaltung / Konten-Plan / Jahresabschluss
 - Online-Banking-Anbindung (der lokale Import von CAMT.053-/MT940-Dateien existiert bereits)
-- ELSTER-Upload, UStVA-Versand
 - Cloud-Sync, Mobile-App
 - SMTP-Versand der Rechnungen (Zettel übergibt PDF und Empfänger an das lokale Mail-Programm, siehe `mail.rs`; ein eigener Mailversand ist ein Non-Goal)
-- Scan-OCR (Tesseract)
+- Mitgeliefertes OCR (Tesseract); Belege als Bild mit der Texterkennung des Betriebssystems stehen in der Roadmap
 - Telemetrie
+
+Kein Non-Goal mehr: die Abgabe an ELSTER. Sie ist das Ziel für 1.0, Stand und Reihenfolge stehen in [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md).
 
 ## Code of Conduct
 
