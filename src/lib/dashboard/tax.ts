@@ -3,6 +3,7 @@ import { isKleinunternehmerAt, kleinunternehmerAtSql, listKleinunternehmerPeriod
 import { loadSettings } from "$lib/db/queries";
 import { sumPrepaymentsForYear } from "$lib/db/tax-prepayments";
 import { marginalIncomeTax, type FilingStatus, type IncomeTaxResult } from "$lib/tax/income";
+import { reverseChargeTaxCent } from "$lib/tax/reverse-charge";
 import { estimateTradeTax, type TradeTaxResult } from "$lib/tax/trade";
 import { nowUnix } from "$lib/utils/date";
 import { REVENUE_AMOUNT_SQL, REVENUE_NET_SQL, REVENUE_VAT_SQL } from "./queries";
@@ -34,7 +35,7 @@ export interface TaxRücklageResult {
   projectedAnnualProfitCent: number;
   /** Umsatz YTD brutto (Cent) — Basis für den Pauschal-Modus. */
   revenueYtdGrossCent: number;
-  /** USt-Schuld YTD (Cent). 0 für die Zeit als Kleinunternehmer. */
+  /** USt-Schuld YTD (Cent). Aus der Zeit als Kleinunternehmer nur die Steuer auf § 13b-Bezüge. */
   ustSchuldYtdCent: number;
   /** Sonstige Einkünfte/Jahr (z. B. Brutto-Lohn aus Anstellung), zvE in Cent. */
   otherIncomeAnnualCent: number;
@@ -66,6 +67,8 @@ interface YearAggRow {
   expenseNetWithKleinunternehmerGross: number;
   invoiceVat: number;
   expenseVat: number;
+  /** Net of § 13b purchases dated in the time as Kleinunternehmer: their tax is owed and not deductible. */
+  reverseChargeKleinunternehmerNet: number;
 }
 
 async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRow> {
@@ -74,7 +77,8 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
   // nettet ein simples SUM(...) sie korrekt heraus. Fremdwährungsrechnungen
   // fließen über ihren eingefrorenen EUR-Gegenwert ein (wie die Dashboard-KPIs).
   // RC-Eingangsrechnungen (is_reverse_charge=1) und Ausgaben aus der Zeit als
-  // Kleinunternehmer (Status zum Rechnungsdatum) ziehen keine Vorsteuer.
+  // Kleinunternehmer (Status zum Rechnungsdatum) ziehen keine Vorsteuer. Die Steuer auf § 13b-Bezüge hebt
+  // sich mit der Vorsteuer auf, außer in der Zeit als Kleinunternehmer: dann bleibt sie geschuldet.
   const inv = await select<{
     revenue_net: number;
     revenue_gross: number;
@@ -89,11 +93,17 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
        AND issue_date >= ? AND issue_date <= ?`,
     [yearStart, cutoff],
   );
-  const exp = await select<{ expense_net: number; expense_net_ku_gross: number; expense_vat: number }>(
+  const exp = await select<{
+    expense_net: number;
+    expense_net_ku_gross: number;
+    expense_vat: number;
+    reverse_charge_ku_net: number;
+  }>(
     `SELECT
        COALESCE(SUM(subtotal), 0) AS expense_net,
        COALESCE(SUM(CASE WHEN ku = 1 THEN total ELSE subtotal END), 0) AS expense_net_ku_gross,
-       COALESCE(SUM(CASE WHEN is_reverse_charge = 1 OR ku = 1 THEN 0 ELSE vat_amount END), 0) AS expense_vat
+       COALESCE(SUM(CASE WHEN is_reverse_charge = 1 OR ku = 1 THEN 0 ELSE vat_amount END), 0) AS expense_vat,
+       COALESCE(SUM(CASE WHEN is_reverse_charge = 1 AND ku = 1 THEN subtotal ELSE 0 END), 0) AS reverse_charge_ku_net
      FROM (
        SELECT e.subtotal, e.total, e.vat_amount, e.is_reverse_charge, ${kleinunternehmerAtSql("e.issue_date")} AS ku
        FROM expenses e
@@ -109,6 +119,7 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
     expenseNetWithKleinunternehmerGross: exp[0]?.expense_net_ku_gross ?? 0,
     invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0),
     expenseVat: exp[0]?.expense_vat ?? 0,
+    reverseChargeKleinunternehmerNet: exp[0]?.reverse_charge_ku_net ?? 0,
   };
 }
 
@@ -174,7 +185,10 @@ export async function computeTaxRücklage(year?: number): Promise<TaxRücklageRe
   const projectedAnnualProfitCent = Math.floor((profitYtdCent / daysElapsed) * daysInYear);
 
   // Rechnungen aus der Zeit als Kleinunternehmer tragen keine USt, ihre Ausgaben keine abziehbare Vorsteuer.
-  const ustSchuldYtdCent = Math.max(0, agg.invoiceVat - agg.expenseVat);
+  const ustSchuldYtdCent = Math.max(
+    0,
+    agg.invoiceVat - agg.expenseVat + reverseChargeTaxCent(agg.reverseChargeKleinunternehmerNet),
+  );
   const isKleinunternehmer = isKleinunternehmerAt(periods, cutoff);
 
   const prepaymentsCent = await sumPrepaymentsForYear(targetYear);

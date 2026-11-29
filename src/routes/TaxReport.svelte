@@ -110,8 +110,9 @@
         dein Steuerprofil in den Einstellungen.
       </p>
       <p>
-        Die Umsatzsteuer-Schuld ist angenähert als Umsatzsteuer aus Rechnungen minus Vorsteuer aus Ausgaben.
-        Reverse-Charge-Bezüge mit Selbstschuldung sind hier vereinfacht; für die echte Voranmeldung siehe
+        Die Umsatzsteuer-Schuld ist angenähert als Umsatzsteuer aus Rechnungen minus Vorsteuer aus Ausgaben, dazu die
+        Steuer auf Reverse-Charge-Bezüge (§ 13b) aus der Zeit als Kleinunternehmer; sonst hebt sie sich mit der Vorsteuer
+        auf. Für die echte Voranmeldung siehe
         <a href="/reports/ustva" use:link class="underline underline-offset-2 hover:text-foreground">UStVA</a>.
       </p>
       <p>Für eine verbindliche Steuererklärung wende dich an deine Steuerberatung. Zettel hat keine ELSTER-Anbindung.</p>

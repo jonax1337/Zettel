@@ -12,15 +12,17 @@
  *  - 21: Nicht steuerbare sonstige Leistungen im EU-Ausland (§ 18b S. 1 Nr. 2, intra_eu + Leistung)
  *  - 43: Steuerfreie Ausfuhrlieferungen (§ 4 Nr. 1a, third_country + Lieferung)
  *  - 45: Übrige nicht steuerbare Umsätze (Leistungsort im Drittland, third_country + Leistung)
- *  - 46: §13b-Bezug von Leistungen eines EU-Unternehmers (§ 13b Abs. 1, eingehend)
- *  - 84: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend)
+ *  - 46/47: §13b-Bezug von Leistungen eines EU-Unternehmers (§ 13b Abs. 1, eingehend), Bemessungsgrundlage und Steuer
+ *  - 84/85: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend), dito
  *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen außerhalb der Zeit als Kleinunternehmer)
+ *  - 67: Vorsteuer aus §13b-Bezügen (§ 15 Abs. 1 Satz 1 Nr. 4), ebenfalls nicht aus der Zeit als Kleinunternehmer
  *
  * Bemessungsgrundlagen (81, 86, 41, 21, 43, 45, 46, 84) sind wie in ELSTER auf volle
- * Euro abgeschnitten, Steuerbeträge (66) behalten die Cent.
+ * Euro abgeschnitten, Steuerbeträge (47, 85, 66, 67) behalten die Cent.
  *
- * Für 46/84 wird nur die Bemessungsgrundlage geliefert; die geschuldete Steuer
- * (47/85) und die gleich hohe Vorsteuer (67) ergänzt der Anwender selbst.
+ * Die Steuer auf §13b-Bezüge (47/85) schuldet auch ein Kleinunternehmer (§ 13b Abs. 5,
+ * Voranmeldung nach § 18 Abs. 4a), abziehen (67) kann er sie nicht. Sie wird zum
+ * Regelsatz gerechnet (`REVERSE_CHARGE_VAT_RATE`).
  *
  * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41, 21
  * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
@@ -35,6 +37,7 @@ import {
 } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
 import type { Settings } from "$lib/db/schema";
+import { REVERSE_CHARGE_VAT_RATE, reverseChargeTaxCent } from "$lib/tax/reverse-charge";
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
 import { centsToEur } from "$lib/utils/money";
 import {
@@ -62,6 +65,9 @@ const REDUCED_VAT_RATE = 7;
 const KZ_BASE_STANDARD = "81";
 const KZ_BASE_REDUCED = "86";
 const KZ_INPUT_VAT = "66";
+const KZ_REVERSE_CHARGE_TAX_EU = "47";
+const KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY = "85";
+const KZ_REVERSE_CHARGE_INPUT_VAT = "67";
 
 export type UstvaRow = {
   kz: string;
@@ -81,6 +87,10 @@ export function truncateToWholeEuros(cents: number): number {
 
 function baseRow(kz: string, label: string, cents: number, computedFrom: string): UstvaRow {
   return { kz, label, amount: truncateToWholeEuros(cents), wholeEuros: true, computedFrom };
+}
+
+function taxRow(kz: string, label: string, cents: number, computedFrom: string): UstvaRow {
+  return { kz, label, amount: cents, wholeEuros: false, computedFrom };
 }
 
 export function formatUstvaAmount(row: UstvaRow): string {
@@ -193,10 +203,12 @@ async function loadDeductibleInputVat(from: number, to: number): Promise<number>
 
 export type ReverseChargePurchaseRow = {
   reverse_charge_type: string;
+  /** Status at the expense date: 1 when it falls in the time as Kleinunternehmer. */
+  is_kleinunternehmer: number;
   net: number;
 };
 
-/** Net purchases from reverse-charge supplier invoices, per reverse_charge_type. */
+/** Net purchases from reverse-charge supplier invoices, per reverse_charge_type and Kleinunternehmer status. */
 async function loadReverseChargePurchases(
   from: number,
   to: number,
@@ -204,30 +216,51 @@ async function loadReverseChargePurchases(
   return await select<ReverseChargePurchaseRow>(
     `SELECT
        e.reverse_charge_type AS reverse_charge_type,
+       ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer,
        SUM(ii.line_total) AS net
      FROM expenses e
      JOIN expense_items ii ON ii.expense_id = e.id
      WHERE e.status IN ('open','paid')
        AND e.is_reverse_charge = 1
        AND e.issue_date >= ? AND e.issue_date <= ?
-     GROUP BY e.reverse_charge_type`,
+     GROUP BY e.reverse_charge_type, is_kleinunternehmer`,
     [from, to],
   );
 }
 
-type ReverseChargePurchaseNet = { netIntraEu: number; netThirdCountry: number };
+type ReverseChargePurchases = {
+  netIntraEu: number;
+  netThirdCountry: number;
+  taxIntraEu: number;
+  taxThirdCountry: number;
+  /** Tax on the purchases outside the time as Kleinunternehmer, deductible as Vorsteuer. */
+  deductibleTax: number;
+};
 
-/** Splits §13b purchases by the supplier's seat: EU → Kennzahl 46, third country → Kennzahl 84. */
-export function sumReverseChargePurchases(
-  rows: ReverseChargePurchaseRow[],
-): ReverseChargePurchaseNet {
-  const sums: ReverseChargePurchaseNet = { netIntraEu: 0, netThirdCountry: 0 };
+/**
+ * Splits §13b purchases by the supplier's seat (EU → Kennzahl 46/47, third country → 84/85). The tax is
+ * rounded per group, so Kennzahl 67 equals 47 + 85 exactly when no purchase falls in the time as Kleinunternehmer.
+ */
+export function sumReverseChargePurchases(rows: ReverseChargePurchaseRow[]): ReverseChargePurchases {
+  const sums: ReverseChargePurchases = {
+    netIntraEu: 0,
+    netThirdCountry: 0,
+    taxIntraEu: 0,
+    taxThirdCountry: 0,
+    deductibleTax: 0,
+  };
   for (const r of rows) {
+    const tax = reverseChargeTaxCent(r.net);
     if (r.reverse_charge_type === "intra_eu") {
       sums.netIntraEu += r.net;
+      sums.taxIntraEu += tax;
     } else if (r.reverse_charge_type === "third_country") {
       sums.netThirdCountry += r.net;
+      sums.taxThirdCountry += tax;
+    } else {
+      continue;
     }
+    if (r.is_kleinunternehmer !== 1) sums.deductibleTax += tax;
   }
   return sums;
 }
@@ -352,13 +385,25 @@ export async function buildUstvaReport(
       "46",
       "§13b-Leistungen eines EU-Unternehmers (Bemessungsgrundlage)",
       purchases.netIntraEu,
-      "Eingangsrechnungen mit Reverse-Charge intra_eu (Netto). Steuer in KZ 47 und Vorsteuer in KZ 67 selbst ergänzen.",
+      "Eingangsrechnungen mit Reverse-Charge intra_eu (Netto, Rechnungsdatum).",
+    ),
+    taxRow(
+      KZ_REVERSE_CHARGE_TAX_EU,
+      "Steuer auf §13b-Leistungen eines EU-Unternehmers",
+      purchases.taxIntraEu,
+      `${REVERSE_CHARGE_VAT_RATE} % auf die Eingangsrechnungen aus KZ 46; die Positionen tragen keinen eigenen Satz.`,
     ),
     baseRow(
       "84",
       "§13b-Leistungen eines Drittland-Unternehmers (Bemessungsgrundlage)",
       purchases.netThirdCountry,
-      "Eingangsrechnungen mit Reverse-Charge Drittland (Netto). Steuer in KZ 85 und Vorsteuer in KZ 67 selbst ergänzen.",
+      "Eingangsrechnungen mit Reverse-Charge Drittland (Netto, Rechnungsdatum).",
+    ),
+    taxRow(
+      KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY,
+      "Steuer auf §13b-Leistungen eines Drittland-Unternehmers",
+      purchases.taxThirdCountry,
+      `${REVERSE_CHARGE_VAT_RATE} % auf die Eingangsrechnungen aus KZ 84; die Positionen tragen keinen eigenen Satz.`,
     ),
     {
       kz: KZ_INPUT_VAT,
@@ -368,14 +413,22 @@ export async function buildUstvaReport(
       computedFrom:
         "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt), nicht aus der Zeit als Kleinunternehmer.",
     },
+    taxRow(
+      KZ_REVERSE_CHARGE_INPUT_VAT,
+      "Vorsteuer aus §13b-Leistungen",
+      purchases.deductibleTax,
+      "Steuer aus KZ 47 und 85, ohne Eingangsrechnungen aus der Zeit als Kleinunternehmer (kein Vorsteuerabzug).",
+    ),
   ];
 
   return { year, quarter, dateFrom: from, dateTo: to, vatAccounting, rows };
 }
 
 export type UstvaSummary =
-  /** Kleinunternehmer for the whole period owe no Umsatzsteuer and cannot deduct input VAT, so there is no Zahllast. */
+  /** Kleinunternehmer for the whole period without § 13b purchases owe no Umsatzsteuer, so there is no Zahllast. */
   | { kind: "kleinunternehmer" }
+  /** Kleinunternehmer still owe the tax on § 13b purchases (KZ 47, 85) and cannot deduct it (§ 18 Abs. 4a UStG). */
+  | { kind: "kleinunternehmerReverseCharge"; payableCent: number }
   | {
       kind: "computed";
       outputVatCent: number;
@@ -391,18 +444,24 @@ function amountOfKz(report: UstvaReport, kz: string): number {
 }
 
 /**
- * Umsatzsteuer, Vorsteuer and their difference, the way ELSTER derives them from the entered Kennzahlen.
- * The § 13b cases are not part of it: their tax and offsetting input VAT (KZ 47, 85, 67) are entered by hand,
- * as is a Sondervorauszahlung (KZ 39).
+ * Umsatzsteuer, Vorsteuer and their difference, the way ELSTER derives them from the entered Kennzahlen,
+ * § 13b included (tax in KZ 47 and 85, Vorsteuer in KZ 67). A Sondervorauszahlung (KZ 39) is not part of it.
  */
 export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean): UstvaSummary {
-  if (isKleinunternehmer) return { kind: "kleinunternehmer" };
-  const outputVatCent = Math.round(
-    (amountOfKz(report, KZ_BASE_STANDARD) * STANDARD_VAT_RATE +
-      amountOfKz(report, KZ_BASE_REDUCED) * REDUCED_VAT_RATE) /
-      CENTS_PER_EURO,
-  );
-  const inputVatCent = amountOfKz(report, KZ_INPUT_VAT);
+  const reverseChargeTaxCent =
+    amountOfKz(report, KZ_REVERSE_CHARGE_TAX_EU) + amountOfKz(report, KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY);
+  if (isKleinunternehmer) {
+    return reverseChargeTaxCent === 0
+      ? { kind: "kleinunternehmer" }
+      : { kind: "kleinunternehmerReverseCharge", payableCent: reverseChargeTaxCent };
+  }
+  const outputVatCent =
+    Math.round(
+      (amountOfKz(report, KZ_BASE_STANDARD) * STANDARD_VAT_RATE +
+        amountOfKz(report, KZ_BASE_REDUCED) * REDUCED_VAT_RATE) /
+        CENTS_PER_EURO,
+    ) + reverseChargeTaxCent;
+  const inputVatCent = amountOfKz(report, KZ_INPUT_VAT) + amountOfKz(report, KZ_REVERSE_CHARGE_INPUT_VAT);
   return { kind: "computed", outputVatCent, inputVatCent, payableCent: outputVatCent - inputVatCent };
 }
 
