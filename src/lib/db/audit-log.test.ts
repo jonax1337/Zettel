@@ -79,6 +79,13 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: { column: "company_name", value: "Zettel Test GmbH" },
   },
+  {
+    table: "kleinunternehmer_periods",
+    // Same status as the default setting, so the sync trigger leaves settings and its audit rows alone.
+    insertSql: "INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (86400, 1)",
+    parentColumn: null,
+    changed: { column: "valid_from", value: 172800 },
+  },
 ];
 
 let db: SqliteDatabase;

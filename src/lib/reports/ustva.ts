@@ -14,7 +14,7 @@
  *  - 45: Übrige nicht steuerbare Umsätze (Leistungsort im Drittland, third_country + Leistung)
  *  - 46: §13b-Bezug von Leistungen eines EU-Unternehmers (§ 13b Abs. 1, eingehend)
  *  - 84: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend)
- *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen)
+ *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen außerhalb der Zeit als Kleinunternehmer)
  *
  * Bemessungsgrundlagen (81, 86, 41, 21, 43, 45, 46, 84) sind wie in ELSTER auf volle
  * Euro abgeschnitten, Steuerbeträge (66) behalten die Cent.
@@ -28,6 +28,12 @@
  */
 import { periodForQuarter, type Quarter } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
+import {
+  isKleinunternehmerThroughout,
+  kleinunternehmerAtSql,
+  listKleinunternehmerPeriods,
+} from "$lib/db/kleinunternehmer";
+import { loadSettings } from "$lib/db/queries";
 import type { Settings } from "$lib/db/schema";
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
 import { centsToEur } from "$lib/utils/money";
@@ -166,8 +172,9 @@ function eurGroupsOfInvoice(groups: InvoiceGroupRow[]): VatGroupRow[] {
 }
 
 /**
- * Vorsteuer aus Eingangsrechnungen ohne Reverse-Charge. Stornierte
- * Eingangsrechnungen fehlen absichtlich (Status-Filter open/paid). Nutzt die beim
+ * Vorsteuer aus Eingangsrechnungen ohne Reverse-Charge, deren Datum nicht in
+ * die Zeit als Kleinunternehmer fällt (§ 19 UStG schließt den Vorsteuerabzug
+ * aus). Stornierte Eingangsrechnungen fehlen absichtlich (Status-Filter open/paid). Nutzt die beim
  * Speichern berechnete `vat_amount` (Rundung je Position wie in der App); eine
  * SQL-ROUND-Neuberechnung rundet negative Halbcent-Werte von Null weg.
  */
@@ -177,6 +184,7 @@ async function loadDeductibleInputVat(from: number, to: number): Promise<number>
      FROM expenses e
      WHERE e.status IN ('open','paid')
        AND e.is_reverse_charge = 0
+       AND ${kleinunternehmerAtSql("e.issue_date")} = 0
        AND e.issue_date >= ? AND e.issue_date <= ?`,
     [from, to],
   );
@@ -357,7 +365,8 @@ export async function buildUstvaReport(
       label: "Abziehbare Vorsteuer (aus Eingangsrechnungen)",
       amount: inputVat,
       wholeEuros: false,
-      computedFrom: "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt).",
+      computedFrom:
+        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt), nicht aus der Zeit als Kleinunternehmer.",
     },
   ];
 
@@ -365,7 +374,7 @@ export async function buildUstvaReport(
 }
 
 export type UstvaSummary =
-  /** Kleinunternehmer owe no Umsatzsteuer and cannot deduct input VAT, so there is no Zahllast. */
+  /** Kleinunternehmer for the whole period owe no Umsatzsteuer and cannot deduct input VAT, so there is no Zahllast. */
   | { kind: "kleinunternehmer" }
   | {
       kind: "computed";
@@ -395,6 +404,17 @@ export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean)
   );
   const inputVatCent = amountOfKz(report, KZ_INPUT_VAT);
   return { kind: "computed", outputVatCent, inputVatCent, payableCent: outputVatCent - inputVatCent };
+}
+
+/** The quarter's report with its summary, under the status that applied in the quarter. */
+export async function loadUstvaQuarter(
+  year: number,
+  quarter: Quarter,
+): Promise<{ report: UstvaReport; summary: UstvaSummary }> {
+  const [{ vatAccounting }, periods] = await Promise.all([loadSettings(), listKleinunternehmerPeriods()]);
+  const report = await buildUstvaReport(year, quarter, vatAccounting);
+  const kleinunternehmer = isKleinunternehmerThroughout(periods, report.dateFrom, report.dateTo);
+  return { report, summary: summarizeUstva(report, kleinunternehmer) };
 }
 
 export function ustvaToCsv(report: UstvaReport): string {

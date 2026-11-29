@@ -516,6 +516,18 @@ export const taxPrepayments = sqliteTable("tax_prepayments", {
 
 export type TaxPrepayment = typeof taxPrepayments.$inferSelect;
 
+/** Kleinunternehmer status (§ 19 UStG) from `validFrom` (local midnight) until the next row; 0 = from the beginning. */
+export const kleinunternehmerPeriods = sqliteTable("kleinunternehmer_periods", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  validFrom: integer("valid_from").notNull().unique(),
+  isKleinunternehmer: integer("is_kleinunternehmer", { mode: "boolean" }).notNull(),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type KleinunternehmerPeriod = typeof kleinunternehmerPeriods.$inferSelect;
+
 export type CustomerSnapshot = {
   customerNumber: string;
   name: string;

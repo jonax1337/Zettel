@@ -161,7 +161,7 @@
         </p>
         <p>
           Ob Ausgaben brutto (Kleinunternehmer) oder netto mit Vorsteuer gebucht werden, richtet sich nach der
-          aktuellen Einstellung „Kleinunternehmer“, nicht nach dem Rechnungsdatum. Stornorechnungen mindern die
+          Besteuerung am Rechnungsdatum der Ausgabe (Einstellungen → Steuern). Stornorechnungen mindern die
           Einnahmen erst, wenn die Erstattung als Zahlung auf der Stornorechnung erfasst ist.
         </p>
         <p>Der Export ist nur als CSV verfügbar, ein PDF gibt es nicht.</p>

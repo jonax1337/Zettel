@@ -7,7 +7,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
   ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
 }));
 
-import { buildUstvaReport, summarizeUstva, type UstvaReport, type UstvaRow } from "./ustva";
+import { buildUstvaReport, loadUstvaQuarter, summarizeUstva, type UstvaReport, type UstvaRow } from "./ustva";
 
 const YEAR = 2026;
 const QUARTER = 4;
@@ -63,14 +63,14 @@ function seedInvoice(invoice: SeedInvoice): void {
   });
 }
 
-function seedExpense(number: string, net: number, vat: number, reverseCharge = false): void {
+function seedExpense(number: string, net: number, vat: number, reverseCharge = false, day = 10): void {
   const { lastInsertRowid } = db()
     .prepare(
       `INSERT INTO expenses (internal_number, vendor_id, issue_date, status, subtotal, vat_amount, total, currency,
                              is_reverse_charge, reverse_charge_type)
        VALUES (?, 1, ?, 'open', ?, ?, ?, 'EUR', ?, ?)`,
     )
-    .run(number, inQuarter(10), net, vat, net + vat, reverseCharge ? 1 : 0, reverseCharge ? "intra_eu" : "none");
+    .run(number, inQuarter(day), net, vat, net + vat, reverseCharge ? 1 : 0, reverseCharge ? "intra_eu" : "none");
   db()
     .prepare(
       "INSERT INTO expense_items (expense_id, position, description, vat_rate, line_total) VALUES (?, 0, 'Posten', 19, ?)",
@@ -82,7 +82,8 @@ beforeEach(() => {
   sqlite.current = migratedDatabase();
   db().exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')");
   db().exec("INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Lieferant')");
-  db().exec("UPDATE settings SET vat_accounting = 'accrual', is_kleinunternehmer = 0 WHERE id = 1");
+  db().exec("UPDATE settings SET vat_accounting = 'accrual' WHERE id = 1");
+  db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
 });
 
 describe("summarizeUstva on a migrated database", () => {
@@ -126,14 +127,27 @@ describe("summarizeUstva on a migrated database", () => {
     expect(summarizeUstva(report, false)).toMatchObject({ kind: "computed", payableCent: -19_000 });
   });
 
-  it("has no Zahllast for a Kleinunternehmer, although input VAT was recorded", async () => {
+  it("has no Zahllast and no Vorsteuer for a Kleinunternehmer, although input VAT was recorded", async () => {
     seedInvoice({ number: "RE-KU", day: 3, items: [{ rate: 0, net: 500_000 }], vat: 0, kleinunternehmer: true });
     seedExpense("EX-1", 21_000, 4_000);
-    db().exec("UPDATE settings SET is_kleinunternehmer = 1 WHERE id = 1");
-    const report = await buildUstvaReport(YEAR, QUARTER, "accrual");
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    const { report, summary } = await loadUstvaQuarter(YEAR, QUARTER);
 
-    expect(report.rows.find((row) => row.kz === "66")!.amount).toBe(4_000);
-    expect(summarizeUstva(report, true)).toEqual({ kind: "kleinunternehmer" });
+    expect(report.rows.find((row) => row.kz === "66")!.amount).toBe(0);
+    expect(summary).toEqual({ kind: "kleinunternehmer" });
+  });
+
+  it("computes a quarter in which the Kleinunternehmer status ends, with input VAT only from after the switch", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${inQuarter(15) - 12 * 3600}, 0)`);
+    seedInvoice({ number: "RE-KU", day: 3, items: [{ rate: 0, net: 500_000 }], vat: 0, kleinunternehmer: true });
+    seedInvoice({ number: "RE-19", day: 20, items: [{ rate: 19, net: 100_000 }], vat: 19_000 });
+    seedExpense("EX-BEFORE", 21_000, 4_000, false, 10);
+    seedExpense("EX-AFTER", 10_000, 1_900, false, 15);
+    const { report, summary } = await loadUstvaQuarter(YEAR, QUARTER);
+
+    expect(report.rows.find((row) => row.kz === "66")!.amount).toBe(1_900);
+    expect(summary).toEqual({ kind: "computed", outputVatCent: 19_000, inputVatCent: 1_900, payableCent: 17_100 });
   });
 });
 

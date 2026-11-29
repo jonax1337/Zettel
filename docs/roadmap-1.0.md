@@ -38,7 +38,7 @@ Reihenfolge ist die Baureihenfolge. Paket 1 und 2 machen die Zahlen vollständig
 | 1.4 | **Beschränkt abziehbare und pauschale Ausgaben:** Bewirtung, Geschenke, Homeoffice-Pauschale (6 € je Tag, höchstens 1.260 € im Jahr), Verpflegungsmehraufwand, Fahrtkosten, private Nutzung. | `euer-form.ts` (`EUER_LINES` kennt nur unbeschränkt abziehbare Zeilen); kein Treffer für diese Begriffe in `src/` | Die fehlenden EÜR-Zeilen der Formulare 2025 und 2026 ergänzen, Kategorien mit Abzugsquote, Pauschalen als erfassbare Vorgänge ohne Beleg (Tage, Kilometer). Sätze und Zeilennummern vor dem Bau am amtlichen Vordruck prüfen. |
 | 1.5 | **Eigene Ausgabenkategorien** lassen sich nicht anlegen; nur die EÜR-Zeile je Kategorie ist wählbar. | `src/lib/db/expense-categories.ts` kennt nur `listCategories`, `accountForSkr` und `setCategoryEuerKz`; README-Roadmap | Kategorien anlegen, umbenennen, archivieren, mit SKR03/SKR04-Konto und EÜR-Zeile. |
 | 1.6 | **Kleinunternehmer-Grenze** (25.000 € Vorjahr, 100.000 € laufend) wird nicht überwacht. | nur in `COMPLIANCE.md` erwähnt | Umsatz gegen beide Grenzen auf der Übersicht, Warnung vor dem Überschreiten, Hinweis auf den Wechsel zur Regelbesteuerung ab dem Umsatz, der die 100.000 € überschreitet (prüfen). |
-| 1.7 | **Der Kleinunternehmer-Status hat auf der Ausgabenseite keine Zeit.** Rechnungen tragen ihn je Beleg, Ausgaben folgen der aktuellen Einstellung. Ein Wechsel verändert die EÜR abgeschlossener Jahre. | `schema.ts:165` (je Rechnung), `src/lib/reports/euer-load.ts:120` (Einstellung) | Status mit Gültigkeitsbeginn führen oder je Ausgabe festhalten; EÜR und UStVA werten den Status zum Belegdatum aus. Gehört mit 1.6 zusammen. |
+| 1.7 | **Erledigt (0.27):** Der Kleinunternehmer-Status hat ein Datum. | `kleinunternehmer_periods` (Migration 0033), `src/lib/db/kleinunternehmer.ts` | Ein Wechsel gilt ab einem Tag (Einstellungen → Steuern). EÜR, UStVA (KZ 66 und Zusammenfassung je Quartal), Steuer-Rücklage und DATEV-Export werten jede Ausgabe nach dem Status an ihrem Rechnungsdatum aus; Rechnungen behalten ihr eigenes Kennzeichen. Teil-Wiederherstellung älterer Backups leitet den Status aus deren Einstellungen ab. |
 
 **Fertig, wenn** die Anlage EÜR beider Testmandanten ohne Hinweis „selbst ergänzen“ auskommt und die Summen der Referenz entsprechen.
 
@@ -115,7 +115,7 @@ Kein Steuer-Gate, aber für 1.0 erwartet.
 | 7.4 | **Keine Tests gegen die laufende App.** Vitest, Pytest und cargo test decken Logik ab; der Rauchtest des eingefrorenen Sidecars schickt nur `ping`. | kein Playwright/WebDriver in `package.json` und `.github/workflows` | Ein durchgehender Lauf je Release: Rechnung ausstellen, PDF, Zahlung, Ausgabe, UStVA, EÜR gegen die gebaute App; jede Sidecar-Methode im Rauchtest. |
 | 7.5 | **Keine Anwenderdoku und keine Projektseite.** `docs/` ist technisch. | `docs/`, kein `homepage` in `package.json` | Handbuch für die Abläufe aus Paket 1 bis 4 (auch als Hilfe in der App) und eine Seite mit Download. |
 | 7.6 | **Stabilitätsversprechen für 1.0 fehlt.** | – | Festlegen, was ab 1.0 stabil bleibt: Datenbank (nur Vorwärtsmigrationen, Backup älterer Versionen lesbar), Siegelformat, CLI-Ausgabe mit `--json`. |
-| 7.7 | **0.26 ist noch Release Candidate.** | `gh release list`: `v0.26.0-rc.1` | Stabil veröffentlichen, bevor Paket 1 beginnt. |
+| 7.7 | **Erledigt:** v0.26.0 ist seit 2026-11-28 stabil veröffentlicht. | `gh release list` | – |
 
 ## Was jedes Paket mitziehen muss
 

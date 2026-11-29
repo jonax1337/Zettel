@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
+  import { setInitialKleinunternehmerStatus } from "$lib/db/kleinunternehmer";
   import { loadSettings, saveSettings } from "$lib/db/queries";
   import {
     Button,
@@ -44,7 +45,9 @@
     saving = true;
     error = null;
     try {
-      await saveSettings(applyDraft(await loadSettings(), draft));
+      const settings = applyDraft(await loadSettings(), draft);
+      await saveSettings(settings);
+      await setInitialKleinunternehmerStatus(settings.isKleinunternehmer);
       toast.success("Stammdaten gespeichert", "Du kannst jetzt loslegen.");
       onDone();
     } catch (e) {

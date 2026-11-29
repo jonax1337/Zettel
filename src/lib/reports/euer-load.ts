@@ -1,6 +1,6 @@
 import { periodForYear } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
-import { loadSettings } from "$lib/db/queries";
+import { kleinunternehmerAtSql } from "$lib/db/kleinunternehmer";
 import { composeEuerReport, type EuerExpense, type EuerInvoice, type EuerPayment, type EuerReport } from "./euer";
 
 type InvoiceRow = {
@@ -23,6 +23,7 @@ type ExpenseRow = {
   internal_number: string;
   currency: string;
   is_reverse_charge: number;
+  is_kleinunternehmer: number;
   total: number;
   vat_amount: number;
   line_total: number;
@@ -82,11 +83,11 @@ async function loadInvoices(from: number, to: number): Promise<EuerInvoice[]> {
   }));
 }
 
-/** Paid expenses whose payment date falls in [from, to]. */
+/** Paid expenses whose payment date falls in [from, to], with the Kleinunternehmer status at their date. */
 async function loadExpenses(from: number, to: number): Promise<EuerExpense[]> {
   const rows = await select<ExpenseRow>(
     `SELECT e.id, e.internal_number, e.currency, e.is_reverse_charge, e.total, e.vat_amount,
-            ii.line_total, c.euer_kz
+            ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer, ii.line_total, c.euer_kz
      FROM expenses e
      JOIN expense_items ii ON ii.expense_id = e.id
      LEFT JOIN expense_categories c ON c.id = ii.category_id
@@ -98,6 +99,7 @@ async function loadExpenses(from: number, to: number): Promise<EuerExpense[]> {
     number: itemRows[0].internal_number,
     currency: itemRows[0].currency,
     isReverseCharge: itemRows[0].is_reverse_charge === 1,
+    isKleinunternehmer: itemRows[0].is_kleinunternehmer === 1,
     total: itemRows[0].total,
     vatAmount: itemRows[0].vat_amount,
     items: itemRows.map((r) => ({ lineTotal: r.line_total, euerKz: r.euer_kz })),
@@ -108,17 +110,6 @@ export async function buildEuerReport(year: number): Promise<EuerReport> {
   const { start, end } = periodForYear(year);
   const from = start;
   const to = end - 1;
-  const [settings, invoices, expenses] = await Promise.all([
-    loadSettings(),
-    loadInvoices(from, to),
-    loadExpenses(from, to),
-  ]);
-  return composeEuerReport({
-    year,
-    invoices,
-    expenses,
-    isKleinunternehmer: settings.isKleinunternehmer,
-    from,
-    to,
-  });
+  const [invoices, expenses] = await Promise.all([loadInvoices(from, to), loadExpenses(from, to)]);
+  return composeEuerReport({ year, invoices, expenses, from, to });
 }
