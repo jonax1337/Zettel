@@ -97,9 +97,10 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Ausgaben** (Eingangsrechnungen) mit Drop-Zone für ZUGFeRD-PDFs (automatisches Parsing) und OCR-Light-Fallback (Text-Layer-Extraktion, kein Tesseract)
 - **Lieferanten-Verwaltung** mit USt-IdNr.-Matching beim Drop
 - **Ausgabenkategorien** mit SKR03- und SKR04-Konto und Zeile der Anlage EÜR: zehn mitgelieferte (Software, Hardware, Reise, …), eigene anlegen, umbenennen und archivieren
+- **Vorgänge** für Geld ohne Rechnung: sonstige Einnahmen und Ausgaben, Privatentnahmen und -einlagen, Steuerzahlungen und -erstattungen, bar oder per Bank; sie zählen in Anlage EÜR (auch Kz 141/186/122/123), UStVA, Steuer-Rücklage und DATEV-Export
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
 - **Bank-Import** für CAMT.053 (XML) und MT940 (Text) mit Auto-Match auf Rechnungsnummer / Betrag / Kunde
-- **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände und Stornos in einem Buchungsstapel
+- **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände, Stornos und Vorgänge gegen Bank oder Kasse in einem Buchungsstapel
 - **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/47/84/85/66/67 pro Quartal, zum Abtippen)
 - **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026), zum Abtippen in ELSTER; Export als CSV
 - **Zeiterfassung** mit Projekten je Kunde, Timer oder Handeingabe und Abrechnung der Zeiten als Rechnungsentwurf; „Offene Zeiten abrechnen“ rechnet alle noch nicht abgerechneten Einträge der aktuellen Ansicht in einem Schritt ab
@@ -110,7 +111,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - § 32a EStG-Tarif für **VZ 2024, 2025 und 2026** hartcodiert aus amtlicher BMF-Bekanntmachung, 38 Testfälle
 - Splittingtarif für Verheiratete, Soli mit Milderungszone, KiSt 8/9 %, GewSt mit § 35-Anrechnung
 - Pauschal-Modus (% × Umsatz) als zusätzliche Sanity-Check-Anzeige
-- YTD-Modus vs. Hochrechnung; Quartals-Vorauszahlungen werden gegengerechnet
+- YTD-Modus vs. Hochrechnung; Steuerzahlungen aus den Vorgängen werden gegengerechnet (ESt und GewSt als Vorauszahlung, gezahlte Umsatzsteuer mindert die offene)
 - Nebenberuf: marginale ESt-Berechnung wenn `other_income_annual_cent` gesetzt ist
 
 ### Übersicht & Workflow
@@ -160,7 +161,7 @@ Auto-Update ist ab v0.4.3 aktiv. Ältere Installationen einmal manuell auf die a
 Beim ersten Start führt der **Onboarding-Wizard** durch Firma, Steuer, Bank. Schließt du ihn einfach, erscheint er beim nächsten Start wieder, solange kein Firmenname gespeichert ist; „Nicht mehr anzeigen“ blendet ihn dauerhaft aus. Wer manuell loslegen will:
 
 1. **Einstellungen → Unternehmen** öffnen, Firmendaten eintragen; die Steuernummer (bzw. USt-IdNr.) steht unter **Einstellungen → Steuern**
-2. **Einstellungen → Steuern** ausfüllen (Rechtsform, Kirchensteuer, Vorauszahlungen), damit die Steuer-Rücklage berechnet werden kann
+2. **Einstellungen → Steuern** ausfüllen (Rechtsform, Kirchensteuer), damit die Steuer-Rücklage berechnet werden kann; Vorauszahlungen erfasst du als Vorgang „Steuerzahlung“
 3. **Kunde** anlegen (`/customers/new`)
 4. **Neue Rechnung** → Kunde wählen → Positionen → speichern
 5. **PDF erzeugen** → `<Dokumente>/Zettel/Rechnungen/RE-2026-0001.pdf` (`<Dokumente>` ist der Ordner „Dokumente“ deines Betriebssystems; Sandbox und eigene Mandanten haben eigene Unterordner, siehe [`PRIVACY.md`](./PRIVACY.md))
@@ -266,7 +267,7 @@ Gute Einstiegspunkte: Issues mit Label [`good first issue`](https://github.com/j
 
 ## Disclaimer
 
-Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — Quartals-Vorauszahlungen, individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA und Anlage EÜR bereiten Werte zum Abtippen in ELSTER vor (ohne AfA, Anlagevermögen und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
+Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA und Anlage EÜR bereiten Werte zum Abtippen in ELSTER vor (ohne AfA, Anlagevermögen und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
 
 ## Lizenz
 

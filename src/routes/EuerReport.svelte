@@ -156,8 +156,10 @@
           (Zufluss und Abfluss). Leere Zeilen bleiben im Formular leer.
         </p>
         <p>
-          AfA, Anlagevermögen, private Nutzung, Zahlungen und Erstattungen der Umsatzsteuer an das Finanzamt und
-          Sonderfälle sind nicht enthalten. Stimme die Werte mit deiner Steuerberatung ab.
+          Vorgänge zählen mit: sonstige Einnahmen und Ausgaben, Zahlungen und Erstattungen der Umsatzsteuer (Kennzahl
+          186 und 141) und Privatentnahmen und -einlagen. Einkommen- und Gewerbesteuer mindern den Gewinn nicht. AfA,
+          Anlagevermögen, private Nutzung und Sonderfälle sind nicht enthalten. Stimme die Werte mit deiner
+          Steuerberatung ab.
         </p>
         <p>
           Ob Ausgaben brutto (Kleinunternehmer) oder netto mit Vorsteuer gebucht werden, richtet sich nach der

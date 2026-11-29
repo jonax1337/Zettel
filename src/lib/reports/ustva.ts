@@ -14,7 +14,7 @@
  *  - 45: Übrige nicht steuerbare Umsätze (Leistungsort im Drittland, third_country + Leistung)
  *  - 46/47: §13b-Bezug von Leistungen eines EU-Unternehmers (§ 13b Abs. 1, eingehend), Bemessungsgrundlage und Steuer
  *  - 84/85: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend), dito
- *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen außerhalb der Zeit als Kleinunternehmer)
+ *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen und sonstigen Ausgaben außerhalb der Zeit als Kleinunternehmer)
  *  - 67: Vorsteuer aus §13b-Bezügen (§ 15 Abs. 1 Satz 1 Nr. 4), ebenfalls nicht aus der Zeit als Kleinunternehmer
  *
  * Bemessungsgrundlagen (81, 86, 41, 21, 43, 45, 46, 84) sind wie in ELSTER auf volle
@@ -23,6 +23,9 @@
  * Die Steuer auf §13b-Bezüge (47/85) schuldet auch ein Kleinunternehmer (§ 13b Abs. 5,
  * Voranmeldung nach § 18 Abs. 4a), abziehen (67) kann er sie nicht. Sie wird zum
  * Regelsatz gerechnet (`REVERSE_CHARGE_VAT_RATE`).
+ *
+ * Sonstige Einnahmen und Ausgaben (Vorgänge) zählen in 81/86 und 66 zu ihrem Zahlungsdatum,
+ * bei Soll- wie Ist-Versteuerung; Rechnung und Zahlung fallen bei ihnen zusammen.
  *
  * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41, 21
  * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
@@ -36,6 +39,7 @@ import {
   listKleinunternehmerPeriods,
 } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
+import { loadTransactionsPaidBetween, type ReportTransaction } from "$lib/db/transactions";
 import type { Settings } from "$lib/db/schema";
 import { REVERSE_CHARGE_VAT_RATE, reverseChargeTaxCent } from "$lib/tax/reverse-charge";
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
@@ -303,6 +307,24 @@ export function sumOutgoingNet(groups: VatGroupRow[]): OutgoingNet {
   return sums;
 }
 
+type TransactionVat = { net19: number; net7: number; inputVat: number };
+
+/**
+ * Other income at 19 % or 7 % and the input VAT of other expenses, outside the time as
+ * Kleinunternehmer. Income without VAT is no turnover these Kennzahlen show.
+ */
+export function sumTransactionVat(transactions: ReportTransaction[]): TransactionVat {
+  const sums: TransactionVat = { net19: 0, net7: 0, inputVat: 0 };
+  for (const t of transactions) {
+    if (t.isKleinunternehmer) continue;
+    const net = t.amountCent - t.vatCent;
+    if (t.kind === "income" && t.vatRate === STANDARD_VAT_RATE) sums.net19 += net;
+    else if (t.kind === "income" && t.vatRate === REDUCED_VAT_RATE) sums.net7 += net;
+    else if (t.kind === "expense") sums.inputVat += t.vatCent;
+  }
+  return sums;
+}
+
 type DomesticNet = { net19: number; net7: number; computedFrom: (rate: number) => string };
 
 async function loadDomesticNet(
@@ -316,7 +338,7 @@ async function loadDomesticNet(
       net19: outgoing.net19,
       net7: outgoing.net7,
       computedFrom: (rate) =>
-        `Rechnungen mit USt-Satz ${rate} % (Status versendet/bezahlt), Stornos negativ.`,
+        `Rechnungen mit USt-Satz ${rate} % (Status versendet/bezahlt), Stornos negativ, dazu sonstige Einnahmen zu ${rate} %.`,
     };
   }
   const netByRate = cashBasisNetByRate(await loadCashBasisRows(from, to));
@@ -325,7 +347,8 @@ async function loadDomesticNet(
     net7: netByRate.get(REDUCED_VAT_RATE) ?? 0,
     computedFrom: (rate) =>
       `Ist-Versteuerung: im Quartal vereinnahmte Zahlungen auf Rechnungen mit USt-Satz ${rate} %, ` +
-      `bei Teilzahlung anteilig. Erstattungen zu Stornorechnungen mindern im Quartal der Rückzahlung.`,
+      `bei Teilzahlung anteilig. Erstattungen zu Stornorechnungen mindern im Quartal der Rückzahlung. ` +
+      `Dazu sonstige Einnahmen zu ${rate} %.`,
   };
 }
 
@@ -335,13 +358,21 @@ export async function buildUstvaReport(
   vatAccounting: VatAccounting,
 ): Promise<UstvaReport> {
   const { from, to } = quarterRange(year, quarter);
-  const [invoiceGroups, inputVat, reverseChargePurchases] = await Promise.all([
+  const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions] = await Promise.all([
     loadInvoiceGroups(from, to),
     loadDeductibleInputVat(from, to),
     loadReverseChargePurchases(from, to),
+    loadTransactionsPaidBetween(from, to + 1),
   ]);
   const outgoing = sumOutgoingNet(convertGroupsToEur(invoiceGroups));
-  const domestic = await loadDomesticNet(vatAccounting, from, to, outgoing);
+  const invoiceDomestic = await loadDomesticNet(vatAccounting, from, to, outgoing);
+  const other = sumTransactionVat(transactions);
+  const domestic = {
+    ...invoiceDomestic,
+    net19: invoiceDomestic.net19 + other.net19,
+    net7: invoiceDomestic.net7 + other.net7,
+  };
+  const inputVat = invoiceInputVat + other.inputVat;
   const purchases = sumReverseChargePurchases(reverseChargePurchases);
 
   const rows: UstvaRow[] = [
@@ -411,7 +442,7 @@ export async function buildUstvaReport(
       amount: inputVat,
       wholeEuros: false,
       computedFrom:
-        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt), nicht aus der Zeit als Kleinunternehmer.",
+        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer.",
     },
     taxRow(
       KZ_REVERSE_CHARGE_INPUT_VAT,

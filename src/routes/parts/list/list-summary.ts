@@ -2,6 +2,8 @@ import { openBalanceCent } from "$lib/db/invoice-lifecycle";
 import type { InvoiceListRow } from "$lib/db/invoices";
 import type { OfferListRow } from "$lib/db/offers";
 import type { ExpenseListRow } from "$lib/db/expenses";
+import type { TransactionListRow } from "$lib/db/transactions";
+import { isIncoming } from "$lib/transactions/rules";
 import { formatMoney } from "$lib/utils/currency";
 import { canRecordPayments, isOverdue } from "../../invoice/invoice-actions";
 import { pluralize } from "../entity/format";
@@ -94,6 +96,18 @@ export function expenseSummary(rows: ExpenseSummaryRow[]): SummarySegment[] {
     { label: count(rows.length, "Ausgabe", "Ausgaben") },
     { label: "Summe", value: money(rows.map(amount)) },
     { label: "offen", value: money(rows.filter((r) => r.status === "open").map(amount)) },
+  ];
+}
+
+export type TransactionSummaryRow = Pick<TransactionListRow, "kind" | "amountCent">;
+
+/** Money in and money out of the shown Vorgänge, each summed on its own. */
+export function transactionSummary(rows: TransactionSummaryRow[]): SummarySegment[] {
+  const amount = (r: TransactionSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.amountCent });
+  return [
+    { label: count(rows.length, "Vorgang", "Vorgänge") },
+    { label: "Eingänge", value: money(rows.filter((r) => isIncoming(r.kind)).map(amount)) },
+    { label: "Ausgänge", value: money(rows.filter((r) => !isIncoming(r.kind)).map(amount)) },
   ];
 }
 

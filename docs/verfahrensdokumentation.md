@@ -48,6 +48,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 - ZUGFeRD-/Factur-X-Rechnungen werden beim Import ausgelesen; bei reinen PDFs werden Datum, Betrag und Rechnungsnummer als Vorschlag erkannt und von dir geprüft.
 - Das Originalbeleg-PDF ist maßgeblich, nicht die erfassten Felder.
 - Prüfung und Freigabe: [wer, wann, z. B. wöchentlich].
+- Geld ohne Rechnung wird als **Vorgang** erfasst (Finanzen → Vorgänge): sonstige Einnahmen und Ausgaben ohne Kunden oder Lieferanten, Privatentnahmen und -einlagen, Zahlungen an das und Erstattungen vom Finanzamt, jeweils per Bank oder bar. Jeder Vorgang trägt eine Nummer `VG-…`, die auch im DATEV-Export als Belegfeld steht. Zettel speichert zu einem Vorgang keine Datei: [wo der Beleg liegt, z. B. Kassenbon im Ordner „Belege 2026“, Kontoauszug, Steuerbescheid; wann ein Eigenbeleg angefertigt wird].
 
 ### 2.3 Bankimport und Zahlungsabgleich
 
@@ -87,7 +88,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.4 Änderungsprotokoll (Audit-Log)
 
-- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status und Ausgabenkategorien in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
+- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien und Vorgängen in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
 - Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`cli/zettel.py`) vollständig.
 - Die Tabelle ist **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen von Protokollzeilen (Schutz vor Versehen und Fehlern der App, nicht vor gezielten Eingriffen in die Datenbank, siehe 3.5).
 - Daten löschen („Gefahrenbereich“) entfernt das Protokoll nicht; gelöschte ausgestellte Rechnungen bleiben darin sichtbar.

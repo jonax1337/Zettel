@@ -67,6 +67,7 @@ beforeEach(() => {
     total INTEGER, subtotal INTEGER, eur_total_cent INTEGER, amount_paid_cent INTEGER,
     is_credit_note INTEGER, corrects_invoice_id INTEGER, currency TEXT NOT NULL DEFAULT 'EUR');
   CREATE TABLE expenses (status TEXT, issue_date INTEGER, subtotal INTEGER);
+  CREATE TABLE transactions (kind TEXT, paid_at INTEGER, amount_cent INTEGER, vat_cent INTEGER);
   CREATE TABLE recurring_invoices (id INTEGER PRIMARY KEY, active INTEGER, next_due_date INTEGER, is_reverse_charge INTEGER);
   CREATE TABLE recurring_invoice_items (recurring_id INTEGER, quantity REAL, unit_price INTEGER, vat_rate REAL)`);
 });
@@ -177,5 +178,19 @@ describe("monthlyRevenueInPeriod", () => {
     expect(sqlite.queries.join(" ")).toContain(
       "strftime('%Y-%m', issue_date, 'unixepoch', 'localtime')",
     );
+    expect(sqlite.queries.join(" ")).toContain("strftime('%Y-%m', paid_at, 'unixepoch', 'localtime')");
+  });
+
+  it("adds other income to the month it was paid in", async () => {
+    const period: Period = { type: "custom", start: fromIsoDate("2026-01-01"), end: fromIsoDate("2026-03-01"), label: "Jan-Feb 2026" };
+    seedInvoice({ total: 11_900, subtotal: 10_000, issueDate: fromIsoDate("2026-02-10") });
+    sqlite.current!.prepare("INSERT INTO transactions VALUES ('income', ?, 1190, 190), ('expense', ?, 500, 0)").run(
+      fromIsoDate("2026-02-12"),
+      fromIsoDate("2026-02-12"),
+    );
+
+    const february = (await monthlyRevenueInPeriod(period)).find((m) => m.month === 2);
+
+    expect([february?.total, february?.net]).toEqual([11_900 + 1_190, 10_000 + 1_000]);
   });
 });

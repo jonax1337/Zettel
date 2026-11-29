@@ -68,22 +68,28 @@
     {/if}
 
     <tr>
-      <td>Umsatzsteuer-Schuld bis heute</td>
+      <td>Umsatzsteuer bis heute</td>
       <td class="text-right tabular-nums">
-        {#if result.flags.isKleinunternehmer && result.ustSchuldYtdCent === 0}
+        {#if result.flags.isKleinunternehmer && result.ustOwedYtdCent === 0}
           <span class="whitespace-nowrap text-muted-foreground">entfällt, Kleinunternehmer (§ 19 UStG)</span>
         {:else}
-          {centsToEur(result.ustSchuldYtdCent)}
+          {centsToEur(result.ustOwedYtdCent)}
         {/if}
       </td>
     </tr>
+    {#if result.ustPaidCent !== 0}
+      <tr>
+        <td>Davon schon ans Finanzamt gezahlt</td>
+        <td class="text-right tabular-nums">{centsToEur(deduction(result.ustPaidCent))}</td>
+      </tr>
+    {/if}
 
     <tr>
       <td class="font-bold">Summe der Steuerlast</td>
       <td class="text-right font-bold tabular-nums">{centsToEur(scenario.totalTaxBurdenCent)}</td>
     </tr>
     <tr>
-      <td>Geleistete Vorauszahlungen</td>
+      <td>Geleistete Vorauszahlungen (Einkommen- und Gewerbesteuer)</td>
       <td class="text-right tabular-nums">{centsToEur(deduction(result.prepaymentsCent))}</td>
     </tr>
     <tr>

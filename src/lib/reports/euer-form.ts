@@ -10,7 +10,7 @@
 export type EuerLineKind = "income" | "expense" | "sum" | "info";
 
 /** Where the amount of a line comes from. */
-export type EuerLineSource = "payments" | "categories" | "expenses" | "sum" | "none";
+export type EuerLineSource = "payments" | "categories" | "expenses" | "transactions" | "sum" | "none";
 
 export type EuerLineDef = {
   kz: string;
@@ -27,12 +27,14 @@ export const EUER_KZ = {
   incomeTaxFree: "103",
   incomeVat: "140",
   incomeSum: "159",
+  vatRefunded: "141",
   expenseInputVat: "185",
+  vatPaid: "186",
   expenseOther: "183",
   expenseSum: "199",
+  withdrawals: "122",
+  deposits: "123",
 } as const;
-
-const NOT_RECORDED_HINT = "Zettel erfasst keine Zahlungen an das Finanzamt – bei Bedarf selbst ergänzen.";
 
 export const EUER_LINES: EuerLineDef[] = [
   {
@@ -53,8 +55,7 @@ export const EUER_LINES: EuerLineDef[] = [
     kz: "141",
     label: "Vom Finanzamt erstattete und ggf. verrechnete Umsatzsteuer",
     kind: "income",
-    filledBy: "none",
-    hint: NOT_RECORDED_HINT,
+    filledBy: "transactions",
   },
   { kz: "159", label: "Summe Betriebseinnahmen", kind: "sum", filledBy: "sum" },
   { kz: "100", label: "Waren, Rohstoffe und Hilfsstoffe einschließlich Nebenkosten", kind: "expense", filledBy: "categories" },
@@ -91,11 +92,24 @@ export const EUER_LINES: EuerLineDef[] = [
     kz: "186",
     label: "An das Finanzamt gezahlte und ggf. verrechnete Umsatzsteuer",
     kind: "expense",
-    filledBy: "none",
-    hint: NOT_RECORDED_HINT,
+    filledBy: "transactions",
   },
   { kz: "183", label: "Übrige unbeschränkt abziehbare Betriebsausgaben", kind: "expense", filledBy: "categories" },
   { kz: "199", label: "Summe Betriebsausgaben", kind: "sum", filledBy: "sum" },
+  {
+    kz: "122",
+    label: "Entnahmen einschließlich Sach-, Leistungs- und Nutzungsentnahmen",
+    kind: "info",
+    filledBy: "transactions",
+    hint: "Die als Privatentnahme erfassten Geldbeträge. Sach- und Nutzungsentnahmen sowie private Steuern vom Geschäftskonto selbst ergänzen.",
+  },
+  {
+    kz: "123",
+    label: "Einlagen einschließlich Sach-, Leistungs- und Nutzungseinlagen",
+    kind: "info",
+    filledBy: "transactions",
+    hint: "Die als Privateinlage erfassten Geldbeträge. Sach- und Nutzungseinlagen selbst ergänzen.",
+  },
 ];
 
 /** Expense categories can be assigned to these lines. */
@@ -128,6 +142,8 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "186": "58",
     "183": "60",
     "199": "75",
+    "122": "106",
+    "123": "107",
   },
   2026: {
     "111": "12",
@@ -152,6 +168,8 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "186": "59",
     "183": "61",
     "199": "76",
+    "122": "107",
+    "123": "108",
   },
 };
 

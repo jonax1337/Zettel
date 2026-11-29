@@ -1,7 +1,7 @@
 import { select } from "$lib/db/client";
 import { isKleinunternehmerAt, kleinunternehmerAtSql, listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
-import { sumPrepaymentsForYear } from "$lib/db/tax-prepayments";
+import { loadTransactionsPaidBetween, sumTaxPaidForPeriodYear, type ReportTransaction } from "$lib/db/transactions";
 import { marginalIncomeTax, type FilingStatus, type IncomeTaxResult } from "$lib/tax/income";
 import { reverseChargeTaxCent } from "$lib/tax/reverse-charge";
 import { estimateTradeTax, type TradeTaxResult } from "$lib/tax/trade";
@@ -35,10 +35,15 @@ export interface TaxRücklageResult {
   projectedAnnualProfitCent: number;
   /** Umsatz YTD brutto (Cent) — Basis für den Pauschal-Modus. */
   revenueYtdGrossCent: number;
-  /** USt-Schuld YTD (Cent). Aus der Zeit als Kleinunternehmer nur die Steuer auf § 13b-Bezüge. */
+  /** Umsatzsteuer des Jahres bis heute (Cent), vor Zahlungen. Aus der Zeit als Kleinunternehmer nur die Steuer auf § 13b-Bezüge. */
+  ustOwedYtdCent: number;
+  /** Für das Jahr schon ans Finanzamt gezahlte Umsatzsteuer, abzüglich Erstattungen (Vorgänge). */
+  ustPaidCent: number;
+  /** Noch offene Umsatzsteuer: ustOwedYtdCent − ustPaidCent, nicht unter 0. */
   ustSchuldYtdCent: number;
   /** Sonstige Einkünfte/Jahr (z. B. Brutto-Lohn aus Anstellung), zvE in Cent. */
   otherIncomeAnnualCent: number;
+  /** ESt- und GewSt-Zahlungen für das Jahr, abzüglich Erstattungen (Vorgänge). */
   prepaymentsCent: number;
   /** „Was wurde bisher ausgelöst?" — gerechnet aus YTD-Gewinn. */
   ytd: TaxScenario;
@@ -112,15 +117,47 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
      )`,
     [yearStart, cutoff],
   );
+  const fromTransactions = sumTransactionAgg(await loadTransactionsPaidBetween(yearStart, cutoff + 1));
   return {
-    revenueNet: Math.round(inv[0]?.revenue_net ?? 0),
-    revenueGross: Math.round(inv[0]?.revenue_gross ?? 0),
-    expenseNet: exp[0]?.expense_net ?? 0,
-    expenseNetWithKleinunternehmerGross: exp[0]?.expense_net_ku_gross ?? 0,
-    invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0),
-    expenseVat: exp[0]?.expense_vat ?? 0,
+    revenueNet: Math.round(inv[0]?.revenue_net ?? 0) + fromTransactions.revenueNet,
+    revenueGross: Math.round(inv[0]?.revenue_gross ?? 0) + fromTransactions.revenueGross,
+    expenseNet: (exp[0]?.expense_net ?? 0) + fromTransactions.expenseNet,
+    expenseNetWithKleinunternehmerGross:
+      (exp[0]?.expense_net_ku_gross ?? 0) + fromTransactions.expenseNetWithKleinunternehmerGross,
+    invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0) + fromTransactions.invoiceVat,
+    expenseVat: (exp[0]?.expense_vat ?? 0) + fromTransactions.expenseVat,
     reverseChargeKleinunternehmerNet: exp[0]?.reverse_charge_ku_net ?? 0,
   };
+}
+
+type TransactionAgg = Omit<YearAggRow, "reverseChargeKleinunternehmerNet">;
+
+/**
+ * Other income and expenses count like invoices and supplier invoices: VAT only outside the
+ * time as Kleinunternehmer. Private movements and tax payments are no profit.
+ */
+export function sumTransactionAgg(transactions: ReportTransaction[]): TransactionAgg {
+  const agg: TransactionAgg = {
+    revenueNet: 0,
+    revenueGross: 0,
+    expenseNet: 0,
+    expenseNetWithKleinunternehmerGross: 0,
+    invoiceVat: 0,
+    expenseVat: 0,
+  };
+  for (const t of transactions) {
+    const vat = t.isKleinunternehmer ? 0 : t.vatCent;
+    if (t.kind === "income") {
+      agg.revenueNet += t.amountCent - vat;
+      agg.revenueGross += t.amountCent;
+      agg.invoiceVat += vat;
+    } else if (t.kind === "expense") {
+      agg.expenseNet += t.amountCent - t.vatCent;
+      agg.expenseNetWithKleinunternehmerGross += t.isKleinunternehmer ? t.amountCent : t.amountCent - t.vatCent;
+      agg.expenseVat += vat;
+    }
+  }
+  return agg;
 }
 
 interface ScenarioInput {
@@ -185,13 +222,18 @@ export async function computeTaxRücklage(year?: number): Promise<TaxRücklageRe
   const projectedAnnualProfitCent = Math.floor((profitYtdCent / daysElapsed) * daysInYear);
 
   // Rechnungen aus der Zeit als Kleinunternehmer tragen keine USt, ihre Ausgaben keine abziehbare Vorsteuer.
-  const ustSchuldYtdCent = Math.max(
-    0,
-    agg.invoiceVat - agg.expenseVat + reverseChargeTaxCent(agg.reverseChargeKleinunternehmerNet),
-  );
+  const ustBalanceCent =
+    agg.invoiceVat - agg.expenseVat + reverseChargeTaxCent(agg.reverseChargeKleinunternehmerNet);
+  const ustOwedYtdCent = Math.max(0, ustBalanceCent);
   const isKleinunternehmer = isKleinunternehmerAt(periods, cutoff);
 
-  const prepaymentsCent = await sumPrepaymentsForYear(targetYear);
+  // Payments count for the year they are for, not the year they were made in: a Q4 payment in
+  // January or a later Nachzahlung belongs to the past year, so the window is "until now", not the year.
+  const taxPaid = await sumTaxPaidForPeriodYear(targetYear, nowUnix());
+  const ustPaidCent = taxPaid.vat;
+  // A received refund (negative payment) settles a credit balance; it must not turn into a debt.
+  const ustSchuldYtdCent = Math.max(0, ustBalanceCent - ustPaidCent);
+  const prepaymentsCent = taxPaid.income_tax + taxPaid.trade_tax;
   const otherIncomeCent = Math.max(0, settings.otherIncomeAnnualCent);
   const isFreelancer = settings.legalForm === "freelancer";
 
@@ -222,6 +264,8 @@ export async function computeTaxRücklage(year?: number): Promise<TaxRücklageRe
     profitYtdCent,
     projectedAnnualProfitCent,
     revenueYtdGrossCent: agg.revenueGross,
+    ustOwedYtdCent,
+    ustPaidCent,
     ustSchuldYtdCent,
     otherIncomeAnnualCent: otherIncomeCent,
     prepaymentsCent,

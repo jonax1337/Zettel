@@ -10,6 +10,7 @@ import {
   type EuerInvoice,
   type EuerPayment,
   type EuerReport,
+  type EuerTransaction,
 } from "./euer";
 
 const GROSS_19_PERCENT = 11_900;
@@ -54,7 +55,7 @@ function expense(overrides: Partial<EuerExpense> = {}): EuerExpense {
 function report(
   year: number,
   /** `isKleinunternehmer` stamps that status onto every expense. */
-  input: { invoices?: EuerInvoice[]; expenses?: EuerExpense[]; isKleinunternehmer?: boolean } = {},
+  input: { invoices?: EuerInvoice[]; expenses?: EuerExpense[]; transactions?: EuerTransaction[]; isKleinunternehmer?: boolean } = {},
 ): EuerReport {
   const { start, end } = periodForYear(year);
   const { isKleinunternehmer } = input;
@@ -62,6 +63,7 @@ function report(
     year,
     invoices: input.invoices ?? [],
     expenses: (input.expenses ?? []).map((e) => (isKleinunternehmer === undefined ? e : { ...e, isKleinunternehmer })),
+    transactions: input.transactions ?? [],
     from: start,
     to: end - 1,
   });
@@ -416,5 +418,60 @@ describe("euerToCsv", () => {
     });
 
     expect(euerToCsv(report(2026, { invoices: [creditNote] }))).toContain(";-100,00\r\n");
+  });
+});
+
+
+describe("Vorgänge", () => {
+  const tx = (overrides: Partial<EuerTransaction>): EuerTransaction => ({
+    kind: "income",
+    amountCent: 11_900,
+    vatCent: 1_900,
+    taxType: null,
+    euerKz: null,
+    isKleinunternehmer: false,
+    ...overrides,
+  });
+
+  it("books other income like an invoice: net to Kz 112, VAT to 140, without VAT to 103, as Kleinunternehmer gross to 111", () => {
+    const r = report(2026, {
+      transactions: [tx({}), tx({ amountCent: 5_000, vatCent: 0 }), tx({ amountCent: 3_000, vatCent: 0, isKleinunternehmer: true })],
+    });
+    expect([amount(r, "112"), amount(r, "140"), amount(r, "103"), amount(r, "111")]).toEqual([10_000, 1_900, 5_000, 3_000]);
+  });
+
+  it("books an expense on its category's line, net with input VAT, or gross as Kleinunternehmer", () => {
+    const r = report(2026, {
+      transactions: [
+        tx({ kind: "expense", euerKz: "228" }),
+        tx({ kind: "expense", amountCent: 1_190, vatCent: 190, isKleinunternehmer: true }),
+      ],
+    });
+    expect([amount(r, "228"), amount(r, "185"), amount(r, "183")]).toEqual([10_000, 1_900, 1_190]);
+  });
+
+  it("books VAT payments on Kz 186 and refunds on Kz 141, but no income or trade tax", () => {
+    const r = report(2026, {
+      transactions: [
+        tx({ kind: "tax_payment", amountCent: 40_000, vatCent: 0, taxType: "vat" }),
+        tx({ kind: "tax_refund", amountCent: 7_000, vatCent: 0, taxType: "vat" }),
+        tx({ kind: "tax_payment", amountCent: 99_000, vatCent: 0, taxType: "income_tax" }),
+        tx({ kind: "tax_payment", amountCent: 55_000, vatCent: 0, taxType: "trade_tax" }),
+      ],
+    });
+    expect([amount(r, "186"), amount(r, "141")]).toEqual([40_000, 7_000]);
+    expect([amount(r, "199"), amount(r, "159"), r.surplusCent]).toEqual([40_000, 7_000, -33_000]);
+  });
+
+  it("shows private withdrawals and deposits on Kz 122 and 123 without touching the profit", () => {
+    const r = report(2026, {
+      transactions: [
+        tx({ kind: "private_withdrawal", amountCent: 200_000, vatCent: 0 }),
+        tx({ kind: "private_deposit", amountCent: 50_000, vatCent: 0 }),
+      ],
+    });
+    expect([amount(r, "122"), amount(r, "123")]).toEqual([200_000, 50_000]);
+    expect([amount(r, "159"), amount(r, "199"), r.surplusCent]).toEqual([null, null, 0]);
+    expect(r.lines.find((l) => l.kz === "122")?.line).toBe("107");
   });
 });

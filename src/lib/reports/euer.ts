@@ -64,6 +64,18 @@ export type EuerExpense = {
   items: EuerExpenseItem[];
 };
 
+/** A Vorgang counted in the year's EÜR (already filtered by `euerYearOf`). */
+export type EuerTransaction = {
+  kind: "income" | "expense" | "private_withdrawal" | "private_deposit" | "tax_payment" | "tax_refund";
+  amountCent: number;
+  vatCent: number;
+  taxType: "vat" | "income_tax" | "trade_tax" | null;
+  /** Kennzahl of the expense's category; null without one. */
+  euerKz: string | null;
+  /** Status on the payment day: without input VAT deduction an expense counts gross, income goes to Kz 111. */
+  isKleinunternehmer: boolean;
+};
+
 export type EuerLine = {
   kz: string;
   /** Line number in the official form, e.g. "57" or "31–33". */
@@ -186,6 +198,46 @@ function addExpense(amounts: Amounts, expense: EuerExpense): void {
   if (deductsInputVat && expense.vatAmount !== 0) addTo(amounts, EUER_KZ.expenseInputVat, expense.vatAmount);
 }
 
+/**
+ * Income and expenses like invoices and supplier invoices, private withdrawals and deposits as
+ * information (no profit effect), VAT payments and refunds on Kz 186 and 141. Income tax and
+ * trade tax are no deductible expense and stay out.
+ */
+function addTransaction(amounts: Amounts, t: EuerTransaction): void {
+  const net = t.amountCent - t.vatCent;
+  switch (t.kind) {
+    case "income":
+      if (t.isKleinunternehmer) addTo(amounts, EUER_KZ.incomeKleinunternehmer, t.amountCent);
+      else if (t.vatCent > 0) {
+        addTo(amounts, EUER_KZ.incomeTaxable, net);
+        addTo(amounts, EUER_KZ.incomeVat, t.vatCent);
+      } else addTo(amounts, EUER_KZ.incomeTaxFree, t.amountCent);
+      return;
+    case "expense": {
+      const kz = kzOf({ lineTotal: 0, euerKz: t.euerKz });
+      if (t.isKleinunternehmer) {
+        addTo(amounts, kz, t.amountCent);
+        return;
+      }
+      addTo(amounts, kz, net);
+      if (t.vatCent > 0) addTo(amounts, EUER_KZ.expenseInputVat, t.vatCent);
+      return;
+    }
+    case "private_withdrawal":
+      addTo(amounts, EUER_KZ.withdrawals, t.amountCent);
+      return;
+    case "private_deposit":
+      addTo(amounts, EUER_KZ.deposits, t.amountCent);
+      return;
+    case "tax_payment":
+      if (t.taxType === "vat") addTo(amounts, EUER_KZ.vatPaid, t.amountCent);
+      return;
+    case "tax_refund":
+      if (t.taxType === "vat") addTo(amounts, EUER_KZ.vatRefunded, t.amountCent);
+      return;
+  }
+}
+
 function warningAbout(
   documents: { number: string }[],
   nouns: { one: string; many: string },
@@ -239,6 +291,8 @@ export type EuerInput = {
   invoices: EuerInvoice[];
   /** Expenses paid in the year. */
   expenses: EuerExpense[];
+  /** Vorgänge whose EÜR year is this one. */
+  transactions: EuerTransaction[];
   /** Unix seconds, inclusive. */
   from: number;
   to: number;
@@ -248,6 +302,7 @@ export function composeEuerReport(input: EuerInput): EuerReport {
   const amounts: Amounts = new Map();
   for (const invoice of input.invoices) addInvoiceIncome(amounts, invoice, input.from, input.to);
   for (const expense of input.expenses) addExpense(amounts, expense);
+  for (const transaction of input.transactions) addTransaction(amounts, transaction);
 
   const incomeSum = sumLines(amounts, "income");
   const expenseSum = sumLines(amounts, "expense");

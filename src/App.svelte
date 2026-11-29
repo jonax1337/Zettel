@@ -32,6 +32,8 @@
   import Settings from "./routes/Settings.svelte";
   import SettingsCompany from "./routes/settings/Company.svelte";
   import SettingsTax from "./routes/settings/Tax.svelte";
+  import TransactionsList from "./routes/TransactionsList.svelte";
+  import TransactionEdit from "./routes/TransactionEdit.svelte";
   import SettingsExpenseCategories from "./routes/settings/ExpenseCategories.svelte";
   import SettingsDocuments from "./routes/settings/Documents.svelte";
   import SettingsEInvoice from "./routes/settings/EInvoice.svelte";
@@ -107,6 +109,9 @@
     "/reminders/new/:invoiceId/:level": editorRoute(ReminderEdit, "new"),
     "/reminders/new/:invoiceId": editorRoute(ReminderEdit, "new"),
     "/reminders/:id": editorRoute(ReminderEdit, "edit"),
+    "/transactions": TransactionsList,
+    "/transactions/new": editorRoute(TransactionEdit, "new"),
+    "/transactions/:id": editorRoute(TransactionEdit, "edit"),
     "/bank-import": BankImport,
     "/reports": ReportsHub,
     "/reports/ustva": UstvaReport,

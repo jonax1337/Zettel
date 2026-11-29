@@ -122,7 +122,7 @@
   <DangerSection title="Alle Geschäftsdaten löschen">
     {#snippet description()}
       Rechnungen, Angebote, Mahnungen, Ausgaben, Kunden, Lieferanten, wiederkehrende Rechnungen,
-      Vorauszahlungen, Projekte und Zeiteinträge. Einstellungen (Firma, Steuerprofil, Logo) bleiben.
+      Vorgänge (auch Steuerzahlungen), Projekte und Zeiteinträge. Einstellungen (Firma, Steuerprofil, Logo) bleiben.
     {/snippet}
     <Button
       type="button"
