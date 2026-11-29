@@ -8,6 +8,7 @@ vi.mock("./client", async (importOriginal) => ({
 }));
 
 import {
+  countInvoicesWithOldStatus,
   FROM_THE_BEGINNING,
   isKleinunternehmerAt,
   isKleinunternehmerThroughout,
@@ -91,6 +92,41 @@ describe("recordKleinunternehmerChange", () => {
 
     expect((await listKleinunternehmerPeriods()).map((p) => p.validFrom)).toEqual([FROM_THE_BEGINNING]);
     expect(settingsFlag()).toBe(1);
+  });
+});
+
+describe("setInitialKleinunternehmerStatus", () => {
+  it("sets the status from the beginning while there are no documents", async () => {
+    expect(await setInitialKleinunternehmerStatus(false)).toBe(true);
+    expect(settingsFlag()).toBe(0);
+  });
+
+  it("leaves it alone once a document exists, so the onboarding cannot rewrite past years", async () => {
+    await setInitialKleinunternehmerStatus(true);
+    db().exec("INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Lieferant')");
+    db().exec("INSERT INTO expenses (internal_number, vendor_id, issue_date) VALUES ('EX-1', 1, 100)");
+
+    expect(await setInitialKleinunternehmerStatus(false)).toBe(false);
+    expect((await listKleinunternehmerPeriods())[0].isKleinunternehmer).toBe(true);
+    expect(settingsFlag()).toBe(1);
+  });
+});
+
+describe("countInvoicesWithOldStatus", () => {
+  it("counts issued invoices and drafts from the date on that carry the old status", async () => {
+    db().exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme')");
+    const seed = (number: string, status: string, issueDate: number, kleinunternehmer: number) =>
+      db()
+        .prepare(
+          "INSERT INTO invoices (number, customer_id, issue_date, due_date, status, is_kleinunternehmer) VALUES (?, 1, ?, ?, ?, ?)",
+        )
+        .run(number, issueDate, issueDate, status, kleinunternehmer);
+    seed("RE-OLD", "paid", day(2025, 12, 1), 1);
+    seed("RE-1", "sent", day(2026, 1, 5), 1);
+    seed("RE-2", "paid", day(2026, 2, 5), 0);
+    seed("DRAFT-a", "draft", day(2026, 3, 1), 1);
+
+    expect(await countInvoicesWithOldStatus(day(2026, 1, 1), false)).toEqual({ issued: 1, drafts: 1 });
   });
 });
 

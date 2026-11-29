@@ -47,7 +47,12 @@
     try {
       const settings = applyDraft(await loadSettings(), draft);
       await saveSettings(settings);
-      await setInitialKleinunternehmerStatus(settings.isKleinunternehmer);
+      if (!(await setInitialKleinunternehmerStatus(settings.isKleinunternehmer))) {
+        toast.warning(
+          "Besteuerung nicht geändert",
+          "Es gibt schon Belege. Einen Wechsel erfasst du mit Datum unter Einstellungen → Steuern.",
+        );
+      }
       toast.success("Stammdaten gespeichert", "Du kannst jetzt loslegen.");
       onDone();
     } catch (e) {

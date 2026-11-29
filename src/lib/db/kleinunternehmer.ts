@@ -82,23 +82,36 @@ export async function removeLatestKleinunternehmerChange(): Promise<void> {
   );
 }
 
-/** The status from the beginning, as chosen in the onboarding before there are documents. */
-export async function setInitialKleinunternehmerStatus(isKleinunternehmer: boolean): Promise<void> {
-  await execute("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = ? WHERE valid_from = ?", [
-    isKleinunternehmer ? 1 : 0,
-    FROM_THE_BEGINNING,
-  ]);
+/**
+ * The status from the beginning, as chosen in the onboarding. Once there are
+ * documents it would rewrite the years they belong to, so it is then left
+ * alone and false is returned; a switch is recorded with a date instead.
+ */
+export async function setInitialKleinunternehmerStatus(isKleinunternehmer: boolean): Promise<boolean> {
+  const result = await execute(
+    `UPDATE kleinunternehmer_periods SET is_kleinunternehmer = ?
+     WHERE valid_from = ? AND NOT EXISTS (SELECT 1 FROM invoices) AND NOT EXISTS (SELECT 1 FROM expenses)`,
+    [isKleinunternehmer ? 1 : 0, FROM_THE_BEGINNING],
+  );
+  return result.rowsAffected > 0;
 }
 
-/** Issued invoices dated from `validFrom` on that carry a different status than `isKleinunternehmer`. */
-export async function countInvoicesWithOtherStatusSince(
+/** Invoices dated from `validFrom` on that carry a different status than `isKleinunternehmer`. */
+export type InvoicesWithOldStatus = {
+  issued: number;
+  /** Drafts keep the status they were created with, also when they are issued later. */
+  drafts: number;
+};
+
+export async function countInvoicesWithOldStatus(
   validFrom: number,
   isKleinunternehmer: boolean,
-): Promise<number> {
-  const rows = await select<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM invoices
-     WHERE status IN ('sent','partial','paid') AND issue_date >= ? AND is_kleinunternehmer != ?`,
+): Promise<InvoicesWithOldStatus> {
+  const rows = await select<{ issued: number; drafts: number }>(
+    `SELECT COALESCE(SUM(status IN ('sent','partial','paid')), 0) AS issued,
+            COALESCE(SUM(status = 'draft'), 0) AS drafts
+     FROM invoices WHERE issue_date >= ? AND is_kleinunternehmer != ?`,
     [validFrom, isKleinunternehmer ? 1 : 0],
   );
-  return rows[0]?.n ?? 0;
+  return { issued: rows[0]?.issued ?? 0, drafts: rows[0]?.drafts ?? 0 };
 }

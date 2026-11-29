@@ -1659,6 +1659,40 @@ mod tests {
         );
     }
 
+    fn kleinunternehmer_state(path: &Path) -> (Vec<(i64, i64)>, i64) {
+        let conn = Connection::open(path).unwrap();
+        let periods = conn
+            .prepare("SELECT valid_from, is_kleinunternehmer FROM kleinunternehmer_periods ORDER BY valid_from")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let flag = conn
+            .query_row("SELECT is_kleinunternehmer FROM settings", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        (periods, flag)
+    }
+
+    #[test]
+    fn the_kleinunternehmer_migration_starts_the_periods_from_the_current_flag() {
+        let dir = TempDir::new("migrate-ku-periods");
+        let path = dir.path().join("zettel.db");
+        let migrations = crate::build_migrations();
+        let conn = migrated_db(&path, migrations.len() - 1);
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO settings (id) VALUES (1);
+             UPDATE settings SET is_kleinunternehmer = 0;",
+        )
+        .unwrap();
+        conn.execute_batch(migrations.last().unwrap().sql).unwrap();
+        drop(conn);
+
+        assert_eq!(kleinunternehmer_state(&path), (vec![(0, 0)], 0));
+    }
+
     #[test]
     fn restoring_settings_from_a_backup_without_periods_starts_them_from_its_flag() {
         let dir = TempDir::new("restore-ku-periods");
@@ -1668,32 +1702,26 @@ mod tests {
         live_db
             .execute_batch(
                 "INSERT OR IGNORE INTO settings (id) VALUES (1);
-                 INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (1735686000, 0);",
+                 UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0;
+                 INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (1735686000, 1);",
             )
             .unwrap();
         let staged_db = migrated_db(&staged, all_migrations - 1);
         staged_db
-            .execute_batch("INSERT OR IGNORE INTO settings (id) VALUES (1); UPDATE settings SET is_kleinunternehmer = 1;")
+            .execute_batch(
+                "INSERT OR IGNORE INTO settings (id) VALUES (1);
+                 UPDATE settings SET is_kleinunternehmer = 0;",
+            )
             .unwrap();
         drop((live_db, staged_db));
+        assert_eq!(
+            kleinunternehmer_state(&live),
+            (vec![(0, 0), (1735686000, 1)], 1)
+        );
 
         restore_sections(&live, &staged, sections(false, false, true)).unwrap();
 
-        let conn = Connection::open(&live).unwrap();
-        let periods: Vec<(i64, i64)> = conn
-            .prepare("SELECT valid_from, is_kleinunternehmer FROM kleinunternehmer_periods")
-            .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        assert_eq!(periods, vec![(0, 1)]);
-        let flag: i64 = conn
-            .query_row("SELECT is_kleinunternehmer FROM settings", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(flag, 1);
+        assert_eq!(kleinunternehmer_state(&live), (vec![(0, 0)], 0));
     }
 
     #[test]

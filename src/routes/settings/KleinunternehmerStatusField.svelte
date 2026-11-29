@@ -2,12 +2,13 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, DatePicker, Field, toast } from "$lib/ui";
   import {
-    countInvoicesWithOtherStatusSince,
+    countInvoicesWithOldStatus,
     FROM_THE_BEGINNING,
     listKleinunternehmerPeriods,
     recordKleinunternehmerChange,
     removeLatestKleinunternehmerChange,
     statusChangeError,
+    type InvoicesWithOldStatus,
     type KleinunternehmerPeriod,
   } from "$lib/db/kleinunternehmer";
   import { addDaysUnix, formatDate, fromIsoDate, nowUnix, startOfDayUnix, toIsoDate } from "$lib/utils/date";
@@ -23,7 +24,8 @@
   let validFromIso = $state(`${new Date().getFullYear()}-01-01`);
   let error = $state<string | null>(null);
   let busy = $state(false);
-  let invoicesWithOldStatus = $state(0);
+  const NONE: InvoicesWithOldStatus = { issued: 0, drafts: 0 };
+  let invoicesWithOldStatus = $state<InvoicesWithOldStatus>(NONE);
 
   const latest = $derived(periods.at(-1));
   const isKleinunternehmer = $derived(latest?.isKleinunternehmer ?? false);
@@ -56,15 +58,15 @@
 
   $effect(() => {
     if (!recording || !validFromIso) {
-      invoicesWithOldStatus = 0;
+      invoicesWithOldStatus = NONE;
       return;
     }
     const requested = validFromIso;
-    countInvoicesWithOtherStatusSince(fromIsoDate(requested), !isKleinunternehmer).then(
-      (count) => {
-        if (requested === validFromIso) invoicesWithOldStatus = count;
+    countInvoicesWithOldStatus(fromIsoDate(requested), !isKleinunternehmer).then(
+      (counts) => {
+        if (requested === validFromIso) invoicesWithOldStatus = counts;
       },
-      () => (invoicesWithOldStatus = 0),
+      () => (invoicesWithOldStatus = NONE),
     );
   });
 
@@ -134,11 +136,21 @@
       >
         <DatePicker bind:value={validFromIso} maxValue={todayIso} required class="max-w-xs" />
       </Field>
-      {#if invoicesWithOldStatus > 0}
+      {#if invoicesWithOldStatus.issued > 0}
         <p class="text-[12.5px] font-medium text-status-warn" role="note">
-          {invoicesWithOldStatus === 1 ? "Eine ausgestellte Rechnung" : `${invoicesWithOldStatus} ausgestellte Rechnungen`}
-          ab diesem Tag {invoicesWithOldStatus === 1 ? "trägt" : "tragen"} noch den bisherigen Status. Ausgestellte Rechnungen
-          bleiben, wie sie sind; korrigiere sie bei Bedarf per Stornorechnung.
+          {invoicesWithOldStatus.issued === 1
+            ? "Eine ausgestellte Rechnung trägt"
+            : `${invoicesWithOldStatus.issued} ausgestellte Rechnungen tragen`}
+          ab diesem Tag noch den bisherigen Status. Ausgestellte Rechnungen bleiben, wie sie sind; korrigiere sie bei Bedarf
+          per Stornorechnung.
+        </p>
+      {/if}
+      {#if invoicesWithOldStatus.drafts > 0}
+        <p class="text-[12.5px] font-medium text-status-warn" role="note">
+          {invoicesWithOldStatus.drafts === 1
+            ? "Ein Rechnungsentwurf behält"
+            : `${invoicesWithOldStatus.drafts} Rechnungsentwürfe behalten`}
+          den bisherigen Status auch beim Ausstellen. Lege sie nach dem Wechsel neu an.
         </p>
       {/if}
       <div class="flex gap-2">
@@ -157,6 +169,7 @@
   {/if}
   <p class="text-[12.5px] text-muted-foreground">
     Auswertungen nehmen den Status zum Datum des Belegs, ein Wechsel ändert abgeschlossene Jahre also nicht. Neue Rechnungen
-    erhalten den aktuellen Status, ausgestellte behalten ihren. Ein Wechsel gilt sofort, nicht erst mit „Speichern“.
+    erhalten den aktuellen Status, Entwürfe und ausgestellte Rechnungen behalten ihren. Ein Wechsel gilt sofort, nicht erst mit
+    „Speichern“.
   </p>
 </div>
