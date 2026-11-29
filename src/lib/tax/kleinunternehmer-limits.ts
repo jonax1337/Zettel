@@ -5,6 +5,8 @@
  */
 export const PRIOR_YEAR_LIMIT_CENT = 2_500_000;
 export const CURRENT_YEAR_LIMIT_CENT = 10_000_000;
+export const PRIOR_YEAR_LIMIT_LABEL = "25.000 €";
+export const CURRENT_YEAR_LIMIT_LABEL = "100.000 €";
 
 /** Share of a limit from which the overview warns ahead of it. */
 const NEAR_SHARE = 0.8;

@@ -100,7 +100,7 @@
 </script>
 
 <div class="col-span-2 flex flex-col gap-2">
-  <p class="text-sm font-bold">Besteuerung der Umsätze</p>
+  <p class="text-sm font-bold">Kleinunternehmerregelung</p>
   {#if latest}
     <p class="text-sm">
       {statusLabel(isKleinunternehmer)}{#if latest.validFrom !== FROM_THE_BEGINNING}, seit {formatDate(latest.validFrom)}{/if}

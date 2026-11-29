@@ -2,8 +2,10 @@
   import { link } from "svelte-spa-router";
   import {
     CURRENT_YEAR_LIMIT_CENT,
+    CURRENT_YEAR_LIMIT_LABEL,
     limitState,
     PRIOR_YEAR_LIMIT_CENT,
+    PRIOR_YEAR_LIMIT_LABEL,
     type KleinunternehmerTurnover,
   } from "$lib/tax/kleinunternehmer-limits";
   import { centsToEur } from "$lib/utils/money";
@@ -49,8 +51,8 @@
         {centsToEur(kleinunternehmer.currentYearCent)}
       </b>
       <span class={limitWarning ? "text-xs text-warning" : "text-xs text-muted-foreground"}>
-        von {centsToEur(CURRENT_YEAR_LIMIT_CENT)} · Vorjahr {centsToEur(kleinunternehmer.priorYearCent)} von
-        {centsToEur(PRIOR_YEAR_LIMIT_CENT)}
+        von {CURRENT_YEAR_LIMIT_LABEL} · Vorjahr {centsToEur(kleinunternehmer.priorYearCent)} von
+        {PRIOR_YEAR_LIMIT_LABEL}
       </span>
     </a>
   {/if}

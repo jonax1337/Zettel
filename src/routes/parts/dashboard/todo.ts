@@ -4,9 +4,11 @@ import type { DraftSummary } from "$lib/dashboard/overview-queries";
 import type { RecurringListRow } from "$lib/db/recurring";
 import {
   CURRENT_YEAR_LIMIT_CENT,
+  CURRENT_YEAR_LIMIT_LABEL,
   limitState,
   percentOfLimit,
   PRIOR_YEAR_LIMIT_CENT,
+  PRIOR_YEAR_LIMIT_LABEL,
   type KleinunternehmerTurnover,
 } from "$lib/tax/kleinunternehmer-limits";
 import { formatDuration } from "$lib/time/duration";
@@ -165,7 +167,7 @@ function kleinunternehmerLimit({ kleinunternehmer: turnover }: TodoSources): Tod
     return [{
       id: "kleinunternehmer-limit",
       urgency: "late",
-      title: `Umsatz ${year - 1} über 25.000 €: seit 1. Januar gilt die Regelbesteuerung`,
+      title: `Umsatz ${year - 1} über ${PRIOR_YEAR_LIMIT_LABEL}: seit 1. Januar gilt die Regelbesteuerung`,
       detail: `${centsToEur(priorYearCent)} im Vorjahr. Rechnungen ab dem 1.1.${year} weisen Umsatzsteuer aus.`,
       action: recordSwitch,
     }];
@@ -175,7 +177,7 @@ function kleinunternehmerLimit({ kleinunternehmer: turnover }: TodoSources): Tod
     return [{
       id: "kleinunternehmer-limit",
       urgency: "late",
-      title: `Umsatz ${year} über 100.000 €: die Kleinunternehmerregelung ist beendet`,
+      title: `Umsatz ${year} über ${CURRENT_YEAR_LIMIT_LABEL}: die Kleinunternehmerregelung ist beendet`,
       detail: `${received}. Ab dem Umsatz, mit dem die Grenze überschritten wurde, gilt die Regelbesteuerung.`,
       action: recordSwitch,
     }];
@@ -184,7 +186,7 @@ function kleinunternehmerLimit({ kleinunternehmer: turnover }: TodoSources): Tod
     return [{
       id: "kleinunternehmer-limit",
       urgency: "due",
-      title: `Umsatz ${year} bei ${percentOfLimit(currentYearCent, CURRENT_YEAR_LIMIT_CENT)} % der 100.000-€-Grenze`,
+      title: `Umsatz ${year} bei ${percentOfLimit(currentYearCent, CURRENT_YEAR_LIMIT_CENT)} % der Grenze von ${CURRENT_YEAR_LIMIT_LABEL}`,
       detail: `${received}. Mit dem Umsatz, der die Grenze überschreitet, endet die Regelung sofort.`,
       action: show,
     }];
@@ -193,8 +195,8 @@ function kleinunternehmerLimit({ kleinunternehmer: turnover }: TodoSources): Tod
     return [{
       id: "kleinunternehmer-limit",
       urgency: "calm",
-      title: `Umsatz ${year} über 25.000 €: ab 1.1.${year + 1} gilt die Regelbesteuerung`,
-      detail: `${received}. Im Gründungsjahr gilt die Grenze von 25.000 € schon für das laufende Jahr.`,
+      title: `Umsatz ${year} über ${PRIOR_YEAR_LIMIT_LABEL}: ab 1.1.${year + 1} gilt die Regelbesteuerung`,
+      detail: `${received}. Im Gründungsjahr gilt die Grenze von ${PRIOR_YEAR_LIMIT_LABEL} schon für das laufende Jahr.`,
       action: show,
     }];
   }

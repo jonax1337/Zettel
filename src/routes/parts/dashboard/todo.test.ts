@@ -55,13 +55,13 @@ describe("buildTodoItems", () => {
       const [item] = limitItem(8_000_000);
       expect(item).toMatchObject({
         urgency: "due",
-        title: "Umsatz 2026 bei 80 % der 100.000-€-Grenze",
+        title: "Umsatz 2026 bei 80 % der Grenze von 100.000 €",
         action: { kind: "link", label: "Ansehen", href: "/settings/tax" },
       });
     });
 
     it("still counts exactly 100.000 € as within the limit", () => {
-      expect(limitItem(10_000_000)[0]).toMatchObject({ urgency: "due", title: "Umsatz 2026 bei 100 % der 100.000-€-Grenze" });
+      expect(limitItem(10_000_000)[0]).toMatchObject({ urgency: "due", title: "Umsatz 2026 bei 100 % der Grenze von 100.000 €" });
     });
 
     it("asks to record the switch once 100.000 € are exceeded", () => {
