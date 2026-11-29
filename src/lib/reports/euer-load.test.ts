@@ -9,7 +9,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 
 import { loadKpis } from "$lib/dashboard/queries";
 import { periodForQuarter, periodForYear, type Quarter } from "$lib/dashboard/period";
-import { listCategories, setCategoryEuerKz } from "$lib/db/expense-categories";
+import { listCategories, setCategoryArchived, updateCategory } from "$lib/db/expense-categories";
 import { recordKleinunternehmerChange } from "$lib/db/kleinunternehmer";
 import { buildEuerReport } from "./euer-load";
 import { buildUstvaReport } from "./ustva";
@@ -404,9 +404,14 @@ describe("expense category mapping (migration 0030)", () => {
     });
   });
 
+  async function setEuerKz(name: string, euerKz: string | null) {
+    const category = (await listCategories()).find((c) => c.name === name)!;
+    await updateCategory(category.id, { ...category, euerKz });
+  }
+
   it("moves the expenses of a category to the newly chosen Kennzahl", async () => {
     seedYear();
-    await setCategoryEuerKz(categoryId("Software / SaaS"), "229");
+    await setEuerKz("Software / SaaS", "229");
     const report = await buildEuerReport(YEAR);
 
     expect(amountOf(report, "228")).toBeNull();
@@ -415,10 +420,18 @@ describe("expense category mapping (migration 0030)", () => {
 
   it("falls back to Kz 183 when the mapping is cleared", async () => {
     seedYear();
-    await setCategoryEuerKz(categoryId("Software / SaaS"), null);
+    await setEuerKz("Software / SaaS", null);
     const report = await buildEuerReport(YEAR);
 
     expect(amountOf(report, "228")).toBeNull();
     expect(amountOf(report, "183")).toBe(500 + 5_000);
+  });
+
+  it("keeps booking the expenses of an archived category on its Kennzahl", async () => {
+    seedYear();
+    await setCategoryArchived(categoryId("Software / SaaS"), true);
+    const report = await buildEuerReport(YEAR);
+
+    expect(amountOf(report, "228")).toBe(5_000);
   });
 });

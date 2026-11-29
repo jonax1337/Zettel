@@ -340,7 +340,10 @@ describe("verifying the chain itself", () => {
 });
 
 describe("verifying many invoices", () => {
-  const INVOICE_COUNT = 300;
+  // Enough to tell a query per invoice from a fixed few. Every seal awaits two digests, so sealing
+  // hundreds made the test outlast its timeout on a busy machine.
+  const INVOICE_COUNT = 20;
+  const TAMPERED_ID = 20;
 
   function insertSentInvoices(count: number, firstNumber: number) {
     const insertInvoice = database().prepare(
@@ -357,28 +360,29 @@ describe("verifying many invoices", () => {
     database().exec("COMMIT");
   }
 
-  async function selectsDuringVerification(): Promise<number> {
+  async function verifyCountingSelects(): Promise<{ selects: number; report: Awaited<ReturnType<typeof verifyInvoiceChain>> }> {
     const prepare = vi.spyOn(database(), "prepare");
-    await verifyInvoiceChain();
+    const report = await verifyInvoiceChain();
     const selects = prepare.mock.calls.filter(([query]) => String(query).trimStart().startsWith("SELECT")).length;
     prepare.mockRestore();
-    return selects;
+    return { selects, report };
   }
 
   it("issues the same few queries however many invoices there are, and still finds a tampered one", async () => {
     insertSentInvoices(2, 1);
     await sealPendingInvoices();
-    const selectsForTwo = await selectsDuringVerification();
+    const selectsForTwo = (await verifyCountingSelects()).selects;
 
     insertSentInvoices(INVOICE_COUNT, 3);
     await sealPendingInvoices();
-    database().exec("UPDATE invoice_items SET description = 'Manipuliert' WHERE invoice_id = 150 AND position = 2");
+    database().prepare("UPDATE invoice_items SET description = 'Manipuliert' WHERE invoice_id = ? AND position = 2").run(TAMPERED_ID);
 
-    expect(await selectsDuringVerification()).toBe(selectsForTwo);
+    const many = await verifyCountingSelects();
+    expect(many.selects).toBe(selectsForTwo);
     expect(selectsForTwo).toBeLessThanOrEqual(4);
-    expect(await verifyInvoiceChain()).toMatchObject({
+    expect(many.report).toMatchObject({
       sealCount: INVOICE_COUNT + 2,
-      problems: [{ kind: "content_changed", invoiceId: 150, invoiceNumber: "RE-2026-150" }],
+      problems: [{ kind: "content_changed", invoiceId: TAMPERED_ID, invoiceNumber: `RE-2026-${TAMPERED_ID}` }],
     });
   });
 });

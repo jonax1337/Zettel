@@ -168,7 +168,13 @@ export const SETTINGS_PAGES = [
     label: "Steuern",
     group: "business",
     keywords:
-      "steuernummer ust-idnr umsatzsteuer kleinunternehmer kleinunternehmerregelung versteuerung rücklage vorauszahlung kirchensteuer anlage eür ausgabenkategorien",
+      "steuernummer ust-idnr umsatzsteuer kleinunternehmer kleinunternehmerregelung versteuerung rücklage vorauszahlung kirchensteuer",
+  },
+  {
+    href: "/settings/categories",
+    label: "Ausgabenkategorien",
+    group: "business",
+    keywords: "kategorien ausgaben anlage eür zeile kennzahl datev konto skr03 skr04 archivieren",
   },
   {
     href: "/settings/documents",

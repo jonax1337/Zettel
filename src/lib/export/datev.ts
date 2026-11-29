@@ -46,6 +46,9 @@ export type DatevAccountMap = {
   expenseReverseCharge: number;
 };
 
+/** Zettel exports four-digit Sachkonten; accounts entered at a category must have this length. */
+export const DATEV_ACCOUNT_LENGTH = 4;
+
 export const SKR03: DatevAccountMap = {
   debitor: 10000,
   revenue19: 8400,

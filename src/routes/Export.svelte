@@ -9,6 +9,7 @@
   import {
     ACCOUNT_MAPS,
     buildDatevCsv,
+    DATEV_ACCOUNT_LENGTH,
     datevRangeError,
     defaultDatevFilename,
     type Skr,
@@ -29,7 +30,6 @@
   import { rememberDatevExport } from "./parts/reports/last-export";
   import { saveTextFileWithDialog } from "./parts/reports/save-text-file";
 
-  const DATEV_ACCOUNT_LENGTH = 4;
   const remembered = loadDatevExportSettings();
 
   let dateFromIso = $state(toIsoDate(toUnix(fiscalYearStart(nowUnix()))));

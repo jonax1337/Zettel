@@ -221,9 +221,10 @@ export async function listExpenseListCategories(): Promise<string[]> {
   return rows.map((r) => r.category);
 }
 
+/** Free-text categories typed in so far; a curated category's name is offered by its own picker, under its current name. */
 export async function listCategories(): Promise<string[]> {
   const rows = await select<{ category: string }>(
-    "SELECT DISTINCT category FROM expense_items WHERE category IS NOT NULL AND category != '' ORDER BY category COLLATE NOCASE ASC",
+    "SELECT DISTINCT category FROM expense_items WHERE category_id IS NULL AND category IS NOT NULL AND category != '' ORDER BY category COLLATE NOCASE ASC",
   );
   return rows.map((r) => r.category);
 }

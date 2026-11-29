@@ -6,13 +6,14 @@
   import { Trash2 } from "$lib/brand-icons";
   import { commitPriceText } from "../entity/format";
   import { VAT_RATE_ITEMS } from "$lib/utils/vat";
-  import { applyCategory, type ExpenseItemRow } from "./expense-form";
+  import { applyCategory, categoryChoices, type ExpenseItemRow } from "./expense-form";
 
   type Props = {
     items: ExpenseItemRow[];
     editable: boolean;
     reverseCharge: boolean;
     totals: { subtotal: number; vatAmount: number; total: number };
+    /** Archived ones included; an item offers only those it already carries. */
     curatedCategories: ExpenseCategory[];
     categorySuggestions: string[];
     /** Shown below the table; the row lists say which controls to mark invalid. */
@@ -35,10 +36,13 @@
   const FREE_TEXT_CATEGORY = "";
   const CATEGORY_LIST_ID = "expense-categories";
 
-  const categoryItems = $derived([
+  const categoryItems = (item: ExpenseItemRow) => [
     { value: FREE_TEXT_CATEGORY, label: "— frei eintragen —" },
-    ...curatedCategories.map((c) => ({ value: String(c.id), label: c.name })),
-  ]);
+    ...categoryChoices(curatedCategories, item.categoryId ?? null),
+  ];
+
+  const carriesArchivedCategory = (item: ExpenseItemRow) =>
+    curatedCategories.some((c) => c.id === item.categoryId && c.archived);
 
   function removeItem(idx: number) {
     items = items.filter((_, i) => i !== idx);
@@ -76,12 +80,12 @@
         <td class="py-1.5">
           <div class="flex flex-col gap-1">
             <Select
-              items={categoryItems}
+              items={categoryItems(item)}
               value={item.categoryId ? String(item.categoryId) : FREE_TEXT_CATEGORY}
               onValueChange={(v) => applyCategory(item, curatedCategories.find((c) => String(c.id) === v))}
               disabled={!editable}
               aria-label="Kategorie der Position {idx + 1}"
-              class="px-2 @3xl:px-3"
+              class="px-2 *:first:truncate @3xl:px-3"
             />
             {#if !item.categoryId}
               <Input
@@ -91,6 +95,8 @@
                 disabled={!editable}
                 class="px-2 text-xs @3xl:px-3"
               />
+            {:else if carriesArchivedCategory(item)}
+              <span class="px-2 text-xs text-muted-foreground @3xl:px-3">archiviert</span>
             {/if}
           </div>
         </td>

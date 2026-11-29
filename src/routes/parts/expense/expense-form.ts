@@ -105,6 +105,19 @@ export function itemInputFromRow(row: ExpenseItemRow): ExpenseItemInput {
   };
 }
 
+/**
+ * The categories an item can pick: the active ones, plus the archived one it already carries,
+ * so an older expense still shows its category.
+ */
+export function categoryChoices(
+  categories: ExpenseCategory[],
+  selectedId: number | null,
+): { value: string; label: string }[] {
+  return categories
+    .filter((c) => !c.archived || c.id === selectedId)
+    .map((c) => ({ value: String(c.id), label: c.archived ? `${c.name} (archiviert)` : c.name }));
+}
+
 /** The DATEV account is resolved per category and SKR at export time; only an account typed in is stored. */
 export function applyCategory(item: ExpenseItemRow, category: ExpenseCategory | undefined): void {
   if (!category) {

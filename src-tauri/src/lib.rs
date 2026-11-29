@@ -81,6 +81,11 @@ fn build_migrations() -> Vec<Migration> {
             "v0.27_kleinunternehmer_periods",
             "0033_v0.27_kleinunternehmer_periods"
         ),
+        (
+            35,
+            "v0.27_expense_category_audit",
+            "0034_v0.27_expense_category_audit"
+        ),
     ]
 }
 

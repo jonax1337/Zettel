@@ -2,7 +2,6 @@
   import SettingsFormPage from "./SettingsFormPage.svelte";
   import PrepaymentsEditor from "./PrepaymentsEditor.svelte";
   import PauschalReserveField from "./PauschalReserveField.svelte";
-  import ExpenseCategoryEuerList from "./ExpenseCategoryEuerList.svelte";
   import KleinunternehmerStatusField from "./KleinunternehmerStatusField.svelte";
   import type { Settings } from "$lib/db/schema";
   import { Input, Select, Textarea, FormSection, FieldGrid, Field, CheckField } from "$lib/ui";
@@ -136,13 +135,5 @@
 
     <FormSection level={3} title="Pauschale Rücklage">
       <PauschalReserveField bind:enabled={s.usePauschalTaxReserve} bind:percent={s.pauschalTaxPercent} />
-    </FormSection>
-
-    <FormSection level={3}
-      title="Ausgabenkategorien für die Anlage EÜR"
-      description="Bestimmt, in welcher Zeile der Anlage EÜR die Ausgaben einer Kategorie erscheinen. Ausgaben ohne Kategorie landen in „Übrige unbeschränkt abziehbare Betriebsausgaben“. Änderungen gelten sofort, nicht erst mit „Speichern“."
-    >
-      <ExpenseCategoryEuerList />
-    </FormSection>
-  {/snippet}
+    </FormSection>  {/snippet}
 </SettingsFormPage>

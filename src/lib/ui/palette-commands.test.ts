@@ -58,7 +58,8 @@ describe("palette commands", () => {
     expect(found("logo")).toContain("/settings/company");
     expect(found("dokumente")).toContain("/settings/documents");
     expect(found("erweitert")).toContain("/settings/advanced");
-    expect(found("eür")).toContain("/settings/tax");
+    expect(found("eür")).toContain("/settings/categories");
+    expect(found("skr04")).toContain("/settings/categories");
   });
 
   it("names the settings pages after the sub-navigation", () => {
