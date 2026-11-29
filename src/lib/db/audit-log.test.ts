@@ -86,6 +86,12 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: { column: "valid_from", value: 172800 },
   },
+  {
+    table: "expense_categories",
+    insertSql: "INSERT INTO expense_categories (name, euer_kz) VALUES ('Hosting', '228')",
+    parentColumn: null,
+    changed: { column: "euer_kz", value: "183" },
+  },
 ];
 
 let db: SqliteDatabase;

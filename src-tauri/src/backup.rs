@@ -40,7 +40,7 @@ use crate::tenants::{self, active_documents_root_for};
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
 /// highest migration version in `lib.rs` (a test in `lib.rs` checks the
 /// latter).
-pub(crate) const CURRENT_SCHEMA: u32 = 34;
+pub(crate) const CURRENT_SCHEMA: u32 = 35;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
@@ -1676,18 +1676,22 @@ mod tests {
         (periods, flag)
     }
 
+    /// The migrations before the one that adds `kleinunternehmer_periods` (schema 34).
+    const MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS: usize = 33;
+
     #[test]
     fn the_kleinunternehmer_migration_starts_the_periods_from_the_current_flag() {
         let dir = TempDir::new("migrate-ku-periods");
         let path = dir.path().join("zettel.db");
         let migrations = crate::build_migrations();
-        let conn = migrated_db(&path, migrations.len() - 1);
+        let conn = migrated_db(&path, MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS);
         conn.execute_batch(
             "INSERT OR IGNORE INTO settings (id) VALUES (1);
              UPDATE settings SET is_kleinunternehmer = 0;",
         )
         .unwrap();
-        conn.execute_batch(migrations.last().unwrap().sql).unwrap();
+        conn.execute_batch(migrations[MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS].sql)
+            .unwrap();
         drop(conn);
 
         assert_eq!(kleinunternehmer_state(&path), (vec![(0, 0)], 0));
@@ -1706,7 +1710,7 @@ mod tests {
                  INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (1735686000, 1);",
             )
             .unwrap();
-        let staged_db = migrated_db(&staged, all_migrations - 1);
+        let staged_db = migrated_db(&staged, MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS);
         staged_db
             .execute_batch(
                 "INSERT OR IGNORE INTO settings (id) VALUES (1);
