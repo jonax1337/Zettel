@@ -138,7 +138,7 @@ Auswertung → „Anlage EÜR" fasst Betriebseinnahmen und Betriebsausgaben eine
 - **Zahlungsdatum (Zufluss/Abfluss):** Maßgeblich ist, wann Geld fließt, nicht das Rechnungsdatum. Eine Rechnung zählt anteilig in den Jahren, in denen Zahlungen darauf erfasst sind. Stornorechnungen mindern die Einnahmen erst, wenn die Erstattung als Zahlung auf der Stornorechnung erfasst ist.
 - **Nicht enthalten:** AfA, Anlagevermögen, private Nutzung, USt-Zahlungen und -Erstattungen ans Finanzamt sowie Sonderfälle. Diese Posten trägst du selbst nach bzw. klärst sie mit dem Steuerberater.
 - **Brutto oder netto:** Ob Ausgaben brutto (Kleinunternehmer) oder netto mit Vorsteuer verbucht werden, richtet sich nach der Besteuerung **am Rechnungsdatum der Ausgabe**. Der Status hat ein Datum (Einstellungen → Steuern → „Wechsel erfassen“), ein Wechsel ändert abgeschlossene Jahre deshalb nicht.
-- **Zeilennummern:** hinterlegt für die Formulare **2025** und **2026**; für andere Jahre zeigt Zettel das nächstliegende Formular und weist darauf hin. Welche Ausgabenkategorie in welcher Zeile erscheint, legst du unter Einstellungen → Steuern → „Ausgabenkategorien für die Anlage EÜR" fest; Ausgaben ohne Kategorie landen in „Übrige unbeschränkt abziehbare Betriebsausgaben".
+- **Zeilennummern:** hinterlegt für die Formulare **2025** und **2026**; für andere Jahre zeigt Zettel das nächstliegende Formular und weist darauf hin. Welche Ausgabenkategorie in welcher Zeile erscheint, legst du unter Einstellungen → Ausgabenkategorien fest; Ausgaben ohne Kategorie landen in „Übrige unbeschränkt abziehbare Betriebsausgaben".
 - **Export:** nur als CSV, kein PDF.
 
 ## Steuer-Rücklage

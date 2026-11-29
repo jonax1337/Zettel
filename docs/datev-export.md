@@ -68,7 +68,8 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 
 1. Ein am Posten eingetragenes **DATEV-Konto** (Katalog-Vorgabe oder von Hand).
 2. Das Konto der gewählten **Ausgaben-Kategorie** für den gewählten Kontenrahmen
-   (die zehn mitgelieferten Kategorien tragen SKR03- und SKR04-Konten).
+   (die zehn mitgelieferten Kategorien tragen SKR03- und SKR04-Konten; Konten und
+   eigene Kategorien legst du unter Einstellungen → Ausgabenkategorien fest).
 3. Das Standardkonto aus der Tabelle oben, nach USt-Satz bzw. Reverse Charge.
    Ausgaben, deren Rechnungsdatum in die Zeit als Kleinunternehmer fällt
    (Einstellungen → Steuern), gehen auf das Konto ohne Vorsteuerabzug: Ohne
@@ -76,9 +77,11 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
    bleiben auch dann auf dem § 13b-Konto; ob das für Kleinunternehmer passt,
    klärt die Steuerberatung.
 
-Achtung: Wählst du im Formular eine Kategorie, trägt Zettel deren **SKR03**-Konto
-als DATEV-Konto am Posten ein (Punkt 1). Wer SKR04 exportiert, sollte diese Konten
-prüfen und gegebenenfalls leeren, damit Punkt 2 greift.
+Ausgaben, die mit v0.22 erfasst wurden, tragen das **SKR03**-Konto ihrer Kategorie
+als DATEV-Konto am Posten. Solange es dem SKR03-Konto der Kategorie entspricht,
+zählt es nicht als eingetragen: Beim SKR04-Export gilt das SKR04-Konto der
+Kategorie. Änderst du das SKR03-Konto einer Kategorie, entfernt Zettel diese Kopien
+an ihren Posten, damit beide Kontenrahmen das Konto der Kategorie nehmen.
 
 ## Was ein Beleg in DATEV-Zeilen wird
 

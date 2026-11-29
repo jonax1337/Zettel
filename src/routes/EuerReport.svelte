@@ -74,7 +74,7 @@
   <ReportToolbar>
     <Select class="h-8 w-24 text-[13px]" bind:value={yearStr} items={yearItems} aria-label="Jahr" />
     {#snippet actions()}
-      <Button variant="ghost" size="sm" href="/settings/tax" class="group">
+      <Button variant="ghost" size="sm" href="/settings/categories" class="group">
         Ausgabenkategorien zuordnen
         <ChevronRight class="transition-transform group-hover:translate-x-0.5" />
       </Button>

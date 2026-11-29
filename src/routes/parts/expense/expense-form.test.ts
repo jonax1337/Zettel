@@ -8,6 +8,7 @@ import {
   applyCategory,
   applyInvoiceExtract,
   applyTextExtract,
+  categoryChoices,
   commitPendingPrices,
   emptyExpenseForm,
   emptyItemRow,
@@ -277,6 +278,27 @@ describe("applyCategory", () => {
     const row = emptyItemRow({ categoryId: 1, category: "Hosting", datevAccount: "4999" });
     applyCategory(row, undefined);
     expect([row.categoryId, row.category, row.datevAccount]).toEqual([null, "Hosting", "4999"]);
+  });
+});
+
+describe("categoryChoices", () => {
+  const category = (id: number, name: string, archived: boolean) => ({ id, name, archived }) as ExpenseCategory;
+  const categories = [category(1, "Software", false), category(2, "Altes Abo", true), category(3, "Reisekosten", false)];
+
+  it("offers only the active categories to an item without an archived one", () => {
+    expect(categoryChoices(categories, null)).toEqual([
+      { value: "1", label: "Software" },
+      { value: "3", label: "Reisekosten" },
+    ]);
+    expect(categoryChoices(categories, 1).map((c) => c.value)).toEqual(["1", "3"]);
+  });
+
+  it("keeps the archived category an item already carries, marked as archived", () => {
+    expect(categoryChoices(categories, 2)).toEqual([
+      { value: "1", label: "Software" },
+      { value: "2", label: "Altes Abo (archiviert)" },
+      { value: "3", label: "Reisekosten" },
+    ]);
   });
 });
 

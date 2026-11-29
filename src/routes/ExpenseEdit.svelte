@@ -169,7 +169,7 @@
   }
 
   $effect(() => {
-    const lookups = Promise.all([listVendors(), listCategories(), listCuratedCategories()])
+    const lookups = Promise.all([listVendors(), listCategories(), listCuratedCategories({ includeArchived: true })])
       .then(([loadedVendors, suggestions, curated]) => {
         vendors = loadedVendors;
         categorySuggestions = suggestions;

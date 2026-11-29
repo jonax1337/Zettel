@@ -32,6 +32,7 @@
   import Settings from "./routes/Settings.svelte";
   import SettingsCompany from "./routes/settings/Company.svelte";
   import SettingsTax from "./routes/settings/Tax.svelte";
+  import SettingsExpenseCategories from "./routes/settings/ExpenseCategories.svelte";
   import SettingsDocuments from "./routes/settings/Documents.svelte";
   import SettingsEInvoice from "./routes/settings/EInvoice.svelte";
   import SettingsMail from "./routes/settings/Mail.svelte";
@@ -115,6 +116,7 @@
     "/settings": Settings,
     "/settings/company": SettingsCompany,
     "/settings/tax": SettingsTax,
+    "/settings/categories": SettingsExpenseCategories,
     "/settings/documents": SettingsDocuments,
     "/settings/einvoice": SettingsEInvoice,
     "/settings/mail": SettingsMail,

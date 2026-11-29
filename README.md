@@ -96,7 +96,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 ### Buchhaltungs-Light
 - **Ausgaben** (Eingangsrechnungen) mit Drop-Zone für ZUGFeRD-PDFs (automatisches Parsing) und OCR-Light-Fallback (Text-Layer-Extraktion, kein Tesseract)
 - **Lieferanten-Verwaltung** mit USt-IdNr.-Matching beim Drop
-- **Kuratierte Ausgaben-Kategorien** mit SKR03- und SKR04-Konten-Mapping (Software, Hardware, Reise, …)
+- **Ausgabenkategorien** mit SKR03- und SKR04-Konto und Zeile der Anlage EÜR: zehn mitgelieferte (Software, Hardware, Reise, …), eigene anlegen, umbenennen und archivieren
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
 - **Bank-Import** für CAMT.053 (XML) und MT940 (Text) mit Auto-Match auf Rechnungsnummer / Betrag / Kunde
 - **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände und Stornos in einem Buchungsstapel
@@ -249,7 +249,6 @@ Ziel für 1.0: Zettel schließt die Steuer ab, vom Beleg bis zur abgegebenen Mel
 
 - Englische UI (PDF auf Englisch existiert seit v0.16, die App-UI ist noch nur Deutsch)
 - AfA / Anlageverzeichnis (die Anlage EÜR enthält AfA und Anlagevermögen bislang nicht)
-- Eigene Ausgaben-Kategorien in den Settings anlegen und verwalten (Schema steht; unter Einstellungen → Steuern lässt sich bisher nur die Anlage-EÜR-Zeile je Kategorie wählen)
 
 Was bereits drin ist: [`CHANGELOG.md`](./CHANGELOG.md).
 
