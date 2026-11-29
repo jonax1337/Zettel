@@ -6,6 +6,17 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Added
+- **Kleinunternehmer-Status mit Datum.** Unter Einstellungen → Steuern erfasst du einen Wechsel zwischen Kleinunternehmerregelung und Regelbesteuerung ab einem Tag; der bisherige Schalter galt rückwirkend für alle Jahre. Anlage EÜR, UStVA, Steuer-Rücklage und DATEV-Export werten jede Ausgabe nach dem Status an ihrem Rechnungsdatum aus: Ein Wechsel zum 1. Januar lässt das Vorjahr unverändert, auch für Belege, die erst danach erfasst werden. Ein Wechsel liegt nach dem zuletzt erfassten und nicht in der Zukunft, der letzte lässt sich zurücknehmen. Vor dem Erfassen nennt Zettel ausgestellte Rechnungen und Entwürfe ab diesem Tag, denn beide behalten den Status, mit dem sie angelegt wurden. Bestehende Datenbanken übernehmen den bisherigen Schalter als Status „von Anfang an“ (Migration 0033, Tabelle `kleinunternehmer_periods` im Änderungsprotokoll); die Teil-Wiederherstellung eines älteren Backups leitet ihn aus dessen Einstellungen ab.
+- **Umsatzgrenzen für Kleinunternehmer auf der Übersicht.** Solange du Kleinunternehmer:in bist, zeigt die Übersicht den Gesamtumsatz des laufenden Jahres gegen 100.000 € und den des Vorjahres gegen 25.000 € (§ 19 UStG). Gezählt werden die Zahlungseingänge auf Rechnungen in Zettel, netto und ohne sonstige Leistungen mit Leistungsort im Ausland; genau auf der Grenze gilt sie als eingehalten. Die Aufgabenliste warnt ab 80 % der 100.000 €, meldet jede überschrittene Grenze mit „Wechsel erfassen“ und kündigt ab 25.000 € im laufenden Jahr die Regelbesteuerung für das Folgejahr an, mit dem Hinweis, dass im Gründungsjahr schon 25.000 € die Grenze sind.
+
+### Changed
+- **DATEV-Export: Ausgaben aus der Zeit als Kleinunternehmer** gehen auf das Aufwandskonto ohne Vorsteuerabzug (SKR03 3200, SKR04 5200) statt auf die Konten mit automatischer Vorsteuer (3400/3300 bzw. 5400/5300). Ein Konto am Posten oder an der Kategorie hat weiter Vorrang, Reverse-Charge-Bezüge bleiben auf 3123/5923.
+- **Einrichtungsassistent** setzt die Besteuerung nur, solange es noch keine Rechnungen oder Ausgaben gibt, und sagt sonst, dass ein Wechsel unter Einstellungen → Steuern erfasst wird.
+
+### Fixed
+- **UStVA, Kennzahl 66** zählte Vorsteuer aus Ausgaben mit, die in die Zeit als Kleinunternehmer fallen.
+
 ## [0.26.0]
 
 ### Added
