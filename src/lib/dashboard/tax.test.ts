@@ -100,6 +100,35 @@ describe("computeTaxRücklage in a year that ends the Kleinunternehmer status", 
   });
 });
 
+describe("computeTaxRücklage with § 13b purchases", () => {
+  function seedReverseChargeExpense(net: number): void {
+    sqlite
+      .current!.prepare(
+        `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
+         VALUES ('paid', ?, ?, ?, 0, 1)`,
+      )
+      .run(ISSUED_IN_YEAR, net, net);
+  }
+
+  it("leaves the USt-Schuld unchanged outside the time as Kleinunternehmer, as tax and Vorsteuer cancel out", async () => {
+    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
+    seedReverseChargeExpense(50_000);
+
+    expect((await computeTaxRücklage(PAST_YEAR)).ustSchuldYtdCent).toBe(19_000);
+  });
+
+  it("adds the § 13b tax a Kleinunternehmer owes without deducting it", async () => {
+    sqlite.current!.exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    seedInvoice({ subtotal: 100_000, vatAmount: 0, total: 100_000 });
+    seedReverseChargeExpense(50_000);
+
+    const result = await computeTaxRücklage(PAST_YEAR);
+
+    expect(result.ustSchuldYtdCent).toBe(9_500);
+    expect(result.flags.isKleinunternehmer).toBe(true);
+  });
+});
+
 describe("computeTaxRücklage currency handling", () => {
   it("counts a USD invoice by its frozen EUR value, not by its USD cents", async () => {
     // 1.000,00 USD net + 190,00 USD VAT, frozen as 920,00 EUR gross => 773,11 EUR net, 146,89 EUR VAT

@@ -187,27 +187,46 @@ describe("convertGroupsToEur (Soll-Versteuerung)", () => {
 });
 
 describe("sumReverseChargePurchases", () => {
-  it("splits purchases by the supplier's seat", () => {
+  it("splits purchases by the supplier's seat and owes 19 % on each, deductible outside the Kleinunternehmer time", () => {
     expect(
       sumReverseChargePurchases([
-        { reverse_charge_type: "intra_eu", net: 4_000 },
-        { reverse_charge_type: "third_country", net: 1_500 },
+        { reverse_charge_type: "intra_eu", is_kleinunternehmer: 0, net: 4_000 },
+        { reverse_charge_type: "third_country", is_kleinunternehmer: 0, net: 1_500 },
       ]),
-    ).toEqual({ netIntraEu: 4_000, netThirdCountry: 1_500 });
+    ).toEqual({ netIntraEu: 4_000, netThirdCountry: 1_500, taxIntraEu: 760, taxThirdCountry: 285, deductibleTax: 1_045 });
+  });
+
+  it("owes the tax on purchases from the time as Kleinunternehmer without deducting it", () => {
+    expect(
+      sumReverseChargePurchases([
+        { reverse_charge_type: "intra_eu", is_kleinunternehmer: 1, net: 10_000 },
+        { reverse_charge_type: "intra_eu", is_kleinunternehmer: 0, net: 2_000 },
+      ]),
+    ).toMatchObject({ netIntraEu: 12_000, taxIntraEu: 1_900 + 380, deductibleTax: 380 });
+  });
+
+  it("rounds the tax to the cent per group", () => {
+    // 19 % of 10,05 EUR = 1,9095 EUR.
+    expect(
+      sumReverseChargePurchases([{ reverse_charge_type: "third_country", is_kleinunternehmer: 0, net: 1_005 }]),
+    ).toMatchObject({ taxThirdCountry: 191, deductibleTax: 191 });
   });
 
   it("ignores rows without a reverse-charge type", () => {
-    expect(sumReverseChargePurchases([{ reverse_charge_type: "none", net: 900 }])).toEqual({
+    expect(sumReverseChargePurchases([{ reverse_charge_type: "none", is_kleinunternehmer: 0, net: 900 }])).toEqual({
       netIntraEu: 0,
       netThirdCountry: 0,
+      taxIntraEu: 0,
+      taxThirdCountry: 0,
+      deductibleTax: 0,
     });
   });
 });
 
 describe("buildUstvaReport", () => {
   const purchases: ReverseChargePurchaseRow[] = [
-    { reverse_charge_type: "intra_eu", net: 4_000 },
-    { reverse_charge_type: "third_country", net: 1_500 },
+    { reverse_charge_type: "intra_eu", is_kleinunternehmer: 0, net: 4_000 },
+    { reverse_charge_type: "third_country", is_kleinunternehmer: 0, net: 1_500 },
   ];
   const issuedInQuarter: InvoiceGroupRow[] = [
     invoiceGroup({ invoice_id: 1, vat_rate: 19, net: 10_000 }),
@@ -259,6 +278,19 @@ describe("buildUstvaReport", () => {
     expect(amounts["21"]).toBe(0);
   });
 
+  it("reports the tax on §13b purchases in Kennzahl 47 and 85 and deducts it in Kennzahl 67", async () => {
+    vi.mocked(select).mockImplementation(async (sql: string) => {
+      if (sql.includes("GROUP BY e.reverse_charge_type")) return purchases as never;
+      return [] as never;
+    });
+
+    const report = await buildUstvaReport(2026, 1, "accrual");
+    const amounts = amountsByKz(report);
+
+    expect([amounts["47"], amounts["85"], amounts["67"]]).toEqual([760, 285, 1_045]);
+    expect(report.rows.map((r) => r.kz)).toEqual(["81", "86", "41", "21", "43", "45", "46", "47", "84", "85", "66", "67"]);
+  });
+
   it("takes Kennzahl 81 from the issue date under Soll-Versteuerung", async () => {
     mockDb();
 
@@ -282,7 +314,7 @@ describe("buildUstvaReport", () => {
   it("truncates every Bemessungsgrundlage to whole euros but keeps cents on the Vorsteuer", async () => {
     vi.mocked(select).mockImplementation(async (sql: string) => {
       if (sql.includes("GROUP BY e.reverse_charge_type"))
-        return [{ reverse_charge_type: "intra_eu", net: 4_099 }] as never;
+        return [{ reverse_charge_type: "intra_eu", is_kleinunternehmer: 0, net: 4_099 }] as never;
       if (sql.includes("GROUP BY i.id, ii.vat_rate"))
         return [invoiceGroup({ invoice_id: 1, vat_rate: 19, net: 10_099 })] as never;
       if (sql.includes("SUM(e.vat_amount)")) return [{ vat: 1_999 }] as never;
@@ -299,6 +331,7 @@ describe("buildUstvaReport", () => {
       "81", "86", "41", "21", "43", "45", "46", "84",
     ]);
     expect(report.rows.find((r) => r.kz === "66")?.wholeEuros).toBe(false);
+    expect(amounts["47"]).toBe(779);
   });
 
   it("takes Kennzahl 66 from the stored expense VAT instead of recomputing it with SQL ROUND", async () => {

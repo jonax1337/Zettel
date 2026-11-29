@@ -105,14 +105,19 @@
       {@const running = isUstvaQuarterRunning(report, nowUnix())}
       {#if summary.kind === "computed"}
         <StatRow>
-          <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81 und 86" />
-          <Stat label="Abziehbare Vorsteuer" value={centsToEur(summary.inputVatCent)} hint="KZ 66" />
-          <Stat
-            label={payableLabel(summary.payableCent, running)}
-            value={centsToEur(Math.abs(summary.payableCent))}
-            hint="ohne § 13b-Fälle"
-          />
+          <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47 und 85" />
+          <Stat label="Abziehbare Vorsteuer" value={centsToEur(summary.inputVatCent)} hint="KZ 66 und 67" />
+          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(Math.abs(summary.payableCent))} />
         </StatRow>
+      {:else if summary.kind === "kleinunternehmerReverseCharge"}
+        <StatRow>
+          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(summary.payableCent)} hint="KZ 47 und 85" />
+        </StatRow>
+        <Notice>
+          Im ganzen Quartal Kleinunternehmer (§ 19 UStG), aber mit Bezügen nach § 13b UStG: Die Umsatzsteuer darauf
+          schuldest du selbst und kannst sie nicht als Vorsteuer abziehen. Für dieses Quartal gibst du deshalb eine
+          Voranmeldung ab (§ 18 Abs. 4a UStG).
+        </Notice>
       {:else}
         <Notice>
           Im ganzen Quartal Kleinunternehmer (§ 19 UStG): Du schuldest keine Umsatzsteuer und kannst keine Vorsteuer abziehen.

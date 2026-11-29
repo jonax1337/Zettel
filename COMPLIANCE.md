@@ -129,7 +129,7 @@ Zettel unterstützt den Kleinunternehmer-Modus als First-Class-Feature. Der Stat
 
 ## Umsatzsteuer-Voranmeldung (UStVA)
 
-Zettel **bereitet vor**, aber **versendet nicht**. Der UStVA-Report (Auswertung → UStVA) zeigt die Kennzahlen 81/86/41/21/43/45/46/84/66 pro Quartal (für § 13b-Bezüge nur die Bemessungsgrundlage; die Steuer in 47/85 und die Vorsteuer in 67 ergänzt du selbst). Diese werden in das ELSTER-Formular oder beim Steuerberater eingetragen. Eine Übermittlung an ELSTER ist **noch nicht implementiert**; sie ist das Ziel für 1.0 (siehe [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md)). Die Verantwortung für die abgegebenen Werte bleibt auch dann bei dir.
+Zettel **bereitet vor**, aber **versendet nicht**. Der UStVA-Report (Auswertung → UStVA) zeigt die Kennzahlen 81/86/41/21/43/45/46/47/84/85/66/67 pro Quartal. Für § 13b-Bezüge rechnet Zettel die Steuer (47/85) zum Regelsatz von 19 %, weil Reverse-Charge-Posten keinen eigenen Satz tragen; ein Bezug zum ermäßigten Satz muss von Hand korrigiert werden. Dieselbe Steuer ist Vorsteuer (67), außer bei Eingangsrechnungen aus der Zeit als Kleinunternehmer: Als Kleinunternehmer schuldest du die Steuer auf § 13b-Bezüge trotzdem (§ 13b Abs. 5 UStG), kannst sie nicht abziehen und gibst für das Quartal eine Voranmeldung ab (§ 18 Abs. 4a UStG); der Report nennt dann diese Zahllast. Diese werden in das ELSTER-Formular oder beim Steuerberater eingetragen. Eine Übermittlung an ELSTER ist **noch nicht implementiert**; sie ist das Ziel für 1.0 (siehe [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md)). Die Verantwortung für die abgegebenen Werte bleibt auch dann bei dir.
 
 ## Anlage EÜR
 

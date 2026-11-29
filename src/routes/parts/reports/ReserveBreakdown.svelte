@@ -70,7 +70,7 @@
     <tr>
       <td>Umsatzsteuer-Schuld bis heute</td>
       <td class="text-right tabular-nums">
-        {#if result.flags.isKleinunternehmer}
+        {#if result.flags.isKleinunternehmer && result.ustSchuldYtdCent === 0}
           <span class="whitespace-nowrap text-muted-foreground">entfällt, Kleinunternehmer (§ 19 UStG)</span>
         {:else}
           {centsToEur(result.ustSchuldYtdCent)}

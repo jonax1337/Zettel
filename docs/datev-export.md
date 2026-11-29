@@ -72,7 +72,9 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 3. Das Standardkonto aus der Tabelle oben, nach USt-Satz bzw. Reverse Charge.
    Ausgaben, deren Rechnungsdatum in die Zeit als Kleinunternehmer fällt
    (Einstellungen → Steuern), gehen auf das Konto ohne Vorsteuerabzug: Ohne
-   Vorsteuerabzug ist der Bruttobetrag der Aufwand.
+   Vorsteuerabzug ist der Bruttobetrag der Aufwand. Reverse-Charge-Bezüge
+   bleiben auch dann auf dem § 13b-Konto; ob das für Kleinunternehmer passt,
+   klärt die Steuerberatung.
 
 Achtung: Wählst du im Formular eine Kategorie, trägt Zettel deren **SKR03**-Konto
 als DATEV-Konto am Posten ein (Punkt 1). Wer SKR04 exportiert, sollte diese Konten

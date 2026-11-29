@@ -85,7 +85,7 @@ export const EUER_LINES: EuerLineDef[] = [
     label: "Gezahlte und nach § 15 UStG abziehbare Vorsteuerbeträge",
     kind: "expense",
     filledBy: "expenses",
-    hint: "Nicht bei Kleinunternehmern. Die Umsatzsteuer aus § 13b-Bezügen ist hier nicht enthalten.",
+    hint: "Nicht bei Kleinunternehmern. Vorsteuer aus § 13b-Bezügen gehört laut amtlicher Anleitung nicht hierher.",
   },
   {
     kz: "186",

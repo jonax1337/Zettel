@@ -29,6 +29,13 @@ describe("ustvaFigure", () => {
     });
   });
 
+  it("shows the § 13b tax a Kleinunternehmer owes", () => {
+    expect(ustvaFigure(quarter4, { kind: "kleinunternehmerReverseCharge", payableCent: 9_500 }, at(2026, 11, 27))).toEqual({
+      value: centsToEur(9_500),
+      caption: "Zahllast aus § 13b im 4. Quartal bisher",
+    });
+  });
+
   it("shows no Zahllast for a Kleinunternehmer", () => {
     expect(ustvaFigure(quarter4, { kind: "kleinunternehmer" }, at(2026, 11, 27))).toEqual({
       value: "entfällt",

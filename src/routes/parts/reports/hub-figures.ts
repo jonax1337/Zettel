@@ -10,6 +10,12 @@ export type ReportFigure = { value: string; caption: string };
 export function ustvaFigure(report: UstvaReport, summary: UstvaSummary, nowUnix: number): ReportFigure {
   if (summary.kind === "kleinunternehmer") return { value: "entfällt", caption: "Kleinunternehmer (§ 19 UStG)" };
   const since = isUstvaQuarterRunning(report, nowUnix) ? " bisher" : "";
+  if (summary.kind === "kleinunternehmerReverseCharge") {
+    return {
+      value: centsToEur(summary.payableCent),
+      caption: `Zahllast aus § 13b im ${report.quarter}. Quartal${since}`,
+    };
+  }
   return {
     value: centsToEur(Math.abs(summary.payableCent)),
     caption: `${payableNoun(summary.payableCent)} im ${report.quarter}. Quartal${since}`,
