@@ -9,6 +9,7 @@ type SqliteDatabase = {
 };
 
 const sqlite = vi.hoisted(() => ({ current: null as SqliteDatabase | null }));
+const settings = vi.hoisted(() => ({ taxReserveExpensesGross: false }));
 vi.mock("$lib/db/client", () => ({
   select: async (query: string, bindings: SqliteValue[] = []) =>
     sqlite.current!.prepare(query).all(...bindings),
@@ -17,7 +18,7 @@ vi.mock("$lib/db/tax-prepayments", () => ({ sumPrepaymentsForYear: async () => 0
 vi.mock("$lib/db/queries", () => ({
   loadSettings: async () => ({
     isKleinunternehmer: false,
-    taxReserveExpensesGross: false,
+    taxReserveExpensesGross: settings.taxReserveExpensesGross,
     otherIncomeAnnualCent: 0,
     legalForm: "freelancer",
     taxFilingStatus: "single",
@@ -58,7 +59,45 @@ beforeEach(() => {
       subtotal INTEGER, vat_amount INTEGER, total INTEGER, eur_total_cent INTEGER);
     CREATE TABLE expenses (
       id INTEGER PRIMARY KEY, status TEXT, issue_date INTEGER,
-      subtotal INTEGER, total INTEGER, vat_amount INTEGER, is_reverse_charge INTEGER)`);
+      subtotal INTEGER, total INTEGER, vat_amount INTEGER, is_reverse_charge INTEGER);
+    CREATE TABLE kleinunternehmer_periods (id INTEGER PRIMARY KEY, valid_from INTEGER, is_kleinunternehmer INTEGER);
+    INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (0, 0);`);
+  settings.taxReserveExpensesGross = false;
+});
+
+describe("computeTaxRücklage in a year that ends the Kleinunternehmer status", () => {
+  const SWITCH = fromIsoDate("2023-07-01");
+
+  function seedExpense(issueDate: number, net: number, vat: number): void {
+    sqlite
+      .current!.prepare(
+        `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
+         VALUES ('paid', ?, ?, ?, ?, 0)`,
+      )
+      .run(issueDate, net, net + vat, vat);
+  }
+
+  beforeEach(() => {
+    sqlite.current!.exec(`UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1;
+      INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${SWITCH}, 0);`);
+    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
+    seedExpense(ISSUED_IN_YEAR, 10_000, 1_900);
+    seedExpense(fromIsoDate("2023-08-01"), 20_000, 3_800);
+  });
+
+  it("deducts input VAT only from the expenses after the switch", async () => {
+    const result = await computeTaxRücklage(PAST_YEAR);
+
+    expect(result.ustSchuldYtdCent).toBe(19_000 - 3_800);
+    expect(result.flags.isKleinunternehmer).toBe(false);
+  });
+
+  it("counts only the expenses from the time as Kleinunternehmer gross when opted in", async () => {
+    settings.taxReserveExpensesGross = true;
+    const result = await computeTaxRücklage(PAST_YEAR);
+
+    expect(result.profitYtdCent).toBe(100_000 - 11_900 - 20_000);
+  });
 });
 
 describe("computeTaxRücklage currency handling", () => {

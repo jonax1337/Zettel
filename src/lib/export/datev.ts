@@ -116,6 +116,8 @@ type DatevExpenseInput = {
   items: ExpenseItem[];
   vendorName: string;
   vendorVatId: string | null;
+  /** Status at the expense's date: without input VAT deduction its positions go to the account without Vorsteuer. */
+  isKleinunternehmer: boolean;
 };
 
 // ----- Helpers -----
@@ -276,12 +278,9 @@ function bookingsForInvoice(input: DatevInvoiceInput, accounts: DatevAccountMap)
   }));
 }
 
-function expenseAccountFor(
-  vatRate: number,
-  isReverseCharge: boolean,
-  accounts: DatevAccountMap,
-): number {
-  if (isReverseCharge) return accounts.expenseReverseCharge;
+function expenseAccountFor(vatRate: number, input: DatevExpenseInput, accounts: DatevAccountMap): number {
+  if (input.expense.isReverseCharge) return accounts.expenseReverseCharge;
+  if (input.isKleinunternehmer) return accounts.expenseExempt;
   if (vatRate === 19) return accounts.expense19;
   if (vatRate === 7) return accounts.expense7;
   return accounts.expenseExempt;
@@ -293,16 +292,12 @@ type ExpenseGroup = { key: string; account: number; gross: number };
  * Gross amount per (account, effective rate). An explicit
  * `expense_items.datev_account` overrides the default account of the position.
  */
-function grossByAccountAndRate(
-  items: ExpenseItem[],
-  isReverseCharge: boolean,
-  accounts: DatevAccountMap,
-): ExpenseGroup[] {
+function grossByAccountAndRate(input: DatevExpenseInput, accounts: DatevAccountMap): ExpenseGroup[] {
+  const isReverseCharge = input.expense.isReverseCharge;
   const groups = new Map<string, ExpenseGroup>();
-  for (const item of items) {
+  for (const item of input.items) {
     const account =
-      Number.parseInt(item.datevAccount ?? "", 10) ||
-      expenseAccountFor(item.vatRate, isReverseCharge, accounts);
+      Number.parseInt(item.datevAccount ?? "", 10) || expenseAccountFor(item.vatRate, input, accounts);
     const rate = isReverseCharge ? 0 : item.vatRate;
     const vat = isReverseCharge ? 0 : lineVat(item);
     const key = `${account}|${rate}`;
@@ -318,14 +313,14 @@ function grossByAccountAndRate(
  * Haben = Sammel-Kreditor. Stornierte Eingangsrechnungen drehen Soll/Haben.
  */
 function bookingsForExpense(input: DatevExpenseInput, accounts: DatevAccountMap): Booking[] {
-  const { expense, items, vendorName, vendorVatId } = input;
+  const { expense, vendorName, vendorVatId } = input;
   const isRc = expense.isReverseCharge;
   const isCancelled = expense.status === "cancelled";
 
   const belegdatum = new Date(expense.issueDate * 1000);
   const label = isCancelled ? "Storno" : "Eingangsrechnung";
   const vendorReference = expense.number ? ` (${expense.number})` : "";
-  return grossByAccountAndRate(items, isRc, accounts).map(({ account, gross }) => ({
+  return grossByAccountAndRate(input, accounts).map(({ account, gross }) => ({
     amountCents: gross,
     debit: account,
     credit: accounts.kreditor,

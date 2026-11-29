@@ -57,6 +57,8 @@ export type EuerExpense = {
   number: string;
   currency: string;
   isReverseCharge: boolean;
+  /** Status at the expense's date: a Kleinunternehmer cannot deduct the input VAT, so the expense counts gross. */
+  isKleinunternehmer: boolean;
   total: number;
   vatAmount: number;
   items: EuerExpenseItem[];
@@ -167,8 +169,8 @@ function kzOf(item: EuerExpenseItem): string {
   return item.euerKz !== null && CATEGORY_KZ.has(item.euerKz) ? item.euerKz : EUER_KZ.expenseOther;
 }
 
-function addExpense(amounts: Amounts, expense: EuerExpense, isKleinunternehmer: boolean): void {
-  const bookGross = isKleinunternehmer && !expense.isReverseCharge;
+function addExpense(amounts: Amounts, expense: EuerExpense): void {
+  const bookGross = expense.isKleinunternehmer && !expense.isReverseCharge;
 
   if (bookGross) {
     const grossShares = apportion(
@@ -180,7 +182,7 @@ function addExpense(amounts: Amounts, expense: EuerExpense, isKleinunternehmer: 
   }
   for (const item of expense.items) addTo(amounts, kzOf(item), item.lineTotal);
   // A § 13b purchase carries no deductible input VAT: the owed tax is deducted at once.
-  const deductsInputVat = !isKleinunternehmer && !expense.isReverseCharge;
+  const deductsInputVat = !expense.isKleinunternehmer && !expense.isReverseCharge;
   if (deductsInputVat && expense.vatAmount !== 0) addTo(amounts, EUER_KZ.expenseInputVat, expense.vatAmount);
 }
 
@@ -237,8 +239,6 @@ export type EuerInput = {
   invoices: EuerInvoice[];
   /** Expenses paid in the year. */
   expenses: EuerExpense[];
-  /** Kleinunternehmer book expenses gross because they cannot deduct input VAT. */
-  isKleinunternehmer: boolean;
   /** Unix seconds, inclusive. */
   from: number;
   to: number;
@@ -247,7 +247,7 @@ export type EuerInput = {
 export function composeEuerReport(input: EuerInput): EuerReport {
   const amounts: Amounts = new Map();
   for (const invoice of input.invoices) addInvoiceIncome(amounts, invoice, input.from, input.to);
-  for (const expense of input.expenses) addExpense(amounts, expense, input.isKleinunternehmer);
+  for (const expense of input.expenses) addExpense(amounts, expense);
 
   const incomeSum = sumLines(amounts, "income");
   const expenseSum = sumLines(amounts, "expense");

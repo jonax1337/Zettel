@@ -40,7 +40,7 @@ use crate::tenants::{self, active_documents_root_for};
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
 /// highest migration version in `lib.rs` (a test in `lib.rs` checks the
 /// latter).
-pub(crate) const CURRENT_SCHEMA: u32 = 33;
+pub(crate) const CURRENT_SCHEMA: u32 = 34;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
@@ -86,15 +86,20 @@ const INVOICE_TABLES: [&str; 11] = [
     "recurring_invoice_items",
     "recurring_invoices",
 ];
-const SETTINGS_TABLES: [&str; 1] = ["settings"];
+/// The Kleinunternehmer periods travel with the settings, whose
+/// `is_kleinunternehmer` flag mirrors the latest of them.
+const SETTINGS_TABLES: [&str; 2] = ["kleinunternehmer_periods", "settings"];
 /// Restorable tables created after `MIN_PARTIAL_RESTORE_SCHEMA`: a backup
-/// without them simply had no rows yet.
-const TABLES_NEWER_THAN_MIN_PARTIAL_SCHEMA: [&str; 4] = [
+/// without them simply had no rows yet, except for the Kleinunternehmer
+/// periods, which are derived from the restored settings instead.
+const TABLES_NEWER_THAN_MIN_PARTIAL_SCHEMA: [&str; 5] = [
     "invoice_payments",
     "invoice_seals",
+    "kleinunternehmer_periods",
     "projects",
     "time_entries",
 ];
+const KLEINUNTERNEHMER_PERIODS_TABLE: &str = "kleinunternehmer_periods";
 /// Of those, the tables holding work that is entered independently of the
 /// invoices: a backup that predates them says nothing about it, so the live
 /// rows stay (payments and seals, in contrast, belong to the replaced invoices
@@ -1034,6 +1039,9 @@ fn restore_sections(
         ))
         .map_err(|e| format!("{table}: {e}"))?;
     }
+    if missing_in_backup.contains(&KLEINUNTERNEHMER_PERIODS_TABLE) {
+        start_kleinunternehmer_periods_from_settings(&tx)?;
+    }
     let unlinked_time_entries = if kept_live.contains(&TIME_ENTRIES_TABLE) {
         unlink_time_entries_from_invoices(&tx)?
     } else {
@@ -1061,6 +1069,16 @@ fn restore_sections(
     recreate_triggers(&tx, &triggers)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(outcome)
+}
+
+/// A backup from before schema 34 knows the Kleinunternehmer status only as
+/// the flag in its settings; like migration 0033, it applies from the beginning.
+fn start_kleinunternehmer_periods_from_settings(conn: &rusqlite::Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "INSERT INTO main.kleinunternehmer_periods (valid_from, is_kleinunternehmer)
+         SELECT 0, is_kleinunternehmer FROM main.settings WHERE id = 1;",
+    )
+    .map_err(|e| format!("{KLEINUNTERNEHMER_PERIODS_TABLE}: {e}"))
 }
 
 /// Live projects belong to the live customers. A backup that predates time
@@ -1639,6 +1657,71 @@ mod tests {
                 sections: sections(true, false, true)
             }
         );
+    }
+
+    fn kleinunternehmer_state(path: &Path) -> (Vec<(i64, i64)>, i64) {
+        let conn = Connection::open(path).unwrap();
+        let periods = conn
+            .prepare("SELECT valid_from, is_kleinunternehmer FROM kleinunternehmer_periods ORDER BY valid_from")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let flag = conn
+            .query_row("SELECT is_kleinunternehmer FROM settings", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        (periods, flag)
+    }
+
+    #[test]
+    fn the_kleinunternehmer_migration_starts_the_periods_from_the_current_flag() {
+        let dir = TempDir::new("migrate-ku-periods");
+        let path = dir.path().join("zettel.db");
+        let migrations = crate::build_migrations();
+        let conn = migrated_db(&path, migrations.len() - 1);
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO settings (id) VALUES (1);
+             UPDATE settings SET is_kleinunternehmer = 0;",
+        )
+        .unwrap();
+        conn.execute_batch(migrations.last().unwrap().sql).unwrap();
+        drop(conn);
+
+        assert_eq!(kleinunternehmer_state(&path), (vec![(0, 0)], 0));
+    }
+
+    #[test]
+    fn restoring_settings_from_a_backup_without_periods_starts_them_from_its_flag() {
+        let dir = TempDir::new("restore-ku-periods");
+        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
+        let all_migrations = crate::build_migrations().len();
+        let live_db = migrated_db(&live, all_migrations);
+        live_db
+            .execute_batch(
+                "INSERT OR IGNORE INTO settings (id) VALUES (1);
+                 UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0;
+                 INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (1735686000, 1);",
+            )
+            .unwrap();
+        let staged_db = migrated_db(&staged, all_migrations - 1);
+        staged_db
+            .execute_batch(
+                "INSERT OR IGNORE INTO settings (id) VALUES (1);
+                 UPDATE settings SET is_kleinunternehmer = 0;",
+            )
+            .unwrap();
+        drop((live_db, staged_db));
+        assert_eq!(
+            kleinunternehmer_state(&live),
+            (vec![(0, 0), (1735686000, 1)], 1)
+        );
+
+        restore_sections(&live, &staged, sections(false, false, true)).unwrap();
+
+        assert_eq!(kleinunternehmer_state(&live), (vec![(0, 0)], 0));
     }
 
     #[test]

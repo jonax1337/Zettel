@@ -43,6 +43,7 @@ function expense(overrides: Partial<EuerExpense> = {}): EuerExpense {
     number: "EX-2026-0001",
     currency: "EUR",
     isReverseCharge: false,
+    isKleinunternehmer: false,
     total: 0,
     vatAmount: 0,
     items: [],
@@ -52,14 +53,15 @@ function expense(overrides: Partial<EuerExpense> = {}): EuerExpense {
 
 function report(
   year: number,
+  /** `isKleinunternehmer` stamps that status onto every expense. */
   input: { invoices?: EuerInvoice[]; expenses?: EuerExpense[]; isKleinunternehmer?: boolean } = {},
 ): EuerReport {
   const { start, end } = periodForYear(year);
+  const { isKleinunternehmer } = input;
   return composeEuerReport({
     year,
     invoices: input.invoices ?? [],
-    expenses: input.expenses ?? [],
-    isKleinunternehmer: input.isKleinunternehmer ?? false,
+    expenses: (input.expenses ?? []).map((e) => (isKleinunternehmer === undefined ? e : { ...e, isKleinunternehmer })),
     from: start,
     to: end - 1,
   });
@@ -302,6 +304,15 @@ describe("composeEuerReport expenses", () => {
     expect(amount(r, "183")).toBe(5_950);
     expect(amount(r, "185")).toBeNull();
     expect(amount(r, "199")).toBe(17_850);
+  });
+
+  it("books each expense by the status at its own date, in a year with a switch", () => {
+    const beforeSwitch = expense({ isKleinunternehmer: true, total: 11_900, vatAmount: 1_900, items: [software] });
+    const afterSwitch = expense({ isKleinunternehmer: false, total: 11_900, vatAmount: 1_900, items: [software] });
+    const r = report(2026, { expenses: [beforeSwitch, afterSwitch] });
+
+    expect(amount(r, "228")).toBe(21_900);
+    expect(amount(r, "185")).toBe(1_900);
   });
 
   it("books a reverse-charge purchase net without input VAT", () => {

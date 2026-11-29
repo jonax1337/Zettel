@@ -227,7 +227,6 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
     ["bank_name", s.bankName ?? ""],
     ["bank_iban", normalizeIban(s.bankIban ?? "")],
     ["bank_bic", s.bankBic ?? ""],
-    ["is_kleinunternehmer", toSqlBool(s.isKleinunternehmer)],
     ["kleinunternehmer_note", s.kleinunternehmerNote ?? ""],
     ["invoice_number_format", s.invoiceNumberFormat ?? d.invoiceNumberFormat],
     ["offer_number_format", s.offerNumberFormat ?? d.offerNumberFormat],
@@ -280,7 +279,8 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
  * Saves the editable settings. Number counters and the auto-backup stamp are
  * left out on purpose: they change in the background (issuing a document,
  * auto-backup), and a form loaded earlier would write stale values back.
- * They have their own targeted updates below.
+ * They have their own targeted updates below. The Kleinunternehmer status is
+ * left out as well: it changes from a date on (`kleinunternehmer.ts`).
  *
  * Every other column is written, so this takes the whole record: a field left
  * out would be stored empty or as its default.

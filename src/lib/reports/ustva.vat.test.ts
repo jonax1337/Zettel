@@ -35,7 +35,9 @@ beforeEach(() => {
   sqlite.current = new DatabaseSync(":memory:") as SqliteDatabase;
   sqlite.current.exec(
     `CREATE TABLE expenses (
-       id INTEGER PRIMARY KEY, status TEXT, is_reverse_charge INTEGER, issue_date INTEGER, vat_amount INTEGER)`,
+       id INTEGER PRIMARY KEY, status TEXT, is_reverse_charge INTEGER, issue_date INTEGER, vat_amount INTEGER);
+     CREATE TABLE kleinunternehmer_periods (valid_from INTEGER, is_kleinunternehmer INTEGER);
+     INSERT INTO kleinunternehmer_periods VALUES (0, 0);`,
   );
 });
 

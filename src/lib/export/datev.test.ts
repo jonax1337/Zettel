@@ -240,6 +240,24 @@ describe("buildDatevCsv (bookings)", () => {
       ["119,00", '"S"'],
     ]);
   });
+
+  it("books the expense of a Kleinunternehmer gross on the account without Vorsteuer, unless a position names one", () => {
+    const expense = {
+      expense: { number: "ER-2", internalNumber: "EX-2026-0002", issueDate, isReverseCharge: false, status: "open" },
+      items: [
+        { lineTotal: 10000, vatRate: 19, datevAccount: null },
+        { lineTotal: 2000, vatRate: 19, datevAccount: "4930" },
+      ],
+      vendorName: "Lieferant",
+      vendorVatId: null,
+      isKleinunternehmer: true,
+    } as never;
+    const rows = bookingRows(buildDatevCsv({ expenses: [expense] }, opts, now));
+    expect(rows.map((r) => [r[COLUMN_AMOUNT], r[COLUMN_ACCOUNT]])).toEqual([
+      ["119,00", "3200"],
+      ["23,80", "4930"],
+    ]);
+  });
 });
 
 describe("datevRangeError", () => {

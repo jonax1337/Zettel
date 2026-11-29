@@ -1,6 +1,7 @@
 export interface ExpenseSums {
   netCent: number;
-  grossCent: number;
+  /** Like `netCent`, but expenses dated in the time as Kleinunternehmer count gross. */
+  netWithKleinunternehmerGrossCent: number;
 }
 
 export interface ReserveExpenseSettings {
@@ -13,6 +14,7 @@ export function deductsExpensesGross(settings: ReserveExpenseSettings): boolean 
   return settings.isKleinunternehmer && settings.taxReserveExpensesGross;
 }
 
-export function deductibleExpenseCent(sums: ExpenseSums, settings: ReserveExpenseSettings): number {
-  return deductsExpensesGross(settings) ? sums.grossCent : sums.netCent;
+/** Gross counts only for expenses from the time as Kleinunternehmer; afterwards the input VAT is deductible. */
+export function deductibleExpenseCent(sums: ExpenseSums, taxReserveExpensesGross: boolean): number {
+  return taxReserveExpensesGross ? sums.netWithKleinunternehmerGrossCent : sums.netCent;
 }

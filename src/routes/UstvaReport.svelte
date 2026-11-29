@@ -2,16 +2,14 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import {
-    buildUstvaReport,
     formatUstvaAmount,
-    summarizeUstva,
+    loadUstvaQuarter,
     ustvaToCsv,
     VAT_ACCOUNTING_LABELS,
     type Quarter,
     type UstvaReport,
     type UstvaSummary,
   } from "$lib/reports/ustva";
-  import { loadSettings } from "$lib/db/queries";
   import { formatDate, nowUnix } from "$lib/utils/date";
   import { centsToEur } from "$lib/utils/money";
   import { Download } from "$lib/brand-icons";
@@ -50,9 +48,7 @@
   const ustva = createQueryState<{ report: UstvaReport; summary: UstvaSummary } | null>(null, async () => {
     const year = Number.parseInt(yearStr, 10);
     const quarter = Number.parseInt(quarterStr, 10) as Quarter;
-    const { vatAccounting, isKleinunternehmer } = await loadSettings();
-    const report = await buildUstvaReport(year, quarter, vatAccounting);
-    return { report, summary: summarizeUstva(report, isKleinunternehmer) };
+    return await loadUstvaQuarter(year, quarter);
   });
   $effect(() => {
     ustva.reload();
@@ -119,7 +115,7 @@
         </StatRow>
       {:else}
         <Notice>
-          Als Kleinunternehmer (§ 19 UStG) schuldest du keine Umsatzsteuer und kannst keine Vorsteuer abziehen.
+          Im ganzen Quartal Kleinunternehmer (§ 19 UStG): Du schuldest keine Umsatzsteuer und kannst keine Vorsteuer abziehen.
           Umsatzsteuer, Vorsteuer und Zahllast entfallen deshalb.
         </Notice>
       {/if}

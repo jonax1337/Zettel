@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migratedDatabase, type SqliteDatabase, type SqliteState } from "$lib/db/sqlite-test-db";
 
 const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
@@ -10,6 +10,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 import { loadKpis } from "$lib/dashboard/queries";
 import { periodForQuarter, periodForYear, type Quarter } from "$lib/dashboard/period";
 import { listCategories, setCategoryEuerKz } from "$lib/db/expense-categories";
+import { recordKleinunternehmerChange } from "$lib/db/kleinunternehmer";
 import { buildEuerReport } from "./euer-load";
 import { buildUstvaReport } from "./ustva";
 import { cashBasisNetByRate, loadCashBasisRows } from "./ustva-cash";
@@ -177,7 +178,8 @@ beforeEach(() => {
   sqlite.current = migratedDatabase();
   db().exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')");
   db().exec("INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Lieferant')");
-  db().exec("UPDATE settings SET vat_accounting = 'cash', is_kleinunternehmer = 0 WHERE id = 1");
+  db().exec("UPDATE settings SET vat_accounting = 'cash' WHERE id = 1");
+  db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
 });
 
 describe("buildEuerReport on a migrated database", () => {
@@ -204,11 +206,44 @@ describe("buildEuerReport on a migrated database", () => {
 
   it("books Kleinunternehmer expenses gross", async () => {
     seedYear();
-    db().exec("UPDATE settings SET is_kleinunternehmer = 1 WHERE id = 1");
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     const report = await buildEuerReport(YEAR);
 
     expect(amountOf(report, "185")).toBeNull();
     expect(amountOf(report, "221")).toBe(1_190);
+  });
+
+  describe("after a switch from Kleinunternehmer to Regelbesteuerung on 1 January", () => {
+    const SWITCH = Math.floor(new Date(YEAR, 0, 1).getTime() / 1000);
+    const lateReceipt = { number: "EX-LATE", issuedAt: at(12, 10, YEAR - 1), paidAt: at(1, 5), items: [{ category: null, net: 1_000 }], vat: 190 };
+    const oldYearExpense = { number: "EX-OLD", issuedAt: at(6, 1, YEAR - 1), paidAt: at(6, 3, YEAR - 1), items: [{ category: null, net: 2_000 }], vat: 380 };
+
+    beforeEach(async () => {
+      db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+      vi.useFakeTimers({ now: new Date(YEAR, 1, 1), toFake: ["Date"] });
+      seedPaidExpense(oldYearExpense);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("leaves the EÜR of the Kleinunternehmer year unchanged", async () => {
+      const before = await buildEuerReport(YEAR - 1);
+      await recordKleinunternehmerChange(SWITCH);
+      const after = await buildEuerReport(YEAR - 1);
+
+      expect(amountOf(after, "183")).toBe(2_380);
+      expect(amountOf(after, "185")).toBeNull();
+      expect(after.lines).toEqual(before.lines);
+    });
+
+    it("books a receipt dated before the switch gross, although it is entered and paid after it", async () => {
+      await recordKleinunternehmerChange(SWITCH);
+      seedPaidExpense(lateReceipt);
+      seedPaidExpense({ number: "EX-NEW", issuedAt: at(1, 10), paidAt: at(1, 12), items: [{ category: null, net: 3_000 }], vat: 570 });
+      const report = await buildEuerReport(YEAR);
+
+      expect(amountOf(report, "183")).toBe(1_190 + 3_000);
+      expect(amountOf(report, "185")).toBe(570);
+    });
   });
 
   // Holds only because every document is paid in the year it was issued: the UStVA

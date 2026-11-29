@@ -39,11 +39,29 @@ type CashInvoice = {
   groups: RateNet[];
 };
 
+const DOMESTIC_SQL = "i.reverse_charge_type NOT IN ('intra_eu','third_country')";
+/** Taxable in Germany (§ 1 Abs. 1 Nr. 1 UStG): all but services whose place of supply is abroad. */
+const TAXABLE_IN_GERMANY_SQL =
+  "NOT (i.reverse_charge_type IN ('intra_eu','third_country') AND i.supply_kind = 'services')";
+
 /**
  * Domestic invoices (no reverse charge) with at least one payment in the
  * period, with their cumulative payments before and through the period.
  */
 export async function loadCashBasisRows(from: number, to: number): Promise<CashBasisRow[]> {
+  return await loadPaidInvoiceGroups(from, to, DOMESTIC_SQL);
+}
+
+/**
+ * Like {@link loadCashBasisRows}, for every invoice taxable in Germany, tax-free
+ * exports and intra-EU supplies of goods included: the basis of the Gesamtumsatz
+ * of § 19 Abs. 2 UStG.
+ */
+export async function loadTaxableTurnoverRows(from: number, to: number): Promise<CashBasisRow[]> {
+  return await loadPaidInvoiceGroups(from, to, TAXABLE_IN_GERMANY_SQL);
+}
+
+async function loadPaidInvoiceGroups(from: number, to: number, scopeSql: string): Promise<CashBasisRow[]> {
   return await select<CashBasisRow>(
     `WITH paid AS (
        SELECT invoice_id,
@@ -68,7 +86,7 @@ export async function loadCashBasisRows(from: number, to: number): Promise<CashB
      JOIN paid ON paid.invoice_id = i.id
      JOIN invoice_items ii ON ii.invoice_id = i.id
      WHERE i.status IN ('sent','partial','paid')
-       AND i.reverse_charge_type NOT IN ('intra_eu','third_country')
+       AND ${scopeSql}
      GROUP BY i.id, ii.vat_rate`,
     [from, to, from],
   );

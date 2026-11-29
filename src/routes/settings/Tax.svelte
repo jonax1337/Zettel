@@ -3,6 +3,7 @@
   import PrepaymentsEditor from "./PrepaymentsEditor.svelte";
   import PauschalReserveField from "./PauschalReserveField.svelte";
   import ExpenseCategoryEuerList from "./ExpenseCategoryEuerList.svelte";
+  import KleinunternehmerStatusField from "./KleinunternehmerStatusField.svelte";
   import type { Settings } from "$lib/db/schema";
   import { Input, Select, Textarea, FormSection, FieldGrid, Field, CheckField } from "$lib/ui";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
@@ -26,6 +27,9 @@
     { value: "0.08", label: "8 % (BY, BW)" },
     { value: "0.09", label: "9 % (übrige Länder)" },
   ];
+
+  // The status is saved on its own, from a date on; the form only follows it.
+  let isKleinunternehmer = $state<boolean | null>(null);
 </script>
 
 <SettingsFormPage
@@ -33,6 +37,7 @@
   description="Grundlage für Rechnungen, die UStVA und die Schätzung der Steuer-Rücklage."
 >
   {#snippet children(s)}
+    {@const kleinunternehmer = isKleinunternehmer ?? s.isKleinunternehmer}
     <FormSection level={3}>
       <FieldGrid>
         <Field label="Steuernummer" required={!s.vatId}>
@@ -45,12 +50,8 @@
           Für E-Rechnungen nach EN 16931 (BR-CO-26) brauchst du mindestens eine der beiden Angaben.
           Kleinunternehmer:innen geben die Steuernummer an. Die USt-IdNr. brauchst du für Reverse-Charge-Rechnungen.
         </p>
-        <CheckField
-          bind:checked={s.isKleinunternehmer}
-          label="Ich bin Kleinunternehmer:in nach § 19 UStG und weise keine Umsatzsteuer aus"
-          wide
-        />
-        {#if s.isKleinunternehmer}
+        <KleinunternehmerStatusField onchange={(value) => (isKleinunternehmer = value)} />
+        {#if kleinunternehmer}
           <Field label="Hinweistext nach § 19 UStG" wide>
             <Textarea rows={2} bind:value={s.kleinunternehmerNote} />
           </Field>
@@ -115,7 +116,7 @@
             class="max-w-xs"
           />
         </Field>
-        {#if s.isKleinunternehmer}
+        {#if kleinunternehmer}
           <CheckField
             bind:checked={s.taxReserveExpensesGross}
             label="Ausgaben in der Steuerrücklage brutto abziehen"

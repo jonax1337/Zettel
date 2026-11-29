@@ -1,5 +1,6 @@
 import { execute, insert, select } from "./client";
 import { buildDocumentFilter, listYears, MISSING_NAME, writeLineItems } from "./doc-queries";
+import { kleinunternehmerAtSql } from "./kleinunternehmer";
 import { drawNextNumber } from "./numbering";
 import type {
   Expense,
@@ -365,6 +366,8 @@ export type ExpenseForExport = {
   items: ExpenseItem[];
   vendorName: string;
   vendorVatId: string | null;
+  /** Status at the expense's date; a Kleinunternehmer could not deduct its input VAT. */
+  isKleinunternehmer: boolean;
 };
 
 async function loadItemsByExpense(expenseIds: number[]): Promise<Map<number, ExpenseItem[]>> {
@@ -390,8 +393,8 @@ export async function loadExpensesForExport(
   const statusFilter = opts.includeCancelled
     ? "status IN ('open','paid','cancelled')"
     : "status IN ('open','paid')";
-  const rows = await select<ExpenseRow>(
-    `SELECT * FROM expenses
+  const rows = await select<ExpenseRow & { kleinunternehmer_at_issue: number }>(
+    `SELECT *, ${kleinunternehmerAtSql("expenses.issue_date")} AS kleinunternehmer_at_issue FROM expenses
      WHERE ${statusFilter}
        AND issue_date >= ? AND issue_date <= ?
      ORDER BY issue_date ASC, id ASC`,
@@ -407,6 +410,7 @@ export async function loadExpensesForExport(
       items: itemsByExpense.get(r.id) ?? [],
       vendorName: vendor.name ?? MISSING_NAME,
       vendorVatId: vendor.vatId ?? null,
+      isKleinunternehmer: r.kleinunternehmer_at_issue === 1,
     };
   });
 }
