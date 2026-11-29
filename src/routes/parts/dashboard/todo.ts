@@ -2,6 +2,13 @@ import type { FollowUpGroup } from "$lib/dashboard/follow-up";
 import type { FollowUpItem } from "$lib/dashboard/queries";
 import type { DraftSummary } from "$lib/dashboard/overview-queries";
 import type { RecurringListRow } from "$lib/db/recurring";
+import {
+  CURRENT_YEAR_LIMIT_CENT,
+  limitState,
+  percentOfLimit,
+  PRIOR_YEAR_LIMIT_CENT,
+  type KleinunternehmerTurnover,
+} from "$lib/tax/kleinunternehmer-limits";
 import { formatDuration } from "$lib/time/duration";
 import { formatDate, SECONDS_PER_DAY, startOfDayUnix } from "$lib/utils/date";
 import { centsToEur } from "$lib/utils/money";
@@ -33,6 +40,8 @@ export type TodoSources = {
   followUps: FollowUpItem[];
   drafts: DraftSummary;
   unbilled: UnbilledTime;
+  /** Null when the Kleinunternehmer status does not apply now. */
+  kleinunternehmer: KleinunternehmerTurnover | null;
 };
 
 const URGENCY_RANK: Record<TodoUrgency, number> = { late: 0, due: 1, calm: 2 };
@@ -142,10 +151,61 @@ function invoiceDrafts({ drafts }: TodoSources): TodoItem[] {
   ];
 }
 
+const TAX_SETTINGS_HREF = "/settings/tax";
+
+/** The one limit that matters most right now; a switch is recorded in the tax settings. */
+function kleinunternehmerLimit({ kleinunternehmer: turnover }: TodoSources): TodoItem[] {
+  if (!turnover) return [];
+  const { year, currentYearCent, priorYearCent } = turnover;
+  const received = `${centsToEur(currentYearCent)} netto eingenommen`;
+  const recordSwitch: TodoAction = { kind: "link", label: "Wechsel erfassen", href: TAX_SETTINGS_HREF };
+  const show: TodoAction = { kind: "link", label: "Ansehen", href: TAX_SETTINGS_HREF };
+
+  if (limitState(priorYearCent, PRIOR_YEAR_LIMIT_CENT) === "exceeded") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "late",
+      title: `Umsatz ${year - 1} über 25.000 €: seit 1. Januar gilt die Regelbesteuerung`,
+      detail: `${centsToEur(priorYearCent)} im Vorjahr. Rechnungen ab dem 1.1.${year} weisen Umsatzsteuer aus.`,
+      action: recordSwitch,
+    }];
+  }
+  const current = limitState(currentYearCent, CURRENT_YEAR_LIMIT_CENT);
+  if (current === "exceeded") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "late",
+      title: `Umsatz ${year} über 100.000 €: die Kleinunternehmerregelung ist beendet`,
+      detail: `${received}. Ab dem Umsatz, mit dem die Grenze überschritten wurde, gilt die Regelbesteuerung.`,
+      action: recordSwitch,
+    }];
+  }
+  if (current === "near") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "due",
+      title: `Umsatz ${year} bei ${percentOfLimit(currentYearCent, CURRENT_YEAR_LIMIT_CENT)} % der 100.000-€-Grenze`,
+      detail: `${received}. Mit dem Umsatz, der die Grenze überschreitet, endet die Regelung sofort.`,
+      action: show,
+    }];
+  }
+  if (limitState(currentYearCent, PRIOR_YEAR_LIMIT_CENT) === "exceeded") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "calm",
+      title: `Umsatz ${year} über 25.000 €: ab 1.1.${year + 1} gilt die Regelbesteuerung`,
+      detail: `${received}. Im Gründungsjahr gilt die Grenze von 25.000 € schon für das laufende Jahr.`,
+      action: show,
+    }];
+  }
+  return [];
+}
+
 /** What needs doing, most urgent first; only what exists, so an empty list means nothing to do. */
 export function buildTodoItems(sources: TodoSources): TodoItem[] {
   return [
     ...overdueInvoices(sources),
+    ...kleinunternehmerLimit(sources),
     ...dueTemplates(sources),
     ...expiringOffers(sources),
     ...followUpItems(sources),

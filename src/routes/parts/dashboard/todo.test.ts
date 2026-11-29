@@ -15,6 +15,7 @@ const NOTHING: TodoSources = {
   followUps: [],
   drafts: { count: 0, total: 0, unconvertedCount: 0 },
   unbilled: { minutes: 0, amountCent: 0, projectCount: 0 },
+  kleinunternehmer: null,
 };
 
 const todo = (overrides: Partial<TodoSources>) => buildTodoItems({ ...NOTHING, ...overrides });
@@ -32,6 +33,53 @@ const followUp = (overrides: Partial<FollowUpItem>): FollowUpItem => ({
 describe("buildTodoItems", () => {
   it("has nothing to list when there is nothing to do", () => {
     expect(todo({})).toEqual([]);
+  });
+
+  describe("Kleinunternehmer limits", () => {
+    const turnover = (currentYearCent: number, priorYearCent = 0) => ({ year: 2026, currentYearCent, priorYearCent });
+    const limitItem = (currentYearCent: number, priorYearCent = 0) =>
+      todo({ kleinunternehmer: turnover(currentYearCent, priorYearCent) });
+
+    it("stays quiet up to 25.000 € and below 80 % of 100.000 €", () => {
+      expect(limitItem(2_500_000)).toEqual([]);
+      expect(limitItem(1_000_000, 2_500_000)).toEqual([]);
+    });
+
+    it("announces the Regelbesteuerung for next year above 25.000 €, with the founding-year rule", () => {
+      const [item] = limitItem(2_500_001);
+      expect(item).toMatchObject({ urgency: "calm", title: "Umsatz 2026 über 25.000 €: ab 1.1.2027 gilt die Regelbesteuerung" });
+      expect(item.detail).toContain("Gründungsjahr");
+    });
+
+    it("warns from 80 % of 100.000 € and leads to the tax settings", () => {
+      const [item] = limitItem(8_000_000);
+      expect(item).toMatchObject({
+        urgency: "due",
+        title: "Umsatz 2026 bei 80 % der 100.000-€-Grenze",
+        action: { kind: "link", label: "Ansehen", href: "/settings/tax" },
+      });
+    });
+
+    it("still counts exactly 100.000 € as within the limit", () => {
+      expect(limitItem(10_000_000)[0]).toMatchObject({ urgency: "due", title: "Umsatz 2026 bei 100 % der 100.000-€-Grenze" });
+    });
+
+    it("asks to record the switch once 100.000 € are exceeded", () => {
+      expect(limitItem(10_000_001)[0]).toMatchObject({
+        urgency: "late",
+        title: "Umsatz 2026 über 100.000 €: die Kleinunternehmerregelung ist beendet",
+        action: { kind: "link", label: "Wechsel erfassen", href: "/settings/tax" },
+      });
+    });
+
+    it("puts a previous year above 25.000 € first: the status already ended on 1 January", () => {
+      const items = limitItem(9_000_000, 2_500_001);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        urgency: "late",
+        title: "Umsatz 2025 über 25.000 €: seit 1. Januar gilt die Regelbesteuerung",
+      });
+    });
   });
 
   it("words overdue invoices with sum and age of the oldest, and leads to the reminders", () => {

@@ -94,6 +94,7 @@
           followUps: overviewData.followUps,
           drafts: overviewData.drafts,
           unbilled: overviewData.unbilled,
+          kleinunternehmer: overviewData.kleinunternehmer,
         })
       : [],
   );
@@ -187,5 +188,9 @@
 </div>
 
 {#if overviewData}
-  <OverviewFacts customerCount={overviewData.customerCount} offerStats={overviewData.offerStats} />
+  <OverviewFacts
+    customerCount={overviewData.customerCount}
+    offerStats={overviewData.offerStats}
+    kleinunternehmer={overviewData.kleinunternehmer}
+  />
 {/if}
