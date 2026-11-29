@@ -83,6 +83,29 @@ zählt es nicht als eingetragen: Beim SKR04-Export gilt das SKR04-Konto der
 Kategorie. Änderst du das SKR03-Konto einer Kategorie, entfernt Zettel diese Kopien
 an ihren Posten, damit beide Kontenrahmen das Konto der Kategorie nehmen.
 
+### Vorgänge
+
+Vorgänge (Finanzen → Vorgänge) gehen mit einer Zeile je Vorgang gegen das Bank-
+oder Kassenkonto in den Stapel, zum Zahlungsdatum und brutto. Belegfeld 1 ist die
+Nummer des Vorgangs (`VG-…`). Fließt Geld ab, ist das Gegenkonto Soll und Bank
+bzw. Kasse Haben; fließt Geld zu, umgekehrt.
+
+| Sachverhalt | SKR03 | SKR04 |
+|---|---|---|
+| Bank | 1200 | 1800 |
+| Kasse (Zahlungsart „bar“) | 1000 | 1600 |
+| Privatentnahmen allgemein | 1800 | 2100 |
+| Privateinlagen | 1890 | 2180 |
+| Einkommensteuer (Privatsteuern) | 1810 | 2150 |
+| Umsatzsteuer-Vorauszahlungen (auch Erstattungen und Jahreszahlung) | 1780 | 3820 |
+| Gewerbesteuer | 4320 | 7610 |
+
+Sonstige Einnahmen gehen auf das Erlöskonto ihres Satzes (als Kleinunternehmer auf
+das steuerfreie), sonstige Ausgaben auf das Konto ihrer Kategorie, sonst auf das
+Aufwandskonto ihres Satzes. Die Konten stammen aus den DATEV-Kontenrahmen 2026
+(Art.-Nr. 11174 und 11175). Ob Umsatzsteuer für das Vorjahr auf ein eigenes Konto
+gehört, entscheidet die Steuerberatung beim Import.
+
 ## Was ein Beleg in DATEV-Zeilen wird
 
 - **Rechnungen:** eine Zeile pro USt-Satz. Sammel-Debitor ist Konto (Soll), das

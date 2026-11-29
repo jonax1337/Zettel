@@ -44,11 +44,22 @@ function isExplicitAccount(account: string | null, category: ExpenseCategory, sk
   return !isStaleSkr03Hint;
 }
 
-export function describeExportCounts(invoiceCount: number, expenseCount: number): string {
+export function describeExportCounts(invoiceCount: number, expenseCount: number, transactionCount = 0): string {
   const parts: string[] = [];
   if (invoiceCount) parts.push(`${invoiceCount} ${pluralize(invoiceCount, "Rechnung", "Rechnungen")}`);
   if (expenseCount) {
     parts.push(`${expenseCount} ${pluralize(expenseCount, "Ausgabe", "Ausgaben")}`);
   }
+  if (transactionCount) parts.push(`${transactionCount} ${pluralize(transactionCount, "Vorgang", "Vorgänge")}`);
   return parts.join(" + ");
+}
+
+/** The account of a Vorgang's category for the chosen SKR; null without a category or account. */
+export function transactionCategoryAccount(
+  categoryId: number | null,
+  categoriesById: Map<number, ExpenseCategory>,
+  skr: Skr,
+): string | null {
+  const category = categoryId === null ? undefined : categoriesById.get(categoryId);
+  return category ? accountForSkr(category, skr) : null;
 }

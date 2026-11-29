@@ -69,6 +69,15 @@ beforeEach(() => {
 });
 
 describe("loadGesamtumsatzCent", () => {
+  it("adds the net of other income received in the year, but no private deposit", async () => {
+    seedPaidInvoice({ net: 100_000, paidAt: at(YEAR, 3, 1) });
+    db().prepare("INSERT INTO transactions (kind, paid_at, amount_cent, vat_rate, vat_cent, description) VALUES (?, ?, ?, ?, ?, 'x')").run("income", at(YEAR, 4, 1), 11_900, 19, 1_900);
+    db().prepare("INSERT INTO transactions (kind, paid_at, amount_cent, description) VALUES (?, ?, ?, 'x')").run("income", at(YEAR - 1, 12, 31), 5_000);
+    db().prepare("INSERT INTO transactions (kind, paid_at, amount_cent, description) VALUES (?, ?, ?, 'x')").run("private_deposit", at(YEAR, 5, 1), 70_000);
+
+    expect(await loadGesamtumsatzCent(YEAR)).toBe(100_000 + 10_000);
+  });
+
   it("sums the net received in the year, exports and intra-EU goods included", async () => {
     seedPaidInvoice({ net: 1_000_000, paidAt: at(YEAR, 3, 1) });
     seedPaidInvoice({ net: 100_000, vat: 19_000, paidAt: at(YEAR, 4, 1) });

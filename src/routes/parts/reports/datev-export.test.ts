@@ -107,4 +107,9 @@ describe("describeExportCounts", () => {
     expect(describeExportCounts(2, 0)).toBe("2 Rechnungen");
     expect(describeExportCounts(0, 1)).toBe("1 Ausgabe");
   });
+
+  it("names Vorgänge as a third kind", () => {
+    expect(describeExportCounts(1, 0, 3)).toBe("1 Rechnung + 3 Vorgänge");
+    expect(describeExportCounts(0, 0, 1)).toBe("1 Vorgang");
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  ArrowUpDown,
   BarChart3,
   Clock,
   Download,
@@ -73,6 +74,13 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Auswertungen",
         icon: BarChart3,
         match: ["/export", "/validate"],
+      },
+      {
+        href: "/transactions",
+        label: "Vorgänge",
+        icon: ArrowUpDown,
+        keywords:
+          "sonstige einnahmen ausgaben ohne rechnung privatentnahme privateinlage steuerzahlung vorauszahlung erstattung finanzamt bar kasse",
       },
       { href: "/bank-import", label: "Bank-Abgleich", icon: Landmark, keywords: "bank-import kontoauszug" },
     ],
@@ -168,7 +176,7 @@ export const SETTINGS_PAGES = [
     label: "Steuern",
     group: "business",
     keywords:
-      "steuernummer ust-idnr umsatzsteuer kleinunternehmer kleinunternehmerregelung versteuerung rücklage vorauszahlung kirchensteuer",
+      "steuernummer ust-idnr umsatzsteuer kleinunternehmer kleinunternehmerregelung versteuerung rücklage kirchensteuer",
   },
   {
     href: "/settings/categories",
@@ -220,4 +228,9 @@ export const CREATE_ACTIONS = [
   { href: "/customers/new", label: "Neuer Kunde", keywords: "kunde anlegen erstellen" },
   { href: "/expenses/new", label: "Neue Ausgabe", keywords: "eingangsrechnung beleg ausgabe erfassen" },
   { href: "/vendors/new", label: "Neuer Lieferant", keywords: "lieferant anlegen erstellen" },
+  {
+    href: "/transactions/new",
+    label: "Neuer Vorgang",
+    keywords: "vorgang erfassen privatentnahme einlage steuerzahlung bar einnahme ohne rechnung",
+  },
 ] as const;

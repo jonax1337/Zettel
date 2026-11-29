@@ -5,6 +5,7 @@ import { monthKey, monthsIn, type Period } from "./period";
 import {
   EXPENSE_STATUSES,
   FORECAST_HORIZON_DAYS,
+  monthlyTransactionSums,
   openInvoiceRows,
   recurringEstimates,
   REVENUE_AMOUNT_SQL,
@@ -15,6 +16,7 @@ export type MonthAmount = { year: number; month: number; label: string; amount: 
 
 /** Net expenses per month of the period, counted like the expense KPI. */
 export async function monthlyExpensesNet(p: Period): Promise<MonthAmount[]> {
+  const otherExpenses = await monthlyTransactionSums("expense", p);
   const rows = await select<{ ym: string; n: number }>(
     `SELECT strftime('%Y-%m', issue_date, 'unixepoch', 'localtime') AS ym,
             COALESCE(SUM(subtotal), 0) AS n
@@ -29,7 +31,7 @@ export async function monthlyExpensesNet(p: Period): Promise<MonthAmount[]> {
     year: m.year,
     month: m.month,
     label: m.label,
-    amount: Math.round(netByMonthKey.get(monthKey(m)) ?? 0),
+    amount: Math.round(netByMonthKey.get(monthKey(m)) ?? 0) + (otherExpenses.get(monthKey(m))?.net ?? 0),
   }));
 }
 

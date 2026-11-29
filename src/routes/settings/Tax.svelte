@@ -1,6 +1,5 @@
 <script lang="ts">
   import SettingsFormPage from "./SettingsFormPage.svelte";
-  import PrepaymentsEditor from "./PrepaymentsEditor.svelte";
   import PauschalReserveField from "./PauschalReserveField.svelte";
   import KleinunternehmerStatusField from "./KleinunternehmerStatusField.svelte";
   import type { Settings } from "$lib/db/schema";
@@ -124,13 +123,6 @@
           />
         {/if}
       </FieldGrid>
-    </FormSection>
-
-    <FormSection level={3}
-      title="Geleistete ESt-Vorauszahlungen"
-      description="Beim Verlassen eines Feldes sofort gespeichert, nicht erst mit „Speichern“."
-    >
-      <PrepaymentsEditor />
     </FormSection>
 
     <FormSection level={3} title="Pauschale Rücklage">

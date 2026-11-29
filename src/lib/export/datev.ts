@@ -12,7 +12,8 @@
  * Format-Version 700 problemlos. Wer den klassischen cp1252-Strom braucht,
  * kann das beim Schreiben übersetzen.
  */
-import type { Expense, ExpenseItem, Invoice, InvoiceItem } from "$lib/db/schema";
+import type { Expense, ExpenseItem, Invoice, InvoiceItem, TaxType, Transaction } from "$lib/db/schema";
+import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
 import { CSV_LINE_BREAK, UTF8_BOM } from "$lib/utils/csv";
 
 export { UTF8_BOM };
@@ -44,6 +45,15 @@ export type DatevAccountMap = {
   expenseExempt: number;
   /** Aufwand Reverse-Charge-Bezug (§ 13b UStG). */
   expenseReverseCharge: number;
+  /** Geldkonten der Vorgänge. */
+  bank: number;
+  cash: number;
+  privateWithdrawal: number;
+  privateDeposit: number;
+  /** Einkommensteuer, Soli und Kirchensteuer des Einzelunternehmers. */
+  privateTaxes: number;
+  vatPrepayment: number;
+  tradeTax: number;
 };
 
 /** Zettel exports four-digit Sachkonten; accounts entered at a category must have this length. */
@@ -63,6 +73,13 @@ export const SKR03: DatevAccountMap = {
   expense7: 3300,
   expenseExempt: 3200,
   expenseReverseCharge: 3123,
+  bank: 1200,
+  cash: 1000,
+  privateWithdrawal: 1800,
+  privateDeposit: 1890,
+  privateTaxes: 1810,
+  vatPrepayment: 1780,
+  tradeTax: 4320,
 };
 
 export const SKR04: DatevAccountMap = {
@@ -79,6 +96,13 @@ export const SKR04: DatevAccountMap = {
   expense7: 5300,
   expenseExempt: 5200,
   expenseReverseCharge: 5923,
+  bank: 1800,
+  cash: 1600,
+  privateWithdrawal: 2100,
+  privateDeposit: 2180,
+  privateTaxes: 2150,
+  vatPrepayment: 3820,
+  tradeTax: 7610,
 };
 
 export type Skr = "SKR03" | "SKR04";
@@ -335,6 +359,68 @@ function bookingsForExpense(input: DatevExpenseInput, accounts: DatevAccountMap)
   }));
 }
 
+export type DatevTransactionInput = {
+  transaction: Transaction;
+  /** The category's account for the chosen SKR, as resolved for expense items; null for the default account. */
+  categoryAccount: string | null;
+  /** Status on the payment day: income carries no VAT, an expense goes to the account without input VAT. */
+  isKleinunternehmer: boolean;
+};
+
+function taxAccountFor(taxType: TaxType, accounts: DatevAccountMap): number {
+  if (taxType === "vat") return accounts.vatPrepayment;
+  if (taxType === "income_tax") return accounts.privateTaxes;
+  return accounts.tradeTax;
+}
+
+/** The account the Vorgang books against the bank or cash account, and whether money comes in. */
+function counterAccountFor(input: DatevTransactionInput, accounts: DatevAccountMap): number {
+  const { transaction: t, isKleinunternehmer } = input;
+  switch (t.kind) {
+    case "income":
+      if (isKleinunternehmer) return accounts.revenueExempt;
+      if (t.vatRate === 19) return accounts.revenue19;
+      if (t.vatRate === 7) return accounts.revenue7;
+      return accounts.revenueExempt;
+    case "expense": {
+      const explicit = Number.parseInt(input.categoryAccount ?? "", 10);
+      if (explicit) return explicit;
+      if (isKleinunternehmer) return accounts.expenseExempt;
+      if (t.vatRate === 19) return accounts.expense19;
+      if (t.vatRate === 7) return accounts.expense7;
+      return accounts.expenseExempt;
+    }
+    case "private_withdrawal":
+      return accounts.privateWithdrawal;
+    case "private_deposit":
+      return accounts.privateDeposit;
+    case "tax_payment":
+    case "tax_refund":
+      return taxAccountFor(t.taxType ?? "vat", accounts);
+  }
+}
+
+/**
+ * Vorgang → one booking on the bank or cash account. Money going out: Soll = counter account,
+ * Haben = Bank/Kasse; money coming in the other way round. Amounts are gross, like the invoices.
+ */
+function bookingForTransaction(input: DatevTransactionInput, accounts: DatevAccountMap): Booking {
+  const t = input.transaction;
+  const money = t.paymentMethod === "cash" ? accounts.cash : accounts.bank;
+  const counter = counterAccountFor(input, accounts);
+  const incoming = isIncoming(t.kind);
+  return {
+    amountCents: t.amountCent,
+    debit: incoming ? money : counter,
+    credit: incoming ? counter : money,
+    sollHaben: "S",
+    belegdatum: new Date(t.paidAt * 1000),
+    belegfeld1: transactionReference(t.id),
+    buchungstext: truncate(`${TRANSACTION_KIND_LABELS[t.kind]} ${t.description}`, MAX_BOOKING_TEXT_LENGTH),
+    euVatId: null,
+  };
+}
+
 // ----- CSV assembly -----
 
 /** DATEV-Spalten in der Reihenfolge laut Spec 7.00 (Auszug, nur Pflicht + EU). */
@@ -467,6 +553,7 @@ function rowFor(b: Booking): string {
 export type DatevBatchInput = {
   invoices?: DatevInvoiceInput[];
   expenses?: DatevExpenseInput[];
+  transactions?: DatevTransactionInput[];
 };
 
 /**
@@ -495,6 +582,7 @@ export function buildDatevCsv(
   const bookings = [
     ...(batch.invoices ?? []).flatMap((input) => bookingsForInvoice(input, opts.accounts)),
     ...(batch.expenses ?? []).flatMap((input) => bookingsForExpense(input, opts.accounts)),
+    ...(batch.transactions ?? []).map((input) => bookingForTransaction(input, opts.accounts)),
   ];
   const lines = [headerLine, columnLine, ...bookings.map(rowFor)];
   // DATEV erwartet CRLF.

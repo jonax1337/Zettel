@@ -1,7 +1,16 @@
 import { periodForYear } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
 import { kleinunternehmerAtSql } from "$lib/db/kleinunternehmer";
-import { composeEuerReport, type EuerExpense, type EuerInvoice, type EuerPayment, type EuerReport } from "./euer";
+import { loadTransactionsPaidBetween } from "$lib/db/transactions";
+import { euerYearOf } from "$lib/transactions/rules";
+import {
+  composeEuerReport,
+  type EuerExpense,
+  type EuerInvoice,
+  type EuerPayment,
+  type EuerReport,
+  type EuerTransaction,
+} from "./euer";
 
 type InvoiceRow = {
   id: number;
@@ -106,10 +115,25 @@ async function loadExpenses(from: number, to: number): Promise<EuerExpense[]> {
   }));
 }
 
+/** The first days of January in which a VAT payment for the previous year may still belong to it (§ 11 EStG). */
+const TEN_DAY_WINDOW_DAYS = 10;
+
+/** Vorgänge of the year's EÜR: paid in the year, or in the next January's first ten days for this year. */
+async function loadTransactions(year: number): Promise<EuerTransaction[]> {
+  const { start } = periodForYear(year);
+  const windowEnd = Math.floor(new Date(year + 1, 0, TEN_DAY_WINDOW_DAYS + 1).getTime() / 1000);
+  const rows = await loadTransactionsPaidBetween(start, windowEnd);
+  return rows.filter((t) => euerYearOf(t) === year);
+}
+
 export async function buildEuerReport(year: number): Promise<EuerReport> {
   const { start, end } = periodForYear(year);
   const from = start;
   const to = end - 1;
-  const [invoices, expenses] = await Promise.all([loadInvoices(from, to), loadExpenses(from, to)]);
-  return composeEuerReport({ year, invoices, expenses, from, to });
+  const [invoices, expenses, transactions] = await Promise.all([
+    loadInvoices(from, to),
+    loadExpenses(from, to),
+    loadTransactions(year),
+  ]);
+  return composeEuerReport({ year, invoices, expenses, transactions, from, to });
 }

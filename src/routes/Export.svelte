@@ -4,6 +4,7 @@
   import { Button, Input, Label, Select, Checkbox, DatePicker, toast } from "$lib/ui";
   import { loadInvoicesForExport } from "$lib/db/invoices";
   import { loadExpensesForExport } from "$lib/db/expenses";
+  import { loadTransactionsPaidBetween } from "$lib/db/transactions";
   import { listCategories as listCuratedCategories } from "$lib/db/expense-categories";
   import type { ExpenseCategory } from "$lib/db/schema";
   import {
@@ -19,6 +20,7 @@
     describeExportCounts,
     endOfDayUnix,
     fiscalYearStart,
+    transactionCategoryAccount,
     resolveItemAccounts,
   } from "./parts/reports/datev-export";
   import {
@@ -41,8 +43,9 @@
   let includeInvoices = $state(true);
   let includeExpenses = $state(true);
   let includeCancelled = $state(true);
+  let includeTransactions = $state(true);
   let busy = $state(false);
-  let preview = $state<{ invoices: number; expenses: number } | null>(null);
+  let preview = $state<{ invoices: number; expenses: number; transactions: number } | null>(null);
 
   const skrItems = [
     { value: "SKR03", label: "SKR03 (Standard)" },
@@ -56,18 +59,26 @@
   }
 
   async function loadDocuments(from: number, to: number) {
-    const invoices = includeInvoices ? await loadInvoicesForExport(from, to) : [];
-    if (!includeExpenses) return { invoices, expenses: [] };
-    const [rawExpenses, categoriesById] = await Promise.all([
-      loadExpensesForExport(from, to, { includeCancelled }),
+    const [invoices, rawExpenses, rawTransactions, categoriesById] = await Promise.all([
+      includeInvoices ? loadInvoicesForExport(from, to) : [],
+      includeExpenses ? loadExpensesForExport(from, to, { includeCancelled }) : [],
+      includeTransactions ? loadTransactionsPaidBetween(from, to + 1) : [],
       loadCategoriesById(),
     ]);
     const expenses = rawExpenses.map((expense) => ({
       ...expense,
       items: resolveItemAccounts(expense.items, categoriesById, skr),
     }));
-    return { invoices, expenses };
+    const transactions = rawTransactions.map((transaction) => ({
+      transaction,
+      categoryAccount: transactionCategoryAccount(transaction.categoryId, categoriesById, skr),
+      isKleinunternehmer: transaction.isKleinunternehmer,
+    }));
+    return { invoices, expenses, transactions };
   }
+
+  const documentCount = (d: { invoices: unknown[]; expenses: unknown[]; transactions: unknown[] }) =>
+    d.invoices.length + d.expenses.length + d.transactions.length;
 
   $effect(() => {
     saveDatevExportSettings({ beraternr, mandantennr, bezeichnung });
@@ -76,7 +87,7 @@
   // Every input the loader depends on is read here, because it reads some of them only after an await.
   $effect(() => {
     const [from, to] = [dateFromIso, dateToIso];
-    void [includeInvoices, includeExpenses, includeCancelled, skr];
+    void [includeInvoices, includeExpenses, includeCancelled, includeTransactions, skr];
     if (!from || !to) {
       preview = null;
       return;
@@ -84,7 +95,13 @@
     let stale = false;
     loadDocuments(fromIsoDate(from), endOfDayUnix(fromIsoDate(to)))
       .then((documents) => {
-        if (!stale) preview = { invoices: documents.invoices.length, expenses: documents.expenses.length };
+        if (!stale) {
+          preview = {
+            invoices: documents.invoices.length,
+            expenses: documents.expenses.length,
+            transactions: documents.transactions.length,
+          };
+        }
       })
       .catch(() => {
         if (!stale) preview = null;
@@ -95,11 +112,8 @@
   });
 
   async function onExport() {
-    if (!includeInvoices && !includeExpenses) {
-      toast.error(
-        "Nichts ausgewählt",
-        'Mindestens „Rechnungen" oder „Ausgaben" aktivieren.',
-      );
+    if (!includeInvoices && !includeExpenses && !includeTransactions) {
+      toast.error("Nichts ausgewählt", "Mindestens Rechnungen, Ausgaben oder Vorgänge aktivieren.");
       return;
     }
     busy = true;
@@ -116,10 +130,10 @@
         return;
       }
       const documents = await loadDocuments(from, to);
-      if (documents.invoices.length + documents.expenses.length === 0) {
+      if (documentCount(documents) === 0) {
         toast.error(
           "Keine Belege im Zeitraum",
-          "Rechnungen müssen 'Versendet', 'Teilbezahlt' oder 'Bezahlt' sein. Ausgaben 'Offen' oder 'Bezahlt'.",
+          "Rechnungen müssen 'Versendet', 'Teilbezahlt' oder 'Bezahlt' sein, Ausgaben 'Offen' oder 'Bezahlt'. Vorgänge zählen mit ihrem Zahlungsdatum.",
         );
         return;
       }
@@ -142,7 +156,7 @@
       if (saved) {
         await rememberDatevExport(nowUnix());
         toast.success(
-          `Export gespeichert (${describeExportCounts(documents.invoices.length, documents.expenses.length)})`,
+          `Export gespeichert (${describeExportCounts(documents.invoices.length, documents.expenses.length, documents.transactions.length)})`,
         );
       }
     } catch (e) {
@@ -157,7 +171,7 @@
   <div class="max-w-[720px]">
     <p class="mb-5 text-muted-foreground">
       DATEV-konformer Buchungsstapel für deine Steuerberatung, im Format 700 mit einer Buchungszeile pro Umsatzsteuersatz.
-      Exportiert werden Rechnungen (Erlöse) und Ausgaben (Aufwände), jeweils mit Stornos.
+      Exportiert werden Rechnungen (Erlöse) und Ausgaben (Aufwände), jeweils mit Stornos, und Vorgänge gegen Bank oder Kasse.
     </p>
 
     <div class="grid grid-cols-2 items-start gap-x-4 gap-y-3.5">
@@ -211,6 +225,13 @@
           <Checkbox bind:checked={includeCancelled} disabled={!includeExpenses} />
           Stornierte Ausgaben mit aufnehmen
         </label>
+        <label class="flex cursor-pointer items-center gap-2.5 font-semibold select-none">
+          <Checkbox bind:checked={includeTransactions} />
+          <span>
+            Vorgänge gegen Bank oder Kasse
+            <span class="font-normal text-muted-foreground">(sonstige Einnahmen und Ausgaben, Privat, Steuern; nach Zahlungsdatum)</span>
+          </span>
+        </label>
       </div>
     </div>
 
@@ -221,10 +242,11 @@
       </Button>
       {#if preview}
         <p class="text-[13px] text-muted-foreground" aria-live="polite">
-          {#if preview.invoices + preview.expenses === 0}
+          {#if preview.invoices + preview.expenses + preview.transactions === 0}
             Keine exportierbaren Belege im gewählten Zeitraum.
           {:else}
-            Im Zeitraum: <strong class="text-foreground">{describeExportCounts(preview.invoices, preview.expenses)}</strong>
+            Im Zeitraum:
+            <strong class="text-foreground">{describeExportCounts(preview.invoices, preview.expenses, preview.transactions)}</strong>
           {/if}
         </p>
       {/if}
@@ -239,7 +261,9 @@
       <p>
         Kontenmapping {skr}: Debitor {accounts.debitor}, Kreditor {accounts.kreditor}, Erlöse 19 % {accounts.revenue19}
         und 7 % {accounts.revenue7}, Aufwand 19 % {accounts.expense19} und 7 % {accounts.expense7}, § 13b-Aufwand
-        {accounts.expenseReverseCharge}.
+        {accounts.expenseReverseCharge}. Vorgänge: Bank {accounts.bank}, Kasse {accounts.cash}, Privatentnahmen
+        {accounts.privateWithdrawal}, Privateinlagen {accounts.privateDeposit}, Privatsteuern {accounts.privateTaxes},
+        Umsatzsteuer-Vorauszahlungen {accounts.vatPrepayment}, Gewerbesteuer {accounts.tradeTax}.
       </p>
       <p>Berater- und Mandantennummer trägt deine Steuerberatung beim Import um.</p>
     </div>

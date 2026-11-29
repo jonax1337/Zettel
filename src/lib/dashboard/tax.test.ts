@@ -14,7 +14,20 @@ vi.mock("$lib/db/client", () => ({
   select: async (query: string, bindings: SqliteValue[] = []) =>
     sqlite.current!.prepare(query).all(...bindings),
 }));
-vi.mock("$lib/db/tax-prepayments", () => ({ sumPrepaymentsForYear: async () => 0 }));
+type TaxPaymentSeed = { taxType: "vat" | "income_tax" | "trade_tax"; amountCent: number; paidAt: number; periodYear: number };
+const transactions = vi.hoisted(() => ({
+  rows: [] as import("$lib/db/transactions").ReportTransaction[],
+  payments: [] as TaxPaymentSeed[],
+}));
+vi.mock("$lib/db/transactions", () => ({
+  loadTransactionsPaidBetween: async () => transactions.rows,
+  // Same contract as the real query: payments for the period year made up to the cutoff.
+  sumTaxPaidForPeriodYear: async (year: number, cutoff: number) => {
+    const paid = { vat: 0, income_tax: 0, trade_tax: 0 };
+    for (const p of transactions.payments) if (p.periodYear === year && p.paidAt <= cutoff) paid[p.taxType] += p.amountCent;
+    return paid;
+  },
+}));
 vi.mock("$lib/db/queries", () => ({
   loadSettings: async () => ({
     isKleinunternehmer: false,
@@ -63,6 +76,8 @@ beforeEach(() => {
     CREATE TABLE kleinunternehmer_periods (id INTEGER PRIMARY KEY, valid_from INTEGER, is_kleinunternehmer INTEGER);
     INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (0, 0);`);
   settings.taxReserveExpensesGross = false;
+  transactions.rows = [];
+  transactions.payments = [];
 });
 
 describe("computeTaxRücklage in a year that ends the Kleinunternehmer status", () => {
@@ -157,5 +172,83 @@ describe("computeTaxRücklage currency handling", () => {
     expect(result.revenueYtdGrossCent).toBe(119_000);
     expect(result.ustSchuldYtdCent).toBe(19_000);
     expect(result.profitYtdCent).toBe(100_000);
+  });
+});
+
+
+describe("computeTaxRücklage with Vorgänge", () => {
+  const vorgang = (overrides: Partial<import("$lib/db/transactions").ReportTransaction>) =>
+    ({
+      id: 1,
+      kind: "income",
+      paidAt: ISSUED_IN_YEAR,
+      amountCent: 11_900,
+      vatRate: 19,
+      vatCent: 1_900,
+      categoryId: null,
+      taxType: null,
+      periodYear: null,
+      periodQuarter: null,
+      booksInPriorYear: false,
+      paymentMethod: "bank",
+      counterparty: null,
+      description: "Vorgang",
+      notes: null,
+      bankTransactionId: null,
+      createdAt: 0,
+      updatedAt: 0,
+      isKleinunternehmer: false,
+      euerKz: null,
+      ...overrides,
+    }) as import("$lib/db/transactions").ReportTransaction;
+
+  it("counts other income and expenses in profit and VAT, but private movements not at all", async () => {
+    transactions.rows = [
+      vorgang({}),
+      vorgang({ kind: "expense", amountCent: 2_380, vatCent: 380 }),
+      vorgang({ kind: "private_withdrawal", amountCent: 500_000, vatRate: 0, vatCent: 0 }),
+    ];
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect(r.profitYtdCent).toBe(10_000 - 2_000);
+    expect(r.revenueYtdGrossCent).toBe(11_900);
+    expect(r.ustOwedYtdCent).toBe(1_900 - 380);
+  });
+
+  it("subtracts the VAT already paid for the year and counts ESt and GewSt payments as prepayments", async () => {
+    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
+    const paidAt = fromIsoDate("2023-06-10");
+    transactions.payments = [
+      { taxType: "vat", amountCent: 12_000, paidAt, periodYear: PAST_YEAR },
+      { taxType: "income_tax", amountCent: 30_000, paidAt, periodYear: PAST_YEAR },
+      { taxType: "trade_tax", amountCent: 5_000, paidAt, periodYear: PAST_YEAR },
+      { taxType: "vat", amountCent: 99_000, paidAt, periodYear: PAST_YEAR - 1 },
+    ];
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect([r.ustOwedYtdCent, r.ustPaidCent, r.ustSchuldYtdCent, r.prepaymentsCent]).toEqual([19_000, 12_000, 7_000, 35_000]);
+  });
+
+  it("counts a payment for a past year made after that year ended", async () => {
+    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
+    transactions.payments = [
+      { taxType: "vat", amountCent: 19_000, paidAt: fromIsoDate(`${PAST_YEAR + 1}-01-08`), periodYear: PAST_YEAR },
+      { taxType: "income_tax", amountCent: 40_000, paidAt: fromIsoDate(`${PAST_YEAR + 1}-09-15`), periodYear: PAST_YEAR },
+    ];
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect([r.ustPaidCent, r.ustSchuldYtdCent, r.prepaymentsCent]).toEqual([19_000, 0, 40_000]);
+  });
+
+  it("does not turn a received VAT refund into a debt", async () => {
+    transactions.rows = [vorgang({ kind: "expense", amountCent: 11_900, vatCent: 1_900 })];
+    transactions.payments = [{ taxType: "vat", amountCent: -1_900, paidAt: fromIsoDate("2023-08-01"), periodYear: PAST_YEAR }];
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect([r.ustOwedYtdCent, r.ustSchuldYtdCent]).toEqual([0, 0]);
   });
 });

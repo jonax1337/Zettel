@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { Invoice, InvoiceItem } from "$lib/db/schema";
+import type { Invoice, InvoiceItem, Transaction } from "$lib/db/schema";
 import {
   buildDatevCsv,
   datevRangeError,
@@ -284,5 +284,74 @@ describe("datevRangeError", () => {
   it("makes buildDatevCsv refuse a two-year range", () => {
     const twoYears = { ...opts, dateTo: new Date(2027, 2, 31) };
     expect(() => buildDatevCsv([], twoYears)).toThrow("Wirtschaftsjahr");
+  });
+});
+
+
+describe("buildDatevCsv (Vorgänge)", () => {
+  const now = new Date(2026, 4, 17, 12, 0, 0);
+  const paidAt = Math.floor(new Date(2026, 4, 10).getTime() / 1000);
+  const rows = (csv: string) =>
+    csv.replace(UTF8_BOM, "").split("\r\n").filter(Boolean).slice(2).map((line) => line.split(";"));
+  const AMOUNT = 0;
+  const SOLL_HABEN = 1;
+  const ACCOUNT = 6;
+  const CONTRA = 7;
+  const BELEGFELD = 10;
+  const TEXT = 13;
+
+  const vorgang = (overrides: Partial<Transaction>, extra: { categoryAccount?: string | null; isKleinunternehmer?: boolean } = {}) => ({
+    transaction: {
+      id: 7,
+      kind: "income",
+      paidAt,
+      amountCent: 11_900,
+      vatRate: 19,
+      vatCent: 1_900,
+      taxType: null,
+      paymentMethod: "bank",
+      description: "Vortrag",
+      ...overrides,
+    } as Transaction,
+    categoryAccount: extra.categoryAccount ?? null,
+    isKleinunternehmer: extra.isKleinunternehmer ?? false,
+  });
+
+  const accountsOf = (input: ReturnType<typeof vorgang>, accounts = SKR03) =>
+    rows(buildDatevCsv({ transactions: [input] }, { ...opts, accounts }, now)).map((r) => [r[ACCOUNT], r[CONTRA], r[SOLL_HABEN]]);
+
+  it("books income from the bank onto the revenue account of its rate, with reference and text", () => {
+    const [row] = rows(buildDatevCsv({ transactions: [vorgang({})] }, opts, now));
+    expect([row[AMOUNT], row[ACCOUNT], row[CONTRA], row[BELEGFELD], row[TEXT]]).toEqual([
+      "119,00",
+      "1200",
+      "8400",
+      '"VG-0007"',
+      '"Sonstige Einnahme Vortrag"',
+    ]);
+    expect(accountsOf(vorgang({}, { isKleinunternehmer: true }))).toEqual([["1200", "8200", '"S"']]);
+  });
+
+  it("books an expense paid in cash on the category's account, else on the account of its rate", () => {
+    const cash = { kind: "expense", paymentMethod: "cash" } as const;
+    expect(accountsOf(vorgang(cash, { categoryAccount: "4930" }))).toEqual([["4930", "1000", '"S"']]);
+    expect(accountsOf(vorgang({ ...cash, vatRate: 7 }))).toEqual([["3300", "1000", '"S"']]);
+    expect(accountsOf(vorgang(cash, { isKleinunternehmer: true }))).toEqual([["3200", "1000", '"S"']]);
+  });
+
+  it("books private withdrawals and deposits and the tax payments on their SKR03 and SKR04 accounts", () => {
+    const plain = { vatRate: 0, vatCent: 0 };
+    expect(accountsOf(vorgang({ ...plain, kind: "private_withdrawal" }))).toEqual([["1800", "1200", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "private_deposit" }))).toEqual([["1200", "1890", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "tax_payment", taxType: "vat" }))).toEqual([["1780", "1200", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "tax_refund", taxType: "vat" }))).toEqual([["1200", "1780", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "tax_payment", taxType: "income_tax" }))).toEqual([["1810", "1200", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "tax_payment", taxType: "trade_tax" }))).toEqual([["4320", "1200", '"S"']]);
+
+    expect(accountsOf(vorgang({ ...plain, kind: "private_withdrawal" }), SKR04)).toEqual([["2100", "1800", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "private_deposit", paymentMethod: "cash" }), SKR04)).toEqual([["1600", "2180", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "tax_payment", taxType: "vat" }), SKR04)).toEqual([["3820", "1800", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "tax_payment", taxType: "income_tax" }), SKR04)).toEqual([["2150", "1800", '"S"']]);
+    expect(accountsOf(vorgang({ ...plain, kind: "tax_payment", taxType: "trade_tax" }), SKR04)).toEqual([["7610", "1800", '"S"']]);
   });
 });

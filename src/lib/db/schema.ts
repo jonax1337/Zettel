@@ -501,11 +501,26 @@ export type VendorSnapshot = {
   vatId: string | null;
 };
 
-export const taxPrepayments = sqliteTable("tax_prepayments", {
+/** Money moved without an invoice (Vorgänge): gross, positive amounts; the kind gives the direction. */
+export const transactions = sqliteTable("transactions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  year: integer("year").notNull(),
-  quarter: integer("quarter").notNull(),
-  amountCent: integer("amount_cent").notNull().default(0),
+  kind: text("kind", {
+    enum: ["income", "expense", "private_withdrawal", "private_deposit", "tax_payment", "tax_refund"],
+  }).notNull(),
+  paidAt: integer("paid_at").notNull(),
+  amountCent: integer("amount_cent").notNull(),
+  vatRate: integer("vat_rate").notNull().default(0),
+  vatCent: integer("vat_cent").notNull().default(0),
+  categoryId: integer("category_id"),
+  taxType: text("tax_type", { enum: ["vat", "income_tax", "trade_tax"] }),
+  periodYear: integer("period_year"),
+  periodQuarter: integer("period_quarter"),
+  booksInPriorYear: integer("books_in_prior_year", { mode: "boolean" }).notNull().default(false),
+  paymentMethod: text("payment_method", { enum: ["bank", "cash"] }).notNull().default("bank"),
+  counterparty: text("counterparty"),
+  description: text("description").notNull(),
+  notes: text("notes"),
+  bankTransactionId: text("bank_transaction_id").unique(),
   createdAt: integer("created_at")
     .notNull()
     .default(sql`(unixepoch())`),
@@ -514,7 +529,10 @@ export const taxPrepayments = sqliteTable("tax_prepayments", {
     .default(sql`(unixepoch())`),
 });
 
-export type TaxPrepayment = typeof taxPrepayments.$inferSelect;
+export type Transaction = typeof transactions.$inferSelect;
+export type TransactionKind = Transaction["kind"];
+export type TaxType = NonNullable<Transaction["taxType"]>;
+export type PaymentMethod = Transaction["paymentMethod"];
 
 /** Kleinunternehmer status (§ 19 UStG) from `validFrom` (local midnight) until the next row; 0 = from the beginning. */
 export const kleinunternehmerPeriods = sqliteTable("kleinunternehmer_periods", {

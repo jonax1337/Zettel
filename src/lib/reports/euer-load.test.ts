@@ -11,6 +11,8 @@ import { loadKpis } from "$lib/dashboard/queries";
 import { periodForQuarter, periodForYear, type Quarter } from "$lib/dashboard/period";
 import { listCategories, setCategoryArchived, updateCategory } from "$lib/db/expense-categories";
 import { recordKleinunternehmerChange } from "$lib/db/kleinunternehmer";
+import { createTransaction } from "$lib/db/transactions";
+import type { TransactionInput } from "$lib/transactions/rules";
 import { buildEuerReport } from "./euer-load";
 import { buildUstvaReport } from "./ustva";
 import { cashBasisNetByRate, loadCashBasisRows } from "./ustva-cash";
@@ -266,6 +268,79 @@ describe("buildEuerReport on a migrated database", () => {
     expect(amountOf(report, "112")).toBe(netTaxable);
     expect(amountOf(report, "112")! + amountOf(report, "103")!).toBe(revenueNet);
     expect(amountOf(report, "185")).toBe(inputVat);
+  });
+});
+
+describe("Vorgänge across EÜR, UStVA and the KPIs", () => {
+  const vorgang = (overrides: Partial<TransactionInput>): TransactionInput => ({
+    kind: "income",
+    paidAt: at(5, 4),
+    amountCent: 11_900,
+    vatRate: 19,
+    categoryId: null,
+    taxType: null,
+    periodYear: null,
+    periodQuarter: null,
+    booksInPriorYear: false,
+    paymentMethod: "bank",
+    counterparty: null,
+    description: "Vorgang",
+    notes: null,
+    ...overrides,
+  });
+
+  it("counts them the same way in all three, and private and tax movements only where they belong", async () => {
+    seedYear();
+    await createTransaction(vorgang({}));
+    await createTransaction(vorgang({ kind: "expense", amountCent: 1_070, vatRate: 7, categoryId: categoryId("Software / SaaS"), paidAt: at(8, 20) }));
+    await createTransaction(vorgang({ kind: "private_withdrawal", amountCent: 300_000, vatRate: 0, paidAt: at(6, 1) }));
+    await createTransaction(vorgang({ kind: "tax_payment", taxType: "vat", periodYear: YEAR, periodQuarter: 1, amountCent: 50_000, vatRate: 0, paidAt: at(4, 10) }));
+    await createTransaction(vorgang({ kind: "tax_payment", taxType: "income_tax", periodYear: YEAR, amountCent: 90_000, vatRate: 0, paidAt: at(6, 10) }));
+    const report = await buildEuerReport(YEAR);
+
+    let netTaxable = 0;
+    let inputVat = 0;
+    for (const quarter of QUARTERS) {
+      const { start, end } = periodForQuarter(YEAR, quarter);
+      const netByRate = cashBasisNetByRate(await loadCashBasisRows(start, end - 1));
+      netTaxable += (netByRate.get(19) ?? 0) + (netByRate.get(7) ?? 0);
+      inputVat += (await buildUstvaReport(YEAR, quarter, "cash")).rows.find((row) => row.kz === "66")!.amount;
+    }
+    const kpis = await loadKpis(periodForYear(YEAR));
+
+    expect(amountOf(report, "112")).toBe(netTaxable + 10_000);
+    expect(amountOf(report, "112")! + amountOf(report, "103")!).toBe(kpis.revenueNet);
+    expect(amountOf(report, "185")).toBe(inputVat);
+    expect(inputVat).toBe(665 + 70);
+    expect(amountOf(report, "228")).toBe(2_000 + 3_000 + 1_000);
+    expect([amountOf(report, "186"), amountOf(report, "122")]).toEqual([50_000, 300_000]);
+  });
+
+  it("puts other income at 19 % and 7 % into UStVA Kz 81 and 86 in both VAT accounting modes, but not from the time as Kleinunternehmer", async () => {
+    await createTransaction(vorgang({ amountCent: 11_900, vatRate: 19, paidAt: at(5, 4) }));
+    await createTransaction(vorgang({ amountCent: 1_070, vatRate: 7, paidAt: at(5, 5) }));
+    const kz = (report: Awaited<ReturnType<typeof buildUstvaReport>>, code: string) => report.rows.find((row) => row.kz === code)!.amount;
+
+    for (const mode of ["accrual", "cash"] as const) {
+      const q2 = await buildUstvaReport(YEAR, 2, mode);
+      expect([kz(q2, "81"), kz(q2, "86")]).toEqual([10_000, 1_000]);
+    }
+
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    await createTransaction(vorgang({ amountCent: 5_000, vatRate: 0, paidAt: at(5, 6) }));
+    const asKleinunternehmer = await buildUstvaReport(YEAR, 2, "accrual");
+    expect([kz(asKleinunternehmer, "81"), kz(asKleinunternehmer, "86")]).toEqual([0, 0]);
+  });
+
+  it("books a VAT payment of the first ten days of January in the previous year only when the Vorgang says so", async () => {
+    const forQ4 = { kind: "tax_payment" as const, taxType: "vat" as const, periodYear: YEAR - 1, periodQuarter: 4, vatRate: 0 };
+    await createTransaction(vorgang({ ...forQ4, amountCent: 40_000, paidAt: at(1, 8), booksInPriorYear: true }));
+    await createTransaction(vorgang({ ...forQ4, amountCent: 7_000, paidAt: at(1, 9), booksInPriorYear: false }));
+
+    const previous = await buildEuerReport(YEAR - 1);
+    const current = await buildEuerReport(YEAR);
+
+    expect([amountOf(previous, "186"), amountOf(current, "186")]).toEqual([40_000, 7_000]);
   });
 });
 
