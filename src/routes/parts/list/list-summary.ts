@@ -4,6 +4,8 @@ import type { OfferListRow } from "$lib/db/offers";
 import type { ExpenseListRow } from "$lib/db/expenses";
 import type { TransactionListRow } from "$lib/db/transactions";
 import type { FlatRate } from "$lib/db/schema";
+import type { AssetRecord } from "$lib/db/assets";
+import { bookValueAt } from "$lib/assets/depreciation";
 import { isIncoming } from "$lib/transactions/rules";
 import { formatMoney } from "$lib/utils/currency";
 import { canRecordPayments, isOverdue } from "../../invoice/invoice-actions";
@@ -136,4 +138,16 @@ export function reminderSummary(rows: ReminderSummaryRow[]): SummarySegment[] {
 
 export function countSummary(n: number, singular: string, plural: string): SummarySegment[] {
   return [{ label: count(n, singular, plural) }];
+}
+
+/** Count, cost and the book value at the end of `year` of the shown assets. */
+export function assetSummary(rows: AssetRecord[], year: number): SummarySegment[] {
+  if (rows.length === 0) return [];
+  const cost = rows.reduce((total, r) => total + r.costCent, 0);
+  const book = rows.reduce((total, r) => total + bookValueAt(r, year), 0);
+  return [
+    { label: count(rows.length, "Anlagegut", "Anlagegüter") },
+    { label: "Anschaffungskosten", value: formatMoney(cost, "EUR") },
+    { label: `Buchwert Ende ${year}`, value: formatMoney(book, "EUR") },
+  ];
 }

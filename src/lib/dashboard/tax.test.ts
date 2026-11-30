@@ -81,6 +81,12 @@ beforeEach(() => {
       list_price_cent INTEGER, list_price_percent INTEGER, amount_cent INTEGER, work_days INTEGER,
       allowance_cent INTEGER, description TEXT, notes TEXT, created_at INTEGER, updated_at INTEGER);
     CREATE TABLE kleinunternehmer_periods (id INTEGER PRIMARY KEY, valid_from INTEGER, is_kleinunternehmer INTEGER);
+    CREATE TABLE assets (
+      id INTEGER PRIMARY KEY, name TEXT, asset_group TEXT, method TEXT, acquired_on INTEGER,
+      contributed INTEGER DEFAULT 0, cost_cent INTEGER, included_vat_cent INTEGER DEFAULT 0,
+      useful_life_years INTEGER, building_rate_bp INTEGER, drive TEXT, special_depreciation TEXT DEFAULT '[]',
+      expense_id INTEGER, disposed_on INTEGER, disposal_kind TEXT, disposal_proceeds_cent INTEGER,
+      disposal_vat_rate INTEGER, notes TEXT, created_at INTEGER, updated_at INTEGER);
     INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (0, 0);`);
   settings.taxReserveExpensesGross = false;
   transactions.rows = [];
@@ -326,6 +332,76 @@ describe("computeTaxRücklage with restricted expenses and Pauschalen", () => {
 
     expect(r.profitYtdCent).toBe(100_000 + 48_000 + 21_600 - 16_720);
     expect(r.ustOwedYtdCent).toBe(19_000 + 7_296);
+  });
+});
+
+describe("computeTaxRücklage with fixed assets", () => {
+  function seedPurchase(euerKz: string, net: number, vat: number): void {
+    const db = sqlite.current!;
+    db.prepare("INSERT INTO expense_categories (euer_kz) VALUES (?)").run(euerKz);
+    db.prepare(
+      `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
+       VALUES ('paid', ?, ?, ?, ?, 0)`,
+    ).run(ISSUED_IN_YEAR, net, net + vat, vat);
+    db.prepare(
+      `INSERT INTO expense_items (expense_id, line_total, vat_rate, category_id)
+       VALUES ((SELECT MAX(id) FROM expenses), ?, 19, (SELECT MAX(id) FROM expense_categories))`,
+    ).run(net);
+  }
+
+  function seedAsset(values: { group?: string; drive?: string | null; acquiredOn: number; costCent: number; years: number; disposedOn?: number; proceeds?: number }): void {
+    sqlite
+      .current!.prepare(
+        `INSERT INTO assets (name, asset_group, method, acquired_on, cost_cent, useful_life_years, drive,
+           disposed_on, disposal_kind, disposal_proceeds_cent, disposal_vat_rate)
+         VALUES ('Gut', ?, 'linear', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        values.group ?? "other",
+        values.acquiredOn,
+        values.costCent,
+        values.years,
+        values.drive ?? null,
+        values.disposedOn ?? null,
+        values.disposedOn ? "sale" : null,
+        values.proceeds ?? null,
+        values.disposedOn ? 19 : null,
+      );
+  }
+
+  beforeEach(() => seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 }));
+
+  it("counts the AfA instead of the purchase and keeps the input VAT", async () => {
+    seedPurchase("AV", 120_000, 22_800);
+    seedAsset({ acquiredOn: ISSUED_IN_YEAR, costCent: 120_000, years: 3 });
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    // March to December: 10 of 36 months.
+    expect(r.profitYtdCent).toBe(100_000 - 33_333);
+    expect(r.ustOwedYtdCent).toBe(0);
+  });
+
+  it("counts a sale with its proceeds, its VAT and the Restbuchwert", async () => {
+    seedAsset({ acquiredOn: fromIsoDate("2022-01-01"), costCent: 120_000, years: 3, disposedOn: fromIsoDate("2023-06-30"), proceeds: 50_000 });
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect(r.profitYtdCent).toBe(100_000 - 20_000 - 60_000 + 50_000);
+    expect(r.ustOwedYtdCent).toBe(19_000 + 9_500);
+  });
+
+  it("caps the private use of the company car at its costs plus AfA, like the EÜR", async () => {
+    seedPurchase("146", 100_000, 19_000);
+    seedAsset({ group: "vehicle", drive: "combustion", acquiredOn: fromIsoDate("2023-01-01"), costCent: 1_200_000, years: 6 });
+    sqlite
+      .current!.prepare("INSERT INTO flat_rates (type, entry_date, quantity, amount_cent) VALUES ('company_car_private_use', ?, 12, 480000)")
+      .run(ISSUED_IN_YEAR);
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    // Costs 1.000 € + AfA 2.000 € cap the 4.800 € at 3.000 €.
+    expect(r.profitYtdCent).toBe(100_000 - 100_000 - 200_000 + 300_000);
   });
 });
 

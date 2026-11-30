@@ -2,10 +2,20 @@ import { select } from "$lib/db/client";
 import { isKleinunternehmerAt, kleinunternehmerAtSql, listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
 import { loadFlatRatesBetween } from "$lib/db/flat-rates";
-import { loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
+import { loadReportAssets } from "$lib/db/assets";
+import { loadExpenseItemsOfKz, loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
+import { vehicleAfa, type ReportAsset } from "$lib/assets/aveur";
+import { assetReserveEffect, fixedAssetPurchaseCorrection } from "$lib/assets/reserve";
+import { capCarFlatValues } from "$lib/flat-rates/cost-cap";
 import { capFlatRates, privateUseVatCent, profitEffectCent, type FlatRateEntry } from "$lib/flat-rates/effects";
-import { allowsInputVat, deductibleCent, restrictedExpenseCorrection } from "$lib/reports/euer-deduction";
-import { EUER_KZ } from "$lib/reports/euer-form";
+import {
+  allowsInputVat,
+  deductibleCent,
+  restrictedExpenseCorrection,
+  type RestrictedPosition,
+} from "$lib/reports/euer-deduction";
+import { EUER_KZ, FIXED_ASSET_KZ } from "$lib/reports/euer-form";
+import { lineVatCent } from "$lib/utils/totals";
 import { loadTransactionsPaidBetween, sumTaxPaidForPeriodYear, type ReportTransaction } from "$lib/db/transactions";
 import { marginalIncomeTax, type FilingStatus, type IncomeTaxResult } from "$lib/tax/income";
 import { reverseChargeTaxCent } from "$lib/tax/reverse-charge";
@@ -124,30 +134,82 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
      )`,
     [yearStart, cutoff],
   );
-  const fromTransactions = sumTransactionAgg(await loadTransactionsPaidBetween(yearStart, cutoff + 1));
-  // The sums above count every position in full; Bewirtung, gifts and the like are not.
+  const transactions = await loadTransactionsPaidBetween(yearStart, cutoff + 1);
+  const fromTransactions = sumTransactionAgg(transactions);
+  // The sums above count every position in full; Bewirtung, gifts and the like are not, and
+  // purchases of fixed assets are no expense at all: their AfA counts instead.
   const restricted = restrictedExpenseCorrection(await loadRestrictedExpenseItems(yearStart, cutoff));
-  const flatRates = sumFlatRateAgg(await loadFlatRatesBetween(yearStart, cutoff + 1));
+  const assetPurchases = fixedAssetPurchaseCorrection(await loadExpenseItemsOfKz(yearStart, cutoff, [FIXED_ASSET_KZ]));
+  const assets = await loadReportAssets();
+  const year = new Date(yearStart * 1000).getFullYear();
+  const fromAssets = assetReserveEffect(assets, year, cutoff);
+  const costsOfCar = carCosts(await loadExpenseItemsOfKz(yearStart, cutoff, CAR_COST_KZ), transactions);
+  const flatRates = sumFlatRateAgg(await loadFlatRatesBetween(yearStart, cutoff + 1), carCostCapInput(assets, year, costsOfCar));
   return {
-    flatRateProfit: flatRates.profit,
+    flatRateProfit: flatRates.profit + fromAssets.profitCent,
     revenueNet: Math.round(inv[0]?.revenue_net ?? 0) + fromTransactions.revenueNet,
     revenueGross: Math.round(inv[0]?.revenue_gross ?? 0) + fromTransactions.revenueGross,
-    expenseNet: (exp[0]?.expense_net ?? 0) - restricted.netCent + fromTransactions.expenseNet,
+    expenseNet: (exp[0]?.expense_net ?? 0) - restricted.netCent - assetPurchases.netCent + fromTransactions.expenseNet,
     expenseNetWithKleinunternehmerGross:
       (exp[0]?.expense_net_ku_gross ?? 0) -
-      restricted.netWithKleinunternehmerGrossCent +
+      restricted.netWithKleinunternehmerGrossCent -
+      assetPurchases.netWithKleinunternehmerGrossCent +
       fromTransactions.expenseNetWithKleinunternehmerGross,
-    invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0) + fromTransactions.invoiceVat + flatRates.vat,
+    invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0) + fromTransactions.invoiceVat + flatRates.vat + fromAssets.vatCent,
     expenseVat: (exp[0]?.expense_vat ?? 0) - restricted.inputVatCent + fromTransactions.expenseVat,
     reverseChargeKleinunternehmerNet: exp[0]?.reverse_charge_ku_net ?? 0,
   };
 }
 
-/** Profit effect and VAT of the year's Pauschalen and company car entries, within the Höchstbeträge. */
-export function sumFlatRateAgg(entries: FlatRateEntry[]): { profit: number; vat: number } {
+const CAR_COST_KZ: readonly string[] = [EUER_KZ.carLeasing, EUER_KZ.carTaxesInsurance, EUER_KZ.carOther];
+
+export type CarCosts = { totalCent: number; leasingCent: number };
+
+/** Car costs of Kz 144 to 146 as the EÜR counts them: net, gross without input VAT deduction. */
+export function carCosts(positions: RestrictedPosition[], transactions: ReportTransaction[]): CarCosts {
+  const costs: CarCosts = { totalCent: 0, leasingCent: 0 };
+  const add = (kz: string, cents: number) => {
+    costs.totalCent += cents;
+    if (kz === EUER_KZ.carLeasing) costs.leasingCent += cents;
+  };
+  for (const p of positions) {
+    const gross = p.isKleinunternehmer && !p.isReverseCharge;
+    add(p.euerKz, p.lineTotal + (gross ? lineVatCent(p.lineTotal, p.vatRate) : 0));
+  }
+  for (const t of transactions) {
+    if (t.kind !== "expense" || t.euerKz === null || !CAR_COST_KZ.includes(t.euerKz)) continue;
+    add(t.euerKz, t.isKleinunternehmer ? t.amountCent : t.amountCent - t.vatCent);
+  }
+  return costs;
+}
+
+/** The car's actual costs for the Kostendeckelung, or null when Zettel does not know them (as in the EÜR). */
+export function carCostCapInput(assets: ReportAsset[], year: number, costs: CarCosts): number | null {
+  const cars = vehicleAfa(assets, year);
+  if (cars.vehicles > 1) return null;
+  if (cars.vehicles === 0 && costs.leasingCent <= 0) return null;
+  return costs.totalCent + cars.afaCent;
+}
+
+/**
+ * Profit effect and VAT of the year's Pauschalen and company car entries, within the
+ * Höchstbeträge and, given the car's actual costs, the Kostendeckelung.
+ */
+export function sumFlatRateAgg(entries: FlatRateEntry[], carActualCostCent: number | null = null): { profit: number; vat: number } {
   const counted = capFlatRates(entries);
+  let profit = counted.reduce((total, entry) => total + profitEffectCent(entry), 0);
+  if (carActualCostCent !== null) {
+    const sumOfType = (type: FlatRateEntry["type"]) =>
+      counted.filter((entry) => entry.type === type).reduce((total, entry) => total + entry.amountCent, 0);
+    const privateUseCent = sumOfType("company_car_private_use");
+    if (privateUseCent > 0) {
+      const commuteReductionCent = sumOfType("company_car_commute");
+      const capped = capCarFlatValues({ privateUseCent, commuteReductionCent }, carActualCostCent);
+      profit -= privateUseCent - capped.privateUseCent + (commuteReductionCent - capped.commuteReductionCent);
+    }
+  }
   return {
-    profit: counted.reduce((total, entry) => total + profitEffectCent(entry), 0),
+    profit,
     vat: counted
       .filter((entry) => entry.type === "company_car_private_use")
       .reduce((total, entry) => total + privateUseVatCent(entry), 0),
@@ -177,6 +239,10 @@ export function sumTransactionAgg(transactions: ReportTransaction[]): Transactio
       agg.revenueGross += t.amountCent;
       agg.invoiceVat += vat;
     } else if (t.kind === "expense") {
+      if (t.euerKz === FIXED_ASSET_KZ) {
+        agg.expenseVat += vat;
+        continue;
+      }
       const kz = t.euerKz ?? EUER_KZ.expenseOther;
       // Without input VAT deduction the gross amount is the expense, deductible or not.
       const net = allowsInputVat(kz) ? t.amountCent - t.vatCent : t.amountCent;

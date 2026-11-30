@@ -570,6 +570,45 @@ export const flatRates = sqliteTable("flat_rates", {
 export type FlatRate = typeof flatRates.$inferSelect;
 export type FlatRateType = FlatRate["type"];
 
+/** Anlageverzeichnis (§ 4 Abs. 3 Satz 5 EStG); amounts in cents, dates at local midnight. */
+export const assets = sqliteTable("assets", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  assetGroup: text("asset_group", {
+    enum: ["land", "building", "office_land", "office_building", "intangible", "vehicle", "office", "other"],
+  }).notNull(),
+  method: text("method", {
+    enum: ["none", "building", "linear", "degressive", "electric", "immediate", "gwg", "pool"],
+  }).notNull(),
+  acquiredOn: integer("acquired_on").notNull(),
+  contributed: integer("contributed", { mode: "boolean" }).notNull().default(false),
+  costCent: integer("cost_cent").notNull(),
+  includedVatCent: integer("included_vat_cent").notNull().default(0),
+  usefulLifeYears: integer("useful_life_years"),
+  buildingRateBp: integer("building_rate_bp"),
+  drive: text("drive", { enum: ["combustion", "hybrid", "electric"] }),
+  /** JSON array of {year, amountCent}: § 7g special depreciation per year. */
+  specialDepreciation: text("special_depreciation").notNull().default("[]"),
+  expenseId: integer("expense_id"),
+  disposedOn: integer("disposed_on"),
+  disposalKind: text("disposal_kind", { enum: ["sale", "withdrawal", "scrapped"] }),
+  disposalProceedsCent: integer("disposal_proceeds_cent"),
+  disposalVatRate: integer("disposal_vat_rate"),
+  notes: text("notes"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type Asset = typeof assets.$inferSelect;
+export type AssetGroup = Asset["assetGroup"];
+export type AssetMethod = Asset["method"];
+export type DisposalKind = NonNullable<Asset["disposalKind"]>;
+export type VehicleDrive = NonNullable<Asset["drive"]>;
+
 /** Kleinunternehmer status (§ 19 UStG) from `validFrom` (local midnight) until the next row; 0 = from the beginning. */
 export const kleinunternehmerPeriods = sqliteTable("kleinunternehmer_periods", {
   id: integer("id").primaryKey({ autoIncrement: true }),

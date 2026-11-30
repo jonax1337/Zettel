@@ -9,7 +9,8 @@ export type WipeableTable =
   | "vendors"
   | "recurring_invoices"
   | "transactions"
-  | "flat_rates";
+  | "flat_rates"
+  | "assets";
 
 export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   invoices: "Rechnungen (inkl. Positionen)",
@@ -21,6 +22,7 @@ export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   recurring_invoices: "Wiederkehrende Rechnungen (Vorlagen)",
   transactions: "Vorgänge (sonstige Einnahmen und Ausgaben, Privat, Steuerzahlungen)",
   flat_rates: "Pauschalen (Homeoffice, Verpflegung, Fahrten, Firmenwagen)",
+  assets: "Anlageverzeichnis (Anlagegüter mit AfA und Abgängen)",
 };
 
 // audit_log and invoice_seals are deliberately absent: both are append-only
@@ -45,9 +47,11 @@ const TABLES_TO_CLEAR: Record<WipeableTable, string[]> = {
   recurring_invoices: RECURRING_TABLES,
   transactions: ["transactions"],
   flat_rates: ["flat_rates"],
+  assets: ["assets"],
 };
 
 const ALL_BUSINESS_TABLES = [
+  "assets",
   ...INVOICE_TABLES,
   ...OFFER_TABLES,
   ...EXPENSE_TABLES,

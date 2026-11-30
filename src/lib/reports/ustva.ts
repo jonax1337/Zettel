@@ -27,7 +27,8 @@
  * Sonstige Einnahmen und Ausgaben (Vorgänge) zählen in 81/86 und 66 zu ihrem Zahlungsdatum,
  * bei Soll- wie Ist-Versteuerung; Rechnung und Zahlung fallen bei ihnen zusammen. Die private
  * Nutzung des Firmenwagens ist eine unentgeltliche Wertabgabe (§ 3 Abs. 9a UStG): 80 % des
- * Werts nach der 1-%-Regel zählen in 81, zum Datum des Eintrags.
+ * Werts nach der 1-%-Regel zählen in 81, zum Datum des Eintrags. Verkauf und Entnahme eines
+ * Anlageguts zählen mit 19 % in 81, zum Datum des Abgangs.
  *
  * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41, 21
  * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
@@ -41,7 +42,9 @@ import {
   listKleinunternehmerPeriods,
 } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
+import { loadReportAssets } from "$lib/db/assets";
 import { loadFlatRatesBetween, type ReportFlatRate } from "$lib/db/flat-rates";
+import { disposalVatBase } from "$lib/assets/aveur";
 import { loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
 import { privateUseVatBaseCent } from "$lib/flat-rates/effects";
 import { loadTransactionsPaidBetween, type ReportTransaction } from "$lib/db/transactions";
@@ -343,7 +346,9 @@ export function sumPrivateUseBase(entries: ReportFlatRate[]): number {
 
 function otherIncomeOf(rate: number): string {
   const income = `sonstige Einnahmen zu ${rate} %`;
-  return rate === STANDARD_VAT_RATE ? `${income} und 80 % der privaten Nutzung des Firmenwagens` : income;
+  return rate === STANDARD_VAT_RATE
+    ? `${income}, 80 % der privaten Nutzung des Firmenwagens und Verkäufe oder Entnahmen von Anlagegütern`
+    : income;
 }
 
 type DomesticNet = { net19: number; net7: number; computedFrom: (rate: number) => string };
@@ -379,19 +384,20 @@ export async function buildUstvaReport(
   vatAccounting: VatAccounting,
 ): Promise<UstvaReport> {
   const { from, to } = quarterRange(year, quarter);
-  const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates] = await Promise.all([
+  const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
     loadInvoiceGroups(from, to),
     loadDeductibleInputVat(from, to),
     loadReverseChargePurchases(from, to),
     loadTransactionsPaidBetween(from, to + 1),
     loadFlatRatesBetween(from, to + 1),
+    loadReportAssets(),
   ]);
   const outgoing = sumOutgoingNet(convertGroupsToEur(invoiceGroups));
   const invoiceDomestic = await loadDomesticNet(vatAccounting, from, to, outgoing);
   const other = sumTransactionVat(transactions);
   const domestic = {
     ...invoiceDomestic,
-    net19: invoiceDomestic.net19 + other.net19 + sumPrivateUseBase(flatRates),
+    net19: invoiceDomestic.net19 + other.net19 + sumPrivateUseBase(flatRates) + disposalVatBase(assets, from, to).baseCent,
     net7: invoiceDomestic.net7 + other.net7,
   };
   const inputVat = invoiceInputVat + other.inputVat;

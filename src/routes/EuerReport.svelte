@@ -157,6 +157,40 @@
       </table>
       <EmptyLinesToggle count={lines.emptyCount} noun={{ singular: "Zeile", plural: "Zeilen" }} bind:open={showEmptyLines} />
 
+      {#if current.aveur.length > 0}
+        <div class="mt-8 mb-2.5 flex flex-wrap items-baseline gap-x-2.5">
+          <h2>Anlage AVEÜR {current.year}</h2>
+          <span class="text-[13px] text-muted-foreground">Anlageverzeichnis, aus den Anlagen</span>
+        </div>
+        <table class="data-list">
+          <thead>
+            <tr>
+              <th class="w-20">Zeile</th>
+              <th class="w-28">Kennzahl</th>
+              <th>Bezeichnung</th>
+              <th class="text-right">Betrag</th>
+            </tr>
+          </thead>
+          {#each current.aveur as section (section.title)}
+            <tbody>
+              <tr>
+                <td colspan="4" class="pt-3 font-display font-extrabold">{section.title}</td>
+              </tr>
+              {#each section.rows as row (row.kz)}
+                <tr>
+                  <td class="py-3 align-top tabular-nums">{row.line}</td>
+                  <td class="py-3 align-top text-muted-foreground tabular-nums">{row.kz}</td>
+                  <td class="py-3">{row.label}</td>
+                  <td class="py-3 text-right align-top font-bold whitespace-nowrap tabular-nums">
+                    {row.text ?? (row.amountCent === null ? "—" : centsToEur(row.amountCent))}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          {/each}
+        </table>
+      {/if}
+
       <div class="mt-5 max-w-[78ch] space-y-1.5 text-[13px] text-muted-foreground">
         <p>
           Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Die Werte sind zum Abtippen in
@@ -167,8 +201,10 @@
           Vorgänge zählen mit: sonstige Einnahmen und Ausgaben, Zahlungen und Erstattungen der Umsatzsteuer (Kennzahl
           186 und 141) und Privatentnahmen und -einlagen. Einkommen- und Gewerbesteuer mindern den Gewinn nicht; die
           Gewerbesteuer steht in der Spalte „nicht abziehbar“ (Kennzahl 168). Pauschalen und der Firmenwagen zählen
-          zu ihrem Datum, Bewirtung zu 70 %. Beträge der Spalte „nicht abziehbar“ zählen nicht zur Summe. AfA und
-          Anlagevermögen sind nicht enthalten. Stimme die Werte mit deiner Steuerberatung ab.
+          zu ihrem Datum, Bewirtung zu 70 %. Beträge der Spalte „nicht abziehbar“ zählen nicht zur Summe. Die AfA
+          kommt aus den Anlagen, unabhängig von der Zahlung; Positionen der Kategorie Anlagegut zählen nicht als
+          Ausgabe. Finanzanlagen, Investitionsabzugsbeträge und Schuldzinsen erfasst Zettel nicht. Stimme die Werte
+          mit deiner Steuerberatung ab.
         </p>
         <p>
           Ob Ausgaben brutto (Kleinunternehmer) oder netto mit Vorsteuer gebucht werden, richtet sich nach der

@@ -6,6 +6,7 @@
   import { loadExpensesForExport } from "$lib/db/expenses";
   import { loadTransactionsPaidBetween } from "$lib/db/transactions";
   import { loadFlatRatesBetween } from "$lib/db/flat-rates";
+  import { loadReportAssets } from "$lib/db/assets";
   import { capFlatRates } from "$lib/flat-rates/effects";
   import { listCategories as listCuratedCategories } from "$lib/db/expense-categories";
   import type { ExpenseCategory } from "$lib/db/schema";
@@ -19,11 +20,13 @@
   } from "$lib/export/datev";
   import { fromIsoDate, nowUnix, toIsoDate, toUnix } from "$lib/utils/date";
   import {
+    assetsBookedBetween,
     describeExportCounts,
     endOfDayUnix,
     fiscalYearStart,
     transactionCategoryAccount,
     resolveItemAccounts,
+    withAssetAccount,
   } from "./parts/reports/datev-export";
   import {
     DATEV_LABEL_MAX_LENGTH,
@@ -47,8 +50,15 @@
   let includeCancelled = $state(true);
   let includeTransactions = $state(true);
   let includeFlatRates = $state(true);
+  let includeAssets = $state(true);
   let busy = $state(false);
-  let preview = $state<{ invoices: number; expenses: number; transactions: number; flatRates: number } | null>(null);
+  let preview = $state<{
+    invoices: number;
+    expenses: number;
+    transactions: number;
+    flatRates: number;
+    assets: number;
+  } | null>(null);
 
   const skrItems = [
     { value: "SKR03", label: "SKR03 (Standard)" },
@@ -68,28 +78,39 @@
   }
 
   async function loadDocuments(from: number, to: number) {
-    const [invoices, rawExpenses, rawTransactions, flatRates, categoriesById] = await Promise.all([
+    const [invoices, rawExpenses, rawTransactions, flatRates, categoriesById, allAssets] = await Promise.all([
       includeInvoices ? loadInvoicesForExport(from, to) : [],
       includeExpenses ? loadExpensesForExport(from, to, { includeCancelled }) : [],
       includeTransactions ? loadTransactionsPaidBetween(from, to + 1) : [],
       includeFlatRates ? loadFlatRates(from, to) : [],
       loadCategoriesById(),
+      loadReportAssets(),
     ]);
     const expenses = rawExpenses.map((expense) => ({
       ...expense,
-      items: resolveItemAccounts(expense.items, categoriesById, skr),
+      items: withAssetAccount(
+        resolveItemAccounts(expense.items, categoriesById, skr),
+        allAssets.filter((asset) => asset.expenseId === expense.expense.id),
+        accounts,
+      ),
     }));
+    const assets = includeAssets ? assetsBookedBetween(allAssets, from, to, accounts) : [];
     const transactions = rawTransactions.map((transaction) => ({
       transaction,
       categoryAccount: transactionCategoryAccount(transaction.categoryId, categoriesById, skr),
       categoryKz: transaction.euerKz,
       isKleinunternehmer: transaction.isKleinunternehmer,
     }));
-    return { invoices, expenses, transactions, flatRates };
+    return { invoices, expenses, transactions, flatRates, assets };
   }
 
-  const documentCount = (d: { invoices: unknown[]; expenses: unknown[]; transactions: unknown[]; flatRates: unknown[] }) =>
-    d.invoices.length + d.expenses.length + d.transactions.length + d.flatRates.length;
+  type Documents = Awaited<ReturnType<typeof loadDocuments>>;
+
+  const documentCount = (d: Documents) =>
+    d.invoices.length + d.expenses.length + d.transactions.length + d.flatRates.length + d.assets.length;
+
+  const countsOf = (d: Documents) =>
+    describeExportCounts(d.invoices.length, d.expenses.length, d.transactions.length, d.flatRates.length, d.assets.length);
 
   $effect(() => {
     saveDatevExportSettings({ beraternr, mandantennr, bezeichnung });
@@ -98,7 +119,7 @@
   // Every input the loader depends on is read here, because it reads some of them only after an await.
   $effect(() => {
     const [from, to] = [dateFromIso, dateToIso];
-    void [includeInvoices, includeExpenses, includeCancelled, includeTransactions, includeFlatRates, skr];
+    void [includeInvoices, includeExpenses, includeCancelled, includeTransactions, includeFlatRates, includeAssets, skr];
     if (!from || !to) {
       preview = null;
       return;
@@ -112,6 +133,7 @@
             expenses: documents.expenses.length,
             transactions: documents.transactions.length,
             flatRates: documents.flatRates.length,
+            assets: documents.assets.length,
           };
         }
       })
@@ -124,8 +146,8 @@
   });
 
   async function onExport() {
-    if (!includeInvoices && !includeExpenses && !includeTransactions && !includeFlatRates) {
-      toast.error("Nichts ausgewählt", "Mindestens Rechnungen, Ausgaben, Vorgänge oder Pauschalen aktivieren.");
+    if (!includeInvoices && !includeExpenses && !includeTransactions && !includeFlatRates && !includeAssets) {
+      toast.error("Nichts ausgewählt", "Mindestens Rechnungen, Ausgaben, Vorgänge, Pauschalen oder Anlagen aktivieren.");
       return;
     }
     busy = true;
@@ -145,7 +167,7 @@
       if (documentCount(documents) === 0) {
         toast.error(
           "Keine Belege im Zeitraum",
-          "Rechnungen müssen 'Versendet', 'Teilbezahlt' oder 'Bezahlt' sein, Ausgaben 'Offen' oder 'Bezahlt'. Vorgänge zählen mit ihrem Zahlungsdatum, Pauschalen mit ihrem Datum.",
+          "Rechnungen müssen 'Versendet', 'Teilbezahlt' oder 'Bezahlt' sein, Ausgaben 'Offen' oder 'Bezahlt'. Vorgänge zählen mit ihrem Zahlungsdatum, Pauschalen mit ihrem Datum, die AfA zum 31.12.",
         );
         return;
       }
@@ -167,9 +189,7 @@
       });
       if (saved) {
         await rememberDatevExport(nowUnix());
-        toast.success(
-          `Export gespeichert (${describeExportCounts(documents.invoices.length, documents.expenses.length, documents.transactions.length, documents.flatRates.length)})`,
-        );
+        toast.success(`Export gespeichert (${countsOf(documents)})`);
       }
     } catch (e) {
       toast.error("Export fehlgeschlagen", errorMessage(e));
@@ -251,6 +271,13 @@
             <span class="font-normal text-muted-foreground">(gegen Privateinlagen bzw. Privatentnahmen, höchstens bis zum Jahreshöchstbetrag)</span>
           </span>
         </label>
+        <label class="flex cursor-pointer items-center gap-2.5 font-semibold select-none">
+          <Checkbox bind:checked={includeAssets} />
+          <span>
+            Anlagevermögen
+            <span class="font-normal text-muted-foreground">(AfA zum 31.12., Einlagen und Abgänge)</span>
+          </span>
+        </label>
       </div>
     </div>
 
@@ -261,11 +288,13 @@
       </Button>
       {#if preview}
         <p class="text-[13px] text-muted-foreground" aria-live="polite">
-          {#if preview.invoices + preview.expenses + preview.transactions + preview.flatRates === 0}
+          {#if preview.invoices + preview.expenses + preview.transactions + preview.flatRates + preview.assets === 0}
             Keine exportierbaren Belege im gewählten Zeitraum.
           {:else}
             Im Zeitraum:
-            <strong class="text-foreground">{describeExportCounts(preview.invoices, preview.expenses, preview.transactions, preview.flatRates)}</strong>
+            <strong class="text-foreground"
+              >{describeExportCounts(preview.invoices, preview.expenses, preview.transactions, preview.flatRates, preview.assets)}</strong
+            >
           {/if}
         </p>
       {/if}
@@ -287,6 +316,13 @@
         {accounts.study}, Verpflegung {accounts.meals}, Privatwagen {accounts.privateCarTrips}, Entfernungspauschale
         {accounts.commuteAllowance}; Firmenwagen: private Nutzung {accounts.privateCarUse19} und
         {accounts.privateCarUseNoVat}, Wege {accounts.commuteNondeductible} an {accounts.commuteCredit}.
+      </p>
+      <p>
+        Anlagevermögen: AfA zum 31.12. oder zum Abgang auf die AfA-Konten (z. B. {accounts.assets.afa.other} sonstige,
+        {accounts.assets.afa.vehicle} Kfz, {accounts.assets.afaGwg} GWG, {accounts.assets.afaPool} Sammelposten) an das
+        Anlagenkonto, Einlagen an Privateinlagen. Ein Kauf läuft über die Ausgabe der Kategorie Anlagegut; hat sie genau
+        ein Anlagegut, bucht sie auf dessen Anlagenkonto. Abgänge: Restbuchwert {accounts.assets.disposalLoss} bzw.
+        {accounts.assets.disposalGain}, Erlöse {accounts.assets.saleLoss19} bzw. {accounts.assets.saleGain19}.
       </p>
       <p>Berater- und Mandantennummer trägt deine Steuerberatung beim Import um.</p>
     </div>

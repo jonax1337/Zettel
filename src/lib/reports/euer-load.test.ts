@@ -483,6 +483,7 @@ describe("expense category mapping (migrations 0030 and 0036)", () => {
       "Kfz-Steuer": "145",
       "Kfz-Versicherung": "145",
       "Kfz-Betriebskosten und Reparaturen": "146",
+      "Anlagegut (wird abgeschrieben)": "AV",
     });
   });
 

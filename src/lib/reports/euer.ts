@@ -14,10 +14,14 @@ import {
   EUER_KZ,
   EUER_LINE_NUMBERS,
   EUER_LINES,
+  FIXED_ASSET_KZ,
   formYearFor,
   type EuerLineKind,
 } from "./euer-form";
+import { assetEuerAmounts, aveurSections, mixesPoolAndGwg, vehicleAfa, type AveurSection, type ReportAsset } from "$lib/assets/aveur";
+import { capCarFlatValues } from "$lib/flat-rates/cost-cap";
 import { capFlatRates, euerAmountsOf, isCapped, type FlatRateEntry } from "$lib/flat-rates/effects";
+import { centsToEur } from "$lib/utils/money";
 import { allowsInputVat, splitByKz } from "./euer-deduction";
 import { apportion, isForeignCurrency, recognisedEurNet, type RateNet } from "./ustva-cash";
 import { lineVatCent } from "$lib/utils/totals";
@@ -66,6 +70,8 @@ export type EuerExpense = {
   total: number;
   vatAmount: number;
   items: EuerExpenseItem[];
+  /** An asset in the Anlageverzeichnis points at this expense. */
+  hasAsset: boolean;
 };
 
 /** A Vorgang counted in the year's EÜR (already filtered by `euerYearOf`). */
@@ -82,7 +88,7 @@ export type EuerTransaction = {
 
 export type EuerLine = {
   kz: string;
-  /** Line number in the official form, e.g. "57" or "31–33". */
+  /** Line number in the official form, e.g. "57". */
   line: string;
   label: string;
   kind: EuerLineKind;
@@ -98,6 +104,8 @@ export type EuerReport = {
   formYear: number;
   formYearExact: boolean;
   lines: EuerLine[];
+  /** Anlage AVEÜR: the sections with an asset in the year. */
+  aveur: AveurSection[];
   /** Summe Betriebseinnahmen − Summe Betriebsausgaben; the form applies further corrections. */
   surplusCent: number;
   warnings: string[];
@@ -192,6 +200,11 @@ function kzOf(euerKz: string | null): string {
   return euerKz !== null && CATEGORY_KZ.has(euerKz) ? euerKz : EUER_KZ.expenseOther;
 }
 
+/** A fixed asset's cost reaches the EÜR through the Anlage AVEÜR, not as an expense. */
+function isFixedAsset(euerKz: string | null): boolean {
+  return euerKz === FIXED_ASSET_KZ;
+}
+
 function addExpense(amounts: Amounts, expense: EuerExpense): void {
   const bookGross = expense.isKleinunternehmer && !expense.isReverseCharge;
 
@@ -200,13 +213,16 @@ function addExpense(amounts: Amounts, expense: EuerExpense): void {
       expense.items.map((item) => ({ net: item.lineTotal })),
       expense.total,
     );
-    expense.items.forEach((item, i) => addExpenseAmount(amounts, kzOf(item.euerKz), grossShares[i]));
+    expense.items.forEach((item, i) => {
+      if (!isFixedAsset(item.euerKz)) addExpenseAmount(amounts, kzOf(item.euerKz), grossShares[i]);
+    });
     return;
   }
   // A § 13b purchase carries no deductible input VAT: the owed tax is deducted at once.
   const deductsInputVat = !expense.isKleinunternehmer && !expense.isReverseCharge;
   let barredInputVat = 0;
   for (const item of expense.items) {
+    if (isFixedAsset(item.euerKz)) continue;
     const kz = kzOf(item.euerKz);
     const vat = deductsInputVat && !allowsInputVat(kz) ? lineVatCent(item.lineTotal, item.vatRate) : 0;
     addExpenseAmount(amounts, kz, item.lineTotal + vat);
@@ -232,6 +248,10 @@ function addTransaction(amounts: Amounts, t: EuerTransaction): void {
       } else addTo(amounts, EUER_KZ.incomeTaxFree, t.amountCent);
       return;
     case "expense": {
+      if (isFixedAsset(t.euerKz)) {
+        if (!t.isKleinunternehmer && t.vatCent > 0) addTo(amounts, EUER_KZ.expenseInputVat, t.vatCent);
+        return;
+      }
       const kz = kzOf(t.euerKz);
       if (t.isKleinunternehmer || !allowsInputVat(kz)) {
         addExpenseAmount(amounts, kz, t.amountCent);
@@ -262,6 +282,58 @@ function addFlatRates(amounts: Amounts, entries: FlatRateEntry[]): void {
   for (const entry of capFlatRates(entries)) {
     for (const part of euerAmountsOf(entry)) addTo(amounts, part.kz, part.cents);
   }
+}
+
+function addAssets(amounts: Amounts, assets: ReportAsset[], year: number): void {
+  for (const asset of assets) {
+    for (const part of assetEuerAmounts(asset, year)) addTo(amounts, part.kz, part.cents);
+  }
+}
+
+const CAR_COST_KZ = [EUER_KZ.carLeasing, EUER_KZ.carTaxesInsurance, EUER_KZ.carOther];
+
+/**
+ * Kostendeckelung of the 1-%-Regel: the private use (Kz 106) and the reduction (Kz 142) are
+ * capped at the car costs of Kz 144 to 146 plus the car's AfA. Zettel only knows those costs
+ * for one car in the Anlageverzeichnis or a leased one; without either it leaves the values.
+ * Interest on a car loan is not recorded in Zettel and stays out.
+ */
+function applyCarCostCap(amounts: Amounts, assets: ReportAsset[], year: number): string[] {
+  const privateUseCent = amounts.get(EUER_KZ.privateCarUse) ?? 0;
+  if (privateUseCent <= 0) return [];
+  const cars = vehicleAfa(assets, year);
+  if (cars.vehicles > 1) {
+    return [
+      "Mehrere Fahrzeuge im Anlageverzeichnis: Die Kostendeckelung der 1-%-Regel gilt je Fahrzeug, die Kfz-Kosten sind keinem Fahrzeug zugeordnet – selbst prüfen.",
+    ];
+  }
+  const isLeased = (amounts.get(EUER_KZ.carLeasing) ?? 0) > 0;
+  if (cars.vehicles === 0 && !isLeased) return [];
+  const actualCostCent = sumOf(CAR_COST_KZ.map((kz) => amounts.get(kz) ?? 0)) + cars.afaCent;
+  const commuteReductionCent = amounts.get(EUER_KZ.commuteReduction) ?? 0;
+  const capped = capCarFlatValues({ privateUseCent, commuteReductionCent }, actualCostCent);
+  if (capped.privateUseCent === privateUseCent && capped.commuteReductionCent === commuteReductionCent) return [];
+  const cut = privateUseCent - capped.privateUseCent;
+  amounts.set(EUER_KZ.privateCarUse, capped.privateUseCent);
+  addTo(amounts, EUER_KZ.withdrawals, -cut);
+  if (capped.commuteReductionCent !== commuteReductionCent) amounts.set(EUER_KZ.commuteReduction, capped.commuteReductionCent);
+  return [
+    `Kostendeckelung: Die Kfz-Kosten samt AfA (${centsToEur(actualCostCent)}, ohne Schuldzinsen) liegen unter der 1-%-Regel; Kz 106 ist auf ${centsToEur(capped.privateUseCent)} begrenzt. Die Umsatzsteuer auf die private Nutzung ist dann zu schätzen statt nach der 1-%-Regel (UStAE 15.23 Abs. 5); Zettel lässt sie unverändert – mit der Steuerberatung klären.`,
+  ];
+}
+
+function assetWarnings(input: EuerInput): string[] {
+  const warnings = warningAbout(
+    input.expenses.filter((e) => !e.hasAsset && e.items.some((item) => isFixedAsset(item.euerKz))),
+    EXPENSE_NOUNS,
+    "mit Positionen der Kategorie Anlagegut, aber ohne Eintrag im Anlageverzeichnis – ohne ihn fehlt die AfA",
+  );
+  if (mixesPoolAndGwg(input.assets, input.year)) {
+    warnings.push(
+      "Sammelposten und GWG über 250 € im selben Jahr: Das Wahlrecht nach § 6 Abs. 2a EStG gilt einheitlich für alle Anschaffungen eines Jahres.",
+    );
+  }
+  return warnings;
 }
 
 function warningAbout(
@@ -338,6 +410,8 @@ export type EuerInput = {
   transactions: EuerTransaction[];
   /** Pauschalen and company car entries dated in the year. */
   flatRates: FlatRateEntry[];
+  /** The whole Anlageverzeichnis; each asset contributes what falls into the year. */
+  assets: ReportAsset[];
   /** Unix seconds, inclusive. */
   from: number;
   to: number;
@@ -349,6 +423,8 @@ export function composeEuerReport(input: EuerInput): EuerReport {
   for (const expense of input.expenses) addExpense(amounts, expense);
   for (const transaction of input.transactions) addTransaction(amounts, transaction);
   addFlatRates(amounts, input.flatRates);
+  addAssets(amounts, input.assets, input.year);
+  const capWarnings = applyCarCostCap(amounts, input.assets, input.year);
 
   const incomeSum = sumLines(amounts, "income");
   const expenseSum = sumLines(amounts, "expense");
@@ -374,8 +450,14 @@ export function composeEuerReport(input: EuerInput): EuerReport {
         ...(def.subtracts ? { subtracts: def.subtracts } : {}),
       };
     }),
+    aveur: aveurSections(input.assets, input.year),
     surplusCent: (incomeSum ?? 0) - (expenseSum ?? 0),
-    warnings: [...reportWarnings(input), ...flatRateWarnings(input.flatRates, amounts)],
+    warnings: [
+      ...reportWarnings(input),
+      ...flatRateWarnings(input.flatRates, amounts),
+      ...capWarnings,
+      ...assetWarnings(input),
+    ],
   };
 }
 
@@ -393,5 +475,14 @@ export function euerToCsv(report: EuerReport): string {
     lines.push(`${row.line};${row.kz};${escapeCsvField(row.label)};${amount}`);
   }
   lines.push(`;;${escapeCsvField(EUER_SURPLUS_LABEL)};${centsToCsvAmount(report.surplusCent)}`);
+  if (report.aveur.length > 0) {
+    lines.push("", "Anlage AVEÜR", "Zeile;Kz;Bezeichnung;Betrag (EUR)");
+    for (const section of report.aveur) {
+      for (const row of section.rows) {
+        const value = row.text ?? (row.amountCent === null ? "" : centsToCsvAmount(row.amountCent));
+        lines.push(`${row.line};${row.kz};${escapeCsvField(`${section.title}: ${row.label}`)};${escapeCsvField(value)}`);
+      }
+    }
+  }
   return UTF8_BOM + lines.join(CSV_LINE_BREAK) + CSV_LINE_BREAK;
 }

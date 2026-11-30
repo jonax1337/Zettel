@@ -4,9 +4,12 @@
  */
 import type { FlatRate, FlatRateType } from "$lib/db/schema";
 import { EUER_KZ } from "$lib/reports/euer-form";
-import { ratesFor, yearOf } from "./rules";
+import { computeFlatRateAmounts, ratesFor, yearOf } from "./rules";
 
-export type FlatRateEntry = Pick<FlatRate, "id" | "type" | "entryDate" | "amountCent" | "allowanceCent"> & {
+export type FlatRateEntry = Pick<
+  FlatRate,
+  "id" | "type" | "entryDate" | "quantity" | "listPriceCent" | "listPricePercent" | "amountCent" | "allowanceCent"
+> & {
   /** Status on the entry's date: a Kleinunternehmer owes no VAT on the private use of the car. */
   isKleinunternehmer: boolean;
 };
@@ -43,13 +46,41 @@ export function isCapped(counted: CountedFlatRate[]): boolean {
 const PRIVATE_USE_VAT_BASE_PERCENT = 80;
 export const PRIVATE_USE_VAT_RATE = 19;
 
-/** Bemessungsgrundlage of the VAT on the private use of the car (UStVA Kz 81). */
-export function privateUseVatBaseCent(entry: Pick<FlatRateEntry, "amountCent" | "isKleinunternehmer">): number {
-  if (entry.isKleinunternehmer) return 0;
-  return Math.round((entry.amountCent * PRIVATE_USE_VAT_BASE_PERCENT) / 100);
+type PrivateUseEntry = Pick<
+  FlatRateEntry,
+  "entryDate" | "quantity" | "listPriceCent" | "listPricePercent" | "amountCent" | "isKleinunternehmer"
+>;
+
+const FULL_LIST_PRICE_PERCENT = 100;
+
+/**
+ * The 1-%-value from the full list price: for VAT the half or quarter list price of electric and
+ * hybrid cars does not apply (UStAE 15.23 Abs. 5 Satz 4 Nr. 1 Buchst. a Satz 2).
+ */
+export function privateUseValueForVatCent(entry: PrivateUseEntry): number {
+  if (entry.listPriceCent === null || (entry.listPricePercent ?? FULL_LIST_PRICE_PERCENT) === FULL_LIST_PRICE_PERCENT) {
+    return entry.amountCent;
+  }
+  return computeFlatRateAmounts({
+    type: "company_car_private_use",
+    entryDate: entry.entryDate,
+    quantity: entry.quantity,
+    distanceKm: null,
+    listPriceCent: entry.listPriceCent,
+    listPricePercent: FULL_LIST_PRICE_PERCENT,
+    workDays: null,
+    description: null,
+    notes: null,
+  }).amountCent;
 }
 
-export function privateUseVatCent(entry: Pick<FlatRateEntry, "amountCent" | "isKleinunternehmer">): number {
+/** Bemessungsgrundlage of the VAT on the private use of the car (UStVA Kz 81). */
+export function privateUseVatBaseCent(entry: PrivateUseEntry): number {
+  if (entry.isKleinunternehmer) return 0;
+  return Math.round((privateUseValueForVatCent(entry) * PRIVATE_USE_VAT_BASE_PERCENT) / 100);
+}
+
+export function privateUseVatCent(entry: PrivateUseEntry): number {
   return Math.round((privateUseVatBaseCent(entry) * PRIVATE_USE_VAT_RATE) / 100);
 }
 
