@@ -143,6 +143,16 @@ export async function countOpenBankBookings(): Promise<number> {
   return row?.n ?? 0;
 }
 
+/** Bookings of a year in local time, and how many of them still need a decision. */
+export async function countBankBookingsOfYear(year: number): Promise<{ total: number; open: number }> {
+  const [row] = await select<{ total: number; open: number | null }>(
+    `SELECT COUNT(*) AS total, SUM(CASE WHEN ${STATE_SQL.todo} THEN 1 ELSE 0 END) AS open
+     FROM (${BOOKINGS_SQL}) WHERE CAST(strftime('%Y', booked_on, 'unixepoch', 'localtime') AS INTEGER) = ?`,
+    [year],
+  );
+  return { total: row?.total ?? 0, open: row?.open ?? 0 };
+}
+
 /** Years in local time that have a booking, newest first. */
 export async function getBankBookingYears(): Promise<number[]> {
   const rows = await select<{ y: number }>(

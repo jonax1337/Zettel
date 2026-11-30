@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import type { AnnualFiling } from "$lib/db/annual-filings";
+import type { EuerReport } from "$lib/reports/euer";
+import type { YearEndFacts } from "$lib/reports/year-end";
+import { yearEndChecks, type YearEndCheck } from "./year-end-checks";
+
+const CURRENT_YEAR = 2026;
+
+const CLEAN: YearEndFacts = {
+  year: 2025,
+  bank: { total: 120, open: 0 },
+  invoiceDrafts: 0,
+  expenseDrafts: 0,
+  expensesWithoutDocument: 0,
+  unpaidInvoices: 0,
+  unpaidExpenses: 0,
+  vatReturns: { unfiled: [], changed: [] },
+  regularTaxation: false,
+  euer: { warnings: [] as string[] } as EuerReport,
+  filings: [{ filedAt: Math.floor(new Date(2026, 5, 30).getTime() / 1000) } as AnnualFiling],
+  changedSinceFiling: false,
+};
+
+function check(id: string, overrides: Partial<YearEndFacts> = {}, currentYear = CURRENT_YEAR): YearEndCheck | undefined {
+  return yearEndChecks({ ...CLEAN, ...overrides }, currentYear).find((c) => c.id === id);
+}
+
+describe("yearEndChecks", () => {
+  it("has nothing open for a settled and filed year", () => {
+    const checks = yearEndChecks(CLEAN, CURRENT_YEAR);
+    expect(checks.map((c) => [c.id, c.state])).toEqual([
+      ["bank", "done"],
+      ["drafts", "done"],
+      ["documents", "done"],
+      ["vat-returns", "done"],
+      ["euer-warnings", "done"],
+      ["euer-filing", "done"],
+    ]);
+    expect(checks.at(-1)?.title).toBe("Anlage EÜR am 30.6.2026 abgegeben");
+  });
+
+  it.each([
+    [{ total: 0, open: 0 }, "open", "Keine Kontoumsätze für 2025 eingelesen"],
+    [{ total: 10, open: 1 }, "open", "1 Kontoumsatz ist nicht zugeordnet"],
+    [{ total: 10, open: 3 }, "open", "3 Kontoumsätze sind nicht zugeordnet"],
+    [{ total: 1, open: 0 }, "done", "Alle Kontoumsätze zugeordnet"],
+  ] as const)("judges the bank bookings %o", (bank, state, title) => {
+    expect(check("bank", { bank })).toMatchObject({ state, title });
+  });
+
+  it("names drafts of both kinds and links to the invoices first", () => {
+    expect(check("drafts", { invoiceDrafts: 2, expenseDrafts: 1 })).toMatchObject({
+      state: "open",
+      title: "2 Rechnungsentwürfe und 1 Ausgabenentwurf aus 2025",
+      link: { href: "/invoices" },
+    });
+    expect(check("drafts", { expenseDrafts: 1 })?.link?.href).toBe("/expenses");
+  });
+
+  it("asks for the missing Belege", () => {
+    expect(check("documents", { expensesWithoutDocument: 4 })).toMatchObject({ state: "open", title: "4 Ausgaben ohne Beleg" });
+  });
+
+  it("mentions unpaid documents as a note only", () => {
+    expect(check("unpaid", { unpaidInvoices: 1, unpaidExpenses: 2 })).toMatchObject({
+      state: "note",
+      title: "1 Rechnung und 2 Ausgaben aus 2025 noch offen",
+    });
+    expect(check("unpaid")).toBeUndefined();
+  });
+
+  it("puts changed Voranmeldungen before unfiled ones", () => {
+    const q1 = { year: 2025, kind: "quarter", index: 1 } as const;
+    const q2 = { year: 2025, kind: "quarter", index: 2 } as const;
+    expect(check("vat-returns", { vatReturns: { unfiled: [{ period: q2, dueDate: 0 }], changed: [q1] } })).toMatchObject({
+      state: "open",
+      title: "1 abgegebene Voranmeldung hat sich geändert",
+      link: { href: "/reports/ustva?year=2025" },
+    });
+    expect(check("vat-returns", { vatReturns: { unfiled: [{ period: q2, dueDate: 0 }], changed: [] } })).toMatchObject({
+      state: "open",
+      title: "1 Voranmeldung ohne Abgabevermerk",
+      detail: "Q2 2025",
+    });
+  });
+
+  it("passes on the warnings of the Anlage EÜR", () => {
+    const euer = { warnings: ["Erster Hinweis", "Zweiter", "Dritter"] } as EuerReport;
+    expect(check("euer-warnings", { euer })).toMatchObject({
+      state: "open",
+      title: "Anlage EÜR: 3 Hinweise",
+      detail: "Erster Hinweis (und 2 weitere)",
+      link: { href: "/reports/euer?year=2025" },
+    });
+  });
+
+  const filingCases: [Partial<YearEndFacts>, number, YearEndCheck["state"], string][] = [
+    [{ filings: [] }, CURRENT_YEAR, "open", "Anlage EÜR 2025 abgeben und vermerken"],
+    [{ changedSinceFiling: true }, CURRENT_YEAR, "open", "Anlage EÜR hat sich seit der Abgabe geändert"],
+    [{ filings: [] }, 2025, "note", "Die Anlage EÜR gibst du nach dem Jahresende ab"],
+  ];
+  it.each(filingCases)("judges the filing of the Anlage EÜR %o in %i", (overrides, currentYear, state, title) => {
+    expect(check("euer-filing", overrides, currentYear)).toMatchObject({ state, title });
+  });
+
+  it("notes the Umsatzsteuererklärung only under regular taxation", () => {
+    expect(check("vat-annual-return", { regularTaxation: true })).toMatchObject({ state: "note" });
+    expect(check("vat-annual-return")).toBeUndefined();
+  });
+});

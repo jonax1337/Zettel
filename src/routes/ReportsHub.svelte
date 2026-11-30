@@ -56,8 +56,8 @@
 
 <ReportsShell active="/reports">
   <Notice>
-    Zettel rechnet aus deinen erfassten Belegen und ersetzt keine Steuerberatung. Die Werte sind zum Abtippen in ELSTER
-    gedacht, einen Upload gibt es nicht.
+    Zettel rechnet aus deinen erfassten Belegen und ersetzt keine Steuerberatung. Abgeben musst du selbst: die UStVA als
+    XML-Datei in Mein ELSTER, die Anlage EÜR zum Abtippen.
   </Notice>
 
   <ul class="border-t border-line-strong">

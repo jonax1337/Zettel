@@ -1,0 +1,122 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { migratedDatabase, type SqliteDatabase, type SqliteState } from "$lib/db/sqlite-test-db";
+
+const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
+vi.mock("$lib/db/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/db/client")>()),
+  ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
+}));
+
+import { loadYearArchive } from "./year-archive";
+import { loadYearEndFacts } from "./year-end";
+
+const YEAR = 2025;
+const NOW = Math.floor(new Date(2026, 10, 30, 12).getTime() / 1000);
+const at = (year: number, month: number, day: number) => Math.floor(new Date(year, month - 1, day, 12).getTime() / 1000);
+
+function db(): SqliteDatabase {
+  return sqlite.current!;
+}
+
+let seq = 0;
+
+function invoice(status: string, issuedAt: number, pdfPath: string | null = null, paidAt?: number): void {
+  seq += 1;
+  const { lastInsertRowid } = db()
+    .prepare("INSERT INTO invoices (number, customer_id, issue_date, due_date, status, total, pdf_path) VALUES (?, 1, ?, ?, ?, 100, ?)")
+    .run(`RE-${seq}`, issuedAt, issuedAt, status, pdfPath);
+  if (paidAt !== undefined) {
+    db().prepare("INSERT INTO invoice_payments (invoice_id, paid_at, amount_cent) VALUES (?, ?, 100)").run(Number(lastInsertRowid), paidAt);
+  }
+}
+
+function expense(status: string, issuedAt: number, pdfPath: string | null = null, paidAt?: number): void {
+  seq += 1;
+  const { lastInsertRowid } = db()
+    .prepare("INSERT INTO expenses (internal_number, vendor_id, issue_date, status, total, pdf_path) VALUES (?, 1, ?, ?, 100, ?)")
+    .run(`EX-${seq}`, issuedAt, status, pdfPath);
+  if (paidAt !== undefined) {
+    db().prepare("INSERT INTO expense_payments (expense_id, paid_at, amount_cent) VALUES (?, ?, 100)").run(Number(lastInsertRowid), paidAt);
+  }
+}
+
+beforeEach(() => {
+  sqlite.current = migratedDatabase();
+  db().prepare("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Kunde')").run();
+  db().prepare("INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Lieferant')").run();
+});
+
+describe("loadYearEndFacts", () => {
+  it("counts drafts, Belege without a document and unpaid ones of the year only", async () => {
+    invoice("draft", at(YEAR, 3, 1));
+    invoice("draft", at(YEAR + 1, 1, 2));
+    invoice("sent", at(YEAR, 12, 30));
+    invoice("paid", at(YEAR, 5, 1), "/x/RE.pdf", at(YEAR, 5, 20));
+    expense("draft", at(YEAR, 4, 1));
+    expense("open", at(YEAR, 6, 1));
+    expense("paid", at(YEAR, 7, 1), null, at(YEAR, 7, 2));
+    expense("paid", at(YEAR, 8, 1), "/x/EX.pdf", at(YEAR, 8, 2));
+    expense("cancelled", at(YEAR, 9, 1));
+    expense("open", at(YEAR - 1, 12, 1));
+
+    const facts = await loadYearEndFacts(YEAR, NOW);
+
+    expect(facts).toMatchObject({
+      year: YEAR,
+      bank: { total: 0, open: 0 },
+      invoiceDrafts: 1,
+      expenseDrafts: 1,
+      expensesWithoutDocument: 2,
+      unpaidInvoices: 1,
+      unpaidExpenses: 1,
+      regularTaxation: false,
+      filings: [],
+      changedSinceFiling: false,
+    });
+  });
+});
+
+describe("loadYearEndFacts under Regelbesteuerung", () => {
+  it("notes the Umsatzsteuererklärung once the year is not wholly under the Kleinunternehmer rule", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
+
+    expect((await loadYearEndFacts(YEAR, NOW)).regularTaxation).toBe(true);
+  });
+});
+
+describe("loadYearArchive", () => {
+  it("takes the Belege issued or paid in the year and the year's protocols", async () => {
+    invoice("sent", at(YEAR, 2, 1), "/docs/Rechnungen/issued.pdf");
+    invoice("paid", at(YEAR - 1, 12, 20), "/docs/Rechnungen/paid-in-january.pdf", at(YEAR, 1, 5));
+    invoice("paid", at(YEAR - 1, 6, 1), "/docs/Rechnungen/last-year.pdf", at(YEAR - 1, 6, 2));
+    invoice("draft", at(YEAR, 3, 1), "/docs/Rechnungen/draft.pdf");
+    invoice("cancelled", at(YEAR, 4, 1), "/docs/Rechnungen/cancelled.pdf");
+    expense("paid", at(YEAR, 12, 30), "/docs/Eingangsrechnungen/paid-next-year.pdf", at(YEAR + 1, 1, 3));
+    expense("open", at(YEAR, 5, 1));
+    db()
+      .prepare("INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen, protocol_path) VALUES (?, '41', 1, 'other', 0, '{}', ?)")
+      .run(YEAR, "Steuer/UStVA/2025/q1.pdf");
+    db()
+      .prepare("INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen, protocol_path) VALUES (?, '41', 1, 'other', 0, '{}', ?)")
+      .run(YEAR - 1, "Steuer/UStVA/2024/q1.pdf");
+
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+
+    expect(archive.files).toEqual([
+      "/docs/Eingangsrechnungen/paid-next-year.pdf",
+      "/docs/Rechnungen/cancelled.pdf",
+      "/docs/Rechnungen/issued.pdf",
+      "/docs/Rechnungen/paid-in-january.pdf",
+      "Steuer/UStVA/2025/q1.pdf",
+    ]);
+    expect(archive.texts.map((t) => t.name)).toEqual([
+      "Inhalt.txt",
+      "Anlage-EUER_2025.csv",
+      "UStVA/UStVA_2025-Q1.csv",
+      "UStVA/UStVA_2025-Q2.csv",
+      "UStVA/UStVA_2025-Q3.csv",
+      "UStVA/UStVA_2025-Q4.csv",
+    ]);
+    expect(archive.texts[0].content).toContain("Jahresarchiv 2025 aus Zettel, erstellt am 30.11.2026.");
+  });
+});

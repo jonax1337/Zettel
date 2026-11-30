@@ -1,7 +1,7 @@
 /**
- * What the to-do list says about Voranmeldungen: which ended months or quarters still have no
- * filing record, and which filed ones no longer match the books. Only the previous and the current
- * year are looked at, and nothing before the first Beleg or Vorgang in Zettel, so neither a new
+ * Which ended months or quarters still have no filing record, and which filed ones no longer match
+ * the books. The to-do list looks at the previous and the current year, the year-end page at the
+ * year it closes; nothing before the first Beleg or Vorgang in Zettel counts, so neither a new
  * business nor Voranmeldungen filed before Zettel recorded filings fill the list.
  */
 import { select } from "$lib/db/client";
@@ -45,19 +45,25 @@ async function firstRecordedDay(): Promise<number | null> {
   return row?.first ?? null;
 }
 
+/** The status for the to-do list: the previous and the current year. */
 export async function loadVatReturnStatus(now: number): Promise<VatReturnStatus> {
+  const year = new Date(now * 1000).getFullYear();
+  return await loadVatReturnStatusOfYears([year - 1, year], now);
+}
+
+/** The status of the periods of `years` (ascending) that ended by `now`. */
+export async function loadVatReturnStatusOfYears(years: number[], now: number): Promise<VatReturnStatus> {
   const [settings, kleinunternehmerPeriods, firstDay] = await Promise.all([
     loadSettings(),
     listKleinunternehmerPeriods(),
     firstRecordedDay(),
   ]);
-  if (firstDay === null) return { unfiled: [], changed: [] };
-  const year = new Date(now * 1000).getFullYear();
+  if (firstDay === null || years.length === 0) return { unfiled: [], changed: [] };
   const kind = vatPeriodKind(settings.vatFilingPeriod);
-  const ended = [year - 1, year]
+  const ended = years
     .flatMap((y) => vatPeriodsOfYear(y, kind))
     .filter((p) => vatPeriodSpan(p).end <= now && vatPeriodSpan(p).end > firstDay);
-  const filings = await latestVatFilingsSince(year - 1);
+  const filings = await latestVatFilingsSince(years[0]);
   const exempt = settings.vatFilingPeriod === "none";
 
   const regularThroughout = (period: VatPeriod) => {
