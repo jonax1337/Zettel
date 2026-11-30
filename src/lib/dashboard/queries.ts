@@ -20,16 +20,11 @@ export const OPEN_RECEIVABLE_SQL = `status IN ('sent','partial')
 
 // Non-EUR invoices prefer the frozen eur_total_cent, otherwise total as-is.
 export const REVENUE_AMOUNT_SQL = `COALESCE(eur_total_cent, total)`;
-// Net and VAT are the invoice's share of its frozen EUR total.
+// Net is the invoice's share of its frozen EUR total.
 export const REVENUE_NET_SQL = `(CASE
   WHEN eur_total_cent IS NOT NULL AND total <> 0 THEN
     CAST(eur_total_cent * subtotal AS REAL) / total
   ELSE subtotal
-END)`;
-export const REVENUE_VAT_SQL = `(CASE
-  WHEN eur_total_cent IS NOT NULL AND total <> 0 THEN
-    CAST(eur_total_cent * vat_amount AS REAL) / total
-  ELSE vat_amount
 END)`;
 // Bezahlter und per ausgestellter Stornorechnung gutgeschriebener Anteil, in der Rechnungswährung.
 const COVERED_SQL = `(COALESCE(amount_paid_cent, 0) + ${creditedCentSql("invoices")})`;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { assetEuerAmounts, aveurSections, disposalVatBase, mixesPoolAndGwg, vehicleAfa, type ReportAsset } from "./aveur";
 
 const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
+const endOf = (y: number) => day(y + 1, 1, 1) - 1;
 
 let nextId = 1;
 function asset(over: Partial<ReportAsset>): ReportAsset {
@@ -69,7 +70,8 @@ describe("aveurSections", () => {
   });
 });
 
-const amounts = (a: ReportAsset, year: number) => Object.fromEntries(assetEuerAmounts(a, year).map((p) => [p.kz, p.cents]));
+const amounts = (a: ReportAsset, year: number, cutoff = endOf(year)) =>
+  Object.fromEntries(assetEuerAmounts(a, year, cutoff).map((p) => [p.kz, p.cents]));
 
 describe("assetEuerAmounts", () => {
   it("puts the AfA on the line of the group", () => {
@@ -108,6 +110,27 @@ describe("assetEuerAmounts", () => {
     expect(amounts(land, 2026)).toEqual({ "135": 2_000_000, "102": 3_000_000 });
     expect(amounts(asset({ contributed: true }), 2026)).toEqual({ "130": 40_000, "123": 120_000 });
   });
+
+  it("counts monthly AfA only up to the cutoff's month and one-off write-offs in full", () => {
+    const machine = asset({ acquiredOn: day(2026, 1, 1), costCent: 1_200_000, usefulLifeYears: 6 });
+    const gwg = asset({ method: "gwg", usefulLifeYears: null, costCent: 70_000, acquiredOn: day(2026, 3, 1) });
+    // January to June: 6 of 72 months of 12.000 €; the pretend end on the cutoff books no Restbuchwert.
+    expect(amounts(machine, 2026, day(2026, 6, 30))).toEqual({ "130": 100_000 });
+    expect(amounts(gwg, 2026, day(2026, 6, 30))).toEqual({ "132": 70_000 });
+  });
+
+  it("books a year in full as before when the asset is sold only in a later year", () => {
+    const sold = asset({ acquiredOn: day(2025, 3, 15), disposedOn: day(2027, 2, 1), disposalKind: "sale", disposalProceedsCent: 50_000, disposalVatRate: 19 });
+    expect(amounts(sold, 2026)).toEqual(amounts(asset({ acquiredOn: day(2025, 3, 15) }), 2026));
+    expect(amounts(sold, 2026)).toEqual({ "130": 40_000 });
+  });
+
+  it("leaves out what comes after the cutoff", () => {
+    const later = asset({ acquiredOn: day(2026, 9, 1), contributed: true });
+    const sold = asset({ acquiredOn: day(2026, 1, 1), costCent: 1_200_000, usefulLifeYears: 6, disposedOn: day(2026, 9, 1), disposalKind: "sale", disposalProceedsCent: 500_000, disposalVatRate: 19 });
+    expect(amounts(later, 2026, day(2026, 6, 30))).toEqual({});
+    expect(amounts(sold, 2026, day(2026, 6, 30))).toEqual({ "130": 100_000 });
+  });
 });
 
 describe("disposalVatBase", () => {
@@ -122,8 +145,13 @@ describe("disposalVatBase", () => {
 describe("vehicleAfa and mixesPoolAndGwg", () => {
   it("adds up the cars held in the year", () => {
     const car = asset({ group: "vehicle", drive: "combustion", costCent: 3_600_000, usefulLifeYears: 6 });
-    expect(vehicleAfa([car, asset({})], 2026)).toEqual({ afaCent: 600_000, vehicles: 1 });
-    expect(vehicleAfa([car], 2025)).toEqual({ afaCent: 0, vehicles: 0 });
+    expect(vehicleAfa([car, asset({})], 2026, endOf(2026))).toEqual({ afaCent: 600_000, vehicles: 1 });
+    expect(vehicleAfa([car], 2025, endOf(2025))).toEqual({ afaCent: 0, vehicles: 0 });
+  });
+
+  it("adds up the cars' AfA only up to the cutoff", () => {
+    const car = asset({ group: "vehicle", drive: "combustion", costCent: 1_200_000, usefulLifeYears: 6, acquiredOn: day(2026, 1, 1) });
+    expect(vehicleAfa([car], 2026, day(2026, 6, 30))).toEqual({ afaCent: 100_000, vehicles: 1 });
   });
 
   it("flags a year with a Sammelposten next to a GWG over 250 €", () => {

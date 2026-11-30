@@ -17,6 +17,7 @@ import {
   POOL_MIN_NET_EXCLUSIVE_CENT,
   type AssetGroup,
   type AssetInput,
+  type AssetMethod,
 } from "./rules";
 
 export type ReportAsset = AssetInput & {
@@ -215,23 +216,52 @@ function disposalAmounts(asset: ReportAsset, year: number): KzCents[] {
   return parts;
 }
 
-function scheduleAmounts(asset: ReportAsset, y: AssetYear): KzCents[] {
+function scheduleAmounts(asset: ReportAsset, y: AssetYear, disposed: boolean): KzCents[] {
   if (asset.method === "gwg") return [{ kz: EUER_KZ.gwg, cents: y.afaCent }];
   if (asset.method === "pool") return [{ kz: EUER_KZ.poolDissolution, cents: y.afaCent }];
   const afaKz = AFA_KZ[asset.group];
   return [
     ...(afaKz ? [{ kz: afaKz, cents: y.afaCent }] : []),
     { kz: EUER_KZ.specialDepreciation, cents: y.specialCent },
-    { kz: EUER_KZ.residualBookValues, cents: y.disposalCent },
+    { kz: EUER_KZ.residualBookValues, cents: disposed ? y.disposalCent : 0 },
   ];
 }
 
-/** What the asset puts into the Anlage EÜR of `year`; zero amounts are left out. */
-export function assetEuerAmounts(asset: ReportAsset, year: number): KzCents[] {
-  const y = assetYear(asset, year);
+const MONTHLY_METHODS: ReadonlySet<AssetMethod> = new Set(["linear", "degressive", "building"]);
+
+function withoutDisposal(asset: ReportAsset): ReportAsset {
+  return { ...asset, disposedOn: null, disposalKind: null, disposalProceedsCent: null, disposalVatRate: null };
+}
+
+function isLastDayOfYear(unix: number): boolean {
+  const { month, day } = localDateOf(unix);
+  return month === 11 && day === 31;
+}
+
+/**
+ * The asset's year as far as it has run by `cutoff`, and whether it left by then. AfA that runs by
+ * the month counts up to the cutoff's month, so a report before the year's end does not anticipate
+ * the rest; one-off write-offs (GWG, digital assets, the first electric-car year, a Sammelposten
+ * fifth) count once the asset is there.
+ */
+function yearUntil(asset: ReportAsset, year: number, cutoff: number): { y: AssetYear | null; disposed: boolean } {
+  if (asset.acquiredOn > cutoff) return { y: null, disposed: false };
+  const disposed = asset.disposedOn !== null && asset.disposedOn <= cutoff;
+  let counted = disposed ? asset : withoutDisposal(asset);
+  if (!disposed && MONTHLY_METHODS.has(asset.method) && !isLastDayOfYear(cutoff)) {
+    // A pretend disposal on the cutoff stops the monthly AfA there; its Restbuchwert is left out.
+    counted = { ...counted, disposedOn: cutoff, disposalKind: "scrapped" };
+  }
+  return { y: assetYear(counted, year), disposed };
+}
+
+/** What the asset puts into the Anlage EÜR of `year` up to `cutoff` (inclusive); zero amounts are left out. */
+export function assetEuerAmounts(asset: ReportAsset, year: number, cutoff: number): KzCents[] {
+  if (asset.acquiredOn > cutoff) return [];
+  const { y, disposed } = yearUntil(asset, year, cutoff);
   const parts = [
-    ...(y ? scheduleAmounts(asset, y) : []),
-    ...disposalAmounts(asset, year),
+    ...(y ? scheduleAmounts(asset, y, disposed) : []),
+    ...(disposed ? disposalAmounts(asset, year) : []),
     ...(asset.contributed && localDateOf(asset.acquiredOn).year === year
       ? [{ kz: EUER_KZ.deposits, cents: asset.costCent }]
       : []),
@@ -253,13 +283,13 @@ export function disposalVatBase(assets: ReportAsset[], from: number, to: number)
   return { baseCent, vatCent };
 }
 
-/** AfA of the cars and the number of cars held in `year`, for the Kostendeckelung. */
-export function vehicleAfa(assets: ReportAsset[], year: number): { afaCent: number; vehicles: number } {
-  const held = heldIn(
-    assets.filter((a) => a.group === "vehicle"),
-    year,
-  );
-  return { afaCent: sumOf(held, (y) => y.afaCent), vehicles: held.length };
+/** AfA of the cars up to `cutoff` and the number of cars held by then, for the Kostendeckelung. */
+export function vehicleAfa(assets: ReportAsset[], year: number, cutoff: number): { afaCent: number; vehicles: number } {
+  const held = assets.flatMap((a) => {
+    const { y } = a.group === "vehicle" ? yearUntil(a, year, cutoff) : { y: null };
+    return y ? [y] : [];
+  });
+  return { afaCent: held.reduce((total, y) => total + y.afaCent, 0), vehicles: held.length };
 }
 
 /** Assets of `year` that split the § 6 Abs. 2a choice, which holds for all purchases of a year. */

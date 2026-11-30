@@ -113,7 +113,8 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 ### Steuer-Rücklage
 - § 32a EStG-Tarif für **VZ 2024, 2025 und 2026** hartcodiert aus amtlicher BMF-Bekanntmachung, 38 Testfälle
 - Splittingtarif für Verheiratete, Soli mit Milderungszone, KiSt 8/9 %, GewSt mit § 35-Anrechnung
-- Pauschal-Modus (% × Umsatz) als zusätzliche Sanity-Check-Anzeige
+- Gewinn aus der Anlage EÜR bis heute (nach Zahlungsdatum), Umsatzsteuer aus den Voranmeldungen
+- Pauschal-Modus (% × Einnahmen) als zusätzliche Sanity-Check-Anzeige
 - YTD-Modus vs. Hochrechnung; Steuerzahlungen aus den Vorgängen werden gegengerechnet (ESt und GewSt als Vorauszahlung, gezahlte Umsatzsteuer mindert die offene)
 - Nebenberuf: marginale ESt-Berechnung wenn `other_income_annual_cent` gesetzt ist
 

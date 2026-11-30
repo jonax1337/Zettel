@@ -121,10 +121,3 @@ export function euerAmountsOf(entry: CountedFlatRate): KzCents[] {
     { kz: EUER_KZ.commuteAllowance, cents: entry.allowanceCent ?? 0 },
   ];
 }
-
-/** Profit effect of an entry before income tax: positive raises the profit. */
-export function profitEffectCent(entry: CountedFlatRate): number {
-  if (EXPENSE_KZ[entry.type]) return 0 - entry.countedCent;
-  if (entry.type === "company_car_private_use") return entry.amountCent;
-  return entry.amountCent - (entry.allowanceCent ?? 0);
-}

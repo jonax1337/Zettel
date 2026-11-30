@@ -1,419 +1,194 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-// @ts-expect-error The project has no @types/node; node:sqlite is only used to run the real SQL in tests.
-import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { migratedDatabase, type SqliteDatabase, type SqliteState } from "$lib/db/sqlite-test-db";
 
-type SqliteValue = string | number | null;
-type SqliteDatabase = {
-  exec(sql: string): void;
-  prepare(sql: string): { all(...bindings: SqliteValue[]): unknown[]; run(...bindings: SqliteValue[]): unknown };
-};
-
-const sqlite = vi.hoisted(() => ({ current: null as SqliteDatabase | null }));
-const settings = vi.hoisted(() => ({ taxReserveExpensesGross: false }));
-vi.mock("$lib/db/client", () => ({
-  select: async (query: string, bindings: SqliteValue[] = []) =>
-    sqlite.current!.prepare(query).all(...bindings),
-}));
-type TaxPaymentSeed = { taxType: "vat" | "income_tax" | "trade_tax"; amountCent: number; paidAt: number; periodYear: number };
-const transactions = vi.hoisted(() => ({
-  rows: [] as import("$lib/db/transactions").ReportTransaction[],
-  payments: [] as TaxPaymentSeed[],
-}));
-vi.mock("$lib/db/transactions", () => ({
-  loadTransactionsPaidBetween: async () => transactions.rows,
-  // Same contract as the real query: payments for the period year made up to the cutoff.
-  sumTaxPaidForPeriodYear: async (year: number, cutoff: number) => {
-    const paid = { vat: 0, income_tax: 0, trade_tax: 0 };
-    for (const p of transactions.payments) if (p.periodYear === year && p.paidAt <= cutoff) paid[p.taxType] += p.amountCent;
-    return paid;
-  },
-}));
-vi.mock("$lib/db/queries", () => ({
-  loadSettings: async () => ({
-    isKleinunternehmer: false,
-    taxReserveExpensesGross: settings.taxReserveExpensesGross,
-    otherIncomeAnnualCent: 0,
-    legalForm: "freelancer",
-    taxFilingStatus: "single",
-    churchTaxRate: 0,
-    tradeTaxRate: 4,
-    pauschalTaxPercent: 30,
-    usePauschalTaxReserve: false,
-  }),
+const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
+vi.mock("$lib/db/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/db/client")>()),
+  ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
 }));
 
-import { fromIsoDate } from "$lib/utils/date";
-import { computeTaxRücklage } from "./tax";
+import { createTransaction } from "$lib/db/transactions";
+import { buildEuerReport } from "$lib/reports/euer-load";
+import type { TransactionInput } from "$lib/transactions/rules";
+import { computeTaxRücklage, projectAnnualProfitCent } from "./tax";
 
 const PAST_YEAR = 2023;
-const ISSUED_IN_YEAR = fromIsoDate("2023-03-15");
+const RUNNING_YEAR = 2026;
+/** Noon on 30 June: 181 days of the running year have passed. */
+const MID_YEAR = new Date(RUNNING_YEAR, 5, 30, 12);
 
-type InvoiceSeed = {
-  subtotal: number;
-  vatAmount: number;
-  total: number;
-  eurTotalCent?: number | null;
-};
-
-function seedInvoice(inv: InvoiceSeed): void {
-  sqlite
-    .current!.prepare(
-      `INSERT INTO invoices (status, issue_date, subtotal, vat_amount, total, eur_total_cent)
-       VALUES ('sent', ?, ?, ?, ?, ?)`,
-    )
-    .run(ISSUED_IN_YEAR, inv.subtotal, inv.vatAmount, inv.total, inv.eurTotalCent ?? null);
+function at(year: number, month: number, day: number): number {
+  return Math.floor(new Date(year, month - 1, day, 12).getTime() / 1000);
 }
 
+function db(): SqliteDatabase {
+  return sqlite.current!;
+}
+
+type SeedInvoice = { issuedAt: number; paidAt: number; net: number; vat: number };
+
+function seedPaidInvoice({ issuedAt, paidAt, net, vat }: SeedInvoice): void {
+  const { lastInsertRowid } = db()
+    .prepare(
+      `INSERT INTO invoices (number, customer_id, customer_snapshot, issue_date, due_date, status, subtotal, vat_amount, total)
+       VALUES ('RE-' || (SELECT COUNT(*) + 1 FROM invoices), 1, '{"name":"Acme GmbH"}', ?, ?, 'paid', ?, ?, ?)`,
+    )
+    .run(issuedAt, issuedAt, net, vat, net + vat);
+  const id = Number(lastInsertRowid);
+  db()
+    .prepare("INSERT INTO invoice_items (invoice_id, position, description, vat_rate, line_total) VALUES (?, 0, 'Leistung', ?, ?)")
+    .run(id, vat === 0 ? 0 : Math.round((vat / net) * 100), net);
+  db().prepare("INSERT INTO invoice_payments (invoice_id, paid_at, amount_cent) VALUES (?, ?, ?)").run(id, paidAt, net + vat);
+}
+
+type SeedExpense = { issuedAt: number; net: number; vat: number; reverseCharge?: boolean };
+
+function seedPaidExpense({ issuedAt, net, vat, reverseCharge = false }: SeedExpense): void {
+  const { lastInsertRowid } = db()
+    .prepare(
+      `INSERT INTO expenses (internal_number, vendor_id, issue_date, paid_date, status, subtotal, vat_amount, total,
+                             currency, is_reverse_charge, reverse_charge_type)
+       VALUES ('EX-' || (SELECT COUNT(*) + 1 FROM expenses), 1, ?, ?, 'paid', ?, ?, ?, 'EUR', ?, ?)`,
+    )
+    .run(issuedAt, issuedAt, net, vat, net + vat, reverseCharge ? 1 : 0, reverseCharge ? "intra_eu" : "none");
+  const id = Number(lastInsertRowid);
+  db()
+    .prepare(
+      `INSERT INTO expense_items (expense_id, position, description, category_id, vat_rate, line_total)
+       VALUES (?, 0, 'Posten', (SELECT id FROM expense_categories WHERE name = 'Software / SaaS'), 19, ?)`,
+    )
+    .run(id, net);
+  db().prepare("INSERT INTO expense_payments (expense_id, paid_at, amount_cent) VALUES (?, ?, ?)").run(id, issuedAt, net + vat);
+}
+
+function seedLinearAsset(acquiredOn: number, costCent: number, years: number): void {
+  db()
+    .prepare(
+      `INSERT INTO assets (name, asset_group, method, acquired_on, cost_cent, useful_life_years)
+       VALUES ('Maschine', 'other', 'linear', ?, ?, ?)`,
+    )
+    .run(acquiredOn, costCent, years);
+}
+
+const vorgang = (overrides: Partial<TransactionInput>): TransactionInput => ({
+  kind: "income",
+  paidAt: at(PAST_YEAR, 5, 4),
+  amountCent: 11_900,
+  vatRate: 19,
+  categoryId: null,
+  taxType: null,
+  periodYear: null,
+  periodQuarter: null,
+  booksInPriorYear: false,
+  paymentMethod: "bank",
+  counterparty: null,
+  description: "Vorgang",
+  notes: null,
+  ...overrides,
+});
+
 beforeEach(() => {
-  sqlite.current = new DatabaseSync(":memory:") as SqliteDatabase;
-  sqlite.current.exec(`
-    CREATE TABLE invoices (
-      id INTEGER PRIMARY KEY, status TEXT, issue_date INTEGER,
-      subtotal INTEGER, vat_amount INTEGER, total INTEGER, eur_total_cent INTEGER);
-    CREATE TABLE expenses (
-      id INTEGER PRIMARY KEY, status TEXT, issue_date INTEGER,
-      subtotal INTEGER, total INTEGER, vat_amount INTEGER, is_reverse_charge INTEGER);
-    CREATE TABLE expense_items (
-      id INTEGER PRIMARY KEY, expense_id INTEGER, line_total INTEGER, vat_rate INTEGER, category_id INTEGER);
-    CREATE TABLE expense_categories (id INTEGER PRIMARY KEY, euer_kz TEXT);
-    CREATE TABLE flat_rates (
-      id INTEGER PRIMARY KEY, type TEXT, entry_date INTEGER, quantity INTEGER, distance_km INTEGER,
-      list_price_cent INTEGER, list_price_percent INTEGER, amount_cent INTEGER, work_days INTEGER,
-      allowance_cent INTEGER, description TEXT, notes TEXT, created_at INTEGER, updated_at INTEGER);
-    CREATE TABLE kleinunternehmer_periods (id INTEGER PRIMARY KEY, valid_from INTEGER, is_kleinunternehmer INTEGER);
-    CREATE TABLE assets (
-      id INTEGER PRIMARY KEY, name TEXT, asset_group TEXT, method TEXT, acquired_on INTEGER,
-      contributed INTEGER DEFAULT 0, cost_cent INTEGER, included_vat_cent INTEGER DEFAULT 0,
-      useful_life_years INTEGER, building_rate_bp INTEGER, drive TEXT, special_depreciation TEXT DEFAULT '[]',
-      expense_id INTEGER, disposed_on INTEGER, disposal_kind TEXT, disposal_proceeds_cent INTEGER,
-      disposal_vat_rate INTEGER, notes TEXT, created_at INTEGER, updated_at INTEGER);
-    INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (0, 0);`);
-  settings.taxReserveExpensesGross = false;
-  transactions.rows = [];
-  transactions.payments = [];
+  vi.useFakeTimers();
+  vi.setSystemTime(MID_YEAR);
+  sqlite.current = migratedDatabase();
+  db().exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')");
+  db().exec("INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Lieferant')");
+  db().exec("UPDATE settings SET vat_accounting = 'accrual', vat_filing_period = 'quarter', pauschal_tax_percent = 30 WHERE id = 1");
+  db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
 });
 
-describe("computeTaxRücklage in a year that ends the Kleinunternehmer status", () => {
-  const SWITCH = fromIsoDate("2023-07-01");
-
-  function seedExpense(issueDate: number, net: number, vat: number): void {
-    sqlite
-      .current!.prepare(
-        `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
-         VALUES ('paid', ?, ?, ?, ?, 0)`,
-      )
-      .run(issueDate, net, net + vat, vat);
-  }
-
-  beforeEach(() => {
-    sqlite.current!.exec(`UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1;
-      INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${SWITCH}, 0);`);
-    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
-    seedExpense(ISSUED_IN_YEAR, 10_000, 1_900);
-    seedExpense(fromIsoDate("2023-08-01"), 20_000, 3_800);
-  });
-
-  it("deducts input VAT only from the expenses after the switch", async () => {
-    const result = await computeTaxRücklage(PAST_YEAR);
-
-    expect(result.ustSchuldYtdCent).toBe(19_000 - 3_800);
-    expect(result.flags.isKleinunternehmer).toBe(false);
-  });
-
-  it("counts only the expenses from the time as Kleinunternehmer gross when opted in", async () => {
-    settings.taxReserveExpensesGross = true;
-    const result = await computeTaxRücklage(PAST_YEAR);
-
-    expect(result.profitYtdCent).toBe(100_000 - 11_900 - 20_000);
-  });
+afterEach(() => {
+  vi.useRealTimers();
 });
 
-describe("computeTaxRücklage with § 13b purchases", () => {
-  function seedReverseChargeExpense(net: number): void {
-    sqlite
-      .current!.prepare(
-        `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
-         VALUES ('paid', ?, ?, ?, 0, 1)`,
-      )
-      .run(ISSUED_IN_YEAR, net, net);
-  }
+describe("computeTaxRücklage for a past year", () => {
+  it("takes the profit from the Anlage EÜR to the cent, by payment date and with the year's AfA", async () => {
+    seedPaidInvoice({ issuedAt: at(PAST_YEAR, 2, 5), paidAt: at(PAST_YEAR, 2, 20), net: 10_000, vat: 1_900 });
+    seedPaidInvoice({ issuedAt: at(PAST_YEAR, 12, 10), paidAt: at(PAST_YEAR + 1, 1, 15), net: 20_000, vat: 3_800 });
+    seedPaidExpense({ issuedAt: at(PAST_YEAR, 3, 10), net: 2_000, vat: 380 });
+    seedLinearAsset(at(PAST_YEAR, 3, 15), 120_000, 3);
+    // Paid in the ten days of January and booked into the past year (§ 11 Abs. 2 EStG).
+    await createTransaction(
+      vorgang({ kind: "tax_payment", taxType: "vat", periodYear: PAST_YEAR, periodQuarter: 4, amountCent: 1_000, vatRate: 0, paidAt: at(PAST_YEAR + 1, 1, 8), booksInPriorYear: true }),
+    );
 
-  it("leaves the USt-Schuld unchanged outside the time as Kleinunternehmer, as tax and Vorsteuer cancel out", async () => {
-    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
-    seedReverseChargeExpense(50_000);
+    const [r, euer] = [await computeTaxRücklage(PAST_YEAR), await buildEuerReport(PAST_YEAR)];
 
-    expect((await computeTaxRücklage(PAST_YEAR)).ustSchuldYtdCent).toBe(19_000);
+    // March to December: 10 of 36 months; the invoice paid in January counts next year, the VAT payment this year.
+    expect(r.profitYtdCent).toBe(10_000 + 1_900 - 2_000 - 380 - 33_333 - 1_000);
+    expect(r.profitYtdCent).toBe(euer.surplusCent);
+    expect(r.projectedAnnualProfitCent).toBe(r.profitYtdCent);
   });
 
-  it("adds the § 13b tax a Kleinunternehmer owes without deducting it", async () => {
-    sqlite.current!.exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
-    seedInvoice({ subtotal: 100_000, vatAmount: 0, total: 100_000 });
-    seedReverseChargeExpense(50_000);
+  it("takes the Umsatzsteuer from the Voranmeldungen, by invoice date or by payment as set", async () => {
+    seedPaidInvoice({ issuedAt: at(PAST_YEAR, 12, 10), paidAt: at(PAST_YEAR + 1, 1, 15), net: 20_000, vat: 3_800 });
 
-    const result = await computeTaxRücklage(PAST_YEAR);
-
-    expect(result.ustSchuldYtdCent).toBe(9_500);
-    expect(result.flags.isKleinunternehmer).toBe(true);
-  });
-});
-
-describe("computeTaxRücklage currency handling", () => {
-  it("counts a USD invoice by its frozen EUR value, not by its USD cents", async () => {
-    // 1.000,00 USD net + 190,00 USD VAT, frozen as 920,00 EUR gross => 773,11 EUR net, 146,89 EUR VAT
-    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000, eurTotalCent: 92_000 });
-
-    const result = await computeTaxRücklage(PAST_YEAR);
-
-    expect(result.revenueYtdGrossCent).toBe(92_000);
-    expect(result.ustSchuldYtdCent).toBe(14_689);
-    expect(result.profitYtdCent).toBe(77_311);
+    expect((await computeTaxRücklage(PAST_YEAR)).ustOwedYtdCent).toBe(3_800);
+    db().exec("UPDATE settings SET vat_accounting = 'cash' WHERE id = 1");
+    expect((await computeTaxRücklage(PAST_YEAR)).ustOwedYtdCent).toBe(0);
   });
 
-  it("derives the Pauschal reserve from EUR gross revenue", async () => {
-    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000, eurTotalCent: 92_000 });
-
-    const result = await computeTaxRücklage(PAST_YEAR);
-
-    expect(result.pauschalReserveCent).toBe(27_600);
-  });
-
-  it("leaves EUR invoices without a frozen total unchanged", async () => {
-    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
-
-    const result = await computeTaxRücklage(PAST_YEAR);
-
-    expect(result.revenueYtdGrossCent).toBe(119_000);
-    expect(result.ustSchuldYtdCent).toBe(19_000);
-    expect(result.profitYtdCent).toBe(100_000);
-  });
-});
-
-
-describe("computeTaxRücklage with Vorgänge", () => {
-  const vorgang = (overrides: Partial<import("$lib/db/transactions").ReportTransaction>) =>
-    ({
-      id: 1,
-      kind: "income",
-      paidAt: ISSUED_IN_YEAR,
-      amountCent: 11_900,
-      vatRate: 19,
-      vatCent: 1_900,
-      categoryId: null,
-      taxType: null,
-      periodYear: null,
-      periodQuarter: null,
-      booksInPriorYear: false,
-      paymentMethod: "bank",
-      counterparty: null,
-      description: "Vorgang",
-      notes: null,
-      bankTransactionId: null,
-      createdAt: 0,
-      updatedAt: 0,
-      isKleinunternehmer: false,
-      euerKz: null,
-      ...overrides,
-    }) as import("$lib/db/transactions").ReportTransaction;
-
-  it("counts other income and expenses in profit and VAT, but private movements not at all", async () => {
-    transactions.rows = [
-      vorgang({}),
-      vorgang({ kind: "expense", amountCent: 2_380, vatCent: 380 }),
-      vorgang({ kind: "private_withdrawal", amountCent: 500_000, vatRate: 0, vatCent: 0 }),
-    ];
+  it("owes the § 13b tax of a Kleinunternehmer and deducts the purchase net", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    seedPaidExpense({ issuedAt: at(PAST_YEAR, 3, 15), net: 50_000, vat: 0, reverseCharge: true });
 
     const r = await computeTaxRücklage(PAST_YEAR);
 
-    expect(r.profitYtdCent).toBe(10_000 - 2_000);
-    expect(r.revenueYtdGrossCent).toBe(11_900);
-    expect(r.ustOwedYtdCent).toBe(1_900 - 380);
+    expect([r.profitYtdCent, r.ustSchuldYtdCent, r.flags.isKleinunternehmer]).toEqual([-50_000, 9_500, true]);
   });
 
-  it("subtracts the VAT already paid for the year and counts ESt and GewSt payments as prepayments", async () => {
-    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
-    const paidAt = fromIsoDate("2023-06-10");
-    transactions.payments = [
-      { taxType: "vat", amountCent: 12_000, paidAt, periodYear: PAST_YEAR },
-      { taxType: "income_tax", amountCent: 30_000, paidAt, periodYear: PAST_YEAR },
-      { taxType: "trade_tax", amountCent: 5_000, paidAt, periodYear: PAST_YEAR },
-      { taxType: "vat", amountCent: 99_000, paidAt, periodYear: PAST_YEAR - 1 },
-    ];
+  it("subtracts the VAT paid for the year, also after it ended, and counts ESt and GewSt payments as prepayments", async () => {
+    seedPaidInvoice({ issuedAt: at(PAST_YEAR, 2, 5), paidAt: at(PAST_YEAR, 2, 20), net: 100_000, vat: 19_000 });
+    const payment = (taxType: TransactionInput["taxType"], amountCent: number, paidAt: number, periodYear = PAST_YEAR) =>
+      createTransaction(vorgang({ kind: "tax_payment", taxType, periodYear, amountCent, vatRate: 0, paidAt }));
+    await payment("vat", 12_000, at(PAST_YEAR + 1, 1, 8));
+    await payment("income_tax", 30_000, at(PAST_YEAR, 6, 10));
+    await payment("trade_tax", 5_000, at(PAST_YEAR + 1, 9, 15));
+    await payment("vat", 99_000, at(PAST_YEAR, 6, 10), PAST_YEAR - 1);
 
     const r = await computeTaxRücklage(PAST_YEAR);
 
     expect([r.ustOwedYtdCent, r.ustPaidCent, r.ustSchuldYtdCent, r.prepaymentsCent]).toEqual([19_000, 12_000, 7_000, 35_000]);
   });
 
-  it("counts a payment for a past year made after that year ended", async () => {
-    seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 });
-    transactions.payments = [
-      { taxType: "vat", amountCent: 19_000, paidAt: fromIsoDate(`${PAST_YEAR + 1}-01-08`), periodYear: PAST_YEAR },
-      { taxType: "income_tax", amountCent: 40_000, paidAt: fromIsoDate(`${PAST_YEAR + 1}-09-15`), periodYear: PAST_YEAR },
-    ];
+  it("bases the Pauschal reserve on the Betriebseinnahmen, without VAT refunds", async () => {
+    seedPaidInvoice({ issuedAt: at(PAST_YEAR, 2, 5), paidAt: at(PAST_YEAR, 2, 20), net: 10_000, vat: 1_900 });
+    await createTransaction(vorgang({ kind: "tax_refund", taxType: "vat", periodYear: PAST_YEAR - 1, amountCent: 500, vatRate: 0 }));
 
     const r = await computeTaxRücklage(PAST_YEAR);
 
-    expect([r.ustPaidCent, r.ustSchuldYtdCent, r.prepaymentsCent]).toEqual([19_000, 0, 40_000]);
-  });
-
-  it("does not turn a received VAT refund into a debt", async () => {
-    transactions.rows = [vorgang({ kind: "expense", amountCent: 11_900, vatCent: 1_900 })];
-    transactions.payments = [{ taxType: "vat", amountCent: -1_900, paidAt: fromIsoDate("2023-08-01"), periodYear: PAST_YEAR }];
-
-    const r = await computeTaxRücklage(PAST_YEAR);
-
-    expect([r.ustOwedYtdCent, r.ustSchuldYtdCent]).toEqual([0, 0]);
+    expect([r.receiptsYtdCent, r.pauschalReserveCent]).toEqual([11_900, 3_570]);
   });
 });
 
-describe("computeTaxRücklage with restricted expenses and Pauschalen", () => {
-  function seedExpenseWithItem(euerKz: string, net: number, vat: number, reverseCharge = false): void {
-    const db = sqlite.current!;
-    db.prepare("INSERT INTO expense_categories (euer_kz) VALUES (?)").run(euerKz);
-    db.prepare(
-      `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
-       VALUES ('paid', ?, ?, ?, ?, ?)`,
-    ).run(ISSUED_IN_YEAR, net, net + vat, vat, reverseCharge ? 1 : 0);
-    db.prepare(
-      `INSERT INTO expense_items (expense_id, line_total, vat_rate, category_id)
-       VALUES ((SELECT MAX(id) FROM expenses), ?, 19, (SELECT MAX(id) FROM expense_categories))`,
-    ).run(net);
-  }
+describe("computeTaxRücklage for the running year", () => {
+  it("projects only what was earned and carries the Umsatzsteuer in the surplus over as it is", async () => {
+    seedPaidInvoice({ issuedAt: at(RUNNING_YEAR, 2, 5), paidAt: at(RUNNING_YEAR, 2, 20), net: 10_000, vat: 1_900 });
 
-  function seedFlatRate(type: string, amountCent: number, allowanceCent: number | null = null): void {
-    sqlite
-      .current!.prepare(
-        "INSERT INTO flat_rates (type, entry_date, quantity, amount_cent, allowance_cent) VALUES (?, ?, 1, ?, ?)",
-      )
-      .run(type, ISSUED_IN_YEAR, amountCent, allowanceCent);
-  }
+    const r = await computeTaxRücklage(RUNNING_YEAR);
 
-  beforeEach(() => seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 }));
-
-  it("lowers the profit by 70 % of a Bewirtung and keeps its full input VAT", async () => {
-    seedExpenseWithItem("175", 10_000, 1_900);
-
-    const r = await computeTaxRücklage(PAST_YEAR);
-
-    expect([r.profitYtdCent, r.ustOwedYtdCent]).toEqual([100_000 - 7_000, 19_000 - 1_900]);
+    expect([r.daysElapsed, r.daysInYear]).toEqual([181, 365]);
+    expect(r.profitYtdCent).toBe(11_900);
+    // 10.000 earned in 181 days, projected to 365, plus the 1.900 still owed to the Finanzamt.
+    expect(r.projectedAnnualProfitCent).toBe(20_165 + 1_900);
+    expect(r.ustSchuldYtdCent).toBe(1_900);
   });
 
-  it("does not deduct a gift above the limit, nor its input VAT", async () => {
-    seedExpenseWithItem("164", 10_000, 1_900);
+  it("counts monthly AfA only up to today and leaves out what is dated later", async () => {
+    seedLinearAsset(at(RUNNING_YEAR, 1, 1), 1_200_000, 6);
+    seedPaidInvoice({ issuedAt: at(RUNNING_YEAR, 7, 1), paidAt: at(RUNNING_YEAR, 7, 2), net: 10_000, vat: 1_900 });
 
-    const r = await computeTaxRücklage(PAST_YEAR);
-
-    expect([r.profitYtdCent, r.ustOwedYtdCent]).toEqual([100_000, 19_000]);
-  });
-
-  it("takes a § 13b Bewirtung and gift of a Kleinunternehmer off at their net amounts, also when counting gross", async () => {
-    sqlite.current!.exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
-    settings.taxReserveExpensesGross = true;
-    seedExpenseWithItem("175", 10_000, 0, true);
-    seedExpenseWithItem("164", 10_000, 0, true);
-
-    // Bewirtung 70 % of 100 € deductible, the gift nothing; § 13b positions carry no VAT to add.
-    expect((await computeTaxRücklage(PAST_YEAR)).profitYtdCent).toBe(100_000 - 7_000);
-  });
-
-  it("lowers the profit by Pauschalen up to the Höchstbetrag", async () => {
-    seedFlatRate("home_office_day", 100_000);
-    seedFlatRate("home_office_day", 50_000);
-    seedFlatRate("meals_full", 2_800);
-
-    expect((await computeTaxRücklage(PAST_YEAR)).profitYtdCent).toBe(100_000 - 126_000 - 2_800);
-  });
-
-  it("raises profit and VAT by the private use of the company car", async () => {
-    seedFlatRate("company_car_private_use", 48_000);
-    seedFlatRate("company_car_commute", 21_600, 16_720);
-
-    const r = await computeTaxRücklage(PAST_YEAR);
-
-    expect(r.profitYtdCent).toBe(100_000 + 48_000 + 21_600 - 16_720);
-    expect(r.ustOwedYtdCent).toBe(19_000 + 7_296);
+    // January to June: 6 of 72 months of 12.000 €.
+    expect((await computeTaxRücklage(RUNNING_YEAR)).profitYtdCent).toBe(-100_000);
   });
 });
 
-describe("computeTaxRücklage with fixed assets", () => {
-  function seedPurchase(euerKz: string, net: number, vat: number): void {
-    const db = sqlite.current!;
-    db.prepare("INSERT INTO expense_categories (euer_kz) VALUES (?)").run(euerKz);
-    db.prepare(
-      `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
-       VALUES ('paid', ?, ?, ?, ?, 0)`,
-    ).run(ISSUED_IN_YEAR, net, net + vat, vat);
-    db.prepare(
-      `INSERT INTO expense_items (expense_id, line_total, vat_rate, category_id)
-       VALUES ((SELECT MAX(id) FROM expenses), ?, 19, (SELECT MAX(id) FROM expense_categories))`,
-    ).run(net);
-  }
-
-  function seedAsset(values: { group?: string; drive?: string | null; acquiredOn: number; costCent: number; years: number; disposedOn?: number; proceeds?: number }): void {
-    sqlite
-      .current!.prepare(
-        `INSERT INTO assets (name, asset_group, method, acquired_on, cost_cent, useful_life_years, drive,
-           disposed_on, disposal_kind, disposal_proceeds_cent, disposal_vat_rate)
-         VALUES ('Gut', ?, 'linear', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        values.group ?? "other",
-        values.acquiredOn,
-        values.costCent,
-        values.years,
-        values.drive ?? null,
-        values.disposedOn ?? null,
-        values.disposedOn ? "sale" : null,
-        values.proceeds ?? null,
-        values.disposedOn ? 19 : null,
-      );
-  }
-
-  beforeEach(() => seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 }));
-
-  it("counts the AfA instead of the purchase and keeps the input VAT", async () => {
-    seedPurchase("AV", 120_000, 22_800);
-    seedAsset({ acquiredOn: ISSUED_IN_YEAR, costCent: 120_000, years: 3 });
-
-    const r = await computeTaxRücklage(PAST_YEAR);
-
-    // March to December: 10 of 36 months.
-    expect(r.profitYtdCent).toBe(100_000 - 33_333);
-    expect(r.ustOwedYtdCent).toBe(0);
+describe("projectAnnualProfitCent", () => {
+  it("leaves a full year as it is", () => {
+    expect(projectAnnualProfitCent(50_000, 3_000, 365, 365)).toBe(50_000);
   });
 
-  it("counts a sale with its proceeds, its VAT and the Restbuchwert", async () => {
-    seedAsset({ acquiredOn: fromIsoDate("2022-01-01"), costCent: 120_000, years: 3, disposedOn: fromIsoDate("2023-06-30"), proceeds: 50_000 });
-
-    const r = await computeTaxRücklage(PAST_YEAR);
-
-    expect(r.profitYtdCent).toBe(100_000 - 20_000 - 60_000 + 50_000);
-    expect(r.ustOwedYtdCent).toBe(19_000 + 9_500);
-  });
-
-  it("caps the private use of the company car at its costs plus AfA, like the EÜR", async () => {
-    seedPurchase("146", 100_000, 19_000);
-    seedAsset({ group: "vehicle", drive: "combustion", acquiredOn: fromIsoDate("2023-01-01"), costCent: 1_200_000, years: 6 });
-    sqlite
-      .current!.prepare("INSERT INTO flat_rates (type, entry_date, quantity, amount_cent) VALUES ('company_car_private_use', ?, 12, 480000)")
-      .run(ISSUED_IN_YEAR);
-
-    const r = await computeTaxRücklage(PAST_YEAR);
-
-    // Costs 1.000 € + AfA 2.000 € cap the 4.800 € at 3.000 €.
-    expect(r.profitYtdCent).toBe(100_000 - 100_000 - 200_000 + 300_000);
-  });
-});
-
-describe("sumTransactionAgg with restricted categories", () => {
-  it("counts 70 % of a Bewirtung and nothing of a gift above the limit, without its input VAT", async () => {
-    const { sumTransactionAgg } = await import("./tax");
-    const base = { kind: "expense", amountCent: 11_900, vatCent: 1_900, isKleinunternehmer: false } as const;
-    const agg = sumTransactionAgg([
-      { ...base, euerKz: "175" },
-      { ...base, euerKz: "164" },
-    ] as import("$lib/db/transactions").ReportTransaction[]);
-
-    expect([agg.expenseNet, agg.expenseVat]).toEqual([7_000, 1_900]);
+  it("projects a loss downwards", () => {
+    expect(projectAnnualProfitCent(-10_000, 0, 73, 365)).toBe(-50_000);
   });
 });
