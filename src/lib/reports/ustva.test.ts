@@ -271,7 +271,7 @@ describe("buildUstvaReport", () => {
       return [] as never;
     });
 
-    const amounts = amountsByKz(await buildUstvaReport(2026, 1, "accrual"));
+    const amounts = amountsByKz(await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual"));
 
     expect(amounts["46"]).toBe(4_000);
     expect(amounts["84"]).toBe(1_500);
@@ -284,7 +284,7 @@ describe("buildUstvaReport", () => {
       return [] as never;
     });
 
-    const report = await buildUstvaReport(2026, 1, "accrual");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
     const amounts = amountsByKz(report);
 
     expect([amounts["47"], amounts["85"], amounts["67"]]).toEqual([760, 285, 1_045]);
@@ -294,7 +294,7 @@ describe("buildUstvaReport", () => {
   it("takes Kennzahl 81 from the issue date under Soll-Versteuerung", async () => {
     mockDb();
 
-    const report = await buildUstvaReport(2026, 1, "accrual");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
 
     expect(report.vatAccounting).toBe("accrual");
     expect(amountsByKz(report)["81"]).toBe(10_000);
@@ -306,7 +306,7 @@ describe("buildUstvaReport", () => {
       invoiceGroup({ invoice_id: 3, currency: "USD", total: 11_900, eur_total_cent: 11_000 }),
     ]);
 
-    const report = await buildUstvaReport(2026, 1, "accrual");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
 
     expect(amountsByKz(report)["81"]).toBe(19_200);
   });
@@ -321,7 +321,7 @@ describe("buildUstvaReport", () => {
       return [] as never;
     });
 
-    const report = await buildUstvaReport(2026, 1, "accrual");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
     const amounts = amountsByKz(report);
 
     expect(amounts["81"]).toBe(10_000);
@@ -337,7 +337,7 @@ describe("buildUstvaReport", () => {
   it("takes Kennzahl 66 from the stored expense VAT instead of recomputing it with SQL ROUND", async () => {
     mockDb();
 
-    await buildUstvaReport(2026, 1, "accrual");
+    await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
 
     const vatSql = vi
       .mocked(select)
@@ -350,7 +350,7 @@ describe("buildUstvaReport", () => {
   it("takes Kennzahl 81 from payments under Ist-Versteuerung", async () => {
     mockDb();
 
-    const report = await buildUstvaReport(2026, 1, "cash");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "cash");
 
     expect(report.vatAccounting).toBe("cash");
     expect(amountsByKz(report)["81"]).toBe(1_000);
@@ -360,7 +360,7 @@ describe("buildUstvaReport", () => {
   it("keeps Kennzahl 21, 46, 84 by invoice date under Ist-Versteuerung", async () => {
     mockDb();
 
-    const amounts = amountsByKz(await buildUstvaReport(2026, 1, "cash"));
+    const amounts = amountsByKz(await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "cash"));
 
     expect(amounts["21"]).toBe(800);
     expect(amounts["46"]).toBe(4_000);
@@ -377,8 +377,7 @@ describe("VAT_ACCOUNTING_LABELS", () => {
 
 describe("ustvaToCsv", () => {
   const report: UstvaReport = {
-    year: 2026,
-    quarter: 1,
+    period: { year: 2026, kind: "quarter", index: 1 },
     dateFrom: 0,
     dateTo: 0,
     vatAccounting: "accrual",

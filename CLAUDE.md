@@ -3,7 +3,7 @@
 Offline-first invoice generator for German freelancers / Kleinunternehmer. **Tauri 2 + Svelte 5 + Python sidecar.** ZUGFeRD/Factur-X PDF/A-3 und XRechnung. Release-Historie in `CHANGELOG.md` — hier nicht duplizieren. Zahlen (Tests, Schema-Version, Release-Stand) stehen hier bewusst nicht; sie veralten. Schema-Version: `src/lib/utils/schema-version.ts` ist die Quelle, jede Migration hebt sie an.
 
 ## Karte
-- **Frontend** `src/`: `routes/` (ein Screen pro Route, Teile in Unterordnern: `routes/time/`, `routes/settings/`, `routes/invoice/` mit `invoice/detail/` für die Beleg-Seiten, `routes/parts/` mit `list/` (Listenmuster, Rechnungs-Reiter), `editor/` (Blatt-Editoren), `customer/`, `dashboard/`, `expense/`, `bank/`, `reports/`, `entity/`), `lib/ui/` (Wrapper über Bits UI), `lib/components/` (u. a. `DocumentSheet.svelte`, Charts), `lib/db/` (SQLite-Queries, Migrationen, Audit/Siegel), Fachlogik in `lib/{tax,reports,export,dashboard,time,mail,xrechnung,bank,sidecar,transactions,flat-rates,assets,utils}`. Seitenleiste, Befehlspalette und Einstellungsseiten leiten sich aus `src/lib/navigation.ts` ab; neue Seiten dort eintragen, nicht an mehreren Stellen.
+- **Frontend** `src/`: `routes/` (ein Screen pro Route, Teile in Unterordnern: `routes/time/`, `routes/settings/`, `routes/invoice/` mit `invoice/detail/` für die Beleg-Seiten, `routes/parts/` mit `list/` (Listenmuster, Rechnungs-Reiter), `editor/` (Blatt-Editoren), `customer/`, `dashboard/`, `expense/`, `bank/`, `reports/`, `entity/`), `lib/ui/` (Wrapper über Bits UI), `lib/components/` (u. a. `DocumentSheet.svelte`, Charts), `lib/db/` (SQLite-Queries, Migrationen, Audit/Siegel), Fachlogik in `lib/{tax,reports,elster,export,dashboard,time,mail,xrechnung,bank,sidecar,transactions,flat-rates,assets,utils}`. Seitenleiste, Befehlspalette und Einstellungsseiten leiten sich aus `src/lib/navigation.ts` ab; neue Seiten dort eintragen, nicht an mehreren Stellen.
 - **Rust** `src-tauri/src/`: `lib.rs` (Plugin-Init, Migrations-Registry, Command-Registrierung), `sidecar.rs`, `validator.rs` (KoSIT/Java), `backup.rs` + `crypto.rs`, `tenants.rs` + `sandbox.rs` + `paths.rs`, `mail.rs`, `updates.rs`, `exchange.rs`, `fs_export.rs`.
 - **Sidecar** `sidecar/`: `main.py` (JSON-RPC über stdin/stdout), `invoice/` (PDF, ZUGFeRD/XRechnung-XML, Extraktion), `templates/`, `bank/` (CAMT/MT940).
 - **CLI** `cli/zettel.py`: headless-DB-Steuerung (Details `cli/README.md`).
@@ -123,7 +123,7 @@ Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Rei
 - Kein React, kein SvelteKit, kein styled-components.
 - Money niemals als float.
 - Kein Tesseract und kein anderes mitgeliefertes OCR; Texterkennung für Belege nur über das Betriebssystem (Roadmap 2.4).
-- ERiC (ELSTER-Bibliothek) nicht ins Repo oder in den Installer legen, solange der Lizenzvertrag nicht gelesen ist; nach bisheriger Recherche erlaubt er keine Weitergabe (`docs/roadmap-1.0.md`, Abschnitt ELSTER).
+- ERiC (ELSTER-Bibliothek) und Material aus seinem Doku-Paket (Schemas, Beispiele, Finanzamtsliste) nie ins Repo: Der Lizenzvertrag erlaubt die Auslieferung im Installer, aber keine Unterlizenz (`docs/roadmap-1.0.md`, Abschnitt ELSTER). Die Hersteller-ID kommt als Build-Secret, nicht in den Code.
 - Kein SMTP; Versand nur per Übergabe an das Mail-Programm (`mail.rs`).
 - Inhalt einer geshippten Migration niemals nachträglich ändern.
 - Niemals ein neues `WebviewWindow` für Formulare öffnen.

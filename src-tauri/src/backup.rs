@@ -30,7 +30,7 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::crypto;
-use crate::fs_export::{pdf_versions, INCOMING_INVOICES_DIR};
+use crate::fs_export::{pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR};
 use crate::paths::{
     app_config_dir, app_config_dir_static, app_data_dir, app_data_dir_static, documents_dir,
 };
@@ -40,7 +40,7 @@ use crate::tenants::{self, active_documents_root_for};
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
 /// highest migration version in `lib.rs` (a test in `lib.rs` checks the
 /// latter).
-pub(crate) const CURRENT_SCHEMA: u32 = 40;
+pub(crate) const CURRENT_SCHEMA: u32 = 41;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
@@ -52,6 +52,10 @@ const PDF_SOURCES: [(&str, &str); 4] = [
     ("reminders", "Mahnungen"),
     ("expenses", INCOMING_INVOICES_DIR),
 ];
+/// Folders of the documents root that a backup carries although no row holds
+/// an absolute path into them: vat_filings stores its protocols relative to
+/// the root, so they need no repointing after a restore.
+const DOCUMENT_ONLY_DIRS: [&str; 1] = [TAX_FILINGS_DIR];
 const BACKUPS_DIR: &str = "Backups";
 const PENDING_DIR: &str = "pending_restore";
 const PENDING_MARKER: &str = "RESTORE_PENDING";
@@ -384,7 +388,10 @@ fn write_backup_zip(
 }
 
 fn pdf_dirs() -> impl Iterator<Item = &'static str> {
-    PDF_SOURCES.into_iter().map(|(_, dir)| dir)
+    PDF_SOURCES
+        .into_iter()
+        .map(|(_, dir)| dir)
+        .chain(DOCUMENT_ONLY_DIRS)
 }
 
 /// Every PDF the backup carries, as (ZIP entry, file): the PDF folders of
@@ -2481,7 +2488,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_and_restore_cover_reminder_and_incoming_invoice_pdfs() {
+    fn backup_and_restore_cover_every_document_folder() {
         let dir = TempDir::new("all-pdf-folders");
         let documents = dir.path().join("documents");
         for (folder, file) in [
@@ -2489,6 +2496,7 @@ mod tests {
             ("Angebote", "AN-1.pdf"),
             ("Mahnungen", "MA-1.pdf"),
             ("Eingangsrechnungen", "Acme/ER-1.pdf"),
+            ("Steuer", "UStVA/2026/protokoll.pdf"),
         ] {
             write_file(&documents.join(folder).join(file), folder.as_bytes());
         }
@@ -2510,6 +2518,10 @@ mod tests {
         assert_eq!(
             fs::read(restored.join("Eingangsrechnungen/Acme/ER-1.pdf")).unwrap(),
             b"Eingangsrechnungen"
+        );
+        assert_eq!(
+            fs::read(restored.join("Steuer/UStVA/2026/protokoll.pdf")).unwrap(),
+            b"Steuer"
         );
     }
 

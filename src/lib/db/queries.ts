@@ -69,6 +69,8 @@ type SettingsRow = {
   last_auto_backup_at: number | null;
   default_pdf_language: string | null;
   vat_accounting: string | null;
+  vat_filing_period: string | null;
+  tax_office_state: string | null;
   tax_reserve_expenses_gross: number | null;
   mail_invoice_subject: string | null;
   mail_invoice_body: string | null;
@@ -106,6 +108,7 @@ export const SETTINGS_DEFAULTS = {
   defaultSkontoDays: 7,
   defaultPdfLanguage: "de",
   vatAccounting: "accrual",
+  vatFilingPeriod: "quarter",
 } as const;
 
 function mapSettings(r: SettingsRow): Settings {
@@ -174,6 +177,8 @@ function mapSettings(r: SettingsRow): Settings {
     lastAutoBackupAt: r.last_auto_backup_at,
     defaultPdfLanguage: (r.default_pdf_language ?? d.defaultPdfLanguage) as Settings["defaultPdfLanguage"],
     vatAccounting: (r.vat_accounting ?? d.vatAccounting) as Settings["vatAccounting"],
+    vatFilingPeriod: (r.vat_filing_period ?? d.vatFilingPeriod) as Settings["vatFilingPeriod"],
+    taxOfficeState: r.tax_office_state ?? "",
     taxReserveExpensesGross: r.tax_reserve_expenses_gross === 1,
     mailInvoiceSubject: r.mail_invoice_subject,
     mailInvoiceBody: r.mail_invoice_body,
@@ -265,6 +270,8 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
     ["auto_backup_interval_days", s.autoBackupIntervalDays ?? 0],
     ["default_pdf_language", s.defaultPdfLanguage ?? d.defaultPdfLanguage],
     ["vat_accounting", s.vatAccounting ?? d.vatAccounting],
+    ["vat_filing_period", s.vatFilingPeriod ?? d.vatFilingPeriod],
+    ["tax_office_state", s.taxOfficeState ?? ""],
     ["tax_reserve_expenses_gross", toSqlBool(s.taxReserveExpensesGross)],
     ["mail_invoice_subject", blankToNull(s.mailInvoiceSubject)],
     ["mail_invoice_body", blankToNull(s.mailInvoiceBody)],

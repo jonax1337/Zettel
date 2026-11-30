@@ -1,9 +1,9 @@
 /**
  * UStVA-Vorbereitungs-Aggregation.
  *
- * Liefert die ELSTER-Kennzahlen für die Umsatzsteuer-Voranmeldung als reine
- * Vorbereitungshilfe zum Abtippen. **Kein** ELSTER-Upload, **keine**
- * Steuerberatung — Werte muss der Anwender prüfen.
+ * Liefert die ELSTER-Kennzahlen für die Umsatzsteuer-Voranmeldung eines Monats oder Quartals,
+ * zum Eintragen in Mein ELSTER oder als XML-Datei für dessen Import (`$lib/elster/ustva-xml`).
+ * Zettel sendet nichts selbst und ersetzt keine Steuerberatung — Werte muss der Anwender prüfen.
  *
  * Berücksichtigte Kennzahlen:
  *  - 81: Lieferungen und Leistungen zu 19 % (Netto-Erlöse)
@@ -34,7 +34,6 @@
  * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
  * Vorsteuer (66) beim Rechnungseingang.
  */
-import { periodForQuarter, type Quarter } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
 import {
   isKleinunternehmerThroughout,
@@ -61,8 +60,7 @@ import {
   loadCashBasisRows,
   type RateNet,
 } from "./ustva-cash";
-
-export type { Quarter };
+import { vatPeriodContaining, vatPeriodKind, vatPeriodSpan, type VatPeriod } from "./vat-period";
 
 export type VatAccounting = Settings["vatAccounting"];
 
@@ -116,17 +114,16 @@ export function formatUstvaAmount(row: UstvaRow): string {
 }
 
 export type UstvaReport = {
-  year: number;
-  quarter: Quarter;
+  period: VatPeriod;
   dateFrom: number;
   dateTo: number;
   vatAccounting: VatAccounting;
   rows: UstvaRow[];
 };
 
-/** Inclusive unix-second range of the quarter. */
-function quarterRange(year: number, quarter: Quarter): { from: number; to: number } {
-  const { start, end } = periodForQuarter(year, quarter);
+/** Inclusive unix-second range of the period. */
+function periodRange(period: VatPeriod): { from: number; to: number } {
+  const { start, end } = vatPeriodSpan(period);
   return { from: start, to: end - 1 };
 }
 
@@ -372,18 +369,14 @@ async function loadDomesticNet(
     net19: netByRate.get(STANDARD_VAT_RATE) ?? 0,
     net7: netByRate.get(REDUCED_VAT_RATE) ?? 0,
     computedFrom: (rate) =>
-      `Ist-Versteuerung: im Quartal vereinnahmte Zahlungen auf Rechnungen mit USt-Satz ${rate} %, ` +
-      `bei Teilzahlung anteilig. Erstattungen zu Stornorechnungen mindern im Quartal der Rückzahlung. ` +
+      `Ist-Versteuerung: im Zeitraum vereinnahmte Zahlungen auf Rechnungen mit USt-Satz ${rate} %, ` +
+      `bei Teilzahlung anteilig. Erstattungen zu Stornorechnungen mindern im Zeitraum der Rückzahlung. ` +
       `Dazu ${otherIncomeOf(rate)}.`,
   };
 }
 
-export async function buildUstvaReport(
-  year: number,
-  quarter: Quarter,
-  vatAccounting: VatAccounting,
-): Promise<UstvaReport> {
-  const { from, to } = quarterRange(year, quarter);
+export async function buildUstvaReport(period: VatPeriod, vatAccounting: VatAccounting): Promise<UstvaReport> {
+  const { from, to } = periodRange(period);
   const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
     loadInvoiceGroups(from, to),
     loadDeductibleInputVat(from, to),
@@ -480,7 +473,7 @@ export async function buildUstvaReport(
     ),
   ];
 
-  return { year, quarter, dateFrom: from, dateTo: to, vatAccounting, rows };
+  return { period, dateFrom: from, dateTo: to, vatAccounting, rows };
 }
 
 export type UstvaSummary =
@@ -524,15 +517,18 @@ export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean)
   return { kind: "computed", outputVatCent, inputVatCent, payableCent: outputVatCent - inputVatCent };
 }
 
-/** The quarter's report with its summary, under the status that applied in the quarter. */
-export async function loadUstvaQuarter(
-  year: number,
-  quarter: Quarter,
-): Promise<{ report: UstvaReport; summary: UstvaSummary }> {
+/** The period's report with its summary, under the status that applied in the period. */
+export async function loadUstvaPeriod(period: VatPeriod): Promise<{ report: UstvaReport; summary: UstvaSummary }> {
   const [{ vatAccounting }, periods] = await Promise.all([loadSettings(), listKleinunternehmerPeriods()]);
-  const report = await buildUstvaReport(year, quarter, vatAccounting);
+  const report = await buildUstvaReport(period, vatAccounting);
   const kleinunternehmer = isKleinunternehmerThroughout(periods, report.dateFrom, report.dateTo);
   return { report, summary: summarizeUstva(report, kleinunternehmer) };
+}
+
+/** The month or quarter the day falls in, as the Voranmeldungszeitraum in the settings says. */
+export async function loadUstvaContaining(day: Date): Promise<{ report: UstvaReport; summary: UstvaSummary }> {
+  const { vatFilingPeriod } = await loadSettings();
+  return await loadUstvaPeriod(vatPeriodContaining(day, vatPeriodKind(vatFilingPeriod)));
 }
 
 export function ustvaToCsv(report: UstvaReport): string {

@@ -105,6 +105,9 @@ export const settings = sqliteTable("settings", {
   lastAutoBackupAt: integer("last_auto_backup_at"),
   defaultPdfLanguage: text("default_pdf_language", { enum: ["de", "en"] }).notNull().default("de"),
   vatAccounting: text("vat_accounting", { enum: ["accrual", "cash"] }).notNull().default("accrual"),
+  vatFilingPeriod: text("vat_filing_period", { enum: ["month", "quarter", "none"] }).notNull().default("quarter"),
+  /** Land of the Finanzamt (two-letter code), for the tax number in ELSTER format. Empty until chosen. */
+  taxOfficeState: text("tax_office_state").notNull().default(""),
   taxReserveExpensesGross: integer("tax_reserve_expenses_gross", { mode: "boolean" })
     .notNull()
     .default(false),

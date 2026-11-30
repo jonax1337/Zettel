@@ -1,15 +1,37 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { join } from "@tauri-apps/api/path";
+  import { openPath } from "@tauri-apps/plugin-opener";
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
+  import { loadSettings } from "$lib/db/queries";
+  import type { Settings } from "$lib/db/schema";
+  import { listVatFilings, VAT_FILING_CHANNEL_LABELS, type VatFiling } from "$lib/db/vat-filings";
+  import {
+    buildUstvaXml,
+    encodeLatin9,
+    sameFiledValues,
+    ustvaFiledValues,
+    ustvaXmlFileName,
+    ustvaXmlProblems,
+  } from "$lib/elster/ustva-xml";
   import {
     formatUstvaAmount,
-    loadUstvaQuarter,
+    loadUstvaPeriod,
     ustvaToCsv,
     VAT_ACCOUNTING_LABELS,
-    type Quarter,
     type UstvaReport,
     type UstvaSummary,
   } from "$lib/reports/ustva";
+  import {
+    sameVatPeriod,
+    vatPeriodContaining,
+    vatPeriodKind,
+    vatPeriodLabel,
+    vatPeriodNoun,
+    vatPeriodsOfYear,
+    type VatPeriod,
+  } from "$lib/reports/vat-period";
   import { formatDate, nowUnix } from "$lib/utils/date";
   import { centsToEur } from "$lib/utils/money";
   import { Download } from "$lib/brand-icons";
@@ -20,35 +42,50 @@
   import Notice from "./parts/reports/Notice.svelte";
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
-  import { saveTextFileWithDialog } from "./parts/reports/save-text-file";
-  import { isEmptyUstvaRow, isUstvaQuarterRunning, payableLabel } from "./parts/reports/ustva-view";
+  import { saveBinaryFileWithDialog, saveTextFileWithDialog } from "./parts/reports/save-text-file";
+  import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./parts/reports/ustva-view";
+  import VatFilingDialog from "./parts/reports/VatFilingDialog.svelte";
 
   const SELECTABLE_YEARS = 3;
 
   const now = new Date();
   const currentYear = now.getFullYear();
-  const currentQuarter = Math.floor(now.getMonth() / 3) + 1;
 
+  let settings = $state<Settings | null>(null);
   let yearStr = $state(String(currentYear));
-  let quarterStr = $state(String(currentQuarter));
+  /** Empty until the user picks a period: then the current month or quarter is shown. */
+  let pickedIndex = $state("");
   let saving = $state(false);
   let showEmptyRows = $state(false);
+  let filingDialogOpen = $state(false);
+
+  const kind = $derived(vatPeriodKind(settings?.vatFilingPeriod ?? "quarter"));
+  const periodIndex = $derived(pickedIndex || String(vatPeriodContaining(now, kind).index));
+  const selected = $derived<VatPeriod>({ year: Number.parseInt(yearStr, 10), kind, index: Number.parseInt(periodIndex, 10) });
 
   const yearItems = Array.from({ length: SELECTABLE_YEARS }, (_, i) => {
     const year = String(currentYear - i);
     return { value: year, label: year };
   });
-  const quarterItems = [
-    { value: "1", label: "Q1 (Jan–Mär)" },
-    { value: "2", label: "Q2 (Apr–Jun)" },
-    { value: "3", label: "Q3 (Jul–Sep)" },
-    { value: "4", label: "Q4 (Okt–Dez)" },
-  ];
+  const periodItems = $derived(
+    vatPeriodsOfYear(currentYear, kind).map((period) => ({
+      value: String(period.index),
+      label: vatPeriodLabel(period).replace(` ${currentYear}`, ""),
+    })),
+  );
 
-  const ustva = createQueryState<{ report: UstvaReport; summary: UstvaSummary } | null>(null, async () => {
-    const year = Number.parseInt(yearStr, 10);
-    const quarter = Number.parseInt(quarterStr, 10) as Quarter;
-    return await loadUstvaQuarter(year, quarter);
+  $effect(() => {
+    loadSettings()
+      .then((loaded) => (settings = loaded))
+      .catch((e) => toast.error("Einstellungen nicht geladen", errorMessage(e)));
+  });
+
+  type PageData = { report: UstvaReport; summary: UstvaSummary; filings: VatFiling[] };
+  const ustva = createQueryState<PageData | null>(null, async () => {
+    if (!settings) return null;
+    const period = selected;
+    const [loaded, filings] = await Promise.all([loadUstvaPeriod(period), listVatFilings(period)]);
+    return { ...loaded, filings };
   });
   $effect(() => {
     ustva.reload();
@@ -58,17 +95,19 @@
 
   // The shown report can be the previous period's while a new one loads, or after it failed; never export that.
   const exportable = $derived(
-    !ustva.loading &&
-      !ustva.error &&
-      ustva.data?.report.year === Number.parseInt(yearStr, 10) &&
-      ustva.data.report.quarter === Number.parseInt(quarterStr, 10),
+    !ustva.loading && !ustva.error && ustva.data !== null && sameVatPeriod(ustva.data.report.period, selected),
   );
+  const filedValues = $derived(ustva.data && ustvaFiledValues(ustva.data.report, ustva.data.summary));
+  const lastFiling = $derived(ustva.data?.filings.at(-1) ?? null);
+  const isCorrection = $derived((ustva.data?.filings.length ?? 0) > 0);
+  const changedSinceFiling = $derived(lastFiling !== null && filedValues !== null && !sameFiledValues(lastFiling, filedValues));
+  const xmlProblems = $derived(ustva.data && settings ? ustvaXmlProblems(ustva.data.report, ustva.data.summary, settings) : []);
 
   async function onSaveCsv(current: UstvaReport) {
     saving = true;
     try {
       const saved = await saveTextFileWithDialog({
-        defaultPath: `UStVA-${current.year}-Q${current.quarter}.csv`,
+        defaultPath: `${ustvaXmlFileName(current.period, false).replace(/\.xml$/, "")}.csv`,
         filterName: "CSV",
         extension: "csv",
         content: ustvaToCsv(current),
@@ -80,12 +119,50 @@
       saving = false;
     }
   }
+
+  async function onSaveXml(current: PageData, companySettings: Settings) {
+    saving = true;
+    try {
+      const xml = buildUstvaXml({
+        report: current.report,
+        summary: current.summary,
+        settings: companySettings,
+        isCorrection,
+        createdOn: new Date(),
+      });
+      const saved = await saveBinaryFileWithDialog({
+        defaultPath: ustvaXmlFileName(current.report.period, isCorrection),
+        filterName: "XML",
+        extension: "xml",
+        content: encodeLatin9(xml),
+      });
+      if (saved) toast.success("XML gespeichert", "In Mein ELSTER unter Umsatzsteuer-Voranmeldung › Datenübernahme › XML-Import hochladen.");
+    } catch (e) {
+      toast.error("Speichern fehlgeschlagen", errorMessage(e));
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function openProtocol(relativePath: string) {
+    try {
+      await openPath(await join(await invoke<string>("get_documents_root"), relativePath));
+    } catch (e) {
+      toast.error("Protokoll nicht geöffnet", errorMessage(e));
+    }
+  }
 </script>
 
 <ReportsShell active="/reports/ustva">
   <ReportToolbar>
     <Select class="h-8 w-24 text-[13px]" bind:value={yearStr} items={yearItems} aria-label="Jahr" />
-    <Select class="h-8 w-44 text-[13px]" bind:value={quarterStr} items={quarterItems} aria-label="Quartal" />
+    <Select
+      class="h-8 w-44 text-[13px]"
+      value={periodIndex}
+      onValueChange={(value) => (pickedIndex = value)}
+      items={periodItems}
+      aria-label={kind === "month" ? "Monat" : "Quartal"}
+    />
     {#snippet actions()}
       <Button
         variant="outline"
@@ -94,39 +171,55 @@
         disabled={saving || !exportable}
       >
         <Download />
-        {saving ? "Speichere…" : "Als CSV speichern"}
+        Als CSV speichern
+      </Button>
+      <Button
+        size="sm"
+        onclick={() => ustva.data && settings && onSaveXml(ustva.data, settings)}
+        disabled={saving || !exportable || xmlProblems.length > 0}
+      >
+        <Download />
+        {saving ? "Speichere…" : "XML für Mein ELSTER"}
       </Button>
     {/snippet}
   </ReportToolbar>
 
+  {#if settings?.vatFilingPeriod === "none"}
+    <Notice>
+      In den Einstellungen steht „keine Voranmeldung“: Das Finanzamt hat dich befreit, du gibst nur die Jahreserklärung
+      ab. Die Quartale stehen hier zur Übersicht.
+    </Notice>
+  {/if}
+
   <QueryBoundary query={ustva}>
     {#if ustva.data}
-      {@const { report, summary } = ustva.data}
-      {@const running = isUstvaQuarterRunning(report, nowUnix())}
+      {@const { report, summary, filings } = ustva.data}
+      {@const running = isUstvaPeriodRunning(report, nowUnix())}
+      {@const noun = vatPeriodNoun(report.period)}
       {#if summary.kind === "computed"}
         <StatRow>
           <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47 und 85" />
           <Stat label="Abziehbare Vorsteuer" value={centsToEur(summary.inputVatCent)} hint="KZ 66 und 67" />
-          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(Math.abs(summary.payableCent))} />
+          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(Math.abs(summary.payableCent))} hint="KZ 83" />
         </StatRow>
       {:else if summary.kind === "kleinunternehmerReverseCharge"}
         <StatRow>
           <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(summary.payableCent)} hint="KZ 47 und 85" />
         </StatRow>
         <Notice>
-          Im ganzen Quartal Kleinunternehmer (§ 19 UStG), aber mit Bezügen nach § 13b UStG: Die Umsatzsteuer darauf
-          schuldest du selbst und kannst sie nicht als Vorsteuer abziehen. Für dieses Quartal gibst du deshalb eine
+          Im ganzen {noun} Kleinunternehmer (§ 19 UStG), aber mit Bezügen nach § 13b UStG: Die Umsatzsteuer darauf
+          schuldest du selbst und kannst sie nicht als Vorsteuer abziehen. Für diesen Zeitraum gibst du deshalb eine
           Voranmeldung ab (§ 18 Abs. 4a UStG).
         </Notice>
       {:else}
         <Notice>
-          Im ganzen Quartal Kleinunternehmer (§ 19 UStG): Du schuldest keine Umsatzsteuer und kannst keine Vorsteuer abziehen.
+          Im ganzen {noun} Kleinunternehmer (§ 19 UStG): Du schuldest keine Umsatzsteuer und kannst keine Vorsteuer abziehen.
           Umsatzsteuer, Vorsteuer und Zahllast entfallen deshalb.
         </Notice>
       {/if}
 
       <div class="mb-2.5 flex flex-wrap items-baseline gap-x-2.5">
-        <h2>Q{report.quarter}/{report.year}</h2>
+        <h2>{vatPeriodLabel(report.period)}</h2>
         <span class="text-[13px] text-muted-foreground">
           Zeitraum {formatDate(report.dateFrom)} – {formatDate(report.dateTo)}
           · {VAT_ACCOUNTING_LABELS[report.vatAccounting]}
@@ -160,16 +253,89 @@
       </table>
       <EmptyLinesToggle count={rows.emptyCount} noun={{ singular: "Kennzahl", plural: "Kennzahlen" }} bind:open={showEmptyRows} />
 
+      {#if filedValues}
+        <section class="mt-8" aria-labelledby="ustva-filing">
+          <div class="mb-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-2">
+            <h3 id="ustva-filing">Abgabe</h3>
+            <Button variant="outline" size="sm" class="ml-auto" onclick={() => (filingDialogOpen = true)} disabled={!exportable}>
+              {isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
+            </Button>
+          </div>
+          {#if changedSinceFiling && lastFiling}
+            <Notice tone="warn">
+              Die Werte haben sich seit der Abgabe am {formatDate(lastFiling.filedAt)} geändert. Gib eine berichtigte
+              Voranmeldung ab; die nächste XML-Datei ist als berichtigte Anmeldung gekennzeichnet (Kennzahl 10).
+            </Notice>
+          {/if}
+          {#if xmlProblems.length > 0}
+            <Notice>
+              Keine XML-Datei: {xmlProblems.join(" ")}
+              {#if summary.kind === "computed"}
+                Steuernummer und Bundesland stehen unter
+                <a href="/settings/tax" use:link class="underline underline-offset-2 hover:text-foreground">Einstellungen › Steuern</a>,
+                die Anschrift unter
+                <a href="/settings/company" use:link class="underline underline-offset-2 hover:text-foreground">Unternehmen</a>.
+              {/if}
+            </Notice>
+          {/if}
+          {#if filings.length === 0}
+            <p class="text-[13px] text-muted-foreground">Für {vatPeriodLabel(report.period)} ist noch keine Abgabe vermerkt.</p>
+          {:else}
+            <table class="data-list">
+              <thead>
+                <tr>
+                  <th>Abgegeben am</th>
+                  <th>Weg</th>
+                  <th>Transferticket</th>
+                  <th class="text-right">KZ 83</th>
+                  <th class="w-28"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each filings as filing (filing.id)}
+                  <tr>
+                    <td class="tabular-nums">
+                      {formatDate(filing.filedAt)}
+                      {#if filing.isCorrection}<span class="text-[13px] text-muted-foreground">(berichtigt)</span>{/if}
+                    </td>
+                    <td>
+                      <div>{VAT_FILING_CHANNEL_LABELS[filing.channel]}</div>
+                      {#if filing.note}<div class="text-[13px] text-muted-foreground">{filing.note}</div>{/if}
+                    </td>
+                    <td class="tabular-nums">{filing.transferTicket ?? "–"}</td>
+                    <td class="text-right whitespace-nowrap tabular-nums">{centsToEur(filing.payableCent)}</td>
+                    <td class="text-right">
+                      {#if filing.protocolPath}
+                        {@const protocolPath = filing.protocolPath}
+                        <Button variant="ghost" size="sm" onclick={() => openProtocol(protocolPath)}>Protokoll</Button>
+                      {/if}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        </section>
+        <VatFilingDialog
+          bind:open={filingDialogOpen}
+          period={report.period}
+          values={filedValues}
+          {isCorrection}
+          onRecorded={() => ustva.reload()}
+        />
+      {/if}
+
       <div class="mt-5 max-w-[78ch] space-y-1.5 text-[13px] text-muted-foreground">
         <p>
-          Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Die Werte sind zum Abtippen in
-          ELSTER gedacht, einen Upload gibt es nicht. Bemessungsgrundlagen sind wie in ELSTER auf volle Euro
-          abgeschnitten, Steuerbeträge mit Cent.
+          Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Abgeben musst du selbst: Die
+          XML-Datei lädst du in Mein ELSTER hoch (Umsatzsteuer-Voranmeldung, Datenübernahme, XML-Import), prüfst das
+          Formular dort und sendest es ab; oder du trägst die Werte von Hand ein. Bemessungsgrundlagen sind wie in
+          ELSTER auf volle Euro abgeschnitten, Steuerbeträge mit Cent.
         </p>
         <p>
           Sach- und Nutzungsentnahmen zählen nur, soweit sie als Pauschale (private Kfz-Nutzung) oder als Abgang im
-          Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorquartalen sind nicht enthalten, ebenso eine
-          Sondervorauszahlung (Kennzahl 39). Lass die Werte vor der Abgabe in ELSTER von deiner Steuerberatung prüfen.
+          Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorzeiträumen sind nicht enthalten, ebenso eine
+          Sondervorauszahlung (Kennzahl 39). Lass die Werte vor der Abgabe von deiner Steuerberatung prüfen.
         </p>
         <p>
           Was du für die Steuer beiseitelegen solltest, siehst du unter

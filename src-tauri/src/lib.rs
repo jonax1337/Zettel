@@ -95,6 +95,7 @@ fn build_migrations() -> Vec<Migration> {
         ),
         (39, "v0.27_assets", "0038_v0.27_assets"),
         (40, "v0.27_bank", "0039_v0.27_bank"),
+        (41, "v0.27_vat_filings", "0040_v0.27_vat_filings"),
     ]
 }
 
@@ -168,6 +169,8 @@ pub fn run() {
             sidecar::parse_bank_statement,
             sidecar::cli_path,
             fs_export::save_text_file,
+            fs_export::save_binary_file,
+            fs_export::import_vat_filing_protocol,
             fs_export::import_expense_pdf,
             fs_export::archive_pdf_version,
             fs_export::restore_pdf_version,
