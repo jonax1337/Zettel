@@ -1,7 +1,8 @@
 /**
  * Kontoumsatz ↔ Rechnung, Ausgabe oder Vorgang.
  *
- * Geldeingänge passen zu offenen Rechnungen, Geldausgänge zu offenen Ausgaben,
+ * Geldeingänge passen zu offenen Rechnungen und Gutschriften von Lieferanten,
+ * Geldausgänge zu offenen Ausgaben und Erstattungen auf Stornorechnungen,
  * beide zu bereits erfassten Vorgängen ohne Kontoumsatz. Je Art gilt die
  * erste Stufe, die etwas findet:
  *   1. Nummer im Verwendungszweck oder (bei Ausgaben) IBAN des Lieferanten
@@ -115,13 +116,28 @@ export type MatchSources = {
 
 const CONFIDENCE_RANK: Record<MatchConfidence, number> = { high: 3, medium: 2, low: 1 };
 
-function escapeForRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const WORD_CHAR = /\w/;
+
+/** Whether `text[index]` and the character before it differ in being word characters, like `\b`. */
+function isBoundary(text: string, index: number): boolean {
+  const before = index > 0 && WORD_CHAR.test(text[index - 1]);
+  const after = index < text.length && WORD_CHAR.test(text[index]);
+  return before !== after;
 }
 
+/**
+ * The document number stands in the purpose as a word of its own ("RE-2026-0001" but not
+ * "RE-2026-00012"), case-insensitive. A plain search instead of a RegExp per booking and
+ * document keeps a year of bookings against hundreds of documents fast.
+ */
 function mentions(purpose: string, number: string | null): boolean {
   if (!number || number.length < MIN_DOCUMENT_NUMBER_LENGTH) return false;
-  return new RegExp(`\\b${escapeForRegex(number)}\\b`, "i").test(purpose);
+  const text = purpose.toLowerCase();
+  const wanted = number.toLowerCase();
+  for (let at = text.indexOf(wanted); at !== -1; at = text.indexOf(wanted, at + 1)) {
+    if (isBoundary(text, at) && isBoundary(text, at + wanted.length)) return true;
+  }
+  return false;
 }
 
 function sameAmount(a: number, b: number): boolean {
@@ -149,19 +165,29 @@ function firstPass<T>(items: T[], passes: ((item: T) => Omit<MatchCandidate, "ta
   return [];
 }
 
-/** Invoices that can still take money: sent or partly paid, not offset by a credit note. */
+/**
+ * Invoices that can still take money, sent or partly paid and not offset by a credit note: an
+ * invoice takes money received, a Stornorechnung the refund paid out.
+ */
 export function isPayableInvoice(invoice: InvoiceListRow): boolean {
   return (
     (invoice.status === "sent" || invoice.status === "partial") &&
-    !invoice.isCreditNote &&
     !invoice.settledByCreditNote &&
     openBalanceCent(invoice) > 0
   );
 }
 
+/** Money received pays an invoice, money paid out refunds a Stornorechnung. */
+export function invoiceFitsBooking(invoice: Pick<InvoiceListRow, "isCreditNote">, openCent: number): boolean {
+  return invoice.isCreditNote === openCent < 0;
+}
+
 function invoiceCandidates(booking: MatchBooking, invoices: InvoiceListRow[]): MatchCandidate[] {
   const currency = bookingCurrency(booking);
-  const open = invoices.filter((i) => isPayableInvoice(i) && (i.currency || DEFAULT_CURRENCY) === currency);
+  const open = invoices.filter(
+    (i) =>
+      isPayableInvoice(i) && invoiceFitsBooking(i, booking.openCent) && (i.currency || DEFAULT_CURRENCY) === currency,
+  );
   return firstPass(
     open,
     [
@@ -170,7 +196,7 @@ function invoiceCandidates(booking: MatchBooking, invoices: InvoiceListRow[]): M
           ? { confidence: "high", reason: `Rechnungsnummer ${i.number} im Verwendungszweck` }
           : null,
       (i) =>
-        sameAmount(openBalanceCent(i), booking.openCent)
+        sameAmount(openBalanceCent(i), Math.abs(booking.openCent))
           ? { confidence: "medium", reason: "Betrag entspricht dem offenen Betrag" }
           : null,
       (i) =>
@@ -184,13 +210,18 @@ function invoiceCandidates(booking: MatchBooking, invoices: InvoiceListRow[]): M
 
 /** Expenses that can still be paid. Expenses are always in EUR. */
 export function isPayableExpense(expense: ExpenseListRow): boolean {
-  return (expense.status === "open" || expense.status === "partial") && expense.total > 0;
+  return (expense.status === "open" || expense.status === "partial") && expense.total !== 0;
+}
+
+/** Money paid out pays an expense, money received is the refund of a supplier's credit note (negative total). */
+export function expenseFitsBooking(expense: Pick<ExpenseListRow, "total">, openCent: number): boolean {
+  return expense.total < 0 === openCent > 0;
 }
 
 function expenseCandidates(booking: MatchBooking, sources: MatchSources): MatchCandidate[] {
   if (bookingCurrency(booking) !== DEFAULT_CURRENCY) return [];
-  const amount = -booking.openCent;
-  const open = sources.expenses.filter(isPayableExpense);
+  const amount = Math.abs(booking.openCent);
+  const open = sources.expenses.filter((e) => isPayableExpense(e) && expenseFitsBooking(e, booking.openCent));
   const openOf = (e: ExpenseListRow) => expenseOpenCent(e.total, e.paidCent);
   return firstPass(
     open,
@@ -238,9 +269,11 @@ function transactionCandidates(booking: MatchBooking, transactions: TransactionL
 /** Candidates for what is still open of a booking, most confident first. */
 export function suggestMatches(booking: MatchBooking, sources: MatchSources): MatchCandidate[] {
   if (booking.openCent === 0) return [];
-  const documents =
-    booking.openCent > 0 ? invoiceCandidates(booking, sources.invoices) : expenseCandidates(booking, sources);
-  return [...transactionCandidates(booking, sources.transactions), ...documents].sort(
+  return [
+    ...transactionCandidates(booking, sources.transactions),
+    ...invoiceCandidates(booking, sources.invoices),
+    ...expenseCandidates(booking, sources),
+  ].sort(
     (a, b) => CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence],
   );
 }

@@ -43,14 +43,16 @@ beforeEach(() => {
 
 describe("expenseStatusForPaid", () => {
   it.each([
-    [0, 11_900, "open"],
-    [5_000, 11_900, "partial"],
-    [11_899, 11_900, "paid"],
-    [11_900, 11_900, "paid"],
-    [-11_900, -11_900, "paid"],
-    [-5_000, -11_900, "partial"],
-  ])("paid %i of %i is %s", (paid, total, status) => {
-    expect(expenseStatusForPaid(paid, total)).toBe(status);
+    [0, 11_900, 0, "open"],
+    [5_000, 11_900, 1, "partial"],
+    [11_899, 11_900, 1, "paid"],
+    [11_900, 11_900, 2, "paid"],
+    [-11_900, -11_900, 1, "paid"],
+    [-5_000, -11_900, 1, "partial"],
+    [0, 0, 0, "open"],
+    [0, 0, 1, "paid"],
+  ])("paid %i of %i in %i payments is %s", (paid, total, count, status) => {
+    expect(expenseStatusForPaid(paid, total, count)).toBe(status);
   });
 });
 
@@ -143,6 +145,19 @@ describe("payExpenseInFull and markExpensePaid", () => {
     expect(expenseState(id)).toEqual({ status: "paid", paid_date: 3_000 });
   });
 
+  it("marks an expense of 0,00 € paid with one payment of 0, and removing it reopens the expense", async () => {
+    const id = seedExpense(0);
+    await expect(addExpensePayment({ expenseId: id, paidAt: 1, amountCent: 1 })).rejects.toThrow("Als bezahlt markieren");
+
+    await markExpensePaid(id, 3_000);
+
+    const [payment] = await listExpensePayments(id);
+    expect(payment.amountCent).toBe(0);
+    expect(expenseState(id)).toEqual({ status: "paid", paid_date: 3_000 });
+    await deleteExpensePayment(payment.id);
+    expect(expenseState(id)).toEqual({ status: "open", paid_date: null });
+  });
+
   it("adds nothing to a paid expense", async () => {
     const id = seedExpense(11_900);
     await payExpenseInFull(id, 1_000);
@@ -192,6 +207,7 @@ describe("migration 0039", () => {
     expect(db().prepare("SELECT expense_id, paid_at, amount_cent FROM expense_payments ORDER BY expense_id").all()).toEqual([
       { expense_id: 1, paid_at: 500, amount_cent: 11_900 },
       { expense_id: 2, paid_at: 100, amount_cent: 2_000 },
+      { expense_id: 4, paid_at: 700, amount_cent: 0 },
     ]);
     expect(db().prepare("SELECT paid_date FROM expenses WHERE id = 2").all()).toEqual([{ paid_date: 100 }]);
     expect(db().prepare("PRAGMA user_version").all()).toEqual([{ user_version: 40 }]);

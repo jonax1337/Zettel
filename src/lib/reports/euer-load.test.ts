@@ -11,6 +11,7 @@ import { loadKpis } from "$lib/dashboard/queries";
 import { periodForQuarter, periodForYear, type Quarter } from "$lib/dashboard/period";
 import { listCategories, setCategoryArchived, updateCategory } from "$lib/db/expense-categories";
 import { recordKleinunternehmerChange } from "$lib/db/kleinunternehmer";
+import { addExpensePayment } from "$lib/db/expense-payments";
 import { createTransaction } from "$lib/db/transactions";
 import type { TransactionInput } from "$lib/transactions/rules";
 import { buildEuerReport } from "./euer-load";
@@ -200,6 +201,26 @@ describe("buildEuerReport on a migrated database", () => {
     expect(amountOf(report, "183")).toBe(500);
     expect(amountOf(report, "185")).toBe(665);
     expect(report.formYearExact).toBe(true);
+  });
+
+  it("splits an expense paid across the turn of the year by its payments", async () => {
+    const { lastInsertRowid } = db()
+      .prepare(
+        `INSERT INTO expenses (internal_number, vendor_id, issue_date, status, subtotal, vat_amount, total)
+         VALUES ('EX-SPLIT', 1, ?, 'open', 10000, 1900, 11900)`,
+      )
+      .run(at(12, 1));
+    const expenseId = Number(lastInsertRowid);
+    db()
+      .prepare("INSERT INTO expense_items (expense_id, position, description, vat_rate, line_total) VALUES (?, 0, 'Posten', 19, 10000)")
+      .run(expenseId);
+    await addExpensePayment({ expenseId, paidAt: at(12, 20), amountCent: 4_760 });
+    await addExpensePayment({ expenseId, paidAt: at(1, 15, YEAR + 1), amountCent: 7_140 });
+
+    const [first, second] = [await buildEuerReport(YEAR), await buildEuerReport(YEAR + 1)];
+
+    expect([amountOf(first, "183"), amountOf(first, "185")]).toEqual([4_000, 760]);
+    expect([amountOf(second, "183"), amountOf(second, "185")]).toEqual([6_000, 1_140]);
   });
 
   it("ignores payments and expenses outside the year", async () => {

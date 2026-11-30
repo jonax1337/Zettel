@@ -68,6 +68,8 @@
 
   /** More suggestions than this per booking only crowd the row; the dialog lists everything. */
   const MAX_SHOWN_CANDIDATES = 3;
+  /** A year's statement has well over a thousand bookings; rendering them all at once makes every change slow. */
+  const PAGE_SIZE = 200;
   const FORMAT_LABEL = { camt: "CAMT.053", mt940: "MT940" } as const;
 
   const filters = createListFilters<{ state: StateFilter; account: string; year: string; search: string }>("bank", {
@@ -106,6 +108,13 @@
   $effect(() => {
     bookings.reload();
   });
+  let shownCount = $state(PAGE_SIZE);
+  $effect(() => {
+    void filter;
+    shownCount = PAGE_SIZE;
+  });
+  const shownBookings = $derived(bookings.data.slice(0, shownCount));
+  const hiddenCount = $derived(bookings.data.length - shownBookings.length);
   $effect(() => {
     void reloadContext();
   });
@@ -167,6 +176,10 @@
       const result = await parseBankStatement(path, "auto");
       if (!result.success) {
         toast.error("Kontoauszug konnte nicht gelesen werden", result.error.message);
+        return;
+      }
+      if (result.bookings.length === 0) {
+        toast.warning("Keine Umsätze gefunden", "Die Datei enthält keine Buchungen. Ist es der Kontoauszug im Format CAMT oder MT940?");
         return;
       }
       const imported = await importBankBookings(result.bookings, result.format === "mt940" ? "mt940" : "camt053");
@@ -315,7 +328,7 @@
       </tr>
     </thead>
     <tbody>
-      {#each bookings.data as booking (booking.id)}
+      {#each shownBookings as booking (booking.id)}
         {@const bookingLinks = links.get(booking.bookingKey) ?? []}
         {@const candidates = shownCandidates(booking)}
         {@const todo = booking.state === "open" || booking.state === "partial"}
@@ -407,6 +420,13 @@
       {/each}
     </tbody>
   </table>
+  {#if hiddenCount > 0}
+    <div class="mt-3 flex justify-center">
+      <Button variant="outline" onclick={() => (shownCount += PAGE_SIZE)}>
+        {Math.min(hiddenCount, PAGE_SIZE)} weitere anzeigen
+      </Button>
+    </div>
+  {/if}
   <ListSummary segments={summary} />
 </QueryBoundary>
 

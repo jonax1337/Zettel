@@ -2,7 +2,7 @@ import { containsPattern, execute, select, toSqlBool } from "./client";
 import { addExpensePayment, deleteExpensePayment, expenseOpenCent } from "./expense-payments";
 import { addPayment, deletePayment, invoiceOpenBalanceCent } from "./invoice-payments";
 import type { BankAccount, BankTransaction, InvoicePaymentSource, TransactionKind } from "./schema";
-import { bookingKeys, type Booking } from "$lib/bank/match";
+import { bookingKeys, expenseFitsBooking, invoiceFitsBooking, type Booking } from "$lib/bank/match";
 import { isIncoming, transactionReference } from "$lib/transactions/rules";
 import { fromIsoDate } from "$lib/utils/date";
 
@@ -23,12 +23,14 @@ export type BankBookingRow = BankTransaction & {
 const INCOMING_KINDS_SQL = `('income','private_deposit','tax_refund')`;
 
 /**
- * Sum of what a booking pays, signed like the booking: invoice payments are money received,
- * expense payments money paid (a refunded supplier credit note is negative, so it turns positive),
- * Vorgänge by their kind.
+ * Sum of what a booking pays, signed like the booking: invoice payments are money received, the
+ * refund on a Stornorechnung money paid out; expense payments are money paid out (a refunded
+ * supplier credit note is negative, so it turns positive); Vorgänge by their kind.
  */
 const ASSIGNED_SQL = `(
-  COALESCE((SELECT SUM(p.amount_cent) FROM invoice_payments p WHERE p.bank_transaction_id = b.booking_key), 0)
+  COALESCE((SELECT SUM(CASE WHEN i.is_credit_note = 1 THEN -p.amount_cent ELSE p.amount_cent END)
+            FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id
+            WHERE p.bank_transaction_id = b.booking_key), 0)
   - COALESCE((SELECT SUM(ep.amount_cent) FROM expense_payments ep WHERE ep.bank_transaction_id = b.booking_key), 0)
   + COALESCE((SELECT SUM(CASE WHEN t.kind IN ${INCOMING_KINDS_SQL} THEN t.amount_cent ELSE -t.amount_cent END)
               FROM transactions t WHERE t.bank_transaction_id = b.booking_key), 0)
@@ -183,38 +185,45 @@ export type BankImportResult = {
   skipped: number;
 };
 
+/** Rows per INSERT: a year's statement in a few round trips, well below SQLite's limit of bound values. */
+const IMPORT_BATCH_SIZE = 50;
+const BOOKING_COLUMNS =
+  "booking_key, account_id, booked_on, amount_cent, currency, party_name, party_iban, purpose, bank_reference, source";
+const BOOKING_PLACEHOLDERS = `(${BOOKING_COLUMNS.split(",").map(() => "?").join(", ")})`;
+
 /** Stores the bookings of a statement; a booking stored before is recognised by its key and left as it is. */
 export async function importBankBookings(bookings: Booking[], source: BankSource): Promise<BankImportResult> {
   const keys = bookingKeys(bookings);
   const accountIds = new Map<string, number | null>();
-  const result: BankImportResult = { added: 0, known: 0, skipped: 0 };
-  for (const [i, booking] of bookings.entries()) {
-    if (!booking.valutaDate) {
-      result.skipped++;
-      continue;
-    }
-    if (!accountIds.has(booking.accountIban)) accountIds.set(booking.accountIban, await accountIdFor(booking.accountIban));
+  for (const iban of new Set(bookings.map((b) => b.accountIban))) accountIds.set(iban, await accountIdFor(iban));
+  const rows = bookings.flatMap((booking, i) =>
+    booking.valutaDate
+      ? [
+          [
+            keys[i],
+            accountIds.get(booking.accountIban) ?? null,
+            fromIsoDate(booking.valutaDate),
+            booking.amountCent,
+            booking.currency.trim().toUpperCase() || "EUR",
+            booking.partyName,
+            booking.partyIban || null,
+            booking.purpose,
+            booking.transactionId,
+            source,
+          ],
+        ]
+      : [],
+  );
+  let added = 0;
+  for (let start = 0; start < rows.length; start += IMPORT_BATCH_SIZE) {
+    const batch = rows.slice(start, start + IMPORT_BATCH_SIZE);
     const { rowsAffected } = await execute(
-      `INSERT OR IGNORE INTO bank_transactions
-         (booking_key, account_id, booked_on, amount_cent, currency, party_name, party_iban, purpose, bank_reference, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        keys[i],
-        accountIds.get(booking.accountIban) ?? null,
-        fromIsoDate(booking.valutaDate),
-        booking.amountCent,
-        booking.currency.trim().toUpperCase() || "EUR",
-        booking.partyName,
-        booking.partyIban || null,
-        booking.purpose,
-        booking.transactionId,
-        source,
-      ],
+      `INSERT OR IGNORE INTO bank_transactions (${BOOKING_COLUMNS}) VALUES ${batch.map(() => BOOKING_PLACEHOLDERS).join(", ")}`,
+      batch.flat(),
     );
-    if (rowsAffected > 0) result.added++;
-    else result.known++;
+    added += rowsAffected;
   }
-  return result;
+  return { added, known: rows.length - added, skipped: bookings.length - rows.length };
 }
 
 export async function setBankBookingIgnored(id: number, ignored: boolean, note: string | null = null): Promise<void> {
@@ -235,17 +244,29 @@ async function requireBooking(id: number): Promise<BankBookingRow> {
 
 const PAYMENT_SOURCE: Record<BankSource, InvoicePaymentSource> = { camt053: "camt053", mt940: "mt940" };
 
-/** Records the booking (or what is left of it) as a payment, at most what the invoice still owes. */
+/**
+ * Records the booking (or what is left of it) as a payment, at most what is still open: money
+ * received on an invoice, a refund paid out on a Stornorechnung.
+ */
 export async function assignBookingToInvoice(bookingId: number, invoiceId: number): Promise<number> {
   const booking = await requireBooking(bookingId);
-  if (booking.openCent < 0) throw new Error("Ein Geldausgang bezahlt keine Rechnung.");
-  const [invoice] = await select<{ currency: string | null }>("SELECT currency FROM invoices WHERE id = ?", [invoiceId]);
+  const [invoice] = await select<{ currency: string | null; is_credit_note: number }>(
+    "SELECT currency, is_credit_note FROM invoices WHERE id = ?",
+    [invoiceId],
+  );
   const owed = await invoiceOpenBalanceCent(invoiceId);
   if (!invoice || owed === null) throw new Error(`Rechnung ${invoiceId} nicht gefunden.`);
+  if (!invoiceFitsBooking({ isCreditNote: invoice.is_credit_note === 1 }, booking.openCent)) {
+    throw new Error(
+      booking.openCent < 0
+        ? "Ein Geldausgang bezahlt keine Rechnung, nur die Erstattung einer Stornorechnung."
+        : "Ein Geldeingang erstattet keine Stornorechnung.",
+    );
+  }
   if ((invoice.currency || "EUR").toUpperCase() !== booking.currency) {
     throw new Error(`Die Rechnung lautet auf ${invoice.currency}, der Umsatz auf ${booking.currency}.`);
   }
-  const amountCent = Math.min(booking.openCent, owed);
+  const amountCent = Math.min(Math.abs(booking.openCent), owed);
   return addPayment({
     invoiceId,
     paidAt: booking.bookedOn,
@@ -256,20 +277,29 @@ export async function assignBookingToInvoice(bookingId: number, invoiceId: numbe
   });
 }
 
-/** Records the booking (or what is left of it) as a payment, at most what is still open on the expense. */
+/**
+ * Records the booking (or what is left of it) as a payment, at most what is still open: money paid
+ * out on an expense, money received on a supplier's credit note.
+ */
 export async function assignBookingToExpense(bookingId: number, expenseId: number): Promise<number> {
   const booking = await requireBooking(bookingId);
-  if (booking.openCent > 0) throw new Error("Ein Geldeingang bezahlt keine Ausgabe.");
   const [expense] = await select<{ total: number; paid_cent: number }>(
     `SELECT e.total, (SELECT COALESCE(SUM(p.amount_cent), 0) FROM expense_payments p WHERE p.expense_id = e.id) AS paid_cent
      FROM expenses e WHERE e.id = ?`,
     [expenseId],
   );
   if (!expense) throw new Error(`Ausgabe ${expenseId} nicht gefunden.`);
+  if (!expenseFitsBooking(expense, booking.openCent)) {
+    throw new Error(
+      booking.openCent > 0
+        ? "Ein Geldeingang bezahlt keine Ausgabe, nur die Erstattung einer Gutschrift."
+        : "Ein Geldausgang erstattet keine Gutschrift.",
+    );
+  }
   return addExpensePayment({
     expenseId,
     paidAt: booking.bookedOn,
-    amountCent: Math.min(-booking.openCent, expenseOpenCent(expense.total, expense.paid_cent)),
+    amountCent: Math.min(Math.abs(booking.openCent), expenseOpenCent(expense.total, expense.paid_cent)),
     notes: booking.purpose || null,
     bankTransactionId: booking.bookingKey,
   });
@@ -328,7 +358,8 @@ async function queryLinks(bookingKey: string | null): Promise<(BookingLink & { b
   const binds = bookingKey === null ? [] : [bookingKey];
   const [invoices, expenses, transactions] = await Promise.all([
     select<LinkRow>(
-      `SELECT p.bank_transaction_id AS booking_key, p.id, p.invoice_id AS target_id, i.number AS label, p.amount_cent
+      `SELECT p.bank_transaction_id AS booking_key, p.id, p.invoice_id AS target_id, i.number AS label,
+              CASE WHEN i.is_credit_note = 1 THEN -p.amount_cent ELSE p.amount_cent END AS amount_cent
        FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id
        WHERE p.bank_transaction_id ${where} ORDER BY p.id`,
       binds,

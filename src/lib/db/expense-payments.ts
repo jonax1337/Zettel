@@ -36,9 +36,12 @@ export async function listExpensePayments(expenseId: number): Promise<ExpensePay
 
 type SettledStatus = Extract<ExpenseStatus, "open" | "partial" | "paid">;
 
-/** Payments carry the sign of the total (a supplier's credit note is refunded), so both compare by amount. */
-export function expenseStatusForPaid(paidCent: number, totalCent: number): SettledStatus {
-  if (paidCent === 0) return "open";
+/**
+ * Payments carry the sign of the total (a supplier's credit note is refunded), so both compare by
+ * amount. An expense of 0,00 € is paid by its one payment of 0.
+ */
+export function expenseStatusForPaid(paidCent: number, totalCent: number, paymentCount: number): SettledStatus {
+  if (paymentCount === 0) return "open";
   return Math.abs(paidCent) + PAYMENT_ROUNDING_TOLERANCE_CENT < Math.abs(totalCent) ? "partial" : "paid";
 }
 
@@ -50,12 +53,13 @@ export function expenseOpenCent(totalCent: number, paidCent: number): number {
 /** Statuses whose expense takes payments: a draft may be paid before it is complete, as before. */
 const PAYABLE_STATUSES: ExpenseStatus[] = ["draft", "open", "partial"];
 
-type PaymentFacts = { status: ExpenseStatus; total: number; paid_cent: number };
+type PaymentFacts = { status: ExpenseStatus; total: number; paid_cent: number; payment_count: number };
 
 async function loadPaymentFacts(expenseId: number): Promise<PaymentFacts | null> {
   const [row] = await select<PaymentFacts>(
     `SELECT e.status, e.total,
-            (SELECT COALESCE(SUM(p.amount_cent), 0) FROM expense_payments p WHERE p.expense_id = e.id) AS paid_cent
+            (SELECT COALESCE(SUM(p.amount_cent), 0) FROM expense_payments p WHERE p.expense_id = e.id) AS paid_cent,
+            (SELECT COUNT(*) FROM expense_payments p WHERE p.expense_id = e.id) AS payment_count
      FROM expenses e WHERE e.id = ?`,
     [expenseId],
   );
@@ -67,15 +71,21 @@ async function loadPaymentFacts(expenseId: number): Promise<PaymentFacts | null>
  * last payment once the expense is paid. Cancelled expenses are left alone.
  */
 export async function recomputeExpenseStatus(expenseId: number): Promise<void> {
-  const [row] = await select<{ status: ExpenseStatus; total: number; paid_cent: number; last_paid_at: number | null }>(
-    `SELECT e.status, e.total,
-            COALESCE(SUM(p.amount_cent), 0) AS paid_cent, MAX(p.paid_at) AS last_paid_at
+  const [row] = await select<{
+    status: ExpenseStatus;
+    total: number;
+    paid_cent: number;
+    payment_count: number;
+    last_paid_at: number | null;
+  }>(
+    `SELECT e.status, e.total, COALESCE(SUM(p.amount_cent), 0) AS paid_cent, COUNT(p.id) AS payment_count,
+            MAX(p.paid_at) AS last_paid_at
      FROM expenses e LEFT JOIN expense_payments p ON p.expense_id = e.id
      WHERE e.id = ? GROUP BY e.id`,
     [expenseId],
   );
   if (!row || row.status === "cancelled") return;
-  const settled = expenseStatusForPaid(row.paid_cent, row.total);
+  const settled = expenseStatusForPaid(row.paid_cent, row.total, row.payment_count);
   // An unpaid draft stays a draft; any payment makes it a real, open or paid expense.
   const status = settled === "open" && row.status === "draft" ? "draft" : settled;
   await execute("UPDATE expenses SET status = ?, paid_date = ?, updated_at = unixepoch() WHERE id = ?", [
@@ -88,7 +98,7 @@ export async function recomputeExpenseStatus(expenseId: number): Promise<void> {
 export type AddExpensePaymentInput = {
   expenseId: number;
   paidAt: number;
-  /** The amount paid, positive; it is stored with the sign of the expense total. */
+  /** The amount paid, positive (0 only for an expense of 0,00 €); it is stored with the sign of the expense total. */
   amountCent: number;
   paymentMethod?: PaymentMethod;
   notes?: string | null;
@@ -102,6 +112,11 @@ export function expensePaymentRejection(facts: PaymentFacts, amountCent: number)
     return facts.status === "paid"
       ? "Die Ausgabe ist bereits vollständig bezahlt."
       : "Für stornierte Ausgaben lassen sich keine Zahlungen erfassen.";
+  }
+  if (facts.total === 0) {
+    return amountCent === 0 && facts.payment_count === 0
+      ? null
+      : "Eine Ausgabe über 0,00 € wird mit „Als bezahlt markieren“ abgeschlossen.";
   }
   if (!Number.isInteger(amountCent) || amountCent <= 0) return "Zahlbetrag muss größer als 0 sein.";
   if (amountCent > expenseOpenCent(facts.total, facts.paid_cent) + PAYMENT_ROUNDING_TOLERANCE_CENT) {
@@ -138,13 +153,12 @@ export async function addExpensePayment(input: AddExpensePaymentInput): Promise<
   return id;
 }
 
-/** Pays what is still open in one payment; an expense with nothing open is left as it is. */
+/** Pays what is still open in one payment, 0 for an expense of 0,00 €; a paid expense is left as it is. */
 export async function payExpenseInFull(expenseId: number, paidAt: number): Promise<void> {
   const facts = await loadPaymentFacts(expenseId);
   if (!facts) throw new Error(`Ausgabe ${expenseId} nicht gefunden.`);
-  const openCent = expenseOpenCent(facts.total, facts.paid_cent);
-  if (openCent === 0) return;
-  await addExpensePayment({ expenseId, paidAt, amountCent: openCent });
+  if (facts.status === "paid") return;
+  await addExpensePayment({ expenseId, paidAt, amountCent: expenseOpenCent(facts.total, facts.paid_cent) });
 }
 
 export async function deleteExpensePayment(id: number): Promise<void> {

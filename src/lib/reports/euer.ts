@@ -210,9 +210,11 @@ function isFixedAsset(euerKz: string | null): boolean {
   return euerKz === FIXED_ASSET_KZ;
 }
 
-/** Share of the expense that its payments up to `cutoff` cover, 0..1. */
+/** Share of the expense that its payments up to `cutoff` cover, 0..1; an expense of 0,00 € is paid by its payment. */
 function expensePaidRatio(expense: EuerExpense, cutoff: number): number {
-  const paid = sumOf(expense.payments.filter((p) => p.paidAt <= cutoff).map((p) => p.amountCent));
+  const payments = expense.payments.filter((p) => p.paidAt <= cutoff);
+  if (expense.total === 0) return payments.length > 0 ? 1 : 0;
+  const paid = sumOf(payments.map((p) => p.amountCent));
   return Math.min(1, Math.max(0, shareOf(paid, expense.total)));
 }
 

@@ -119,6 +119,14 @@ describe("importBankBookings", () => {
     expect((await importBankBookings([card, card], "camt053")).known).toBe(2);
   });
 
+  it("stores a statement longer than one batch completely", async () => {
+    const many = Array.from({ length: 120 }, (_, i) => booking({ transactionId: `ref-${i}`, amountCent: 100 + i }));
+
+    expect(await importBankBookings(many, "camt053")).toEqual({ added: 120, known: 0, skipped: 0 });
+    expect(await importBankBookings(many.slice(100), "camt053")).toEqual({ added: 0, known: 20, skipped: 0 });
+    expect(await listBankBookings()).toHaveLength(120);
+  });
+
   it("skips bookings without a date", async () => {
     expect(await importBankBookings([booking({ valutaDate: "" })], "mt940")).toEqual({ added: 0, known: 0, skipped: 1 });
   });
@@ -205,6 +213,43 @@ describe("assigning a booking", () => {
 
     await expect(assignBookingToExpense(id, expenseId)).rejects.toThrow("kein Betriebsvorgang");
     expect(await onlyBooking()).toMatchObject({ state: "ignored", note: "Umbuchung aufs Tagesgeld" });
+  });
+});
+
+describe("assigning a refund", () => {
+  it("books money received from a supplier on its credit note", async () => {
+    const creditId = seedExpense(-2_380);
+    await importBankBookings([booking({ amountCent: 2_380, purpose: "Gutschrift" })], "camt053");
+
+    await assignBookingToExpense((await onlyBooking()).id, creditId);
+
+    expect(status("expenses", creditId)).toBe("paid");
+    expect((await onlyBooking()).state).toBe("assigned");
+  });
+
+  it("books a refund paid out on the Stornorechnung", async () => {
+    const { lastInsertRowid } = db()
+      .prepare(
+        `INSERT INTO invoices (number, customer_id, customer_snapshot, issue_date, due_date, status, subtotal, vat_amount, total, is_credit_note)
+         VALUES ('RE-2026-0009', 1, '{"name":"Kunde GmbH"}', 100, 100, 'sent', -11900, 0, -11900, 1)`,
+      )
+      .run();
+    const creditNoteId = Number(lastInsertRowid);
+    await importBankBookings([booking({ amountCent: -11_900, purpose: "Erstattung" })], "camt053");
+    const { id, bookingKey } = await onlyBooking();
+
+    await assignBookingToInvoice(id, creditNoteId);
+
+    expect(status("invoices", creditNoteId)).toBe("paid");
+    expect((await onlyBooking()).state).toBe("assigned");
+    expect((await listBookingLinks(bookingKey)).map((l) => l.amountCent)).toEqual([-11_900]);
+  });
+
+  it("refuses an expense in the wrong direction", async () => {
+    const expenseId = seedExpense(5_000);
+    await importBankBookings([booking({ amountCent: 5_000 })], "camt053");
+
+    await expect(assignBookingToExpense((await onlyBooking()).id, expenseId)).rejects.toThrow("Geldeingang bezahlt keine Ausgabe");
   });
 });
 

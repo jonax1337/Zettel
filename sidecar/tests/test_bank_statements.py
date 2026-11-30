@@ -70,6 +70,22 @@ class TestCamt:
         assert self.debit["accountIban"] == "DE02120300000000202051"
         assert self.other_account["accountIban"] == "0123456789"
 
+    def test_reports_and_notifications_are_read_like_statements(self):
+        report = CAMT_STATEMENT.replace("<Stmt>", "<Rpt>").replace("</Stmt>", "</Rpt>")
+        notification = CAMT_STATEMENT.replace("<Stmt>", "<Ntfctn>").replace("</Stmt>", "</Ntfctn>")
+        for content in (report, notification):
+            bookings = parse_camt053(content)
+            assert [b["accountIban"] for b in bookings] == [
+                "DE02120300000000202051", "DE02120300000000202051", "0123456789"
+            ]
+
+    def test_entries_outside_any_account_container_are_still_read(self):
+        bare = """<Document><Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>
+          <ValDt><Dt>2025-03-02</Dt></ValDt></Ntry></Document>"""
+        (booking,) = parse_camt053(bare)
+        assert booking["amountCent"] == 100
+        assert booking["accountIban"] == ""
+
     def test_malformed_amount_fails_loudly(self):
         broken = CAMT_STATEMENT.replace("119.00", "1,19")
         with pytest.raises(ValueError, match="1,19"):

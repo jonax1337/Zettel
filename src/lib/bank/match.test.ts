@@ -109,6 +109,13 @@ describe("suggestMatches for money received", () => {
 
   it("does not match a longer number that merely contains the invoice number", () => {
     expect(suggestMatches(booking({ purpose: "RE-2026-00012", openCent: 1 }), sources({ invoices: [invoice()] }))).toEqual([]);
+    expect(suggestMatches(booking({ purpose: "XRE-2026-0001", openCent: 1 }), sources({ invoices: [invoice()] }))).toEqual([]);
+  });
+
+  it("finds the number again after an occurrence inside a longer one", () => {
+    expect(
+      confidences(booking({ purpose: "RE-2026-00012, RE-2026-0001", openCent: 1 }), sources({ invoices: [invoice()] })),
+    ).toEqual(["high"]);
   });
 
   it("ignores draft placeholder numbers", () => {
@@ -171,6 +178,20 @@ describe("suggestMatches for money paid out", () => {
     const expenses = [expense({ status: "paid" }), expense({ status: "cancelled" }), expense({ status: "draft" })];
     expect(suggestMatches(paidOut(), sources({ expenses }))).toEqual([]);
     expect(suggestMatches(booking({ openCent: 5_950 }), sources({ expenses: [expense()] }))).toEqual([]);
+  });
+});
+
+describe("suggestMatches for refunds", () => {
+  it("suggests a supplier's credit note for money received", () => {
+    const credit = expense({ total: -2_380, number: "GS-77" });
+    const [candidate] = suggestMatches(booking({ openCent: 2_380, purpose: "Gutschrift GS-77" }), sources({ expenses: [credit] }));
+    expect(candidate).toMatchObject({ confidence: "high", target: { kind: "expense" } });
+  });
+
+  it("suggests the Stornorechnung for a refund paid out, and no ordinary invoice", () => {
+    const creditNote = invoice({ id: 2, number: "RE-2026-0009", isCreditNote: true, total: -11_900 });
+    const candidates = suggestMatches(booking({ openCent: -11_900 }), sources({ invoices: [invoice(), creditNote] }));
+    expect(candidates.map((c) => (c.target.kind === "invoice" ? c.target.invoice.number : null))).toEqual(["RE-2026-0009"]);
   });
 });
 

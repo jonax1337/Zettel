@@ -825,6 +825,20 @@ describe("composeEuerReport expenses paid in parts", () => {
     expect(amount(report(2026, { expenses: [overpaid] }), "199")).toBe(17_850);
   });
 
+  it("counts an expense of 0,00 € whose items cancel out in the year of its payment", () => {
+    const credited = expense({
+      total: 0,
+      items: [software, { lineTotal: -10_000, vatRate: 19, euerKz: null }],
+      vatAmount: 0,
+      payments: [payment(at(2026, 4, 1), 0)],
+    });
+    const r = report(2026, { expenses: [credited] });
+
+    expect(amount(r, "228")).toBe(10_000);
+    expect(amount(r, "183")).toBe(-10_000);
+    expect(amount(report(2027, { expenses: [credited] }), "228")).toBeNull();
+  });
+
   it("counts the paid share gross for a Kleinunternehmer", () => {
     const half = expense({ ...twoItems, isKleinunternehmer: true, payments: [payment(at(2026, 6, 1), 8_925)] });
     const r = report(2026, { expenses: [half] });

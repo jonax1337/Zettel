@@ -2,7 +2,7 @@ import type { BankBookingRow, BankBookingState, BankImportResult, BookingLink } 
 import { expenseOpenCent } from "$lib/db/expense-payments";
 import { openBalanceCent } from "$lib/db/invoice-lifecycle";
 import type { TransactionKind, Vendor } from "$lib/db/schema";
-import { isPayableExpense, isPayableInvoice, type MatchCandidate, type MatchConfidence, type MatchSources, type MatchTarget } from "$lib/bank/match";
+import { expenseFitsBooking, invoiceFitsBooking, isPayableExpense, isPayableInvoice, type MatchCandidate, type MatchConfidence, type MatchSources, type MatchTarget } from "$lib/bank/match";
 import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
 import { formatMoney } from "$lib/utils/currency";
 import { formatDate, toIsoDate } from "$lib/utils/date";
@@ -202,12 +202,19 @@ export function assignableTargets(
         t.amountCent <= Math.abs(booking.openCent),
     )
     .map((transaction): MatchTarget => ({ kind: "transaction", transaction }));
-  const documents: MatchTarget[] = incoming
-    ? sources.invoices
-        .filter((i) => isPayableInvoice(i) && (i.currency || "EUR").toUpperCase() === booking.currency)
-        .map((invoice) => ({ kind: "invoice", invoice }))
-    : booking.currency === "EUR"
-      ? sources.expenses.filter(isPayableExpense).map((expense) => ({ kind: "expense", expense }))
+  const invoices = sources.invoices
+    .filter(
+      (i) =>
+        isPayableInvoice(i) &&
+        invoiceFitsBooking(i, booking.openCent) &&
+        (i.currency || "EUR").toUpperCase() === booking.currency,
+    )
+    .map((invoice): MatchTarget => ({ kind: "invoice", invoice }));
+  const expenses =
+    booking.currency === "EUR"
+      ? sources.expenses
+          .filter((e) => isPayableExpense(e) && expenseFitsBooking(e, booking.openCent))
+          .map((expense): MatchTarget => ({ kind: "expense", expense }))
       : [];
-  return [...documents, ...transactions];
+  return [...invoices, ...expenses, ...transactions];
 }

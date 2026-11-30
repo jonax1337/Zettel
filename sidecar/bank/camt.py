@@ -21,6 +21,7 @@ from xml.etree import ElementTree as ET
 from .booking import make_booking, to_cents
 
 DEBIT_INDICATOR = "DBIT"
+ACCOUNT_CONTAINERS = frozenset({"Stmt", "Rpt", "Ntfctn"})
 ISO_DATE_LENGTH = len("YYYY-MM-DD")
 FORMAT_SNIFF_LENGTH = 512
 XML_PROLOG_SNIFF_LENGTH = 50
@@ -121,13 +122,21 @@ def _entry_to_booking(entry: ET.Element, account_iban: str) -> dict[str, Any]:
     )
 
 
+def _account_containers(root: ET.Element) -> list[ET.Element]:
+    """Statements (camt.053), reports (camt.052) and notifications (camt.054) each name their account."""
+    return [c for c in root.iter() if _strip_ns(c.tag) in ACCOUNT_CONTAINERS]
+
+
 def parse_camt053(content: str) -> list[dict[str, Any]]:
-    """Parse a CAMT.053 file, whose statements may cover several accounts. Returns list of booking dicts."""
+    """Parse a CAMT file, whose statements may cover several accounts. Returns list of booking dicts."""
     root = ET.fromstring(content)
+    containers = _account_containers(root)
+    if not containers:
+        return [_entry_to_booking(entry, "") for entry in _findall(root, "Ntry")]
     return [
-        _entry_to_booking(entry, _account_iban(statement))
-        for statement in _findall(root, "Stmt")
-        for entry in _findall(statement, "Ntry")
+        _entry_to_booking(entry, _account_iban(container))
+        for container in containers
+        for entry in _findall(container, "Ntry")
     ]
 
 

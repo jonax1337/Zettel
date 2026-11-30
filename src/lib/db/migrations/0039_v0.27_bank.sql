@@ -4,7 +4,8 @@
 -- open, partly paid or paid by the sum of its payments, and the Anlage EÜR
 -- counts each payment on its own day. paid_date stays as the day of the payment
 -- that settled the expense, like invoices.paid_at. Every paid expense gets one
--- payment of its total on its paid_date (the issue date where none was kept).
+-- payment of its total on its paid_date (the issue date where none was kept),
+-- an expense of 0,00 € a payment of 0, so that every paid expense has one.
 --
 -- bank_transactions keeps every imported booking. booking_key is the dedupe key
 -- that invoice_payments, expense_payments and transactions already carry as
@@ -17,7 +18,8 @@ CREATE TABLE expense_payments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   expense_id INTEGER NOT NULL REFERENCES expenses(id),
   paid_at INTEGER NOT NULL,
-  amount_cent INTEGER NOT NULL CHECK (amount_cent <> 0),
+  -- 0 only for an expense of 0,00 €, whose one payment marks it paid.
+  amount_cent INTEGER NOT NULL,
   payment_method TEXT NOT NULL DEFAULT 'bank' CHECK (payment_method IN ('bank', 'cash')),
   notes TEXT,
   bank_transaction_id TEXT,
@@ -246,7 +248,7 @@ END;
 INSERT INTO expense_payments (expense_id, paid_at, amount_cent, payment_method, created_at)
 SELECT id, COALESCE(paid_date, issue_date), total, 'bank', updated_at
 FROM expenses
-WHERE status = 'paid' AND total <> 0;
+WHERE status = 'paid';
 
 UPDATE expenses SET paid_date = issue_date WHERE status = 'paid' AND paid_date IS NULL;
 

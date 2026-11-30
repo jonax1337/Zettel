@@ -8,7 +8,7 @@
   type Props = {
     open: boolean;
     booking: BankBookingRow | null;
-    /** What the booking can still pay: open invoices, open expenses or unlinked Vorgänge in its direction. */
+    /** What the booking can still pay or refund: open invoices and expenses or unlinked Vorgänge in its direction. */
     targets: MatchTarget[];
     busy: boolean;
     onAssign: (target: MatchTarget) => void;
@@ -34,11 +34,11 @@
   {#if items.length === 0}
     <p class="text-sm text-muted-foreground">
       {booking && booking.openCent > 0
-        ? "Keine offene Rechnung und kein freier Vorgang passt zu diesem Geldeingang."
-        : "Keine offene Ausgabe und kein freier Vorgang passt zu diesem Geldausgang."}
+        ? "Keine offene Rechnung, keine Gutschrift eines Lieferanten und kein freier Vorgang passt zu diesem Geldeingang."
+        : "Keine offene Ausgabe, keine Stornorechnung und kein freier Vorgang passt zu diesem Geldausgang."}
     </p>
   {:else}
-    <Field label={booking && booking.openCent > 0 ? "Rechnung oder Vorgang" : "Ausgabe oder Vorgang"}>
+    <Field label="Beleg oder Vorgang">
       <Select bind:value={picked} {items} placeholder="Wählen…" />
     </Field>
   {/if}

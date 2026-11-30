@@ -1,9 +1,9 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { Badge, Button, ConfirmDialog, DatePicker, Dialog, Field, Input, Segmented, StatusBadge, toast } from "$lib/ui";
-  import { Plus, Trash2 } from "$lib/brand-icons";
+  import { Check, Plus, Trash2 } from "$lib/brand-icons";
   import type { Expense, ExpensePayment, PaymentMethod } from "$lib/db/schema";
-  import { addExpensePayment, deleteExpensePayment, expenseOpenCent } from "$lib/db/expense-payments";
+  import { addExpensePayment, deleteExpensePayment, expenseOpenCent, payExpenseInFull } from "$lib/db/expense-payments";
   import { PAYMENT_METHOD_LABELS } from "$lib/transactions/rules";
   import { formatDate, fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
@@ -35,6 +35,8 @@
   const paidCent = $derived(payments.reduce((sum, p) => sum + p.amountCent, 0));
   const openCent = $derived(expenseOpenCent(expense.total, paidCent));
   const canAdd = $derived(expense.status !== "cancelled" && openCent > 0);
+  /** An expense of 0,00 € has nothing to pay; marking it paid records one payment of 0. */
+  const canMarkZeroPaid = $derived(expense.status !== "cancelled" && expense.total === 0 && payments.length === 0);
   const amountCent = $derived(eurStringToCents(amountText));
   const amountError = $derived(
     amountCent <= 0 ? "Bitte einen positiven Betrag eintragen." : amountCent > openCent ? "Mehr als offen." : null,
@@ -77,6 +79,20 @@
     }
   }
 
+  async function markZeroPaid() {
+    if (busy || !(await beforeAdd())) return;
+    busy = true;
+    try {
+      await payExpenseInFull(expense.id, nowUnix());
+      await onChanged();
+      toast.success("Als bezahlt markiert");
+    } catch (e) {
+      toast.error("Markieren fehlgeschlagen", errorMessage(e));
+    } finally {
+      busy = false;
+    }
+  }
+
   function askToRemove(payment: ExpensePayment) {
     paymentToRemove = payment;
     removeOpen = true;
@@ -111,6 +127,11 @@
     <Button type="button" variant="outline" class="ml-auto" onclick={openDialog} disabled={busy}>
       <Plus />
       Zahlung erfassen
+    </Button>
+  {:else if canMarkZeroPaid}
+    <Button type="button" variant="outline" class="ml-auto" onclick={markZeroPaid} disabled={busy}>
+      <Check />
+      Als bezahlt markieren
     </Button>
   {/if}
 </div>
