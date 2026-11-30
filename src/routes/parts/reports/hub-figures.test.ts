@@ -28,6 +28,18 @@ describe("ustvaFigure", () => {
     expect(ustvaFigure(november, computed(71_725), at(2026, 12, 1)).caption).toBe("Zahllast im November");
   });
 
+  it("shows Kennzahl 83 of December after the deduction of the Sondervorauszahlung", () => {
+    const december: UstvaReport = {
+      ...quarter4,
+      period: { year: 2026, kind: "month", index: 12 },
+      rows: [{ kz: "39", label: "", amount: 34_500, wholeEuros: false, computedFrom: "" }],
+    };
+    expect(ustvaFigure(december, computed(20_000), at(2027, 1, 5))).toEqual({
+      value: centsToEur(14_500),
+      caption: "Erstattung im Dezember",
+    });
+  });
+
   it("shows a refund as a positive amount named Erstattung", () => {
     expect(ustvaFigure(quarter4, computed(-5_000), at(2026, 11, 27))).toEqual({
       value: centsToEur(5_000),

@@ -1,11 +1,12 @@
 <script lang="ts" generics="Channel extends string">
+  import type { Snippet } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { Button, DatePicker, Dialog, Field, Input, Select, Textarea, toast } from "$lib/ui";
   import { fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
 
-  /** What the user enters about a filing; the figures come from the report. */
+  /** What the user enters about any filing; the figures come from the report or from `fields`. */
   type FilingEntry = {
     filedAt: number;
     channel: Channel;
@@ -25,9 +26,22 @@
     year: number;
     record: (entry: FilingEntry) => Promise<unknown>;
     onRecorded: () => void;
+    /** Fields of the filing's own, above the common ones; `complete` is false while they lack a value. */
+    fields?: Snippet;
+    complete?: boolean;
   };
-  let { open = $bindable(), title, description, channelLabels, protocolForm, year, record, onRecorded }: Props =
-    $props();
+  let {
+    open = $bindable(),
+    title,
+    description,
+    channelLabels,
+    protocolForm,
+    year,
+    record,
+    onRecorded,
+    fields,
+    complete = true,
+  }: Props = $props();
 
   const channels = $derived(Object.keys(channelLabels) as Channel[]);
   const channelItems = $derived(channels.map((value) => ({ value, label: channelLabels[value] })));
@@ -74,6 +88,7 @@
 </script>
 
 <Dialog bind:open dismissible={!busy} {title} {description}>
+  {@render fields?.()}
   <Field label="Abgegeben am">
     <DatePicker bind:value={filedOn} required />
   </Field>
@@ -94,7 +109,7 @@
   </Field>
   {#snippet footer()}
     <Button variant="outline" onclick={() => (open = false)} disabled={busy}>Abbrechen</Button>
-    <Button onclick={() => channel && submit(channel)} disabled={busy || filedOn === "" || channel === ""}>
+    <Button onclick={() => channel && submit(channel)} disabled={busy || !complete || filedOn === "" || channel === ""}>
       {busy ? "Vermerke…" : "Vermerken"}
     </Button>
   {/snippet}

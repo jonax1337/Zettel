@@ -1,8 +1,11 @@
 import type { VatFilingChannel } from "./vat-filings";
 import { insert, select } from "./client";
 
-/** The annual returns Zettel records filings for; the Umsatzsteuererklärung will follow. */
-export type AnnualReturnKind = "euer";
+/**
+ * The annual returns Zettel records filings for: the Anlage EÜR and the Anmeldung of the
+ * Sondervorauszahlung under a Dauerfristverlängerung; the Umsatzsteuererklärung will follow.
+ */
+export type AnnualReturnKind = "euer" | "vat_special_prepayment";
 
 /** How the return reached the Finanzamt; Mein ELSTER takes no file upload for annual returns. */
 export type AnnualFilingChannel = Exclude<VatFilingChannel, "elster_upload">;
@@ -15,7 +18,7 @@ export const ANNUAL_FILING_CHANNEL_LABELS: Record<AnnualFilingChannel, string> =
 
 /** The figures a filing records: what the return showed when it was filed. */
 export type AnnualFiledValues = {
-  /** The figure the return ends with: the taxable profit (Kz 219) for the EÜR. */
+  /** The figure the return ends with: the taxable profit (Kz 219) for the EÜR, the amount (Kz 38) for a Sondervorauszahlung. */
   resultCent: number;
   /** Cents per Kennzahl. */
   kennzahlen: Record<string, number>;

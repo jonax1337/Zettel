@@ -38,6 +38,7 @@
  * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
  * Vorsteuer (66) beim Rechnungseingang.
  */
+import { latestAnnualFilings, type AnnualFiling } from "$lib/db/annual-filings";
 import { select } from "$lib/db/client";
 import {
   isKleinunternehmerThroughout,
@@ -57,6 +58,7 @@ import { REVERSE_CHARGE_VAT_RATE, reverseChargeTaxCent } from "$lib/tax/reverse-
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
 import { allowsInputVat, barredInputVatCent } from "./euer-deduction";
 import { centsToEur } from "$lib/utils/money";
+import { formatDate } from "$lib/utils/date";
 import {
   apportion,
   cashBasisNetByRate,
@@ -86,6 +88,7 @@ const KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY = "85";
 const KZ_REVERSE_CHARGE_INPUT_VAT = "67";
 const KZ_EU_ACQUISITION = "89";
 const KZ_EU_ACQUISITION_INPUT_VAT = "61";
+const KZ_SPECIAL_PREPAYMENT = "39";
 
 export type UstvaRow = {
   kz: string;
@@ -398,7 +401,33 @@ async function loadDomesticNet(
   };
 }
 
-export async function buildUstvaReport(period: VatPeriod, vatAccounting: VatAccounting): Promise<UstvaReport> {
+/** Monthly filers with a Dauerfristverlängerung owe a Sondervorauszahlung each year (§ 47 UStDV). */
+export function owesSpecialPrepayment(settings: Pick<Settings, "vatFilingPeriod" | "vatDeadlineExtension">): boolean {
+  return settings.vatFilingPeriod === "month" && settings.vatDeadlineExtension;
+}
+
+/**
+ * The Sondervorauszahlung the last Voranmeldung of `year` deducts (Kennzahl 39). Only a recorded Anmeldung counts,
+ * because the Kennzahl takes the festgesetzte amount; without one the row shows 0 and says so.
+ */
+export type SpecialPrepaymentDeduction = { year: number; filing: AnnualFiling | null };
+
+function specialPrepaymentRow({ year, filing }: SpecialPrepaymentDeduction): UstvaRow {
+  return taxRow(
+    KZ_SPECIAL_PREPAYMENT,
+    "Abzug der Sondervorauszahlung (Dauerfristverlängerung)",
+    filing?.resultCent ?? 0,
+    filing
+      ? `Sondervorauszahlung ${year}, angemeldet am ${formatDate(filing.filedAt)}; die letzte Voranmeldung des Jahres zieht sie ab.`
+      : `Für ${year} ist keine Anmeldung der Sondervorauszahlung vermerkt. Vermerke sie unten, dann zieht Zettel sie hier ab.`,
+  );
+}
+
+export async function buildUstvaReport(
+  period: VatPeriod,
+  vatAccounting: VatAccounting,
+  specialPrepayment: SpecialPrepaymentDeduction | null = null,
+): Promise<UstvaReport> {
   const { from, to } = periodRange(period);
   const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
     loadInvoiceGroups(from, to),
@@ -506,6 +535,7 @@ export async function buildUstvaReport(period: VatPeriod, vatAccounting: VatAcco
       purchases.deductibleTax,
       "Steuer aus KZ 47 und 85, ohne Eingangsrechnungen aus der Zeit als Kleinunternehmer (kein Vorsteuerabzug).",
     ),
+    ...(specialPrepayment ? [specialPrepaymentRow(specialPrepayment)] : []),
   ];
 
   return { period, dateFrom: from, dateTo: to, vatAccounting, rows };
@@ -572,8 +602,9 @@ async function loadUstvaUnder(
   period: VatPeriod,
   vatAccounting: VatAccounting,
   kleinunternehmerPeriods: KleinunternehmerPeriod[],
+  specialPrepayment: SpecialPrepaymentDeduction | null,
 ): Promise<LoadedUstva> {
-  const report = await buildUstvaReport(period, vatAccounting);
+  const report = await buildUstvaReport(period, vatAccounting, specialPrepayment);
   const kleinunternehmer = isKleinunternehmerThroughout(kleinunternehmerPeriods, report.dateFrom, report.dateTo);
   return { report, summary: summarizeUstva(report, kleinunternehmer) };
 }
@@ -584,15 +615,39 @@ export async function loadUstvaPeriod(period: VatPeriod): Promise<LoadedUstva> {
   return loaded;
 }
 
-/** Like `loadUstvaPeriod` for several periods, reading settings and status history once. */
-export async function loadUstvaPeriods(periods: VatPeriod[]): Promise<LoadedUstva[]> {
-  const [{ vatAccounting }, kleinunternehmerPeriods] = await Promise.all([loadSettings(), listKleinunternehmerPeriods()]);
-  return await Promise.all(periods.map((p) => loadUstvaUnder(p, vatAccounting, kleinunternehmerPeriods)));
+function isLastPeriodOfYear(period: VatPeriod): boolean {
+  return period.index === vatPeriodsOfYear(period.year, period.kind).length;
 }
 
-/** What a period's Voranmeldung comes to: Zahllast positive, Erstattung negative, nothing for a Kleinunternehmer. */
+/** Like `loadUstvaPeriod` for several periods, reading settings, status history and Sondervorauszahlungen once. */
+export async function loadUstvaPeriods(periods: VatPeriod[]): Promise<LoadedUstva[]> {
+  const [settings, kleinunternehmerPeriods, specialPrepayments] = await Promise.all([
+    loadSettings(),
+    listKleinunternehmerPeriods(),
+    latestAnnualFilings("vat_special_prepayment"),
+  ]);
+  const deductionIn = (period: VatPeriod): SpecialPrepaymentDeduction | null => {
+    if (!isLastPeriodOfYear(period)) return null;
+    const filing = specialPrepayments.get(period.year) ?? null;
+    return filing || owesSpecialPrepayment(settings) ? { year: period.year, filing } : null;
+  };
+  return await Promise.all(
+    periods.map((p) => loadUstvaUnder(p, settings.vatAccounting, kleinunternehmerPeriods, deductionIn(p))),
+  );
+}
+
+/**
+ * What a period's Voranmeldung comes to: Zahllast positive, Erstattung negative, nothing for a Kleinunternehmer.
+ * A deducted Sondervorauszahlung is not taken off: it is tax of the year, paid in February.
+ */
 export function payableOf(summary: UstvaSummary): number {
   return summary.kind === "kleinunternehmer" ? 0 : summary.payableCent;
+}
+
+/** Kennzahl 83: what the Voranmeldung comes to, less the Sondervorauszahlung it deducts (Kennzahl 39). */
+export function remainingPayableCent(report: UstvaReport, summary: UstvaSummary): number {
+  const deducted = report.rows.find((row) => row.kz === KZ_SPECIAL_PREPAYMENT)?.amount ?? 0;
+  return payableOf(summary) - deducted;
 }
 
 /**

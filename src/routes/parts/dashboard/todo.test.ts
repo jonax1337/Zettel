@@ -20,6 +20,7 @@ const NOTHING: TodoSources = {
   openBankBookings: 0,
   vatReturns: { unfiled: [], changed: [] },
   changedEuerYears: [],
+  specialPrepayment: null,
 };
 
 const todo = (overrides: Partial<TodoSources>) => buildTodoItems({ ...NOTHING, ...overrides });
@@ -231,6 +232,23 @@ describe("buildTodoItems", () => {
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ urgency: "late", title: "2 abgegebene Voranmeldungen haben sich geändert" });
       expect(items[0].detail).toMatch(/^Q1 2026, Q2 2026\./);
+    });
+  });
+
+  describe("Sondervorauszahlung", () => {
+    it("asks for the Anmeldung until its date and opens the UStVA of the year", () => {
+      const [item] = todo({ specialPrepayment: { year: 2026, dueDate: midnight(12, 10) } });
+      expect(item).toMatchObject({
+        urgency: "due",
+        title: "Sondervorauszahlung 2026 bis 10.12.2026 anmelden",
+        action: { kind: "link", label: "Öffnen", href: "/reports/ustva?year=2026&period=1" },
+      });
+      expect(item.detail).toContain("Ein Elftel der Vorauszahlungen 2025");
+    });
+
+    it("calls it late after its date", () => {
+      const [item] = todo({ specialPrepayment: { year: 2026, dueDate: midnight(2, 10) } });
+      expect(item).toMatchObject({ urgency: "late", title: "Sondervorauszahlung 2026 war am 10.2.2026 fällig" });
     });
   });
 

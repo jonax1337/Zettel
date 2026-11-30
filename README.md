@@ -104,7 +104,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
 - **Bank-Import** für CAMT.053 (XML) und MT940 (Text) mit Auto-Match auf Rechnungsnummer / Betrag / Kunde
 - **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände, Stornos und Vorgänge gegen Bank oder Kasse in einem Buchungsstapel
-- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/47/84/85/89/61/66/67 je Monat oder Quartal) als XML-Datei für den Import in Mein ELSTER, mit Abgabevermerk samt Übermittlungsprotokoll
+- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/47/84/85/89/61/66/67 je Monat oder Quartal, mit Dauerfristverlängerung und Sondervorauszahlung in Kennzahl 39) als XML-Datei für den Import in Mein ELSTER, mit Abgabevermerk samt Übermittlungsprotokoll
 - **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026) von der Einkunftsart bis zum steuerpflichtigen Gewinn (Kz 219), zum Abtippen in ELSTER, mit Abgabevermerk; Export als CSV
 - **Jahresabschluss**: Prüfliste vor der Anlage EÜR (offene Kontoumsätze, Entwürfe, Ausgaben ohne Beleg, Voranmeldungen, Hinweise der EÜR, Abgabe) und Jahresarchiv als ZIP mit Anlage EÜR, Voranmeldungen, Belegen, Übermittlungsprotokollen und SHA-256-Prüfsummen
 - **Zeiterfassung** mit Projekten je Kunde, Timer oder Handeingabe und Abrechnung der Zeiten als Rechnungsentwurf; „Offene Zeiten abrechnen“ rechnet alle noch nicht abgerechneten Einträge der aktuellen Ansicht in einem Schritt ab

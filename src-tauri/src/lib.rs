@@ -103,6 +103,11 @@ fn build_migrations() -> Vec<Migration> {
             "v0.27_expense_supply_kind",
             "0042_v0.27_expense_supply_kind"
         ),
+        (
+            44,
+            "v0.27_vat_deadline_extension",
+            "0043_v0.27_vat_deadline_extension"
+        ),
     ]
 }
 
