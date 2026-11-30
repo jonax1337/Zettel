@@ -79,7 +79,8 @@ export type ExpenseCorrection = {
 /**
  * What restricted positions take off sums that count every position in full (the tax reserve):
  * the non-deductible part and the barred input VAT. A position without input VAT deduction
- * is not deductible gross, so its whole gross amount leaves the profit.
+ * is not deductible gross, so its whole gross amount leaves the profit. A § 13b position
+ * counts net even for a Kleinunternehmer, like in the Anlage EÜR.
  */
 export function restrictedExpenseCorrection(positions: RestrictedPosition[]): ExpenseCorrection {
   const correction: ExpenseCorrection = { netCent: 0, netWithKleinunternehmerGrossCent: 0, inputVatCent: 0 };
@@ -87,9 +88,8 @@ export function restrictedExpenseCorrection(positions: RestrictedPosition[]): Ex
     const gross = p.lineTotal + lineVatCent(p.lineTotal, p.vatRate);
     const nondeductibleNet = p.lineTotal - deductibleCent(p.euerKz, p.lineTotal);
     correction.netCent += nondeductibleNet;
-    correction.netWithKleinunternehmerGrossCent += p.isKleinunternehmer
-      ? gross - deductibleCent(p.euerKz, gross)
-      : nondeductibleNet;
+    correction.netWithKleinunternehmerGrossCent +=
+      p.isKleinunternehmer && !p.isReverseCharge ? gross - deductibleCent(p.euerKz, gross) : nondeductibleNet;
     if (!allowsInputVat(p.euerKz)) correction.inputVatCent += inputVatOf(p);
   }
   return correction;

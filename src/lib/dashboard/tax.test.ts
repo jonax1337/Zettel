@@ -261,13 +261,13 @@ describe("computeTaxRücklage with Vorgänge", () => {
 });
 
 describe("computeTaxRücklage with restricted expenses and Pauschalen", () => {
-  function seedExpenseWithItem(euerKz: string, net: number, vat: number): void {
+  function seedExpenseWithItem(euerKz: string, net: number, vat: number, reverseCharge = false): void {
     const db = sqlite.current!;
     db.prepare("INSERT INTO expense_categories (euer_kz) VALUES (?)").run(euerKz);
     db.prepare(
       `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
-       VALUES ('paid', ?, ?, ?, ?, 0)`,
-    ).run(ISSUED_IN_YEAR, net, net + vat, vat);
+       VALUES ('paid', ?, ?, ?, ?, ?)`,
+    ).run(ISSUED_IN_YEAR, net, net + vat, vat, reverseCharge ? 1 : 0);
     db.prepare(
       `INSERT INTO expense_items (expense_id, line_total, vat_rate, category_id)
        VALUES ((SELECT MAX(id) FROM expenses), ?, 19, (SELECT MAX(id) FROM expense_categories))`,
@@ -298,6 +298,16 @@ describe("computeTaxRücklage with restricted expenses and Pauschalen", () => {
     const r = await computeTaxRücklage(PAST_YEAR);
 
     expect([r.profitYtdCent, r.ustOwedYtdCent]).toEqual([100_000, 19_000]);
+  });
+
+  it("takes a § 13b Bewirtung and gift of a Kleinunternehmer off at their net amounts, also when counting gross", async () => {
+    sqlite.current!.exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    settings.taxReserveExpensesGross = true;
+    seedExpenseWithItem("175", 10_000, 0, true);
+    seedExpenseWithItem("164", 10_000, 0, true);
+
+    // Bewirtung 70 % of 100 € deductible, the gift nothing; § 13b positions carry no VAT to add.
+    expect((await computeTaxRücklage(PAST_YEAR)).profitYtdCent).toBe(100_000 - 7_000);
   });
 
   it("lowers the profit by Pauschalen up to the Höchstbetrag", async () => {
