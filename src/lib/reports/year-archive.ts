@@ -10,6 +10,7 @@ import { ustvaXmlFileName } from "$lib/elster/ustva-xml";
 import { euerToCsv } from "./euer";
 import { buildEuerReport } from "./euer-load";
 import { loadUstvaPeriods, ustvaToCsv } from "./ustva";
+import { loadVatAnnualReturn, vatAnnualToCsv } from "./vat-annual";
 import { vatPeriodKind, vatPeriodsOfYear } from "./vat-period";
 
 export type ArchiveText = { name: string; content: string };
@@ -47,7 +48,7 @@ function contentsNote(year: number, createdAt: Date): string {
     `Jahresarchiv ${year} aus Zettel, erstellt am ${createdAt.toLocaleDateString("de-DE")}.`,
     "",
     "Enthalten:",
-    `- Anlage EÜR ${year} und die Umsatzsteuer-Voranmeldungen des Jahres als CSV, wie Zettel sie beim Erstellen berechnet.`,
+    `- Anlage EÜR ${year}, die Umsatzsteuer-Voranmeldungen und die Umsatzsteuererklärung des Jahres als CSV, wie Zettel sie beim Erstellen berechnet.`,
     `- Die PDFs der Rechnungen und Ausgaben, die ${year} ausgestellt oder bezahlt wurden, in ihren Ordnern; bei einer XRechnung auch die XML-Datei daneben.`,
     `- Die Übermittlungsprotokolle der Abgaben für ${year}.`,
     "",
@@ -60,7 +61,12 @@ function contentsNote(year: number, createdAt: Date): string {
 export async function loadYearArchive(year: number, createdAt: Date): Promise<YearArchive> {
   const { vatFilingPeriod } = await loadSettings();
   const periods = vatPeriodsOfYear(year, vatPeriodKind(vatFilingPeriod));
-  const [euer, ustvas, files] = await Promise.all([buildEuerReport(year), loadUstvaPeriods(periods), documentPaths(year)]);
+  const [euer, ustvas, vatAnnualReturn, files] = await Promise.all([
+    buildEuerReport(year),
+    loadUstvaPeriods(periods),
+    loadVatAnnualReturn(year),
+    documentPaths(year),
+  ]);
   return {
     texts: [
       { name: "Inhalt.txt", content: contentsNote(year, createdAt) },
@@ -69,6 +75,9 @@ export async function loadYearArchive(year: number, createdAt: Date): Promise<Ye
         name: `UStVA/${ustvaXmlFileName(report.period, false).replace(/\.xml$/, ".csv")}`,
         content: ustvaToCsv(report),
       })),
+      ...(vatAnnualReturn.kind === "return"
+        ? [{ name: `Umsatzsteuererklaerung_${year}.csv`, content: vatAnnualToCsv(vatAnnualReturn) }]
+        : []),
     ],
     files,
   };

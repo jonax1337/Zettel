@@ -69,7 +69,9 @@ describe("loadYearEndFacts", () => {
       expensesWithoutDocument: 2,
       unpaidInvoices: 1,
       unpaidExpenses: 1,
-      regularTaxation: false,
+      vatAnnualReturn: { kind: "none", year: YEAR },
+      vatAnnualFilings: [],
+      vatAnnualChangedSinceFiling: false,
       filings: [],
       changedSinceFiling: false,
     });
@@ -77,10 +79,10 @@ describe("loadYearEndFacts", () => {
 });
 
 describe("loadYearEndFacts under Regelbesteuerung", () => {
-  it("notes the Umsatzsteuererklärung once the year is not wholly under the Kleinunternehmer rule", async () => {
+  it("brings the Umsatzsteuererklärung once the year is not wholly under the Kleinunternehmer rule", async () => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
 
-    expect((await loadYearEndFacts(YEAR, NOW)).regularTaxation).toBe(true);
+    expect((await loadYearEndFacts(YEAR, NOW)).vatAnnualReturn).toMatchObject({ kind: "return", year: YEAR });
   });
 });
 

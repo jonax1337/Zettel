@@ -26,6 +26,7 @@ import {
 import { loadKleinunternehmerTurnover } from "$lib/dashboard/kleinunternehmer-turnover";
 import { loadVatReturnStatus, type VatReturnStatus } from "$lib/reports/vat-return-status";
 import { loadChangedEuerYears } from "$lib/reports/euer-filing";
+import { loadChangedVatReturnYears } from "$lib/reports/vat-annual";
 import { loadDueSpecialPrepayment, type DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
 import { countOpenBankBookings } from "$lib/db/bank";
 import type { ExpectedPayments } from "$lib/dashboard/weeks";
@@ -64,6 +65,7 @@ export type OverviewData = {
   openBankBookings: number;
   vatReturns: VatReturnStatus;
   changedEuerYears: number[];
+  changedVatReturnYears: number[];
   specialPrepayment: DueSpecialPrepayment | null;
 };
 
@@ -104,6 +106,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     openBankBookings,
     vatReturns,
     changedEuerYears,
+    changedVatReturnYears,
     specialPrepayment,
   ] = await Promise.all([
     listCustomers(),
@@ -120,6 +123,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     countOpenBankBookings(),
     loadVatReturnStatus(now),
     loadChangedEuerYears(),
+    loadChangedVatReturnYears(),
     loadDueSpecialPrepayment(now),
   ]);
   return {
@@ -137,6 +141,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     openBankBookings,
     vatReturns,
     changedEuerYears,
+    changedVatReturnYears,
     specialPrepayment,
   };
 }

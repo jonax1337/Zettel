@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AnnualFiling } from "$lib/db/annual-filings";
 import type { EuerReport } from "$lib/reports/euer";
+import type { VatAnnualReturn } from "$lib/reports/vat-annual";
 import type { YearEndFacts } from "$lib/reports/year-end";
 import { yearEndChecks, type YearEndCheck } from "./year-end-checks";
 
@@ -15,7 +16,9 @@ const CLEAN: YearEndFacts = {
   unpaidInvoices: 0,
   unpaidExpenses: 0,
   vatReturns: { unfiled: [], changed: [] },
-  regularTaxation: false,
+  vatAnnualReturn: { kind: "none", year: 2025 },
+  vatAnnualFilings: [],
+  vatAnnualChangedSinceFiling: false,
   euer: { warnings: [] as string[] } as EuerReport,
   filings: [{ filedAt: Math.floor(new Date(2026, 5, 30).getTime() / 1000) } as AnnualFiling],
   changedSinceFiling: false,
@@ -103,8 +106,35 @@ describe("yearEndChecks", () => {
     expect(check("euer-filing", overrides, currentYear)).toMatchObject({ state, title });
   });
 
-  it("notes the Umsatzsteuererklärung only under regular taxation", () => {
-    expect(check("vat-annual-return", { regularTaxation: true })).toMatchObject({ state: "note" });
-    expect(check("vat-annual-return")).toBeUndefined();
+  describe("Umsatzsteuererklärung", () => {
+    const due = { kind: "return", year: 2025, balanceCent: -12_345 } as VatAnnualReturn;
+    const filed = [{ filedAt: Math.floor(new Date(2026, 6, 20).getTime() / 1000) } as AnnualFiling];
+
+    it("has no check for a Kleinunternehmer who files none", () => {
+      expect(check("vat-annual-return")).toBeUndefined();
+    });
+
+    it("asks to file and record it, naming the refund", () => {
+      expect(check("vat-annual-return", { vatAnnualReturn: due })).toMatchObject({
+        state: "open",
+        title: "Umsatzsteuererklärung 2025 abgeben und vermerken",
+        link: { href: "/reports/vat-return?year=2025" },
+      });
+      expect(check("vat-annual-return", { vatAnnualReturn: due })?.detail).toContain("Erstattung nach den Voranmeldungen: 123,45");
+    });
+
+    it("is done once filed, open again when the figures changed", () => {
+      expect(check("vat-annual-return", { vatAnnualReturn: due, vatAnnualFilings: filed })).toMatchObject({
+        state: "done",
+        title: "Umsatzsteuererklärung am 20.7.2026 abgegeben",
+      });
+      expect(
+        check("vat-annual-return", { vatAnnualReturn: due, vatAnnualFilings: filed, vatAnnualChangedSinceFiling: true }),
+      ).toMatchObject({ state: "open", title: "Umsatzsteuererklärung hat sich seit der Abgabe geändert" });
+    });
+
+    it("waits for the end of the year", () => {
+      expect(check("vat-annual-return", { vatAnnualReturn: due }, 2025)).toMatchObject({ state: "note" });
+    });
   });
 });

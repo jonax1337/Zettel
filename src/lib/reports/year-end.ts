@@ -7,11 +7,11 @@ import { periodForYear } from "$lib/dashboard/period";
 import { listAnnualFilings, type AnnualFiling } from "$lib/db/annual-filings";
 import { countBankBookingsOfYear } from "$lib/db/bank";
 import { select } from "$lib/db/client";
-import { isKleinunternehmerThroughout, listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
 import type { EuerReport } from "./euer";
 import { euerFiledValues, sameAnnualFiledValues } from "./euer-filing";
 import { buildEuerReport } from "./euer-load";
 import { loadVatReturnStatusOfYears, type VatReturnStatus } from "./vat-return-status";
+import { loadVatAnnualReturn, vatAnnualFiledValues, type VatAnnualReturn } from "./vat-annual";
 
 export type YearEndFacts = {
   year: number;
@@ -24,8 +24,10 @@ export type YearEndFacts = {
   unpaidInvoices: number;
   unpaidExpenses: number;
   vatReturns: VatReturnStatus;
-  /** False when the whole year was under the Kleinunternehmer rule: no Umsatzsteuererklärung then. */
-  regularTaxation: boolean;
+  /** The Umsatzsteuererklärung of the year, its filings and whether its figures changed since the last one. */
+  vatAnnualReturn: VatAnnualReturn;
+  vatAnnualFilings: AnnualFiling[];
+  vatAnnualChangedSinceFiling: boolean;
   euer: EuerReport;
   filings: AnnualFiling[];
   /** The figures differ from the last filing; false without a filing. */
@@ -57,15 +59,17 @@ async function countDocuments(start: number, end: number): Promise<DocumentCount
 
 export async function loadYearEndFacts(year: number, now: number): Promise<YearEndFacts> {
   const { start, end } = periodForYear(year);
-  const [bank, counts, vatReturns, kleinunternehmerPeriods, euer, filings] = await Promise.all([
+  const [bank, counts, vatReturns, vatAnnualReturn, vatAnnualFilings, euer, filings] = await Promise.all([
     countBankBookingsOfYear(year),
     countDocuments(start, end),
     loadVatReturnStatusOfYears([year], now),
-    listKleinunternehmerPeriods(),
+    loadVatAnnualReturn(year),
+    listAnnualFilings("vat_return", year),
     buildEuerReport(year),
     listAnnualFilings("euer", year),
   ]);
   const lastFiling = filings.at(-1);
+  const lastVatAnnualFiling = vatAnnualFilings.at(-1);
   return {
     year,
     bank,
@@ -75,7 +79,12 @@ export async function loadYearEndFacts(year: number, now: number): Promise<YearE
     unpaidInvoices: counts.unpaid_invoices,
     unpaidExpenses: counts.unpaid_expenses,
     vatReturns,
-    regularTaxation: !isKleinunternehmerThroughout(kleinunternehmerPeriods, start, end - 1),
+    vatAnnualReturn,
+    vatAnnualFilings,
+    vatAnnualChangedSinceFiling:
+      lastVatAnnualFiling !== undefined &&
+      (vatAnnualReturn.kind === "none" ||
+        !sameAnnualFiledValues(lastVatAnnualFiling, vatAnnualFiledValues(vatAnnualReturn))),
     euer,
     filings,
     changedSinceFiling: lastFiling !== undefined && !sameAnnualFiledValues(lastFiling, euerFiledValues(euer)),
