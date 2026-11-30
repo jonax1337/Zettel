@@ -6,7 +6,7 @@
  */
 import type { RestrictedPosition } from "$lib/reports/euer-deduction";
 import { lineVatCent } from "$lib/utils/totals";
-import { assetYear } from "./depreciation";
+import { assetYear, type AssetYear } from "./depreciation";
 import { localDateOf, type AssetMethod } from "./rules";
 import type { ReportAsset } from "./aveur";
 
@@ -21,19 +21,30 @@ function isLastDayOfYear(unix: number): boolean {
   return month === 11 && day === 31;
 }
 
+/** The asset's year as far as it has run by `cutoff`, and whether it left by then. */
+function yearUntil(asset: ReportAsset, year: number, cutoff: number): { y: AssetYear | null; disposed: boolean } {
+  if (asset.acquiredOn > cutoff) return { y: null, disposed: false };
+  const disposed = asset.disposedOn !== null && asset.disposedOn <= cutoff;
+  let counted = disposed ? asset : withoutDisposal(asset);
+  if (!disposed && MONTHLY.has(asset.method) && !isLastDayOfYear(cutoff)) {
+    // A pretend disposal on the cutoff stops the monthly AfA there; its Restbuchwert is ignored.
+    counted = { ...counted, disposedOn: cutoff, disposalKind: "scrapped" };
+  }
+  return { y: assetYear(counted, year), disposed };
+}
+
+/** AfA of the cars up to `cutoff` and how many there are, for the Kostendeckelung. */
+export function vehicleAfaUntil(assets: ReportAsset[], year: number, cutoff: number): { afaCent: number; vehicles: number } {
+  const held = assets.filter((a) => a.group === "vehicle").map((a) => yearUntil(a, year, cutoff).y).filter((y) => y !== null);
+  return { afaCent: held.reduce((total, y) => total + y.afaCent, 0), vehicles: held.length };
+}
+
 /** Profit effect (negative lowers the profit) and output VAT of the assets in `year` up to `cutoff`. */
 export function assetReserveEffect(assets: ReportAsset[], year: number, cutoff: number): { profitCent: number; vatCent: number } {
   let profitCent = 0;
   let vatCent = 0;
   for (const asset of assets) {
-    if (asset.acquiredOn > cutoff) continue;
-    const disposed = asset.disposedOn !== null && asset.disposedOn <= cutoff;
-    let counted = disposed ? asset : withoutDisposal(asset);
-    if (!disposed && MONTHLY.has(asset.method) && !isLastDayOfYear(cutoff)) {
-      // A pretend disposal on the cutoff stops the monthly AfA there; its Restbuchwert is ignored.
-      counted = { ...counted, disposedOn: cutoff, disposalKind: "scrapped" };
-    }
-    const y = assetYear(counted, year);
+    const { y, disposed } = yearUntil(asset, year, cutoff);
     if (y) profitCent -= y.afaCent + y.specialCent + (disposed ? y.disposalCent : 0);
     if (disposed && localDateOf(asset.disposedOn!).year === year && asset.disposalProceedsCent !== null) {
       profitCent += asset.disposalProceedsCent;

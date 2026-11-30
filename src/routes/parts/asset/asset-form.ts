@@ -164,6 +164,20 @@ export function methodShortLabel(asset: Pick<AssetInput, "method" | "usefulLifeY
   }
 }
 
+const VAT_FREE_GROUPS: ReadonlySet<AssetGroup> = new Set(["land", "building", "office_land", "office_building"]);
+
+/**
+ * The VAT rate a disposal starts with: land and buildings are sold without (§ 4 Nr. 9a UStG), a
+ * withdrawal is taxed only when the purchase allowed input VAT deduction (§ 3 Abs. 1b Satz 2 UStG).
+ */
+export function defaultDisposalVatRate(
+  asset: Pick<AssetFormState, "group" | "disposalKind" | "includedVatText" | "contributed">,
+): string {
+  if (VAT_FREE_GROUPS.has(asset.group)) return "0";
+  const noInputVat = asset.contributed || centsOrZero(asset.includedVatText) > 0;
+  return asset.disposalKind === "withdrawal" && noInputVat ? "0" : "19";
+}
+
 /** Whether the editor shows the § 7g fields. */
 export function showsSpecialDepreciation(form: Pick<AssetFormState, "group" | "method">): boolean {
   return allowsSpecialDepreciation(form.group, form.method);

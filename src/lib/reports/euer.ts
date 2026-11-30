@@ -327,11 +327,18 @@ function applyCarCostCap(amounts: Amounts, assets: ReportAsset[], flatRates: Fla
 }
 
 function assetWarnings(input: EuerInput): string[] {
-  const warnings = warningAbout(
-    input.expenses.filter((e) => !e.hasAsset && e.items.some((item) => isFixedAsset(item.euerKz))),
-    EXPENSE_NOUNS,
-    "mit Positionen der Kategorie Anlagegut, aber ohne Eintrag im Anlageverzeichnis – ohne ihn fehlt die AfA",
-  );
+  const warnings = [
+    ...warningAbout(
+      input.expenses.filter((e) => !e.hasAsset && e.items.some((item) => isFixedAsset(item.euerKz))),
+      EXPENSE_NOUNS,
+      "mit Positionen der Kategorie Anlagegut, aber ohne Eintrag im Anlageverzeichnis – ohne ihn fehlt die AfA",
+    ),
+    ...warningAbout(
+      input.expenses.filter((e) => e.hasAsset && !e.items.some((item) => isFixedAsset(item.euerKz))),
+      EXPENSE_NOUNS,
+      "mit einem Anlagegut, aber ohne Position der Kategorie Anlagegut – der Kauf zählt doppelt, als Ausgabe und über die AfA",
+    ),
+  ];
   if (mixesPoolAndGwg(input.assets, input.year)) {
     warnings.push(
       "Sammelposten und GWG über 250 € im selben Jahr: Das Wahlrecht nach § 6 Abs. 2a EStG gilt einheitlich für alle Anschaffungen eines Jahres.",

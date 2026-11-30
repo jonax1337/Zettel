@@ -167,7 +167,8 @@
           abgeschnitten, Steuerbeträge mit Cent.
         </p>
         <p>
-          AfA, Privatentnahmen, Sonderfälle und Korrekturen aus Vorquartalen sind nicht enthalten, ebenso eine
+          Sach- und Nutzungsentnahmen zählen nur, soweit sie als Pauschale (private Kfz-Nutzung) oder als Abgang im
+          Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorquartalen sind nicht enthalten, ebenso eine
           Sondervorauszahlung (Kennzahl 39). Lass die Werte vor der Abgabe in ELSTER von deiner Steuerberatung prüfen.
         </p>
         <p>

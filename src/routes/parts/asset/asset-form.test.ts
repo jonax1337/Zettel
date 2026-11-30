@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { AssetRecord } from "$lib/db/assets";
-import { emptyAssetForm, formFromAsset, formFromPurchase, inputFromForm, methodShortLabel, scheduleRows } from "./asset-form";
+import {
+  defaultDisposalVatRate,
+  emptyAssetForm,
+  formFromAsset,
+  formFromPurchase,
+  inputFromForm,
+  methodShortLabel,
+  scheduleRows,
+} from "./asset-form";
 
 const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
 
@@ -112,5 +120,22 @@ describe("methodShortLabel", () => {
     expect(methodShortLabel({ method: "degressive", usefulLifeYears: 1, buildingRateBp: null })).toBe("Degressiv, 1 Jahr");
     expect(methodShortLabel({ method: "building", usefulLifeYears: null, buildingRateBp: 250 })).toBe("Gebäude, 2,5 %");
     expect(methodShortLabel({ method: "gwg", usefulLifeYears: null, buildingRateBp: null })).toBe("GWG");
+  });
+});
+
+describe("defaultDisposalVatRate", () => {
+  const form = emptyAssetForm("2026-01-01");
+
+  it("sells movable assets with 19 % and land and buildings without", () => {
+    expect(defaultDisposalVatRate({ ...form, disposalKind: "sale" })).toBe("19");
+    expect(defaultDisposalVatRate({ ...form, group: "land", disposalKind: "sale" })).toBe("0");
+    expect(defaultDisposalVatRate({ ...form, group: "office_building", disposalKind: "sale" })).toBe("0");
+  });
+
+  it("taxes a withdrawal only when the purchase allowed input VAT deduction", () => {
+    expect(defaultDisposalVatRate({ ...form, disposalKind: "withdrawal" })).toBe("19");
+    expect(defaultDisposalVatRate({ ...form, disposalKind: "withdrawal", includedVatText: "76,00" })).toBe("0");
+    expect(defaultDisposalVatRate({ ...form, disposalKind: "withdrawal", contributed: true })).toBe("0");
+    expect(defaultDisposalVatRate({ ...form, disposalKind: "sale", includedVatText: "76,00" })).toBe("19");
   });
 });

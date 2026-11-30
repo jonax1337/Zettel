@@ -51,6 +51,7 @@
   import { intQueryParam } from "./invoice/route-query";
   import { createEntityForm } from "./parts/entity/entity-form.svelte";
   import {
+    defaultDisposalVatRate,
     emptyAssetForm,
     formFromAsset,
     formFromPurchase,
@@ -170,7 +171,8 @@
     electric: () => "75 % im Anschaffungsjahr ohne Monatskürzung, danach 10, 5, 5, 3 und 2 %. Nicht zusammen mit Sonderabschreibungen.",
     immediate: () =>
       "Computerhardware samt Peripherie und Software: Nutzungsdauer ein Jahr, im Anschaffungsjahr voll abziehbar (BMF-Schreiben vom 22.02.2022). Steht trotzdem in der Anlage AVEÜR.",
-    gwg: () => "Bis 800 € ohne Umsatzsteuer: im Anschaffungsjahr voll als Betriebsausgabe (Kz 132), nicht in der Anlage AVEÜR.",
+    gwg: () =>
+      "Bis 800 € ohne Umsatzsteuer: im Anschaffungsjahr voll als Betriebsausgabe (Kz 132), nicht in der Anlage AVEÜR. Steht der Kauf schon als Ausgabe der Kategorie „Hardware (Sofortabschreibung GWG)“, zählt er dort; dann hier nicht noch einmal erfassen.",
     pool: () =>
       "Über 250 € bis 1.000 € ohne Umsatzsteuer: je ein Fünftel im Anschaffungsjahr und den vier Jahren danach. Die Wahl gilt für alle solchen Anschaffungen eines Jahres; ein Abgang ändert den Sammelposten nicht.",
   };
@@ -180,6 +182,20 @@
     office_building: "Die AfA des Gebäudeteils zählt zu den Kosten des Arbeitszimmers (Zeile 65 bzw. 66), nicht zusammen mit einer Pauschale.",
     vehicle: "Mit Antrieb für die Anlage AVEÜR. Steht hier genau ein Auto, rechnet Zettel die Kostendeckelung der 1-%-Regel.",
   };
+
+  /** Without an invoice behind it, a purchase may also sit in an expense category and count twice. */
+  const PURCHASE_HINT =
+    "Hast du den Kauf als Ausgabe erfasst, gib ihr die Kategorie „Anlagegut“ und lege das Anlagegut von dort an; sonst zählt er doppelt, als Ausgabe und über die AfA.";
+
+  const sectionHint = $derived(
+    purchases
+      ? `Aus der Ausgabe ${purchases.number}. Jedes Wirtschaftsgut bekommt einen eigenen Eintrag.`
+      : [GROUP_HINTS[form.group], form.expenseId === null && !form.contributed ? PURCHASE_HINT : null].filter(Boolean).join(" "),
+  );
+
+  function setDisposalDefaults() {
+    form.disposalVatRate = defaultDisposalVatRate(form);
+  }
 
   async function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
@@ -232,7 +248,7 @@
     <div class="max-w-2xl">
       <FormSection
         title="Anlagegut"
-        description={purchases ? `Aus der Ausgabe ${purchases.number}. Jedes Wirtschaftsgut bekommt einen eigenen Eintrag.` : GROUP_HINTS[form.group]}
+        description={sectionHint || undefined}
       >
         <FieldGrid>
           {#if purchases && purchases.items.length > 1}
@@ -325,6 +341,7 @@
         <FieldGrid>
           <CheckField
             bind:checked={form.disposed}
+            onCheckedChange={(checked) => checked && setDisposalDefaults()}
             wide
             label="Ausgeschieden"
             hint="Verkauft, ins Privatvermögen entnommen oder verschrottet. Die AfA läuft bis zum Monat des Abgangs, der Restbuchwert ist Betriebsausgabe."
@@ -334,7 +351,14 @@
               <DatePicker bind:value={form.disposedIso} />
             </Field>
             <Field label="Art" required error={errors.disposalKind}>
-              <Select bind:value={() => form.disposalKind, (v) => (form.disposalKind = v as DisposalKind)} items={disposalKindItems} />
+              <Select
+                bind:value={() => form.disposalKind,
+                (v) => {
+                  form.disposalKind = v as DisposalKind;
+                  setDisposalDefaults();
+                }}
+                items={disposalKindItems}
+              />
             </Field>
             {#if form.disposalKind !== "scrapped"}
               <Field
@@ -348,7 +372,9 @@
               <Field
                 label="Umsatzsteuer"
                 error={errors.disposalVatRate}
-                hint="19 % für bewegliche Güter, wenn du beim Kauf Vorsteuer abgezogen hast; Grundstücke ohne. Als Kleinunternehmer rechnet Zettel ohne."
+                hint={form.disposalKind === "sale"
+                  ? "Ein Verkauf beweglicher Güter kostet 19 %, auch wenn du beim Kauf keine Vorsteuer abgezogen hast; Grundstücke und Gebäude ohne (§ 4 Nr. 9a UStG). Als Kleinunternehmer rechnet Zettel ohne."
+                  : "19 % nur, wenn du beim Kauf Vorsteuer abgezogen hast (§ 3 Abs. 1b UStG), sonst ohne. Als Kleinunternehmer rechnet Zettel ohne."}
               >
                 <Segmented bind:value={form.disposalVatRate} items={vatItems} ariaLabel="Umsatzsteuer auf den Abgang" />
               </Field>

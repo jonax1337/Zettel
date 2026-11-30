@@ -692,6 +692,12 @@ describe("composeEuerReport fixed assets", () => {
     expect(r.warnings.join(" ")).toContain("ohne Eintrag im Anlageverzeichnis");
   });
 
+  it("warns when an expense bought an asset but books it in an ordinary category", () => {
+    const r = report(2026, { expenses: [{ ...purchase, items: [{ lineTotal: 120_000, vatRate: 19, euerKz: "228" }] }] });
+
+    expect(r.warnings.join(" ")).toContain("der Kauf zählt doppelt");
+  });
+
   it("fills the AfA lines, the disposal lines and the AVEÜR", () => {
     const sold = fixedAsset({ acquiredOn: day(2025, 3, 15), disposedOn: day(2026, 6, 10), disposalKind: "sale", disposalProceedsCent: 50_000, disposalVatRate: 19 });
     const r = report(2026, { assets: [sold] });

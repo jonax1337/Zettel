@@ -220,6 +220,10 @@ Verkaufserlös geht auf das Bankkonto; lief das Geld anders, bucht deine Steuerb
 - BU-Schlüssel (Steuerschlüssel-Override) — die Erlöskonten sind bereits
   steuersatz-codiert; das Feld bleibt leer
 - Kostenstellen (KOST1/KOST2)
+- Vorsteuer beim Kauf von Anlagegütern: Die Position bucht brutto auf das Anlagenkonto
+  (ein Konto ohne automatische Vorsteuer), die AfA danach netto. Deine Steuerberatung
+  trennt die Vorsteuer beim Import, ebenso bei anderen Kategorien mit eigenem Bestandskonto
+  wie GWG (0480/0670).
 
 Diese Felder können in einer späteren Version dazukommen — meld dich gern in
 einem Issue, wenn du sie brauchst.

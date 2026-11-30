@@ -4,8 +4,8 @@ import { loadSettings } from "$lib/db/queries";
 import { loadFlatRatesBetween } from "$lib/db/flat-rates";
 import { loadReportAssets } from "$lib/db/assets";
 import { loadExpenseItemsOfKz, loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
-import { vehicleAfa, type ReportAsset } from "$lib/assets/aveur";
-import { assetReserveEffect, fixedAssetPurchaseCorrection } from "$lib/assets/reserve";
+import type { ReportAsset } from "$lib/assets/aveur";
+import { assetReserveEffect, fixedAssetPurchaseCorrection, vehicleAfaUntil } from "$lib/assets/reserve";
 import { capCarFlatValues } from "$lib/flat-rates/cost-cap";
 import { capFlatRates, privateUseVatCent, profitEffectCent, type FlatRateEntry } from "$lib/flat-rates/effects";
 import {
@@ -144,7 +144,7 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
   const year = new Date(yearStart * 1000).getFullYear();
   const fromAssets = assetReserveEffect(assets, year, cutoff);
   const costsOfCar = carCosts(await loadExpenseItemsOfKz(yearStart, cutoff, CAR_COST_KZ), transactions);
-  const flatRates = sumFlatRateAgg(await loadFlatRatesBetween(yearStart, cutoff + 1), carCostCapInput(assets, year, costsOfCar));
+  const flatRates = sumFlatRateAgg(await loadFlatRatesBetween(yearStart, cutoff + 1), carCostCapInput(assets, year, cutoff, costsOfCar));
   return {
     flatRateProfit: flatRates.profit + fromAssets.profitCent,
     revenueNet: Math.round(inv[0]?.revenue_net ?? 0) + fromTransactions.revenueNet,
@@ -183,9 +183,9 @@ export function carCosts(positions: RestrictedPosition[], transactions: ReportTr
   return costs;
 }
 
-/** The car's actual costs for the Kostendeckelung, or null when Zettel does not know them (as in the EÜR). */
-export function carCostCapInput(assets: ReportAsset[], year: number, costs: CarCosts): number | null {
-  const cars = vehicleAfa(assets, year);
+/** The car's actual costs up to `cutoff` for the Kostendeckelung, or null when Zettel does not know them (as in the EÜR). */
+export function carCostCapInput(assets: ReportAsset[], year: number, cutoff: number, costs: CarCosts): number | null {
+  const cars = vehicleAfaUntil(assets, year, cutoff);
   if (cars.vehicles > 1) return null;
   if (cars.vehicles === 0 && costs.leasingCent <= 0) return null;
   return costs.totalCent + cars.afaCent;
