@@ -483,7 +483,7 @@ export function euerProfitRows(formYear: number, incomeCent: number, expenseCent
       kz: "271",
       label: "Hinzurechnungsbetrag nach § 4 Abs. 4a EStG",
       amountCent: null,
-      hint: "Nicht abziehbare Schuldzinsen bei Überentnahmen. Zettel erfasst keine Schuldzinsen; ab 2.050 € Schuldzinsen im Jahr gehört die Anlage SZ dazu.",
+      hint: "Nicht abziehbare Schuldzinsen bei Überentnahmen. Zettel erfasst keine Schuldzinsen; ab 2.050 € Schuldzinsen im Jahr gehört die Anlage SZ dazu.",
     },
     {
       line: lines.taxableProfit,

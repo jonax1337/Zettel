@@ -19,7 +19,7 @@
   import { createQueryState } from "./parts/entity/query-state.svelte";
   import EmptyLinesToggle from "./parts/reports/EmptyLinesToggle.svelte";
   import { partitionEmptyLines } from "./parts/reports/empty-lines";
-  import { isEmptyEuerLine, splitEuerSections } from "./parts/reports/euer-sections";
+  import { ADDITIONAL_DETAILS_TITLE, isEmptyEuerLine, splitEuerSections } from "./parts/reports/euer-sections";
   import Notice from "./parts/reports/Notice.svelte";
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
@@ -30,6 +30,8 @@
   import { intQueryParam } from "./invoice/route-query";
 
   const FIRST_LINKABLE_YEAR = 2000;
+  // In the form, the profit comes between the expenses and the additional details.
+  const PROFIT_TITLE = "Ermittlung des Gewinns";
 
   const currentYear = new Date().getFullYear();
   // A link from the to-do list or the year-end page opens its year.
@@ -175,6 +177,9 @@
         </thead>
         {@render formRows("Allgemeine Angaben zum Betrieb", current.general)}
         {#each sections as section (section.title)}
+          {#if section.title === ADDITIONAL_DETAILS_TITLE}
+            {@render formRows(PROFIT_TITLE, current.profit)}
+          {/if}
           <tbody>
             <tr>
               <td colspan="4" class="pt-3 font-display font-extrabold">{section.title}</td>
@@ -201,7 +206,9 @@
             {/each}
           </tbody>
         {/each}
-        {@render formRows("Ermittlung des Gewinns", current.profit)}
+        {#if !sections.some((section) => section.title === ADDITIONAL_DETAILS_TITLE)}
+          {@render formRows(PROFIT_TITLE, current.profit)}
+        {/if}
       </table>
       <EmptyLinesToggle count={lines.emptyCount} noun={{ singular: "Zeile", plural: "Zeilen" }} bind:open={showEmptyLines} />
 

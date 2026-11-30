@@ -428,7 +428,8 @@ describe("euerToCsv", () => {
     expect(csv).toContain("\r\n18;141;Vom Finanzamt erstattete und ggf. verrechnete Umsatzsteuer;\r\n");
     expect(csv).toContain("\r\n34;130;AfA auf bewegliche Wirtschaftsgüter;\r\n");
     expect(csv).toContain("Zeile;Kz;Bezeichnung;Betrag (EUR)\r\n8;103;Einkunftsart;3 = Selbständige Arbeit\r\n");
-    expect(csv.trimEnd().split("\r\n").at(-1)).toBe("98;219;Steuerpflichtiger Gewinn/Verlust;119,00");
+    expect(csv).toContain("\r\n98;219;Steuerpflichtiger Gewinn/Verlust;119,00\r\n107;122;");
+    expect(csv.trimEnd().split("\r\n").at(-1)).toMatch(/^108;123;/);
   });
 
   it("writes negative amounts with a minus sign", () => {

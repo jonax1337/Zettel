@@ -560,11 +560,17 @@ function formRowToCsv(row: EuerFormRow): string {
 export function euerToCsv(report: EuerReport): string {
   // Excel-freundliches CSV: UTF-8-BOM, Semikolon, Komma als Dezimaltrenner.
   const lines = ["Zeile;Kz;Bezeichnung;Betrag (EUR)", ...report.general.map(formRowToCsv)];
-  for (const row of report.lines) {
+  const lineToCsv = (row: EuerLine) => {
     const amount = row.amountCent === null ? "" : centsToCsvAmount(row.amountCent);
-    lines.push(`${row.line};${row.kz};${escapeCsvField(row.label)};${amount}`);
-  }
-  lines.push(...report.profit.map(formRowToCsv));
+    return `${row.line};${row.kz};${escapeCsvField(row.label)};${amount}`;
+  };
+  // In the form, the profit comes between the expenses and the additional details (Kz 122, 123).
+  const isAdditional = (row: EuerLine) => row.kind === "info";
+  lines.push(
+    ...report.lines.filter((row) => !isAdditional(row)).map(lineToCsv),
+    ...report.profit.map(formRowToCsv),
+    ...report.lines.filter(isAdditional).map(lineToCsv),
+  );
   if (report.aveur.length > 0) {
     lines.push("", "Anlage AVEÜR", "Zeile;Kz;Bezeichnung;Betrag (EUR)");
     for (const section of report.aveur) {
