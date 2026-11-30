@@ -38,6 +38,7 @@ type ExpenseRow = {
   last_validation_status: string | null;
   last_validated_at: number | null;
   last_validation_findings_count: number | null;
+  supply_kind: string;
 };
 
 type ExpenseItemRow = {
@@ -80,6 +81,7 @@ function mapExpense(r: ExpenseRow): Expense {
     lastValidationStatus: r.last_validation_status as Expense["lastValidationStatus"],
     lastValidatedAt: r.last_validated_at,
     lastValidationFindingsCount: r.last_validation_findings_count,
+    supplyKind: r.supply_kind as Expense["supplyKind"],
   };
 }
 
@@ -123,9 +125,16 @@ export type ExpenseFormInput = {
   dueDate: number | null;
   notes: string | null;
   reverseChargeType: Expense["reverseChargeType"];
+  /** Only an expense with reverse charge from the EU tells goods (ig. Erwerb) from services. */
+  supplyKind: Expense["supplyKind"];
   pdfPath: string | null;
   items: ExpenseItemInput[];
 };
+
+/** Goods only count as an innergemeinschaftlicher Erwerb; every other expense stores services. */
+function storedSupplyKind(input: Pick<ExpenseFormInput, "reverseChargeType" | "supplyKind">): Expense["supplyKind"] {
+  return input.reverseChargeType === "intra_eu" ? input.supplyKind : "services";
+}
 
 export function computeTotals(
   items: ExpenseItemInput[],
@@ -265,8 +274,8 @@ export async function createExpense(
     `INSERT INTO expenses
       (number, internal_number, vendor_id, vendor_snapshot, issue_date, due_date,
        status, subtotal, vat_amount, total, currency,
-       is_reverse_charge, reverse_charge_type, zugferd_extracted, pdf_path, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?)`,
+       is_reverse_charge, reverse_charge_type, supply_kind, zugferd_extracted, pdf_path, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?)`,
     [
       input.number,
       internalNumber,
@@ -280,6 +289,7 @@ export async function createExpense(
       totals.total,
       isReverseCharge ? 1 : 0,
       input.reverseChargeType,
+      storedSupplyKind(input),
       opts.zugferdExtracted ? 1 : 0,
       input.pdfPath,
       input.notes,
@@ -309,7 +319,7 @@ export async function updateExpense(id: number, input: ExpenseFormInput): Promis
       number = ?, vendor_id = ?, vendor_snapshot = ?,
       issue_date = ?, due_date = ?,
       subtotal = ?, vat_amount = ?, total = ?,
-      is_reverse_charge = ?, reverse_charge_type = ?,
+      is_reverse_charge = ?, reverse_charge_type = ?, supply_kind = ?,
       pdf_path = ?, notes = ?, updated_at = unixepoch()
      WHERE id = ?`,
     [
@@ -323,6 +333,7 @@ export async function updateExpense(id: number, input: ExpenseFormInput): Promis
       totals.total,
       isReverseCharge ? 1 : 0,
       input.reverseChargeType,
+      storedSupplyKind(input),
       input.pdfPath,
       input.notes,
       id,

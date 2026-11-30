@@ -12,9 +12,12 @@ import {
   commitPendingPrices,
   emptyExpenseForm,
   emptyItemRow,
+  applyVatTreatment,
+  EXPENSE_VAT_TREATMENT_ITEMS,
   isReverseCharge,
   itemInputFromRow,
   itemRowFromStored,
+  vatTreatmentOf,
 } from "./expense-form";
 
 const vendor = { id: 7, defaultCategory: "Hosting" } as Vendor;
@@ -192,6 +195,13 @@ describe("applyInvoiceExtract", () => {
     }
   });
 
+  it("reads an intra-EU invoice as a § 13b service until the user picks an Erwerb", () => {
+    const form = emptyExpenseForm();
+    applyVatTreatment(form, "eu_acquisition");
+    applyInvoiceExtract(form, invoice({ reverseChargeType: "intra_eu" }), null);
+    expect(vatTreatmentOf(form)).toBe("reverse_charge_eu");
+  });
+
   it("keeps the manual line item when the invoice carries none", () => {
     const form = emptyExpenseForm();
     applyInvoiceExtract(form, invoice({ lineItems: [] }), null);
@@ -330,5 +340,25 @@ describe("item rows", () => {
   it("starts with the standard VAT rate", () => {
     expect(emptyItemRow().vatRate).toBe(19);
     expect(emptyItemRow({ vatRate: 0 }).vatRate).toBe(0);
+  });
+});
+
+describe("vatTreatmentOf", () => {
+  it("round-trips every choice through the two stored columns", () => {
+    for (const { value } of EXPENSE_VAT_TREATMENT_ITEMS) {
+      const form = emptyExpenseForm();
+      applyVatTreatment(form, value);
+      expect(vatTreatmentOf(form)).toBe(value);
+    }
+  });
+
+  it("stores an Erwerb as intra-EU goods and a third-country purchase as services", () => {
+    const form = emptyExpenseForm();
+    applyVatTreatment(form, "eu_acquisition");
+    expect([form.reverseChargeType, form.supplyKind]).toEqual(["intra_eu", "goods"]);
+    applyVatTreatment(form, "reverse_charge_third_country");
+    expect([form.reverseChargeType, form.supplyKind]).toEqual(["third_country", "services"]);
+    applyVatTreatment(form, "invoiced");
+    expect([form.reverseChargeType, form.supplyKind]).toEqual(["none", "services"]);
   });
 });

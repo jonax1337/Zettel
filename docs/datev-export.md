@@ -64,7 +64,10 @@ Steuerberater kann sie beim Import problemlos auf eigene Konten umbuchen.
 | Aufwand mit 19 % Vorsteuer | 3400 | 5400 |
 | Aufwand mit 7 % Vorsteuer | 3300 | 5300 |
 | Aufwand ohne Vorsteuerabzug (0 %, z. B. Kleinunternehmer-Lieferant) | 3200 | 5200 |
-| Aufwand Reverse-Charge-Bezug (§ 13b UStG) | 3123 | 5923 |
+| § 13b: sonstige Leistung eines Unternehmers aus dem EU-Ausland | 3123 | 5923 |
+| § 13b: Leistung eines Unternehmers aus dem Drittland | 3125 | 5925 |
+| Innergemeinschaftlicher Erwerb 19 % (§ 1a UStG) | 3425 | 5425 |
+| dieselben als Kleinunternehmer, ohne Vorsteuer | 3143, 3145, 3435 | 5943, 5945, 5435 |
 
 Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 
@@ -75,9 +78,11 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 3. Das Standardkonto aus der Tabelle oben, nach USt-Satz bzw. Reverse Charge.
    Ausgaben, deren Rechnungsdatum in die Zeit als Kleinunternehmer fällt
    (Einstellungen → Steuern), gehen auf das Konto ohne Vorsteuerabzug: Ohne
-   Vorsteuerabzug ist der Bruttobetrag der Aufwand. Reverse-Charge-Bezüge
-   bleiben auch dann auf dem § 13b-Konto; ob das für Kleinunternehmer passt,
-   klärt die Steuerberatung.
+   Vorsteuerabzug ist der Bruttobetrag der Aufwand. Reverse-Charge-Bezüge und
+   innergemeinschaftliche Erwerbe gehen dann auf das Konto „ohne Vorsteuer und
+   19 % Umsatzsteuer“: Die Steuer schuldet der Kleinunternehmer, abziehen kann
+   er sie nicht. Bis 0.27.0-rc.8 gingen alle § 13b-Bezüge auf 3123/5923, auch die
+   aus dem Drittland und die eines Kleinunternehmers.
 
 **Beschränkt abziehbare Posten:** Ein Posten einer Kategorie auf der Zeile
 Bewirtung geht zu 70 % auf das Konto der Kategorie und zu 30 % auf „Nicht

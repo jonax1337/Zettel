@@ -98,6 +98,11 @@ fn build_migrations() -> Vec<Migration> {
         (40, "v0.27_bank", "0039_v0.27_bank"),
         (41, "v0.27_vat_filings", "0040_v0.27_vat_filings"),
         (42, "v0.27_annual_filings", "0041_v0.27_annual_filings"),
+        (
+            43,
+            "v0.27_expense_supply_kind",
+            "0042_v0.27_expense_supply_kind"
+        ),
     ]
 }
 

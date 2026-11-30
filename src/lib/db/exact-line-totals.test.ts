@@ -326,6 +326,7 @@ describe("a cleared quantity field", () => {
     dueDate: null,
     notes,
     reverseChargeType: "none",
+    supplyKind: "services",
     pdfPath: null,
     items,
   });
@@ -474,6 +475,7 @@ describe("saved quantities", () => {
       dueDate: null,
       notes: null,
       reverseChargeType: "none",
+      supplyKind: "services",
       pdfPath: null,
       items: [{ ...position, category: null, datevAccount: null }],
     });
