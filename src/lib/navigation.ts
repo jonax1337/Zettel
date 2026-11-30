@@ -120,6 +120,13 @@ export const REPORT_PAGES: ReportPage[] = [
     icon: FileSpreadsheet,
   },
   {
+    href: "/reports/vat-return",
+    label: "Umsatzsteuererklärung",
+    description: "Umsatzsteuer des Jahres in der Ordnung des Vordrucks, mit Abschlusszahlung.",
+    icon: FileSignature,
+    keywords: "ust jahreserklärung umsatzsteuer jahr ust 2 a",
+  },
+  {
     href: "/reports/year-end",
     label: "Jahresabschluss",
     description: "Prüfliste vor der Anlage EÜR, Ergebnis des Jahres und Jahresarchiv mit Prüfsummen.",

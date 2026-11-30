@@ -423,12 +423,25 @@ function specialPrepaymentRow({ year, filing }: SpecialPrepaymentDeduction): Ust
   );
 }
 
-export async function buildUstvaReport(
-  period: VatPeriod,
-  vatAccounting: VatAccounting,
-  specialPrepayment: SpecialPrepaymentDeduction | null = null,
-): Promise<UstvaReport> {
-  const { from, to } = periodRange(period);
+/**
+ * The amounts behind the Kennzahlen of an inclusive unix-second span, in EUR cents and not yet truncated: the
+ * Voranmeldung truncates them per period, the Umsatzsteuererklärung once for the year.
+ */
+export type VatFigures = {
+  /** Invoices and other income at 19 % and 7 %, without unentgeltliche Wertabgaben and sales of fixed assets. */
+  domestic: DomesticNet;
+  /** Sales of fixed assets at 19 %. */
+  assetSaleBase: number;
+  /** Withdrawals of fixed assets, Lieferungen nach § 3 Abs. 1b UStG at 19 %. */
+  withdrawalBase: number;
+  /** 80 % of the private use of the company car, sonstige Leistungen nach § 3 Abs. 9a UStG at 19 %. */
+  privateUseBase: number;
+  outgoing: OutgoingNet;
+  purchases: ReverseChargePurchases;
+  inputVat: number;
+};
+
+export async function loadVatFigures(from: number, to: number, vatAccounting: VatAccounting): Promise<VatFigures> {
   const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
     loadInvoiceGroups(from, to),
     loadDeductibleInputVat(from, to),
@@ -440,13 +453,34 @@ export async function buildUstvaReport(
   const outgoing = sumOutgoingNet(convertGroupsToEur(invoiceGroups));
   const invoiceDomestic = await loadDomesticNet(vatAccounting, from, to, outgoing);
   const other = sumTransactionVat(transactions);
-  const domestic = {
-    ...invoiceDomestic,
-    net19: invoiceDomestic.net19 + other.net19 + sumPrivateUseBase(flatRates) + disposalVatBase(assets, from, to).baseCent,
-    net7: invoiceDomestic.net7 + other.net7,
+  const isWithdrawal = (asset: (typeof assets)[number]) => asset.disposalKind === "withdrawal";
+  return {
+    domestic: {
+      ...invoiceDomestic,
+      net19: invoiceDomestic.net19 + other.net19,
+      net7: invoiceDomestic.net7 + other.net7,
+    },
+    assetSaleBase: disposalVatBase(assets.filter((a) => !isWithdrawal(a)), from, to).baseCent,
+    withdrawalBase: disposalVatBase(assets.filter(isWithdrawal), from, to).baseCent,
+    privateUseBase: sumPrivateUseBase(flatRates),
+    outgoing,
+    purchases: sumReverseChargePurchases(reverseChargePurchases),
+    inputVat: invoiceInputVat + other.inputVat,
   };
-  const inputVat = invoiceInputVat + other.inputVat;
-  const purchases = sumReverseChargePurchases(reverseChargePurchases);
+}
+
+export async function buildUstvaReport(
+  period: VatPeriod,
+  vatAccounting: VatAccounting,
+  specialPrepayment: SpecialPrepaymentDeduction | null = null,
+): Promise<UstvaReport> {
+  const { from, to } = periodRange(period);
+  const figures = await loadVatFigures(from, to, vatAccounting);
+  const { outgoing, purchases, inputVat } = figures;
+  const domestic = {
+    ...figures.domestic,
+    net19: figures.domestic.net19 + figures.assetSaleBase + figures.withdrawalBase + figures.privateUseBase,
+  };
 
   const rows: UstvaRow[] = [
     baseRow(

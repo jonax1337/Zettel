@@ -52,6 +52,8 @@ export type TodoSources = {
   vatReturns: VatReturnStatus;
   /** Years whose Anlage EÜR changed after its last filing. */
   changedEuerYears: number[];
+  /** Years whose Umsatzsteuererklärung changed after its last filing. */
+  changedVatReturnYears: number[];
   /** This year's Sondervorauszahlung while it is owed and not recorded. */
   specialPrepayment: DueSpecialPrepayment | null;
 };
@@ -266,6 +268,17 @@ function dueSpecialPrepayment({ specialPrepayment, now }: TodoSources): TodoItem
   }];
 }
 
+/** A filed Umsatzsteuererklärung whose figures changed afterwards: a corrected one is due (§ 153 AO). */
+function changedVatReturnFilings({ changedVatReturnYears }: TodoSources): TodoItem[] {
+  return changedVatReturnYears.map((year) => ({
+    id: `vat-return-annual-changed-${year}`,
+    urgency: "late",
+    title: `Umsatzsteuererklärung ${year} hat sich seit der Abgabe geändert`,
+    detail: "Die Werte weichen vom letzten Abgabevermerk ab; eine berichtigte Erklärung ist fällig.",
+    action: { kind: "link", label: "Prüfen", href: `/reports/vat-return?year=${year}` },
+  }));
+}
+
 const TAX_SETTINGS_HREF = "/settings/tax";
 
 /** The one limit that matters most right now; a switch is recorded in the tax settings. */
@@ -322,6 +335,7 @@ export function buildTodoItems(sources: TodoSources): TodoItem[] {
     ...overdueInvoices(sources),
     ...changedVatReturns(sources),
     ...changedEuerFilings(sources),
+    ...changedVatReturnFilings(sources),
     ...unfiledVatReturns(sources),
     ...dueSpecialPrepayment(sources),
     ...kleinunternehmerLimit(sources),

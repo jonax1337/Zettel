@@ -98,6 +98,7 @@
           openBankBookings: overviewData.openBankBookings,
           vatReturns: overviewData.vatReturns,
           changedEuerYears: overviewData.changedEuerYears,
+          changedVatReturnYears: overviewData.changedVatReturnYears,
           specialPrepayment: overviewData.specialPrepayment,
         })
       : [],

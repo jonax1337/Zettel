@@ -20,6 +20,7 @@ const NOTHING: TodoSources = {
   openBankBookings: 0,
   vatReturns: { unfiled: [], changed: [] },
   changedEuerYears: [],
+  changedVatReturnYears: [],
   specialPrepayment: null,
 };
 
@@ -232,6 +233,17 @@ describe("buildTodoItems", () => {
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ urgency: "late", title: "2 abgegebene Voranmeldungen haben sich geändert" });
       expect(items[0].detail).toMatch(/^Q1 2026, Q2 2026\./);
+    });
+  });
+
+  describe("filed Umsatzsteuererklärung", () => {
+    it("names each year whose figures changed after the filing and opens it", () => {
+      const [item] = todo({ changedVatReturnYears: [2025] });
+      expect(item).toMatchObject({
+        urgency: "late",
+        title: "Umsatzsteuererklärung 2025 hat sich seit der Abgabe geändert",
+        action: { kind: "link", label: "Prüfen", href: "/reports/vat-return?year=2025" },
+      });
     });
   });
 

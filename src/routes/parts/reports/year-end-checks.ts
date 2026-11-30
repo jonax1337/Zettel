@@ -2,6 +2,7 @@ import type { YearEndFacts } from "$lib/reports/year-end";
 import { vatPeriodLabel } from "$lib/reports/vat-period";
 import type { StatusTable } from "$lib/ui/status-meta";
 import { formatDate } from "$lib/utils/date";
+import { centsToEur } from "$lib/utils/money";
 import { pluralize } from "../entity/format";
 
 /** done: nothing left; open: to settle before filing; note: worth knowing, nothing to do. */
@@ -156,16 +157,39 @@ function euerFilingCheck({ filings, changedSinceFiling, year }: YearEndFacts, cu
   return { id: "euer-filing", state: "done", title: `Anlage EÜR am ${formatDate(last.filedAt)} abgegeben` };
 }
 
-function vatAnnualReturnNote({ regularTaxation, year }: YearEndFacts): YearEndCheck[] {
-  if (!regularTaxation) return [];
-  return [
-    {
-      id: "vat-annual-return",
-      state: "note",
-      title: `Umsatzsteuererklärung ${year}`,
-      detail: "Baut Zettel noch nicht. Die Werte der Voranmeldungen stehen in der UStVA und im Archiv.",
-    },
-  ];
+/** Kleinunternehmer for the whole year without tax on purchases file none, so they get no check. */
+function vatAnnualReturnCheck(facts: YearEndFacts, currentYear: number): YearEndCheck[] {
+  const { vatAnnualReturn: ret, vatAnnualFilings: filings, vatAnnualChangedSinceFiling: changed, year } = facts;
+  if (ret.kind === "none" && filings.length === 0) return [];
+  const id = "vat-annual-return";
+  const link = { label: "USt-Erklärung", href: `/reports/vat-return?year=${year}` };
+  const last = filings.at(-1);
+  if (year >= currentYear) {
+    return [{ id, state: "note", title: "Die Umsatzsteuererklärung gibst du nach dem Jahresende ab" }];
+  }
+  if (!last) {
+    const balance =
+      ret.kind === "return"
+        ? `${ret.balanceCent < 0 ? "Erstattung" : "Abschlusszahlung"} nach den Voranmeldungen: ${centsToEur(Math.abs(ret.balanceCent))}. `
+        : "";
+    return [{
+      id,
+      state: "open",
+      title: `Umsatzsteuererklärung ${year} abgeben und vermerken`,
+      detail: `${balance}Werte in Mein ELSTER eintragen oder der Steuerberatung geben, dann die Abgabe vermerken.`,
+      link,
+    }];
+  }
+  if (changed) {
+    return [{
+      id,
+      state: "open",
+      title: "Umsatzsteuererklärung hat sich seit der Abgabe geändert",
+      detail: `Abgegeben am ${formatDate(last.filedAt)}. Gib eine berichtigte Erklärung ab.`,
+      link,
+    }];
+  }
+  return [{ id, state: "done", title: `Umsatzsteuererklärung am ${formatDate(last.filedAt)} abgegeben` }];
 }
 
 /** The year-end checks in the order of the work: books complete, then the returns. */
@@ -178,6 +202,6 @@ export function yearEndChecks(facts: YearEndFacts, currentYear: number): YearEnd
     vatReturnsCheck(facts),
     euerWarningsCheck(facts),
     euerFilingCheck(facts, currentYear),
-    ...vatAnnualReturnNote(facts),
+    ...vatAnnualReturnCheck(facts, currentYear),
   ];
 }

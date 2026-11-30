@@ -142,7 +142,7 @@
           <a href={`/reports/euer?year=${data.year}`} use:link class="underline underline-offset-2 hover:text-foreground">Anlage EÜR</a>.
         </p>
         <p>
-          Das Jahresarchiv ist eine ZIP-Datei mit der Anlage EÜR und den Voranmeldungen des Jahres als CSV, den PDFs der
+          Das Jahresarchiv ist eine ZIP-Datei mit der Anlage EÜR, den Voranmeldungen und der Umsatzsteuererklärung des Jahres als CSV, den PDFs der
           Rechnungen und Ausgaben, die {data.year} ausgestellt oder bezahlt wurden, und den Übermittlungsprotokollen der
           Abgaben. Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei. Bewahre das Archiv getrennt vom Rechner auf;
           es ersetzt keine Datensicherung der Datenbank.
