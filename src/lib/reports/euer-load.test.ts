@@ -284,7 +284,7 @@ describe("buildEuerReport on a migrated database", () => {
       const { start, end } = periodForQuarter(YEAR, quarter);
       const netByRate = cashBasisNetByRate(await loadCashBasisRows(start, end - 1));
       netTaxable += (netByRate.get(19) ?? 0) + (netByRate.get(7) ?? 0);
-      const ustva = await buildUstvaReport(YEAR, quarter, "cash");
+      const ustva = await buildUstvaReport({ year: YEAR, kind: "quarter", index: quarter }, "cash");
       inputVat += ustva.rows.find((row) => row.kz === "66")!.amount;
     }
     const { revenueNet } = await loadKpis(periodForYear(YEAR));
@@ -328,7 +328,7 @@ describe("Vorgänge across EÜR, UStVA and the KPIs", () => {
       const { start, end } = periodForQuarter(YEAR, quarter);
       const netByRate = cashBasisNetByRate(await loadCashBasisRows(start, end - 1));
       netTaxable += (netByRate.get(19) ?? 0) + (netByRate.get(7) ?? 0);
-      inputVat += (await buildUstvaReport(YEAR, quarter, "cash")).rows.find((row) => row.kz === "66")!.amount;
+      inputVat += (await buildUstvaReport({ year: YEAR, kind: "quarter", index: quarter }, "cash")).rows.find((row) => row.kz === "66")!.amount;
     }
     const kpis = await loadKpis(periodForYear(YEAR));
 
@@ -346,13 +346,13 @@ describe("Vorgänge across EÜR, UStVA and the KPIs", () => {
     const kz = (report: Awaited<ReturnType<typeof buildUstvaReport>>, code: string) => report.rows.find((row) => row.kz === code)!.amount;
 
     for (const mode of ["accrual", "cash"] as const) {
-      const q2 = await buildUstvaReport(YEAR, 2, mode);
+      const q2 = await buildUstvaReport({ year: YEAR, kind: "quarter", index: 2 }, mode);
       expect([kz(q2, "81"), kz(q2, "86")]).toEqual([10_000, 1_000]);
     }
 
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     await createTransaction(vorgang({ amountCent: 5_000, vatRate: 0, paidAt: at(5, 6) }));
-    const asKleinunternehmer = await buildUstvaReport(YEAR, 2, "accrual");
+    const asKleinunternehmer = await buildUstvaReport({ year: YEAR, kind: "quarter", index: 2 }, "accrual");
     expect([kz(asKleinunternehmer, "81"), kz(asKleinunternehmer, "86")]).toEqual([0, 0]);
   });
 

@@ -17,7 +17,8 @@ type Case = {
   insertSql: string;
   /** Column that holds the id of the invoice or expense the row belongs to. */
   parentColumn: string | null;
-  changed: { column: string; value: string | number };
+  /** A column to update; null for an append-only table, whose rows never change. */
+  changed: { column: string; value: string | number } | null;
 };
 
 // The generator is the single list of audited tables and ignored columns.
@@ -129,7 +130,17 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: { column: "ignored", value: 1 },
   },
+  {
+    table: "vat_filings",
+    insertSql:
+      "INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen) VALUES (2026, '41', 100, 'elster_upload', 1900, '{\"81\":10000}')",
+    parentColumn: null,
+    changed: null,
+  },
 ];
+
+type MutableCase = Case & { changed: NonNullable<Case["changed"]> };
+const MUTABLE_CASES = CASES.filter((c): c is MutableCase => c.changed !== null);
 
 let db: SqliteDatabase;
 
@@ -199,10 +210,11 @@ describe("the audit triggers cover every column", () => {
   });
 });
 
-describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, changed }) => {
-  const parentOf = (id: number) =>
-    parentColumn === null ? null : (rows<Record<string, number>>(`SELECT ${parentColumn} FROM ${table} WHERE id = ?`, id)[0][parentColumn]);
+function parentOf(table: string, parentColumn: string | null, id: number): number | null {
+  return parentColumn === null ? null : rows<Record<string, number>>(`SELECT ${parentColumn} FROM ${table} WHERE id = ?`, id)[0][parentColumn];
+}
 
+describe.each(CASES)("inserts into $table", ({ table, insertSql, parentColumn }) => {
   it("logs an insert with the whole row", () => {
     const before = lastAuditId();
 
@@ -214,7 +226,7 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
         changed_at: expect.any(Number),
         table_name: table,
         row_id: id,
-        parent_id: parentOf(id),
+        parent_id: parentOf(table, parentColumn, id),
         action: "insert",
         old_values: null,
         new_values: expect.any(String),
@@ -222,7 +234,9 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
     ]);
     expect(JSON.parse(auditRowsAfter(before)[0].new_values!)).toEqual(loggedRow(table, id));
   });
+});
 
+describe.each(MUTABLE_CASES)("changes to $table", ({ table, insertSql, parentColumn, changed }) => {
   it("logs an update with only the changed column", () => {
     const id = insertedId(insertSql);
     const oldValue = rows<Record<string, unknown>>(`SELECT ${changed.column} FROM ${table} WHERE id = ?`, id)[0][changed.column];
@@ -232,7 +246,7 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
 
     const [entry, ...rest] = auditRowsAfter(before);
     expect(rest).toEqual([]);
-    expect(entry).toMatchObject({ table_name: table, row_id: id, parent_id: parentOf(id), action: "update" });
+    expect(entry).toMatchObject({ table_name: table, row_id: id, parent_id: parentOf(table, parentColumn, id), action: "update" });
     expect(JSON.parse(entry.old_values!)).toEqual({ [changed.column]: oldValue });
     expect(JSON.parse(entry.new_values!)).toEqual({ [changed.column]: changed.value });
   });
@@ -263,15 +277,20 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
 
 describe("the append-only tables", () => {
   const SEAL = "INSERT INTO invoice_seals (invoice_id, kind, sealed_at, content_hash, prev_hash, hash) VALUES (1, 'issue', 1, 'c', 'p', 'h')";
+  const FILING =
+    "INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen) VALUES (2026, '01', 1, 'elster_form', 0, '{}')";
 
   it.each([
     ["UPDATE audit_log SET action = 'delete'"],
     ["DELETE FROM audit_log"],
     ["UPDATE invoice_seals SET hash = 'forged'"],
     ["DELETE FROM invoice_seals"],
+    ["UPDATE vat_filings SET payable_cent = 0"],
+    ["DELETE FROM vat_filings"],
   ])("rejects %s", (statement) => {
     db.exec("UPDATE customers SET name = 'Acme AG' WHERE id = 1");
     db.exec(SEAL);
+    db.exec(FILING);
 
     expect(() => db.exec(statement)).toThrow("unveränderlich");
   });

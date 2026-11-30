@@ -6,7 +6,7 @@ import { centsToEur } from "$lib/utils/money";
 import { DEFAULT_RESERVE_VIEW } from "./reserve-summary";
 import { euerFigure, reserveFigure, ustvaFigure } from "./hub-figures";
 
-const quarter4: UstvaReport = { year: 2026, quarter: 4, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
+const quarter4: UstvaReport = { period: { year: 2026, kind: "quarter", index: 4 }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
 const at = (year: number, month: number, day: number) => Math.floor(new Date(year, month - 1, day, 12).getTime() / 1000);
 const computed = (payableCent: number): UstvaSummary => ({ kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent });
 
@@ -20,6 +20,12 @@ describe("ustvaFigure", () => {
 
   it("drops bisher once the quarter is over", () => {
     expect(ustvaFigure(quarter4, computed(71_725), at(2027, 1, 20)).caption).toBe("Zahllast im 4. Quartal");
+  });
+
+  it("names the month for a monthly Voranmeldung", () => {
+    const november: UstvaReport = { ...quarter4, period: { year: 2026, kind: "month", index: 11 } };
+    expect(ustvaFigure(november, computed(71_725), at(2026, 11, 27)).caption).toBe("Zahllast im November bisher");
+    expect(ustvaFigure(november, computed(71_725), at(2026, 12, 1)).caption).toBe("Zahllast im November");
   });
 
   it("shows a refund as a positive amount named Erstattung", () => {

@@ -6,7 +6,7 @@
   import { loadDefaultPeriod } from "$lib/dashboard/period";
   import { buildEuerReport } from "$lib/reports/euer-load";
   import type { EuerReport } from "$lib/reports/euer";
-  import { loadUstvaQuarter, type Quarter, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
+  import { loadUstvaContaining, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
   import { nowUnix } from "$lib/utils/date";
   import { createQueryState } from "./parts/entity/query-state.svelte";
   import { euerFigure, reserveFigure, ustvaFigure, type ReportFigure } from "./parts/reports/hub-figures";
@@ -21,11 +21,8 @@
 
   const now = new Date();
   const year = now.getFullYear();
-  const quarter = (Math.floor(now.getMonth() / 3) + 1) as Quarter;
 
-  const ustva = createQueryState<{ report: UstvaReport; summary: UstvaSummary } | null>(null, async () => {
-    return await loadUstvaQuarter(year, quarter);
-  });
+  const ustva = createQueryState<{ report: UstvaReport; summary: UstvaSummary } | null>(null, () => loadUstvaContaining(now));
   const euer = createQueryState<EuerReport | null>(null, () => buildEuerReport(year));
   const reserve = createQueryState<TaxRücklageResult | null>(null, () =>
     computeTaxRücklage(taxYearOfPeriod(loadDefaultPeriod())),

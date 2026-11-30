@@ -131,7 +131,7 @@ Zettel unterstützt dich dabei durch:
 - **Lokale Speicherung** — keine Auftragsverarbeitungsvereinbarung mit einem Cloud-Anbieter nötig
 - **Verschlüsselte Backups** (AES-256-GCM + Argon2id) — siehe `src-tauri/src/crypto.rs`
 - **Granulares Restore** und **Sandbox-Modus** zum Testen ohne Risiko für die Echtdaten
-- **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, das Änderungsprotokoll als CSV und die XRechnung-XML
+- **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, die UStVA als XML-Datei für Mein ELSTER (Zettel schickt sie nicht selbst ab), das Änderungsprotokoll als CSV und die XRechnung-XML
 
 ## Cookies, Tracking, Werbung
 

@@ -4,7 +4,7 @@ Stand 2026-11-28, geprüft gegen `release/v0.26` (0.26.0-rc.1, Schema 33). „Be
 
 ## Ziel
 
-Die gesamte Zettelwirtschaft eines Solo-Selbstständigen in einem Tool: vom Beleg bis zur abgegebenen Meldung. Heute bereitet Zettel UStVA und Anlage EÜR zum Abtippen vor, und beide Auswertungen sagen selbst, was ihnen fehlt (`src/routes/EuerReport.svelte:159`, `src/routes/UstvaReport.svelte:169`).
+Die gesamte Zettelwirtschaft eines Solo-Selbstständigen in einem Tool: vom Beleg bis zur abgegebenen Meldung. Heute bereitet Zettel die Anlage EÜR zum Abtippen vor und die UStVA als XML-Datei für den Import in Mein ELSTER; beide Auswertungen sagen selbst, was ihnen fehlt (Hinweistexte am Ende von `src/routes/EuerReport.svelte` und `src/routes/UstvaReport.svelte`).
 
 **1.0 ist erreicht, wenn** je ein Testmandant mit Regelbesteuerung und mit § 19 UStG ein volles Geschäftsjahr in Zettel abschließt: Alle Meldungen, die für ihn anfallen, stimmen mit einer von Hand gerechneten Referenz überein, sind abgegeben oder als abgegeben vermerkt, und keine Zahl wurde außerhalb von Zettel nachgetragen.
 
@@ -59,7 +59,7 @@ Reihenfolge ist die Baureihenfolge. Paket 1 und 2 machen die Zahlen vollständig
 
 | Nr. | Lücke | Beleg | Zu tun |
 |---|---|---|---|
-| 3.1 | **UStVA nur je Quartal.** | `src/routes/UstvaReport.svelte`, Typ `Quarter` in `src/lib/reports/ustva.ts`; in den Einstellungen nur `vat_accounting` (`schema.ts:107`) | Voranmeldungszeitraum (Monat, Quartal, keiner) als Einstellung, Bericht je Zeitraum. |
+| 3.1 | **Erledigt (0.27):** Voranmeldungszeitraum Monat, Quartal oder keiner. | `settings.vat_filing_period`, `src/lib/reports/vat-period.ts`, `src/routes/UstvaReport.svelte` | Einstellung unter Steuern (Migration 0040); der Bericht zeigt Monate oder Quartale, ohne Voranmeldung Quartale mit Hinweis. Die Übersicht unter Auswertungen folgt der Einstellung. |
 | 3.2 | **Erledigt (0.27):** Die UStVA rechnet Steuer und Vorsteuer aus § 13b (Kennzahlen 47, 85 und 67). | `src/lib/reports/ustva.ts`, `src/lib/tax/reverse-charge.ts` | Steuer zum Regelsatz von 19 % auf die Bemessungsgrundlagen 46 und 84, weil Reverse-Charge-Posten keinen eigenen Satz tragen; Vorsteuer in 67 nur außerhalb der Zeit als Kleinunternehmer; die Zusammenfassung rechnet beides mit. In die EÜR gehört die Steuer nicht: Laut amtlicher Anleitung zur Anlage EÜR 2025 (Zeile 57, Kz 185) enthalten Eingangsrechnungen aus § 13b-Leistungen keine Vorsteuer; was ans Finanzamt fließt, steht in Kz 186 (1.2). Offen bleibt ein eigener Satz je Reverse-Charge-Posten für Bezüge zu 7 %. |
 | 3.3 | **Innergemeinschaftlicher Erwerb (89/93/61), Sondervorauszahlung (39), Dauerfristverlängerung und Korrekturen aus Vorzeiträumen** fehlen. | `UstvaReport.svelte:169`; kein Treffer für die Kennzahlen in `src/lib/reports/ustva.ts` | Warenbezug aus der EU an der Ausgabe kennzeichnen, Kennzahlen ergänzen; Dauerfristverlängerung als Einstellung mit Sondervorauszahlung; berichtigte Voranmeldung, wenn sich ein abgegebener Zeitraum ändert. |
 | 3.4 | **Erledigt (0.27):** Kleinunternehmer mit § 13b-Bezügen. | `summarizeUstva` in `src/lib/reports/ustva.ts`, `src/lib/dashboard/tax.ts`, Tests in `ustva-summary.test.ts` | Geprüft an § 13b Abs. 5, § 18 Abs. 4a und § 19 Abs. 1 Satz 2 UStG: Der Kleinunternehmer schuldet die Steuer, kann sie nicht abziehen und gibt für die betroffenen Zeiträume eine Voranmeldung ab. Die UStVA zeigt dann 46/47 und 84/85 ohne 67 und nennt die Zahllast, die Steuer-Rücklage rechnet die Steuer ein. Der DATEV-Export bucht § 13b-Bezüge von Kleinunternehmern auf dieselben Konten wie bei Regelbesteuerung (3123/5923); ob das passt, klärt die Steuerberatung. |
@@ -72,8 +72,8 @@ Reihenfolge ist die Baureihenfolge. Paket 1 und 2 machen die Zahlen vollständig
 
 | Nr. | Lücke | Beleg | Zu tun |
 |---|---|---|---|
-| 4.1 | **Nichts wird übermittelt.** Ausgabe ist CSV zum Abtippen. | `ustva.ts` (CSV), `EuerReport.svelte` | Stufe 1 und 2 unter „ELSTER“. |
-| 4.2 | **Keine Abgabe wird festgehalten.** | Suche nach Festschreibung, Periodensperre, Transferticket: nur das Rechnungssiegel und das DATEV-Kennzeichen (`src/lib/export/datev.ts:441`) | Je Meldung: abgegebene Werte, Datum, Weg, Transferticket, Protokoll-PDF. Append-only wie `invoice_seals`, im Änderungsprotokoll. |
+| 4.1 | **Nichts wird übermittelt.** Stufe 1 für die UStVA ist erledigt (0.27): XML-Datei für den Import in Mein ELSTER (`src/lib/elster/ustva-xml.ts`, Steuernummer im ELSTER-Format aus Bundesland und Bescheid-Nummer in `src/lib/elster/tax-number.ts`). Die Jahreserklärungen sind weiter CSV zum Abtippen. | `EuerReport.svelte` | Ausfüllhilfe für USt-Erklärung, EÜR und ZM (Stufe 1), dann Stufe 2 unter „ELSTER“. Ob Mein ELSTER die Datei annimmt, ist erst mit einem echten Upload belegt (Schema und Pflichtregeln der Jahresdokumentation sind lokal geprüft). |
+| 4.2 | **Für die UStVA erledigt (0.27):** Abgabevermerk mit abgegebenen Werten, Datum, Weg, Transferticket und Protokoll-PDF. | Tabelle `vat_filings` (append-only, im Änderungsprotokoll), `src/lib/db/vat-filings.ts`; Protokolle unter `Steuer/UStVA/<Jahr>/` im Dokumente-Root, im Backup | Jede weitere Abgabe für denselben Zeitraum ist eine berichtigte (Kennzahl 10 in der XML-Datei); ändern sich die Werte nach der Abgabe, zeigt der Bericht das an. Offen: Vermerke für ZM, USt-Erklärung und EÜR mit 3.5, 3.6 und 4.4. |
 | 4.3 | **Keine Periodensperre.** Belege eines gemeldeten Zeitraums lassen sich still ändern. | wie 4.2 | Nach der Abgabe sind Belege des Zeitraums nur noch über Korrektur änderbar; eine Änderung erzeugt den Hinweis auf eine berichtigte Meldung. |
 | 4.4 | **Kein „Jahr abschließen“.** | kein Treffer | Geführter Ablauf: offene Bankumsätze, Ausgaben ohne Beleg oder Kategorie, Entwürfe, fehlende Voranmeldungen, AfA gebucht, dann EÜR, USt-Erklärung und Jahresarchiv (Belege, Auswertungen, Prüfsummen). |
 | 4.5 | **Keine Steuertermine.** Die Aufgabenliste kennt Mahnen, wiederkehrende Rechnungen, Angebote, Wiedervorlagen, Zeiten und Entwürfe. | `src/routes/parts/dashboard/todo.ts` | Termine für Voranmeldung, ZM, Vorauszahlungen und Jahreserklärungen aus den Einstellungen ableiten, erledigt durch 4.2. |
@@ -136,16 +136,17 @@ Was die Quellen hergeben:
 
 - **XML-Upload in Mein ELSTER** ist eine offizielle Funktion („Hochladen von Formulardaten“), aber nur für die UStVA und die Mitteilung nach § 146a AO. Hochgeladen wird der Nutzdatenteil ab `Anmeldungssteuern`, Zeichensatz ISO-8859-15. Für USt-Erklärung, EÜR und ZM gibt es das nicht.
 - **ERiC** ist eine kostenlose C-Bibliothek der Steuerverwaltung. Der Weg: als Hersteller registrieren, Prüfung durch das Bayerische Landesamt für Steuern, Zugang zum Entwicklerbereich, ERiC laden, Hersteller-ID beantragen.
-- **Lizenz (aus der Doku von Haben, nicht aus dem Vertrag selbst, prüfen):** ERiC darf nicht weitergegeben werden, Haben lädt es deshalb auf Wunsch des Nutzers von `download.elster.de`. Der Hersteller leistet Support, hält die Mindestversion ein und zeigt dem Nutzer vor der ersten Übermittlung die Datenschutzhinweise. Bei Verstößen kann die ID gesperrt werden. Wer die Software verändert weitergibt, braucht eine eigene ID. Die frühere Test-ID ist gesperrt, schon das Prüfen braucht die eigene.
-- **Unterschied zu Haben:** Dort ist jeder Betreiber selbst Hersteller. Zettel wird als fertige App ausgeliefert, also wäre der Maintainer der Hersteller und alle Nutzer der offiziellen Builds senden mit seiner ID (anzunehmen, im Vertrag prüfen). Forks bräuchten eine eigene.
+- **Lizenz (Lizenzvertrag ERiC-Release 44, am 2026-11-30 gelesen und angenommen):** § 4 Abs. 1 erlaubt, ERiC in die eigene Software zu integrieren und „zusammen mit der eigenen Software als einheitliches Produkt“ zu verbreiten; der Installer darf ERiC also mitliefern. Unterlizenzieren und Übertragen sind verboten (§ 4 Abs. 3), ERiC gehört deshalb nicht ins MIT-Repository, und ein Fork braucht eigenen Vertrag und eigene Hersteller-ID. Pflichten (§ 5, § 15): vor der ersten Nutzung das Datenschutzschreiben (Anhang 2) mit bestätigter Kenntnisnahme zeigen, auf die übermittelten Betriebssystemdaten, auf lokal gespeicherte Protokolldateien und auf Datensicherung hinweisen, die Dokumentation befolgen und die Mindestversion halten (Anhebung jedes Jahr im April, neue Steuerjahre im November-Release). Support leistet allein der Hersteller (§ 7). Bei Verstößen kann die Hersteller-ID gesperrt werden (§ 9). Kein „ELSTER“ im Produktnamen, das ELSTER-Logo nur in der Dokumentation (§ 12). Die frühere Test-ID ist gesperrt, schon das Prüfen braucht die eigene.
+- **Hersteller:** Der Maintainer ist Hersteller; alle Nutzer der offiziellen Builds senden mit seiner Hersteller-ID, die als Build-Secret in die Builds kommt und nicht im Repository steht. Die ID gilt je Produkt und ist für „Zettel“ beantragt (2026-11-30).
+- **Paketgröße:** Das Windows-Paket von ERiC 44 ist entpackt 1,6 GB, fast alles Prüf-Plugins je Steuerart und Jahr. Ausgeliefert werden nur der Kern und die Plugins für UStVA, USt-Erklärung, EÜR und ZM.
 - **Der Nutzer braucht** für ERiC ein ELSTER-Konto mit Zertifikatsdatei und PIN; ELSTER Secure reicht nur für das Portal.
 - **Ausfüllen im Portal ohne Hersteller-ID:** Haben liefert dafür eine Browser-Erweiterung, die in Mein ELSTER alle vier Formulare (UStVA, USt-Erklärung, Anlage EÜR, Einkommensteuer) über die amtlichen Feldkennungen befüllt und nie selbst klickt oder absendet. Derselbe Weg stünde Zettel offen: Die Ausfüllhilfe aus Stufe 1 liefert die Werte je Feldkennung, eine Erweiterung trägt sie ein.
 
 Plan:
 
-1. **Stufe 1, ohne Abhängigkeit:** UStVA als XML-Datei für den Upload; für USt-Erklärung, EÜR mit AVEÜR und ZM eine Ausfüllhilfe in der Reihenfolge des Formulars mit Feldkennungen; Abgabevermerk (4.2) für alles. Die Zahlen sind damit vollständig und nachgewiesen, die Jahreserklärungen tippt der Nutzer aber weiter im Portal ein.
+1. **Stufe 1, ohne Abhängigkeit:** UStVA als XML-Datei für den Upload (erledigt in 0.27); für USt-Erklärung, EÜR mit AVEÜR und ZM eine Ausfüllhilfe in der Reihenfolge des Formulars mit Feldkennungen; Abgabevermerk (4.2) für alles. Die Zahlen sind damit vollständig und nachgewiesen, die Jahreserklärungen tippt der Nutzer aber weiter im Portal ein.
    - **Stufe 1b, optional:** eine Browser-Erweiterung, die die Ausfüllhilfe in Mein ELSTER einträgt. Kein Vertrag nötig, aber ein zweites Auslieferungsartefakt, das jedem Formularwechsel folgen muss.
-2. **Stufe 2, nach Vertrag und ID:** Direktversand über ERiC aus Rust heraus. ERiC wird nach Zustimmung geladen, nie mit dem Installer oder im Repository ausgeliefert. Zuerst UStVA, dann EÜR mit AVEÜR und USt-Erklärung. Welche Plattformen das ERiC-Paket abdeckt, steht im Entwicklerbereich.
+2. **Stufe 2, nach Vertrag und ID:** Direktversand über ERiC aus Rust heraus. ERiC kommt im Installer mit (nur die benötigten Plugins), nie ins Repository. Zuerst UStVA, dann EÜR mit AVEÜR und USt-Erklärung. ERiC 44 gibt es für Windows (x86, x64), Linux (x64, ppc64le), macOS (universal) und AIX.
 3. **Abnahme:** Stufe 2 gehört zum 1.0-Gate (entschieden 2026-11-28). Stufe 1 ist der Zwischenstand, mit dem Zettel schon vorher nutzbar abschließt; Stufe 1b entfällt, wenn Stufe 2 steht. Für die ZM ist der Weg über ERiC noch zu prüfen.
 
 ## Jährliche Pflege
@@ -154,7 +155,7 @@ Sobald Zettel Erklärungen abgibt, ist das ein fester Release-Schritt pro Jahr:
 
 - ESt-Tarif (`src/lib/tax/income.ts:18`, hinterlegt 2024 bis 2026).
 - Anlage EÜR und AVEÜR (`EUER_LINE_NUMBERS` in `euer-form.ts:268`, hinterlegt 2025 und 2026; `AVEUR_LINES` in `src/lib/assets/aveur.ts`; der Vordruck erscheint im Spätsommer). Die Fenster der degressiven AfA und der E-Auto-AfA in `src/lib/assets/rules.ts` laufen Ende 2027 aus.
-- UStVA- und USt-Erklärungsvordruck, ZM-Format.
+- UStVA- und USt-Erklärungsvordruck, ZM-Format; für die XML-Datei das neue UStVA-Jahr in `USTVA_XML_YEARS` (`src/lib/elster/ustva-xml.ts`) nach Prüfung gegen dessen Schema (Mein ELSTER bietet das laufende und die drei vorherigen Jahre).
 - Pauschalen und Grenzen (`src/lib/flat-rates/rules.ts`, hinterlegt 2025 und 2026), AfA-Regeln.
 - ERiC-Mindestversion, KoSIT-Regelwerk.
 
@@ -179,7 +180,7 @@ Ein Server ist nicht falsch, aber er gehört hinter 1.0.
 
 ## Braucht den Maintainer
 
-1. **Hersteller-Registrierung bei ELSTER** anstoßen (`elster.de/eportal/infoseite/entwickler`, Produktname „Zettel“), danach Lizenzvertrag lesen und Hersteller-ID beantragen. Das Formular (`elster.de/elsterweb/registrierung-entwickler`) verlangt Name, Firma, E-Mail-Adresse, Webseite und eine Begründung; ERiC, die Schnittstellenbeschreibungen und die Anträge liegen hinter der Anmeldung, ein Anspruch auf Zugang besteht nicht. Kostet nichts, dauert Tage bis Wochen und liegt auf dem kritischen Pfad für 1.0: Ohne eigene ID prüft ERiC nicht einmal.
+1. **Hersteller-ID abwarten:** Registrierung, Lizenzvertrag ERiC-Release 44 und Antrag auf die Hersteller-ID für „Zettel“ sind erledigt (2026-11-30); die ID kommt per E-Mail. Sie liegt auf dem kritischen Pfad für 1.0: Ohne eigene ID prüft ERiC nicht einmal.
 2. **ELSTER-Konto mit Zertifikatsdatei** für Tests (Aktivierung per Brief).
 3. **Vertagt:** Zertifikate für Windows und Apple (7.1) und die Gegenrechnung durch eine Steuerberatung (5.6). Beides kostet Geld und muss vor 1.0 entschieden sein.
 4. **Zielgruppe** (letzte Arbeitsannahme oben) bestätigen.
@@ -188,6 +189,9 @@ Ein Server ist nicht falsch, aber er gehört hinter 1.0.
 
 - ELSTER-Hilfe „Hochladen von Formulardaten“: https://www.elster.de/eportal/helpGlobal?themaGlobal=ustva_upload
 - ELSTER für Entwickler: https://www.elster.de/eportal/infoseite/entwickler
+- Steuernummer im ELSTER-Format: BayLfSt, „Prüfung der Steuer- und Steueridentifikationsnummer“ (Stand 02.09.2026), https://download.elster.de/download/schnittstellen/Pruefung_der_Steuer_und_Steueridentifikatsnummer.pdf
+- UStVA-Schema und Jahresdokumentation 2023 bis 2026: ERiC-44.3.6.0-Dokumentation.zip (Entwicklerbereich, nicht im Repository)
+- Voranmeldungszeitraum, Grenze 9.000 € ab 2025: https://lfst.bayern.de/fileadmin/RESSOURCEN/INFORMATIONEN/Steuerinfos/Steuerarten/Umsatzsteuer/Wissenswertes_zur_Umsatzsteuer_Dez_2024_gesamt.pdf
 - Haben, ELSTER einrichten und Abgabewege: https://haben.app/einrichtung-elster.html, https://haben.app/elster-abgabe.html
 - Anlage EÜR, § 60 Abs. 4 EStDV: https://www.haufe.de/id/beitrag/gewinnermittlung-nach-estg-238-vordruck-zur-einnahmenueberschussrechnung-anlage-euer-HI12069575.html
 - BMF-Schreiben vom 18.3.2025 zur Kleinunternehmerregelung (III C 3 - S 7360/00027/044/105), Abschnitte 19.1 und 19.7 UStAE

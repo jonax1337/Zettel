@@ -7,7 +7,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
   ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
 }));
 
-import { buildUstvaReport, loadUstvaQuarter, summarizeUstva, type UstvaReport, type UstvaRow } from "./ustva";
+import { buildUstvaReport, loadUstvaPeriod, summarizeUstva, type UstvaReport, type UstvaRow } from "./ustva";
 
 const YEAR = 2026;
 const QUARTER = 4;
@@ -109,7 +109,7 @@ describe("summarizeUstva on a migrated database", () => {
 
   it("derives Umsatzsteuer, Vorsteuer and Zahllast from the truncated bases", async () => {
     seedQuarter();
-    const report = await buildUstvaReport(YEAR, QUARTER, "accrual");
+    const report = await buildUstvaReport({ year: YEAR, kind: "quarter", index: QUARTER }, "accrual");
 
     // 19 %: 1.000.050 - 100.000 + 92.000 = 992.050, truncated to 992.000; 7 %: 200.099 truncated to 200.000.
     expect(summarizeUstva(report, false)).toEqual({
@@ -121,9 +121,27 @@ describe("summarizeUstva on a migrated database", () => {
     expect(report.rows.find((row) => row.kz === "46")!.amount).toBe(50_000);
   });
 
+  it("splits the quarter into its months, which add up to it", async () => {
+    // inQuarter counts days from 1 November: -10 is 21 October, 35 is 5 December.
+    seedInvoice({ number: "RE-OKT", day: -10, items: [{ rate: 19, net: 100_000 }], vat: 19_000 });
+    seedInvoice({ number: "RE-NOV", day: 15, items: [{ rate: 19, net: 200_000 }], vat: 38_000 });
+    seedInvoice({ number: "RE-DEZ", day: 35, items: [{ rate: 7, net: 300_000 }], vat: 21_000 });
+    const amount = (report: UstvaReport, kz: string) => report.rows.find((row) => row.kz === kz)!.amount;
+
+    const months = await Promise.all(
+      [10, 11, 12].map((index) => buildUstvaReport({ year: YEAR, kind: "month", index }, "accrual")),
+    );
+    const quarter = await buildUstvaReport({ year: YEAR, kind: "quarter", index: QUARTER }, "accrual");
+
+    expect(months.map((month) => amount(month, "81"))).toEqual([100_000, 200_000, 0]);
+    expect(months.map((month) => amount(month, "86"))).toEqual([0, 0, 300_000]);
+    expect(amount(quarter, "81")).toBe(300_000);
+    expect(amount(quarter, "86")).toBe(300_000);
+  });
+
   it("reports a refund as a negative payable amount", async () => {
     seedExpense("EX-BIG", 100_000, 19_000);
-    const report = await buildUstvaReport(YEAR, QUARTER, "accrual");
+    const report = await buildUstvaReport({ year: YEAR, kind: "quarter", index: QUARTER }, "accrual");
 
     expect(summarizeUstva(report, false)).toMatchObject({ kind: "computed", payableCent: -19_000 });
   });
@@ -132,7 +150,7 @@ describe("summarizeUstva on a migrated database", () => {
     seedInvoice({ number: "RE-KU", day: 3, items: [{ rate: 0, net: 500_000 }], vat: 0, kleinunternehmer: true });
     seedExpense("EX-1", 21_000, 4_000);
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
-    const { report, summary } = await loadUstvaQuarter(YEAR, QUARTER);
+    const { report, summary } = await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER });
 
     expect(report.rows.find((row) => row.kz === "66")!.amount).toBe(0);
     expect(summary).toEqual({ kind: "kleinunternehmer" });
@@ -142,7 +160,7 @@ describe("summarizeUstva on a migrated database", () => {
     seedInvoice({ number: "RE-KU", day: 3, items: [{ rate: 0, net: 500_000 }], vat: 0, kleinunternehmer: true });
     seedExpense("EX-RC", 50_000, 0, true);
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
-    const { report, summary } = await loadUstvaQuarter(YEAR, QUARTER);
+    const { report, summary } = await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER });
     const amounts = Object.fromEntries(report.rows.map((row) => [row.kz, row.amount]));
 
     expect([amounts["46"], amounts["47"], amounts["67"]]).toEqual([50_000, 9_500, 0]);
@@ -154,7 +172,7 @@ describe("summarizeUstva on a migrated database", () => {
     db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${inQuarter(15) - 12 * 3600}, 0)`);
     seedExpense("EX-RC-BEFORE", 10_000, 0, true, 10);
     seedExpense("EX-RC-AFTER", 20_000, 0, true, 20);
-    const { report, summary } = await loadUstvaQuarter(YEAR, QUARTER);
+    const { report, summary } = await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER });
 
     expect(report.rows.find((row) => row.kz === "47")!.amount).toBe(1_900 + 3_800);
     expect(report.rows.find((row) => row.kz === "67")!.amount).toBe(3_800);
@@ -168,7 +186,7 @@ describe("summarizeUstva on a migrated database", () => {
     seedInvoice({ number: "RE-19", day: 20, items: [{ rate: 19, net: 100_000 }], vat: 19_000 });
     seedExpense("EX-BEFORE", 21_000, 4_000, false, 10);
     seedExpense("EX-AFTER", 10_000, 1_900, false, 15);
-    const { report, summary } = await loadUstvaQuarter(YEAR, QUARTER);
+    const { report, summary } = await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER });
 
     expect(report.rows.find((row) => row.kz === "66")!.amount).toBe(1_900);
     expect(summary).toEqual({ kind: "computed", outputVatCent: 19_000, inputVatCent: 1_900, payableCent: 17_100 });
@@ -182,7 +200,7 @@ describe("summarizeUstva", () => {
   }
   const noReverseCharge = [row("47", 0), row("85", 0), row("67", 0)];
   function report(rows: UstvaRow[]): UstvaReport {
-    return { year: YEAR, quarter: QUARTER, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows };
+    return { period: { year: YEAR, kind: "quarter", index: QUARTER }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows };
   }
 
   it("applies 19 % and 7 % to the whole-euro bases and subtracts the input VAT", () => {

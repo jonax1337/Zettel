@@ -1,8 +1,9 @@
-//! Schmaler File-Write-Befehl für CSV-Exporte (DATEV u. a.) sowie die
-//! Dateiverwaltung rund um erzeugte PDFs.
+//! Schmale File-Write-Befehle für Exporte (CSV als UTF-8, die UStVA-XML für
+//! Mein ELSTER als ISO-8859-15-Bytes) sowie die Dateiverwaltung rund um
+//! erzeugte PDFs und die Protokolle abgegebener Voranmeldungen.
 //!
 //! Der vom Save-Dialog gewählte Pfad wird hier in einem Tauri-Command
-//! validiert und die Datei mit UTF-8-Inhalt geschrieben — wir vermeiden so
+//! validiert und die Datei geschrieben — wir vermeiden so
 //! `@tauri-apps/plugin-fs` plus zusätzliche Permission-Allowlist im
 //! `capabilities/default.json`.
 
@@ -18,6 +19,10 @@ use tauri_plugin_opener::OpenerExt;
 use crate::tenants::active_documents_root_for;
 
 pub(crate) const INCOMING_INVOICES_DIR: &str = "Eingangsrechnungen";
+/// Protocols of filed tax returns, below the documents root.
+pub(crate) const TAX_FILINGS_DIR: &str = "Steuer";
+const VAT_RETURNS_DIR: &str = "UStVA";
+const DEFAULT_PROTOCOL_STEM: &str = "protokoll";
 const VERSIONS_DIR: &str = "Versionen";
 /// Separates the PDF's own name from the mtime in archived file names.
 const VERSION_SEPARATOR: &str = "__";
@@ -27,13 +32,60 @@ const DEFAULT_EXTENSION: &str = "pdf";
 
 #[tauri::command]
 pub async fn save_text_file(path: String, content: String) -> Result<String, String> {
-    let target = PathBuf::from(&path);
+    write_creating_parent(&path, content.as_bytes())
+}
+
+/// Writes bytes as they are, for files that must not be UTF-8 (the UStVA XML).
+#[tauri::command]
+pub async fn save_binary_file(path: String, content: Vec<u8>) -> Result<String, String> {
+    write_creating_parent(&path, &content)
+}
+
+fn write_creating_parent(path: &str, content: &[u8]) -> Result<String, String> {
+    let target = PathBuf::from(path);
     let parent = target
         .parent()
         .ok_or_else(|| format!("Invalid path (no parent): {path}"))?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     fs::write(&target, content).map_err(|e| e.to_string())?;
     Ok(path_string(&target))
+}
+
+/// Copies the protocol of a filed Voranmeldung to `Steuer/UStVA/<year>/` below the
+/// documents root and returns its path relative to that root, with forward
+/// slashes: the filing row keeps it relative, so a moved root or a restore
+/// does not break it, and the append-only row never needs repointing.
+#[tauri::command]
+pub async fn import_vat_filing_protocol(
+    app: AppHandle,
+    src_path: String,
+    year: i32,
+) -> Result<String, String> {
+    let documents_root = active_documents_root_for(&app)?;
+    import_protocol(Path::new(&src_path), &documents_root, year)
+}
+
+fn import_protocol(src: &Path, documents_root: &Path, year: i32) -> Result<String, String> {
+    if !src.is_file() {
+        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
+    }
+    let dest_dir = documents_root
+        .join(TAX_FILINGS_DIR)
+        .join(VAT_RETURNS_DIR)
+        .join(year.to_string());
+    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(sanitize_segment)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_PROTOCOL_STEM.to_string());
+    let destination = first_free_path(&dest_dir, &stem, extension_of(src));
+    fs::copy(src, &destination).map_err(|e| e.to_string())?;
+    let relative = destination
+        .strip_prefix(documents_root)
+        .map_err(|e| e.to_string())?;
+    Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// Copy an incoming PDF into the active DB's Eingangsrechnungen/ folder.
@@ -475,6 +527,32 @@ mod tests {
     fn sanitize_replaces_path_separators_and_trims_dots() {
         assert_eq!(sanitize_segment(" ../Müller: GmbH? "), "_Müller_ GmbH_");
         assert_eq!(sanitize_segment(".."), "");
+    }
+
+    #[test]
+    fn import_protocol_copies_below_the_tax_folder_and_returns_a_relative_path() {
+        let dir = TempDir::new("vat-protocol");
+        let source = dir
+            .path()
+            .join("Download")
+            .join("Übermittlungsprotokoll.pdf");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"%PDF").unwrap();
+        let root = dir.path().join("Zettel");
+
+        let first = import_protocol(&source, &root, 2026).unwrap();
+        let second = import_protocol(&source, &root, 2026).unwrap();
+
+        assert_eq!(first, "Steuer/UStVA/2026/Übermittlungsprotokoll.pdf");
+        assert_eq!(second, "Steuer/UStVA/2026/Übermittlungsprotokoll-2.pdf");
+        assert_eq!(fs::read(root.join(&first)).unwrap(), b"%PDF");
+    }
+
+    #[test]
+    fn import_protocol_rejects_a_missing_source() {
+        let dir = TempDir::new("vat-protocol-missing");
+        let err = import_protocol(&dir.path().join("fehlt.pdf"), dir.path(), 2026).unwrap_err();
+        assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
     }
 
     #[test]

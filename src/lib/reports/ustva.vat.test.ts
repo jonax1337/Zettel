@@ -27,7 +27,7 @@ function seedExpense(vatAmount: number, status = "open"): void {
 }
 
 async function kz66(): Promise<number> {
-  const report = await buildUstvaReport(2026, 1, "accrual");
+  const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
   return report.rows.find((r) => r.kz === "66")!.amount;
 }
 

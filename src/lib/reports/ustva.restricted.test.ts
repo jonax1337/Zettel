@@ -37,7 +37,7 @@ function seedExpense(...euerKz: string[]): void {
 }
 
 async function kz(code: string): Promise<number> {
-  const report = await buildUstvaReport(2026, 1, "accrual");
+  const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
   return report.rows.find((r) => r.kz === code)!.amount;
 }
 

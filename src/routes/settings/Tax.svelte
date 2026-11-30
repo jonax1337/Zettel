@@ -5,6 +5,7 @@
   import type { Settings } from "$lib/db/schema";
   import { Input, Select, Textarea, FormSection, FieldGrid, Field, CheckField } from "$lib/ui";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
+  import { FEDERAL_STATES, toElsterTaxNumber } from "$lib/elster/tax-number";
 
   type Choice<T> = { value: T; label: string }[];
 
@@ -20,6 +21,12 @@
     { value: "accrual", label: "Soll-Versteuerung (nach Rechnungsdatum, Standard)" },
     { value: "cash", label: "Ist-Versteuerung (nach Zahlungseingang, § 20 UStG)" },
   ];
+  const vatFilingPeriodItems: Choice<Settings["vatFilingPeriod"]> = [
+    { value: "quarter", label: "Quartal" },
+    { value: "month", label: "Monat" },
+    { value: "none", label: "keine Voranmeldung (vom Finanzamt befreit)" },
+  ];
+  const federalStateItems: Choice<string> = FEDERAL_STATES.map((state) => ({ value: state.code, label: state.name }));
   const churchRateItems: Choice<string> = [
     { value: "0", label: "keine Kirchensteuer" },
     { value: "0.08", label: "8 % (BY, BW)" },
@@ -28,6 +35,13 @@
 
   // The status is saved on its own, from a date on; the form only follows it.
   let isKleinunternehmer = $state<boolean | null>(null);
+
+  /** The tax number as ELSTER expects it, or why it cannot be derived yet. */
+  function elsterTaxNumberHint(s: Settings): string {
+    if (!s.taxNumber.trim()) return "Für die Voranmeldung als XML-Datei.";
+    const converted = toElsterTaxNumber(s.taxNumber, s.taxOfficeState);
+    return converted.ok ? `Steuernummer im ELSTER-Format: ${converted.value}` : converted.reason;
+  }
 </script>
 
 <SettingsFormPage
@@ -48,6 +62,9 @@
           Für E-Rechnungen nach EN 16931 (BR-CO-26) brauchst du mindestens eine der beiden Angaben.
           Kleinunternehmer:innen geben die Steuernummer an. Die USt-IdNr. brauchst du für Reverse-Charge-Rechnungen.
         </p>
+        <Field label="Bundesland des Finanzamts" hint={elsterTaxNumberHint(s)}>
+          <Select items={federalStateItems} bind:value={s.taxOfficeState} placeholder="Wählen…" />
+        </Field>
         <KleinunternehmerStatusField onchange={(value) => (isKleinunternehmer = value)} />
         {#if kleinunternehmer}
           <Field label="Hinweistext nach § 19 UStG" wide>
@@ -60,6 +77,13 @@
             hint="Ist-Versteuerung nur mit Genehmigung des Finanzamts (§ 20 UStG)."
           >
             <Select items={vatAccountingItems} bind:value={s.vatAccounting} />
+          </Field>
+          <Field
+            label="Voranmeldungszeitraum"
+            wide
+            hint="Wie im Schreiben des Finanzamts: monatlich bei mehr als 9.000 € Umsatzsteuer im Vorjahr, sonst vierteljährlich."
+          >
+            <Select items={vatFilingPeriodItems} bind:value={s.vatFilingPeriod} />
           </Field>
         {/if}
       </FieldGrid>
