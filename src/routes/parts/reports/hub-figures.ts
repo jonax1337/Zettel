@@ -15,7 +15,7 @@ export function ustvaFigure(report: UstvaReport, summary: UstvaSummary, nowUnix:
   if (summary.kind === "kleinunternehmerReverseCharge") {
     return {
       value: centsToEur(summary.payableCent),
-      caption: `Zahllast aus § 13b ${period}${since}`,
+      caption: `Zahllast aus Auslandsbezügen ${period}${since}`,
     };
   }
   return {

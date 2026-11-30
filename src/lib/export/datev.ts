@@ -50,8 +50,15 @@ export type DatevAccountMap = {
   expense7: number;
   /** Aufwand ohne Vorsteuerabzug (z. B. Kleinunternehmer-Lieferant). */
   expenseExempt: number;
-  /** Aufwand Reverse-Charge-Bezug (§ 13b UStG). */
-  expenseReverseCharge: number;
+  /** § 13b: sonstige Leistung eines im anderen EU-Land ansässigen Unternehmers, mit und ohne Vorsteuerabzug. */
+  expenseReverseChargeEu: number;
+  expenseReverseChargeEuNoInputVat: number;
+  /** § 13b: Leistung eines im Ausland (Drittland) ansässigen Unternehmers, mit und ohne Vorsteuerabzug. */
+  expenseReverseChargeThirdCountry: number;
+  expenseReverseChargeThirdCountryNoInputVat: number;
+  /** Innergemeinschaftlicher Erwerb zu 19 %, mit und ohne Vorsteuerabzug. */
+  expenseEuAcquisition: number;
+  expenseEuAcquisitionNoInputVat: number;
   /** Nicht abzugsfähiger Teil der Bewirtung (30 %). */
   entertainmentNondeductible: number;
   /** Geldkonten der Vorgänge. */
@@ -95,7 +102,12 @@ export const SKR03: DatevAccountMap = {
   expense19: 3400,
   expense7: 3300,
   expenseExempt: 3200,
-  expenseReverseCharge: 3123,
+  expenseReverseChargeEu: 3123,
+  expenseReverseChargeEuNoInputVat: 3143,
+  expenseReverseChargeThirdCountry: 3125,
+  expenseReverseChargeThirdCountryNoInputVat: 3145,
+  expenseEuAcquisition: 3425,
+  expenseEuAcquisitionNoInputVat: 3435,
   entertainmentNondeductible: 4654,
   bank: 1200,
   cash: 1000,
@@ -129,7 +141,12 @@ export const SKR04: DatevAccountMap = {
   expense19: 5400,
   expense7: 5300,
   expenseExempt: 5200,
-  expenseReverseCharge: 5923,
+  expenseReverseChargeEu: 5923,
+  expenseReverseChargeEuNoInputVat: 5943,
+  expenseReverseChargeThirdCountry: 5925,
+  expenseReverseChargeThirdCountryNoInputVat: 5945,
+  expenseEuAcquisition: 5425,
+  expenseEuAcquisitionNoInputVat: 5435,
   entertainmentNondeductible: 6644,
   bank: 1800,
   cash: 1600,
@@ -353,8 +370,22 @@ function bookingsForInvoice(input: DatevInvoiceInput, accounts: DatevAccountMap)
   }));
 }
 
+/**
+ * The account of a reverse-charge purchase: by the kind of purchase, and without Vorsteuer when its date falls in
+ * the time as Kleinunternehmer, who owes the tax but cannot deduct it.
+ */
+function reverseChargeExpenseAccount(input: DatevExpenseInput, accounts: DatevAccountMap): number {
+  const { reverseChargeType, supplyKind } = input.expense;
+  const noInputVat = input.isKleinunternehmer;
+  if (reverseChargeType === "third_country") {
+    return noInputVat ? accounts.expenseReverseChargeThirdCountryNoInputVat : accounts.expenseReverseChargeThirdCountry;
+  }
+  if (supplyKind === "goods") return noInputVat ? accounts.expenseEuAcquisitionNoInputVat : accounts.expenseEuAcquisition;
+  return noInputVat ? accounts.expenseReverseChargeEuNoInputVat : accounts.expenseReverseChargeEu;
+}
+
 function expenseAccountFor(vatRate: number, input: DatevExpenseInput, accounts: DatevAccountMap): number {
-  if (input.expense.isReverseCharge) return accounts.expenseReverseCharge;
+  if (input.expense.isReverseCharge) return reverseChargeExpenseAccount(input, accounts);
   if (input.isKleinunternehmer) return accounts.expenseExempt;
   if (vatRate === 19) return accounts.expense19;
   if (vatRate === 7) return accounts.expense7;

@@ -260,6 +260,33 @@ describe("buildDatevCsv (bookings)", () => {
       ["23,80", "4930"],
     ]);
   });
+
+  it.each([
+    ["intra_eu", "services", false, "3123"],
+    ["third_country", "services", false, "3125"],
+    ["intra_eu", "goods", false, "3425"],
+    ["intra_eu", "services", true, "3143"],
+    ["third_country", "services", true, "3145"],
+    ["intra_eu", "goods", true, "3435"],
+  ] as const)("books a reverse-charge expense (%s, %s, Kleinunternehmer %s) on account %s", (type, kind, ku, account) => {
+    const expense = {
+      expense: {
+        number: "ER-3",
+        internalNumber: "EX-2026-0003",
+        issueDate,
+        isReverseCharge: true,
+        reverseChargeType: type,
+        supplyKind: kind,
+        status: "open",
+      },
+      items: [{ lineTotal: 10000, vatRate: 0, datevAccount: null }],
+      vendorName: "Lieferant",
+      vendorVatId: "ATU12345678",
+      isKleinunternehmer: ku,
+    } as never;
+    const rows = bookingRows(buildDatevCsv({ expenses: [expense] }, opts, now));
+    expect(rows.map((r) => [r[COLUMN_AMOUNT], r[COLUMN_ACCOUNT]])).toEqual([["100,00", account]]);
+  });
 });
 
 describe("datevRangeError", () => {

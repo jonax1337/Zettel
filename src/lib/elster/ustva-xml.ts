@@ -6,7 +6,7 @@
  * außer Kennzahl 09 (ELSTER-Hilfe „Benutzeranleitung zum Hochladen von Formulardaten“).
  * Aufbau und Pflichtangaben folgen dem UStVA-Schema und der Jahresdokumentation im
  * ERiC-Paket: Kennzahl 09, 83 und der Datenlieferant (Name, Straße, PLZ, Ort) sind Pflicht,
- * 46/47 und 84/85 stehen nur gemeinsam, Nullwerte bleiben weg. Den `Unternehmer`-Block lässt
+ * 46/47 und 84/85 stehen nur gemeinsam, 61 nicht ohne 89, Nullwerte bleiben weg. Den `Unternehmer`-Block lässt
  * Zettel weg; die Hausnummer müsste dort getrennt und rein numerisch stehen.
  */
 import type { Settings } from "$lib/db/schema";
@@ -24,12 +24,18 @@ export const USTVA_XML_YEARS: readonly number[] = [2024, 2025, 2026];
 const PORTAL_IGNORED_MANUFACTURER_ID = "74931";
 
 /** The Kennzahlen Zettel fills, in the order of the schema (identical for 2024 to 2026). */
-const KZ_ORDER = ["21", "41", "43", "45", "46", "47", "66", "67", "81", "83", "84", "85", "86"] as const;
+const KZ_ORDER = ["21", "41", "43", "45", "46", "47", "61", "66", "67", "81", "83", "84", "85", "86", "89"] as const;
 /** Base and tax that ELSTER only accepts together. */
 const KZ_PAIRS: [base: string, tax: string][] = [
   ["46", "47"],
   ["84", "85"],
 ];
+/**
+ * Vorsteuer from an innergemeinschaftlicher Erwerb (61) needs the Erwerb (89) beside it, even when a small
+ * Erwerb truncates to 0 € (rule UstVA_Kz61_ohne_Kz89_Kz93_Kz95). Not the other way: a Kleinunternehmer
+ * declares 89 without 61.
+ */
+const KZ_REQUIRED_BY: [required: string, by: string][] = [["89", "61"]];
 const KZ_PAYABLE = "83";
 
 /** Field lengths of the DatenLieferant (Jahresdokumentation UStVA, sheet „Felder“). */
@@ -77,10 +83,11 @@ export function ustvaFiledValues(report: UstvaReport, summary: UstvaSummary): Us
   const amounts = new Map(report.rows.map((row) => [row.kz, row.amount]));
   const filled = (kz: string) => (amounts.get(kz) ?? 0) !== 0;
   const pairedWithFilled = (kz: string) => KZ_PAIRS.some((pair) => pair.includes(kz) && pair.some(filled));
+  const requiredByFilled = (kz: string) => KZ_REQUIRED_BY.some(([required, by]) => required === kz && filled(by));
   const kennzahlen: Record<string, number> = {};
   for (const kz of KZ_ORDER) {
     if (kz === KZ_PAYABLE) continue;
-    if (filled(kz) || pairedWithFilled(kz)) kennzahlen[kz] = amounts.get(kz) ?? 0;
+    if (filled(kz) || pairedWithFilled(kz) || requiredByFilled(kz)) kennzahlen[kz] = amounts.get(kz) ?? 0;
   }
   return { kennzahlen, payableCent: summary.payableCent };
 }
@@ -131,7 +138,9 @@ function supplierProblems(supplier: Supplier): string[] {
 export function ustvaXmlProblems(report: UstvaReport, summary: UstvaSummary, settings: Settings): string[] {
   if (summary.kind === "kleinunternehmer") return ["Als Kleinunternehmer gibst du für diesen Zeitraum keine Voranmeldung ab."];
   if (summary.kind === "kleinunternehmerReverseCharge") {
-    return ["Für Kleinunternehmer mit Bezügen nach § 13b UStG schreibt Zettel noch keine XML-Datei; trag die Werte in Mein ELSTER ein."];
+    return [
+      "Für Kleinunternehmer mit Bezügen nach § 13b UStG oder innergemeinschaftlichem Erwerb schreibt Zettel noch keine XML-Datei; trag die Werte in Mein ELSTER ein.",
+    ];
   }
   const problems: string[] = [];
   if (!USTVA_XML_YEARS.includes(report.period.year)) {

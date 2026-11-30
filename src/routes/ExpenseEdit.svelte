@@ -27,7 +27,6 @@
   import {
     Button,
     CatalogPicker,
-    Checkbox,
     ConfirmDialog,
     DatePicker,
     DropdownItem,
@@ -65,9 +64,13 @@
     commitPendingPrices,
     emptyExpenseForm,
     emptyItemRow,
+    applyVatTreatment,
+    EXPENSE_VAT_TREATMENT_HINTS,
+    EXPENSE_VAT_TREATMENT_ITEMS,
     isReverseCharge,
     itemInputFromRow,
     itemRowFromStored,
+    vatTreatmentOf,
     type ExpenseFormState,
   } from "./parts/expense/expense-form";
   import {
@@ -135,6 +138,7 @@
 
   const fieldErrors = $derived(attempted ? validateExpenseForm(form) : {});
   const reverseCharge = $derived(isReverseCharge(form));
+  const vatTreatment = $derived(vatTreatmentOf(form));
   const selectedVendor = $derived(vendors.find((v) => String(v.id) === form.vendorId) ?? null);
   const totals = $derived(computeTotals(form.items, { isReverseCharge: reverseCharge }));
   const editable = $derived(
@@ -250,6 +254,7 @@
     form.dueDateIso = expense.dueDate ? toIsoDate(expense.dueDate) : "";
     form.notes = expense.notes ?? "";
     form.reverseChargeType = expense.reverseChargeType;
+    form.supplyKind = expense.supplyKind;
     form.items = items.map(itemRowFromStored);
   }
 
@@ -373,6 +378,7 @@
       dueDate: form.dueDateIso ? fromIsoDate(form.dueDateIso) : null,
       notes: form.notes.trim() || null,
       reverseChargeType: form.reverseChargeType,
+      supplyKind: form.supplyKind,
       pdfPath,
       items: form.items.map(itemInputFromRow),
     };
@@ -670,18 +676,13 @@
           Position
         </Button>
       {/snippet}
-      <div class="mb-4 flex items-center gap-2">
-        <Checkbox
-          id="rc"
+      <Field label="Umsatzsteuer" hint={EXPENSE_VAT_TREATMENT_HINTS[vatTreatment]} class="mb-4 max-w-2xl">
+        <Select
+          items={EXPENSE_VAT_TREATMENT_ITEMS}
+          bind:value={() => vatTreatment, (treatment) => applyVatTreatment(form, treatment)}
           disabled={!editable}
-          bind:checked={
-            () => reverseCharge, (checked) => (form.reverseChargeType = checked ? "intra_eu" : "none")
-          }
         />
-        <label for="rc" class="cursor-pointer select-none text-sm">
-          Reverse-Charge (Steuerschuldnerschaft des Leistungsempfängers)
-        </label>
-      </div>
+      </Field>
       <ExpenseItemsTable
         bind:items={form.items}
         {editable}

@@ -310,7 +310,10 @@
       <p>
         Kontenmapping {skr}: Debitor {accounts.debitor}, Kreditor {accounts.kreditor}, Erlöse 19 % {accounts.revenue19}
         und 7 % {accounts.revenue7}, Aufwand 19 % {accounts.expense19} und 7 % {accounts.expense7}, § 13b-Aufwand
-        {accounts.expenseReverseCharge}. Vorgänge: Bank {accounts.bank}, Kasse {accounts.cash}, Privatentnahmen
+        {accounts.expenseReverseChargeEu} (EU) und {accounts.expenseReverseChargeThirdCountry} (Drittland),
+        innergemeinschaftlicher Erwerb {accounts.expenseEuAcquisition}; als Kleinunternehmer ohne Vorsteuer
+        {accounts.expenseReverseChargeEuNoInputVat}, {accounts.expenseReverseChargeThirdCountryNoInputVat} und
+        {accounts.expenseEuAcquisitionNoInputVat}. Vorgänge: Bank {accounts.bank}, Kasse {accounts.cash}, Privatentnahmen
         {accounts.privateWithdrawal}, Privateinlagen {accounts.privateDeposit}, Privatsteuern {accounts.privateTaxes},
         Umsatzsteuer-Vorauszahlungen {accounts.vatPrepayment}, Gewerbesteuer {accounts.tradeTax}. Nicht abziehbare
         Bewirtung {accounts.entertainmentNondeductible}. Pauschalen: Homeoffice {accounts.homeOfficeDay}, Arbeitszimmer

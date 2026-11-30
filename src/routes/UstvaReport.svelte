@@ -197,18 +197,18 @@
       {@const noun = vatPeriodNoun(report.period)}
       {#if summary.kind === "computed"}
         <StatRow>
-          <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47 und 85" />
-          <Stat label="Abziehbare Vorsteuer" value={centsToEur(summary.inputVatCent)} hint="KZ 66 und 67" />
+          <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47, 85 und 89" />
+          <Stat label="Abziehbare Vorsteuer" value={centsToEur(summary.inputVatCent)} hint="KZ 61, 66 und 67" />
           <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(Math.abs(summary.payableCent))} hint="KZ 83" />
         </StatRow>
       {:else if summary.kind === "kleinunternehmerReverseCharge"}
         <StatRow>
-          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(summary.payableCent)} hint="KZ 47 und 85" />
+          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(summary.payableCent)} hint="aus KZ 47, 85 und 89" />
         </StatRow>
         <Notice>
-          Im ganzen {noun} Kleinunternehmer (§ 19 UStG), aber mit Bezügen nach § 13b UStG: Die Umsatzsteuer darauf
-          schuldest du selbst und kannst sie nicht als Vorsteuer abziehen. Für diesen Zeitraum gibst du deshalb eine
-          Voranmeldung ab (§ 18 Abs. 4a UStG).
+          Im ganzen {noun} Kleinunternehmer (§ 19 UStG), aber mit Bezügen nach § 13b UStG oder innergemeinschaftlichem
+          Erwerb: Die Umsatzsteuer darauf schuldest du selbst und kannst sie nicht als Vorsteuer abziehen. Für diesen
+          Zeitraum gibst du deshalb eine Voranmeldung ab (§ 18 Abs. 4a UStG).
         </Notice>
       {:else}
         <Notice>

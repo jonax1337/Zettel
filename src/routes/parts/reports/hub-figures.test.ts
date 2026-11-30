@@ -35,10 +35,10 @@ describe("ustvaFigure", () => {
     });
   });
 
-  it("shows the § 13b tax a Kleinunternehmer owes", () => {
+  it("shows the tax a Kleinunternehmer owes on purchases from abroad", () => {
     expect(ustvaFigure(quarter4, { kind: "kleinunternehmerReverseCharge", payableCent: 9_500 }, at(2026, 11, 27))).toEqual({
       value: centsToEur(9_500),
-      caption: "Zahllast aus § 13b im 4. Quartal bisher",
+      caption: "Zahllast aus Auslandsbezügen im 4. Quartal bisher",
     });
   });
 

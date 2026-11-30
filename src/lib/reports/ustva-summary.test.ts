@@ -79,6 +79,12 @@ function seedExpense(number: string, net: number, vat: number, reverseCharge = f
     .run(Number(lastInsertRowid), net);
 }
 
+/** Goods from an EU supplier without Umsatzsteuer: an innergemeinschaftlicher Erwerb. */
+function seedEuAcquisition(number: string, net: number, day = 10): void {
+  seedExpense(number, net, 0, true, day);
+  db().prepare("UPDATE expenses SET supply_kind = 'goods' WHERE internal_number = ?").run(number);
+}
+
 beforeEach(() => {
   sqlite.current = migratedDatabase();
   db().exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')");
@@ -179,6 +185,40 @@ describe("summarizeUstva on a migrated database", () => {
     expect(summary).toEqual({ kind: "computed", outputVatCent: 5_700, inputVatCent: 3_800, payableCent: 1_900 });
   });
 
+  it("declares an innergemeinschaftlicher Erwerb in 89 and deducts its tax in 61, apart from § 13b", async () => {
+    seedEuAcquisition("EX-IGE", 100_050);
+    seedExpense("EX-RC", 50_000, 0, true);
+    const { report, summary } = await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER });
+    const amounts = Object.fromEntries(report.rows.map((row) => [row.kz, row.amount]));
+
+    // 1.000,50 EUR truncate to 1.000 EUR; ELSTER takes 19 % of that, which 61 deducts again.
+    expect([amounts["89"], amounts["61"]]).toEqual([100_000, 19_000]);
+    expect([amounts["46"], amounts["47"], amounts["67"]]).toEqual([50_000, 9_500, 9_500]);
+    expect(summary).toEqual({ kind: "computed", outputVatCent: 28_500, inputVatCent: 28_500, payableCent: 0 });
+  });
+
+  it("owes the tax on an innergemeinschaftlicher Erwerb as a Kleinunternehmer, without deducting it", async () => {
+    seedEuAcquisition("EX-IGE", 50_000);
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    const { report, summary } = await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER });
+    const amounts = Object.fromEntries(report.rows.map((row) => [row.kz, row.amount]));
+
+    expect([amounts["89"], amounts["61"], amounts["46"]]).toEqual([50_000, 0, 0]);
+    expect(summary).toEqual({ kind: "kleinunternehmerReverseCharge", payableCent: 9_500 });
+  });
+
+  it("deducts the tax on an innergemeinschaftlicher Erwerb only after the Kleinunternehmer status ends", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${inQuarter(15) - 12 * 3600}, 0)`);
+    seedEuAcquisition("EX-IGE-BEFORE", 10_000, 10);
+    seedEuAcquisition("EX-IGE-AFTER", 20_000, 20);
+    const { report, summary } = await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER });
+    const amounts = Object.fromEntries(report.rows.map((row) => [row.kz, row.amount]));
+
+    expect([amounts["89"], amounts["61"]]).toEqual([30_000, 3_800]);
+    expect(summary).toEqual({ kind: "computed", outputVatCent: 5_700, inputVatCent: 3_800, payableCent: 1_900 });
+  });
+
   it("computes a quarter in which the Kleinunternehmer status ends, with input VAT only from after the switch", async () => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${inQuarter(15) - 12 * 3600}, 0)`);
@@ -194,11 +234,11 @@ describe("summarizeUstva on a migrated database", () => {
 });
 
 describe("summarizeUstva", () => {
-  const TAX_KZ = ["47", "85", "66", "67"];
+  const TAX_KZ = ["47", "85", "61", "66", "67"];
   function row(kz: string, amount: number): UstvaRow {
     return { kz, label: kz, amount, wholeEuros: !TAX_KZ.includes(kz), computedFrom: "" };
   }
-  const noReverseCharge = [row("47", 0), row("85", 0), row("67", 0)];
+  const noReverseCharge = [row("47", 0), row("85", 0), row("67", 0), row("89", 0), row("61", 0)];
   function report(rows: UstvaRow[]): UstvaReport {
     return { period: { year: YEAR, kind: "quarter", index: QUARTER }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows };
   }
@@ -215,11 +255,19 @@ describe("summarizeUstva", () => {
     const summary = summarizeUstva(
       report([
         row("81", 10_000), row("86", 0), row("46", 999_900), row("41", 555_500), row("66", 0),
-        row("47", 190), row("85", 95), row("67", 285),
+        row("47", 190), row("85", 95), row("67", 285), row("89", 0), row("61", 0),
       ]),
       false,
     );
     expect(summary).toEqual({ kind: "computed", outputVatCent: 1_900 + 285, inputVatCent: 285, payableCent: 1_900 });
+  });
+
+  it("adds 19 % of the whole-euro Erwerb in 89 to the Umsatzsteuer and its Vorsteuer from 61", () => {
+    const summary = summarizeUstva(
+      report([row("81", 0), row("86", 0), row("66", 0), row("47", 0), row("85", 0), row("67", 0), row("89", 12_300), row("61", 2_337)]),
+      false,
+    );
+    expect(summary).toEqual({ kind: "computed", outputVatCent: 2_337, inputVatCent: 2_337, payableCent: 0 });
   });
 
   it("refuses to compute when a Kennzahl is missing instead of counting it as zero", () => {
@@ -233,9 +281,16 @@ describe("summarizeUstva", () => {
   });
 
   it("leaves a Kleinunternehmer the § 13b tax of both Kennzahlen as Zahllast", () => {
-    expect(summarizeUstva(report([row("47", 190), row("85", 95), row("67", 0)]), true)).toEqual({
+    expect(summarizeUstva(report([row("47", 190), row("85", 95), row("67", 0), row("89", 0)]), true)).toEqual({
       kind: "kleinunternehmerReverseCharge",
       payableCent: 285,
+    });
+  });
+
+  it("leaves a Kleinunternehmer the tax on an innergemeinschaftlicher Erwerb as Zahllast", () => {
+    expect(summarizeUstva(report([row("47", 0), row("85", 0), row("89", 10_000)]), true)).toEqual({
+      kind: "kleinunternehmerReverseCharge",
+      payableCent: 1_900,
     });
   });
 });

@@ -426,6 +426,8 @@ export const expenses = sqliteTable("expenses", {
   }),
   lastValidatedAt: integer("last_validated_at"),
   lastValidationFindingsCount: integer("last_validation_findings_count"),
+  /** With reverse charge from the EU: goods are an innergemeinschaftlicher Erwerb, services a § 13b purchase. */
+  supplyKind: text("supply_kind", { enum: ["goods", "services"] }).notNull().default("services"),
 });
 
 export const expenseItems = sqliteTable("expense_items", {

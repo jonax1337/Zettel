@@ -44,6 +44,8 @@ const ROWS = [
   row("47", 9_500, false),
   row("84", 0),
   row("85", 0, false),
+  row("89", 0),
+  row("61", 0, false),
   row("66", 12_345, false),
   row("67", 9_500, false),
 ];
@@ -155,6 +157,21 @@ describe("ustvaFiledValues", () => {
     });
   });
 
+  it("keeps the Erwerb in 89 beside its Vorsteuer in 61, even when it truncates to 0 €", () => {
+    const rows = [row("81", 100_000), row("89", 0), row("61", 19, false)];
+
+    expect(ustvaFiledValues(report(rows), COMPUTED)?.kennzahlen).toEqual({ "81": 100_000, "89": 0, "61": 19 });
+  });
+
+  it("files a Kleinunternehmer's Erwerb in 89 without a 61", () => {
+    const rows = [row("89", 50_000), row("61", 0, false)];
+
+    expect(ustvaFiledValues(report(rows), { kind: "kleinunternehmerReverseCharge", payableCent: 9_500 })).toEqual({
+      kennzahlen: { "89": 50_000 },
+      payableCent: 9_500,
+    });
+  });
+
   it("has nothing to file for a Kleinunternehmer without § 13b purchases", () => {
     expect(ustvaFiledValues(report(ROWS), { kind: "kleinunternehmer" })).toBeNull();
   });
@@ -174,6 +191,18 @@ describe("ustvaFiledValues", () => {
     expect(sameFiledValues(filed, { kennzahlen: { "81": 100_000 }, payableCent: 19_000 })).toBe(true);
     expect(sameFiledValues(filed, { kennzahlen: { "81": 100_000, "66": 500 }, payableCent: 19_000 })).toBe(false);
     expect(sameFiledValues(filed, { kennzahlen: { "81": 100_000 }, payableCent: 18_500 })).toBe(false);
+  });
+});
+
+describe("buildUstvaXml with an innergemeinschaftlicher Erwerb", () => {
+  it("writes 61 before 66 and 89 after 86, as the schema orders them", () => {
+    const rows = [row("81", 100_000), row("86", 10_000), row("89", 20_000), row("61", 3_800, false), row("66", 500, false)];
+    const xml = buildUstvaXml({ report: report(rows), summary: COMPUTED, settings: SETTINGS, isCorrection: false, createdOn: CREATED });
+    const kennzahlen = [...xml.matchAll(/<Kz(\d+)>/g)].map((match) => match[1]);
+
+    expect(kennzahlen).toEqual(["09", "61", "66", "81", "83", "86", "89"]);
+    expect(xml).toContain("<Kz89>200</Kz89>");
+    expect(xml).toContain("<Kz61>38.00</Kz61>");
   });
 });
 

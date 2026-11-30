@@ -180,6 +180,7 @@ describe("expenses with payments", () => {
         dueDate: null,
         notes: null,
         reverseChargeType: "none",
+        supplyKind: "services",
         pdfPath: null,
         items: [],
       }),
