@@ -1,0 +1,183 @@
+import type { YearEndFacts } from "$lib/reports/year-end";
+import { vatPeriodLabel } from "$lib/reports/vat-period";
+import type { StatusTable } from "$lib/ui/status-meta";
+import { formatDate } from "$lib/utils/date";
+import { pluralize } from "../entity/format";
+
+/** done: nothing left; open: to settle before filing; note: worth knowing, nothing to do. */
+export type YearEndCheckState = "done" | "open" | "note";
+
+export const CHECK_STATE: StatusTable<YearEndCheckState> = {
+  done: { label: "Erledigt", variant: "paid" },
+  open: { label: "Offen", variant: "open" },
+  note: { label: "Hinweis", variant: "calm" },
+};
+
+export type YearEndCheck = {
+  id: string;
+  state: YearEndCheckState;
+  title: string;
+  detail?: string;
+  link?: { label: string; href: string };
+};
+
+const count = (n: number, singular: string, plural: string) => `${n} ${pluralize(n, singular, plural)}`;
+
+function bankCheck({ bank, year }: YearEndFacts): YearEndCheck {
+  const link = { label: "Bank-Abgleich", href: "/bank-import" };
+  if (bank.total === 0) {
+    return {
+      id: "bank",
+      state: "open",
+      title: `Keine Kontoumsätze für ${year} eingelesen`,
+      detail: "Lies die Auszüge des ganzen Jahres ein: Erst dann zeigt sich, ob jede Zahlung als Beleg oder Vorgang erfasst ist.",
+      link,
+    };
+  }
+  if (bank.open > 0) {
+    return {
+      id: "bank",
+      state: "open",
+      title: `${count(bank.open, "Kontoumsatz ist", "Kontoumsätze sind")} nicht zugeordnet`,
+      detail: "Ordne jeden einer Rechnung, Ausgabe oder einem Vorgang zu oder markiere ihn als „kein Betriebsvorgang“.",
+      link,
+    };
+  }
+  return {
+    id: "bank",
+    state: "done",
+    title: "Alle Kontoumsätze zugeordnet",
+    detail: `${count(bank.total, "Kontoumsatz", "Kontoumsätze")} im Jahr`,
+  };
+}
+
+function draftsCheck({ invoiceDrafts, expenseDrafts, year }: YearEndFacts): YearEndCheck {
+  if (invoiceDrafts + expenseDrafts === 0) return { id: "drafts", state: "done", title: `Keine Entwürfe aus ${year}` };
+  const parts = [
+    invoiceDrafts > 0 ? count(invoiceDrafts, "Rechnungsentwurf", "Rechnungsentwürfe") : null,
+    expenseDrafts > 0 ? count(expenseDrafts, "Ausgabenentwurf", "Ausgabenentwürfe") : null,
+  ].filter((part) => part !== null);
+  return {
+    id: "drafts",
+    state: "open",
+    title: `${parts.join(" und ")} aus ${year}`,
+    detail: "Entwürfe zählen nirgends. Stelle sie aus, erfasse sie oder verwirf sie.",
+    link: invoiceDrafts > 0 ? { label: "Rechnungen", href: "/invoices" } : { label: "Ausgaben", href: "/expenses" },
+  };
+}
+
+function documentsCheck({ expensesWithoutDocument }: YearEndFacts): YearEndCheck {
+  if (expensesWithoutDocument === 0) return { id: "documents", state: "done", title: "Jede Ausgabe hat einen Beleg" };
+  return {
+    id: "documents",
+    state: "open",
+    title: `${count(expensesWithoutDocument, "Ausgabe", "Ausgaben")} ohne Beleg`,
+    detail: "Jede Ausgabe braucht einen Beleg. Hänge die Rechnung an, damit sie im Archiv liegt.",
+    link: { label: "Ausgaben", href: "/expenses" },
+  };
+}
+
+function unpaidNote({ unpaidInvoices, unpaidExpenses, year }: YearEndFacts): YearEndCheck[] {
+  if (unpaidInvoices + unpaidExpenses === 0) return [];
+  const parts = [
+    unpaidInvoices > 0 ? count(unpaidInvoices, "Rechnung", "Rechnungen") : null,
+    unpaidExpenses > 0 ? count(unpaidExpenses, "Ausgabe", "Ausgaben") : null,
+  ].filter((part) => part !== null);
+  return [
+    {
+      id: "unpaid",
+      state: "note",
+      title: `${parts.join(" und ")} aus ${year} noch offen`,
+      detail: "Sie zählen in der Anlage EÜR erst im Jahr, in dem sie bezahlt werden.",
+    },
+  ];
+}
+
+function vatReturnsCheck({ vatReturns, year }: YearEndFacts): YearEndCheck {
+  const link = { label: "UStVA", href: `/reports/ustva?year=${year}` };
+  const { unfiled, changed } = vatReturns;
+  if (changed.length > 0) {
+    return {
+      id: "vat-returns",
+      state: "open",
+      title: `${count(changed.length, "abgegebene Voranmeldung hat", "abgegebene Voranmeldungen haben")} sich geändert`,
+      detail: `${changed.map(vatPeriodLabel).join(", ")}: Gib berichtigte Voranmeldungen ab und vermerke sie.`,
+      link,
+    };
+  }
+  if (unfiled.length > 0) {
+    return {
+      id: "vat-returns",
+      state: "open",
+      title: `${count(unfiled.length, "Voranmeldung", "Voranmeldungen")} ohne Abgabevermerk`,
+      detail: unfiled.map((r) => vatPeriodLabel(r.period)).join(", "),
+      link,
+    };
+  }
+  return { id: "vat-returns", state: "done", title: "Keine Voranmeldung offen" };
+}
+
+function euerWarningsCheck({ euer, year }: YearEndFacts): YearEndCheck {
+  if (euer.warnings.length === 0) return { id: "euer-warnings", state: "done", title: "Anlage EÜR ohne Hinweise" };
+  const [first, ...rest] = euer.warnings;
+  return {
+    id: "euer-warnings",
+    state: "open",
+    title: `Anlage EÜR: ${count(euer.warnings.length, "Hinweis", "Hinweise")}`,
+    detail: rest.length > 0 ? `${first} (und ${rest.length} weitere)` : first,
+    link: { label: "Anlage EÜR", href: `/reports/euer?year=${year}` },
+  };
+}
+
+function euerFilingCheck({ filings, changedSinceFiling, year }: YearEndFacts, currentYear: number): YearEndCheck {
+  const link = { label: "Anlage EÜR", href: `/reports/euer?year=${year}` };
+  const last = filings.at(-1);
+  if (year >= currentYear) {
+    return { id: "euer-filing", state: "note", title: "Die Anlage EÜR gibst du nach dem Jahresende ab" };
+  }
+  if (!last) {
+    return {
+      id: "euer-filing",
+      state: "open",
+      title: `Anlage EÜR ${year} abgeben und vermerken`,
+      detail: "Wenn oben alles erledigt ist: Werte in Mein ELSTER eintragen oder der Steuerberatung geben, dann die Abgabe vermerken.",
+      link,
+    };
+  }
+  if (changedSinceFiling) {
+    return {
+      id: "euer-filing",
+      state: "open",
+      title: "Anlage EÜR hat sich seit der Abgabe geändert",
+      detail: `Abgegeben am ${formatDate(last.filedAt)}. Prüfe, ob du die Erklärung berichtigen musst.`,
+      link,
+    };
+  }
+  return { id: "euer-filing", state: "done", title: `Anlage EÜR am ${formatDate(last.filedAt)} abgegeben` };
+}
+
+function vatAnnualReturnNote({ regularTaxation, year }: YearEndFacts): YearEndCheck[] {
+  if (!regularTaxation) return [];
+  return [
+    {
+      id: "vat-annual-return",
+      state: "note",
+      title: `Umsatzsteuererklärung ${year}`,
+      detail: "Baut Zettel noch nicht. Die Werte der Voranmeldungen stehen in der UStVA und im Archiv.",
+    },
+  ];
+}
+
+/** The year-end checks in the order of the work: books complete, then the returns. */
+export function yearEndChecks(facts: YearEndFacts, currentYear: number): YearEndCheck[] {
+  return [
+    bankCheck(facts),
+    draftsCheck(facts),
+    documentsCheck(facts),
+    ...unpaidNote(facts),
+    vatReturnsCheck(facts),
+    euerWarningsCheck(facts),
+    euerFilingCheck(facts, currentYear),
+    ...vatAnnualReturnNote(facts),
+  ];
+}

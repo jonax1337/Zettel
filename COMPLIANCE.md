@@ -147,6 +147,12 @@ Auswertung → „Anlage EÜR" fasst Betriebseinnahmen und Betriebsausgaben eine
 - **Zeilennummern:** hinterlegt für die Formulare **2025** und **2026**; für andere Jahre zeigt Zettel das nächstliegende Formular und weist darauf hin. Welche Ausgabenkategorie in welcher Zeile erscheint, legst du unter Einstellungen → Ausgabenkategorien fest; Ausgaben ohne Kategorie landen in „Übrige unbeschränkt abziehbare Betriebsausgaben".
 - **Export:** nur als CSV, kein PDF.
 
+## Jahresabschluss
+
+Auswertungen → „Jahresabschluss“ prüft ein Jahr, bevor seine Anlage EÜR abgegeben wird: Kontoumsätze des Jahres (eingelesen und alle zugeordnet oder als „kein Betriebsvorgang“ markiert), Entwürfe von Rechnungen und Ausgaben, Ausgaben ohne Beleg, offene Rechnungen und Ausgaben (nur als Hinweis: sie zählen im Jahr der Zahlung), Voranmeldungen ohne Abgabevermerk oder mit geänderten Werten, die Hinweise der Anlage EÜR und ihren Abgabevermerk. Die Prüfliste sagt, was offen ist; sie gibt nichts ab und sperrt nichts.
+
+Das **Jahresarchiv** ist eine ZIP-Datei mit der Anlage EÜR und den Voranmeldungen des Jahres als CSV, den PDFs der Rechnungen und Ausgaben, die im Jahr ausgestellt oder bezahlt wurden (eine im Januar bezahlte Dezember-Rechnung liegt also in beiden Archiven), und den Übermittlungsprotokollen der Abgaben für das Jahr. `Pruefsummen.sha256` nennt die SHA-256-Prüfsumme jeder Datei. Aufgenommen werden nur Dateien unterhalb des Dokumente-Ordners; was fehlt oder außerhalb liegt, steht in `Fehlende-Dateien.txt`. Das Archiv hält den Stand zum Zeitpunkt des Erstellens fest und ersetzt weder das Backup noch die Aufbewahrung der Originale; Entwürfe, Angebote, Mahnungen und frühere PDF-Fassungen sind nicht enthalten.
+
 ## Steuer-Rücklage
 
 Die Berechnung der Steuer-Rücklage (Auswertungen → Steuer-Rücklage, Kurzfassung auf der Übersicht) nutzt den **§ 32a EStG-Tarif für VZ 2024, 2025 und 2026** (BMF-Bekanntmachung, hartcodiert). Sie ist eine **Schätzung**, kein Steuerbescheid:

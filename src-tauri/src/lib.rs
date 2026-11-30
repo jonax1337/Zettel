@@ -18,6 +18,7 @@ mod tenants;
 mod testutil;
 mod updates;
 mod validator;
+mod year_archive;
 
 /// `(version, description, file name without `.sql` in src/lib/db/migrations)`.
 /// Versions are `user_version` of the migration; the highest must equal
@@ -172,6 +173,7 @@ pub fn run() {
             fs_export::save_text_file,
             fs_export::save_binary_file,
             fs_export::import_filing_protocol,
+            year_archive::write_year_archive,
             fs_export::import_expense_pdf,
             fs_export::archive_pdf_version,
             fs_export::restore_pdf_version,

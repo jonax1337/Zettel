@@ -1,4 +1,5 @@
 import {
+  Archive,
   ArrowUpDown,
   BarChart3,
   Building2,
@@ -117,6 +118,13 @@ export const REPORT_PAGES: ReportPage[] = [
     label: "Anlage EÜR",
     description: "Einnahmen und Ausgaben des Jahres für die Einnahmenüberschussrechnung.",
     icon: FileSpreadsheet,
+  },
+  {
+    href: "/reports/year-end",
+    label: "Jahresabschluss",
+    description: "Prüfliste vor der Anlage EÜR, Ergebnis des Jahres und Jahresarchiv mit Prüfsummen.",
+    icon: Archive,
+    keywords: "jahr abschließen jahresarchiv archiv prüfsummen gobd",
   },
   {
     href: "/reports/taxes",

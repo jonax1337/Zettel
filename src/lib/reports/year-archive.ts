@@ -1,0 +1,75 @@
+/**
+ * The Jahresarchiv: the reports of a year as CSV and every Beleg and filing protocol that belongs to
+ * it, for the Rust command that packs them with SHA-256 checksums. A Beleg belongs to the year it
+ * was issued in and to every year with a payment on it, because the Anlage EÜR counts payments.
+ */
+import { periodForYear } from "$lib/dashboard/period";
+import { select } from "$lib/db/client";
+import { loadSettings } from "$lib/db/queries";
+import { ustvaXmlFileName } from "$lib/elster/ustva-xml";
+import { euerToCsv } from "./euer";
+import { buildEuerReport } from "./euer-load";
+import { loadUstvaPeriods, ustvaToCsv } from "./ustva";
+import { vatPeriodKind, vatPeriodsOfYear } from "./vat-period";
+
+export type ArchiveText = { name: string; content: string };
+
+export type YearArchive = {
+  texts: ArchiveText[];
+  /** Stored paths: absolute for Belege, relative to the documents root for protocols. */
+  files: string[];
+};
+
+async function documentPaths(year: number): Promise<string[]> {
+  const { start, end } = periodForYear(year);
+  const rows = await select<{ path: string }>(
+    `SELECT pdf_path AS path FROM invoices i
+       WHERE status <> 'draft' AND pdf_path IS NOT NULL
+         AND ((issue_date >= ? AND issue_date < ?)
+              OR EXISTS (SELECT 1 FROM invoice_payments p WHERE p.invoice_id = i.id AND p.paid_at >= ? AND p.paid_at < ?))
+     UNION
+     SELECT pdf_path FROM expenses e
+       WHERE status <> 'draft' AND pdf_path IS NOT NULL
+         AND ((issue_date >= ? AND issue_date < ?)
+              OR EXISTS (SELECT 1 FROM expense_payments p WHERE p.expense_id = e.id AND p.paid_at >= ? AND p.paid_at < ?))
+     UNION
+     SELECT protocol_path FROM vat_filings WHERE year = ? AND protocol_path IS NOT NULL
+     UNION
+     SELECT protocol_path FROM annual_filings WHERE year = ? AND protocol_path IS NOT NULL
+     ORDER BY path`,
+    [start, end, start, end, start, end, start, end, year, year],
+  );
+  return rows.map((r) => r.path);
+}
+
+function contentsNote(year: number, createdAt: Date): string {
+  return [
+    `Jahresarchiv ${year} aus Zettel, erstellt am ${createdAt.toLocaleDateString("de-DE")}.`,
+    "",
+    "Enthalten:",
+    `- Anlage EÜR ${year} und die Umsatzsteuer-Voranmeldungen des Jahres als CSV, wie Zettel sie beim Erstellen berechnet.`,
+    `- Die PDFs der Rechnungen und Ausgaben, die ${year} ausgestellt oder bezahlt wurden, in ihren Ordnern.`,
+    `- Die Übermittlungsprotokolle der Abgaben für ${year}.`,
+    "",
+    "Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei (prüfbar mit sha256sum -c).",
+    "Fehlende-Dateien.txt gibt es nur, wenn ein Beleg nicht gefunden oder außerhalb des Dokumente-Ordners lag.",
+    "",
+  ].join("\r\n");
+}
+
+export async function loadYearArchive(year: number, createdAt: Date): Promise<YearArchive> {
+  const { vatFilingPeriod } = await loadSettings();
+  const periods = vatPeriodsOfYear(year, vatPeriodKind(vatFilingPeriod));
+  const [euer, ustvas, files] = await Promise.all([buildEuerReport(year), loadUstvaPeriods(periods), documentPaths(year)]);
+  return {
+    texts: [
+      { name: "Inhalt.txt", content: contentsNote(year, createdAt) },
+      { name: `Anlage-EUER_${year}.csv`, content: euerToCsv(euer) },
+      ...ustvas.map(({ report }) => ({
+        name: `UStVA/${ustvaXmlFileName(report.period, false).replace(/\.xml$/, ".csv")}`,
+        content: ustvaToCsv(report),
+      })),
+    ],
+    files,
+  };
+}

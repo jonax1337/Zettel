@@ -114,7 +114,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.7 Schnittstellen und Exporte
 
-- Export: DATEV-Buchungsstapel (CSV), UStVA- und Anlage-EÜR-Auswertung (CSV), UStVA als XML für Mein ELSTER, Änderungsprotokoll (CSV), XRechnung-XML, Backup-ZIP.
+- Export: DATEV-Buchungsstapel (CSV), UStVA- und Anlage-EÜR-Auswertung (CSV), UStVA als XML für Mein ELSTER, Änderungsprotokoll (CSV), XRechnung-XML, Backup-ZIP, Jahresarchiv (ZIP mit Auswertungen, Belegen und Übermittlungsprotokollen eines Jahres und einer SHA-256-Prüfsumme je Datei; Auswertungen → Jahresabschluss).
 - Versand per E-Mail: Zettel übergibt PDF und Empfänger an das lokale Mail-Programm (kein SMTP, keine Kopie der Nachricht in Zettel). Die versendete E-Mail archivierst du im Mail-Programm (Aufbewahrung siehe 4.2).
 - Maschinelle Auswertbarkeit für Betriebsprüfungen (Datenzugriff Z1–Z3): [Vorgehen, z. B. Export als CSV/DATEV und Herausgabe der PDF-Belege auf Datenträger].
 
