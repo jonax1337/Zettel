@@ -70,6 +70,7 @@ type SettingsRow = {
   default_pdf_language: string | null;
   vat_accounting: string | null;
   vat_filing_period: string | null;
+  vat_deadline_extension: number | null;
   tax_office_state: string | null;
   mail_invoice_subject: string | null;
   mail_invoice_body: string | null;
@@ -177,6 +178,7 @@ function mapSettings(r: SettingsRow): Settings {
     defaultPdfLanguage: (r.default_pdf_language ?? d.defaultPdfLanguage) as Settings["defaultPdfLanguage"],
     vatAccounting: (r.vat_accounting ?? d.vatAccounting) as Settings["vatAccounting"],
     vatFilingPeriod: (r.vat_filing_period ?? d.vatFilingPeriod) as Settings["vatFilingPeriod"],
+    vatDeadlineExtension: r.vat_deadline_extension === 1,
     taxOfficeState: r.tax_office_state ?? "",
     mailInvoiceSubject: r.mail_invoice_subject,
     mailInvoiceBody: r.mail_invoice_body,
@@ -269,6 +271,7 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
     ["default_pdf_language", s.defaultPdfLanguage ?? d.defaultPdfLanguage],
     ["vat_accounting", s.vatAccounting ?? d.vatAccounting],
     ["vat_filing_period", s.vatFilingPeriod ?? d.vatFilingPeriod],
+    ["vat_deadline_extension", toSqlBool(s.vatDeadlineExtension)],
     ["tax_office_state", s.taxOfficeState ?? ""],
     ["mail_invoice_subject", blankToNull(s.mailInvoiceSubject)],
     ["mail_invoice_body", blankToNull(s.mailInvoiceBody)],

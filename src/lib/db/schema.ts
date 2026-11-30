@@ -106,6 +106,8 @@ export const settings = sqliteTable("settings", {
   defaultPdfLanguage: text("default_pdf_language", { enum: ["de", "en"] }).notNull().default("de"),
   vatAccounting: text("vat_accounting", { enum: ["accrual", "cash"] }).notNull().default("accrual"),
   vatFilingPeriod: text("vat_filing_period", { enum: ["month", "quarter", "none"] }).notNull().default("quarter"),
+  /** The Finanzamt extended every Voranmeldung deadline by a month (Dauerfristverlängerung, § 46 UStDV). */
+  vatDeadlineExtension: integer("vat_deadline_extension", { mode: "boolean" }).notNull().default(false),
   /** Land of the Finanzamt (two-letter code), for the tax number in ELSTER format. Empty until chosen. */
   taxOfficeState: text("tax_office_state").notNull().default(""),
   mailInvoiceSubject: text("mail_invoice_subject"),

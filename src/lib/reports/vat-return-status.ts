@@ -84,7 +84,7 @@ export async function loadVatReturnStatusOfYears(years: number[], now: number): 
     if (filing) {
       if (figures && differsFromFiling(figures, filing)) changed.push(period);
     } else if (!exempt && (figures === undefined || needsReturn(figures))) {
-      unfiled.push({ period, dueDate: vatReturnDueDate(period) });
+      unfiled.push({ period, dueDate: vatReturnDueDate(period, settings.vatDeadlineExtension) });
     }
   }
   return { unfiled, changed };

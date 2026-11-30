@@ -10,7 +10,7 @@
  * Zettel weg; die Hausnummer müsste dort getrennt und rein numerisch stehen.
  */
 import type { Settings } from "$lib/db/schema";
-import type { UstvaReport, UstvaSummary } from "$lib/reports/ustva";
+import { remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
 import { toElsterTaxNumber } from "./tax-number";
 
@@ -24,7 +24,7 @@ export const USTVA_XML_YEARS: readonly number[] = [2024, 2025, 2026];
 const PORTAL_IGNORED_MANUFACTURER_ID = "74931";
 
 /** The Kennzahlen Zettel fills, in the order of the schema (identical for 2024 to 2026). */
-const KZ_ORDER = ["21", "41", "43", "45", "46", "47", "61", "66", "67", "81", "83", "84", "85", "86", "89"] as const;
+const KZ_ORDER = ["21", "39", "41", "43", "45", "46", "47", "61", "66", "67", "81", "83", "84", "85", "86", "89"] as const;
 /** Base and tax that ELSTER only accepts together. */
 const KZ_PAIRS: [base: string, tax: string][] = [
   ["46", "47"],
@@ -89,7 +89,7 @@ export function ustvaFiledValues(report: UstvaReport, summary: UstvaSummary): Us
     if (kz === KZ_PAYABLE) continue;
     if (filled(kz) || pairedWithFilled(kz) || requiredByFilled(kz)) kennzahlen[kz] = amounts.get(kz) ?? 0;
   }
-  return { kennzahlen, payableCent: summary.payableCent };
+  return { kennzahlen, payableCent: remainingPayableCent(report, summary) };
 }
 
 export function sameFiledValues(a: UstvaFiledValues, b: UstvaFiledValues): boolean {

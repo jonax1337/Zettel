@@ -1,9 +1,15 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
-  import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
+  import { Button, Field, Input, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import { loadSettings } from "$lib/db/queries";
   import type { Settings } from "$lib/db/schema";
   import { listVatFilings, recordVatFiling, VAT_FILING_CHANNEL_LABELS, type VatFiling } from "$lib/db/vat-filings";
+  import {
+    ANNUAL_FILING_CHANNEL_LABELS,
+    listAnnualFilings,
+    recordAnnualFiling,
+    type AnnualFiling,
+  } from "$lib/db/annual-filings";
   import {
     buildUstvaXml,
     encodeLatin9,
@@ -15,6 +21,8 @@
   import {
     formatUstvaAmount,
     loadUstvaPeriod,
+    owesSpecialPrepayment,
+    remainingPayableCent,
     ustvaToCsv,
     VAT_ACCOUNTING_LABELS,
     type UstvaReport,
@@ -30,6 +38,7 @@
     type VatPeriod,
   } from "$lib/reports/vat-period";
   import { formatDate, nowUnix } from "$lib/utils/date";
+  import { loadSpecialPrepaymentProposal, type SpecialPrepaymentProposal } from "$lib/reports/vat-special-prepayment";
   import { centsToEur } from "$lib/utils/money";
   import { Download } from "$lib/brand-icons";
   import { untrack } from "svelte";
@@ -47,6 +56,9 @@
   import { intQueryParam } from "./invoice/route-query";
 
   const SELECTABLE_YEARS = 3;
+  const CENTS_PER_EURO = 100;
+
+  const isWholeEuroAmount = (euros: number | null): boolean => euros !== null && Number.isInteger(euros) && euros >= 0;
 
   const now = new Date();
   const currentYear = now.getFullYear();
@@ -63,6 +75,9 @@
   let saving = $state(false);
   let showEmptyRows = $state(false);
   let filingDialogOpen = $state(false);
+  let prepaymentDialogOpen = $state(false);
+  /** Whole euros as announced; the dialog starts from Zettel's proposal. */
+  let announcedPrepaymentEuros = $state<number | null>(null);
 
   const kind = $derived(vatPeriodKind(settings?.vatFilingPeriod ?? "quarter"));
   const isPeriodOfKind = (index: string) => Number(index) >= 1 && Number(index) <= vatPeriodsOfYear(currentYear, kind).length;
@@ -86,12 +101,25 @@
       .catch((e) => toast.error("Einstellungen nicht geladen", errorMessage(e)));
   });
 
-  type PageData = { report: UstvaReport; summary: UstvaSummary; filings: VatFiling[] };
+  type SpecialPrepayment = { proposal: SpecialPrepaymentProposal; filings: AnnualFiling[] };
+  type PageData = { report: UstvaReport; summary: UstvaSummary; filings: VatFiling[]; specialPrepayment: SpecialPrepayment | null };
+
+  /** Shown while the settings call for one, or when one was announced for the year anyway. */
+  async function loadSpecialPrepayment(companySettings: Settings, year: number): Promise<SpecialPrepayment | null> {
+    const filings = await listAnnualFilings("vat_special_prepayment", year);
+    if (!owesSpecialPrepayment(companySettings) && filings.length === 0) return null;
+    return { proposal: await loadSpecialPrepaymentProposal(year), filings };
+  }
+
   const ustva = createQueryState<PageData | null>(null, async () => {
     if (!settings) return null;
     const period = selected;
-    const [loaded, filings] = await Promise.all([loadUstvaPeriod(period), listVatFilings(period)]);
-    return { ...loaded, filings };
+    const [loaded, filings, specialPrepayment] = await Promise.all([
+      loadUstvaPeriod(period),
+      listVatFilings(period),
+      loadSpecialPrepayment(settings, period.year),
+    ]);
+    return { ...loaded, filings, specialPrepayment };
   });
   $effect(() => {
     ustva.reload();
@@ -199,7 +227,12 @@
         <StatRow>
           <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47, 85 und 89" />
           <Stat label="Abziehbare Vorsteuer" value={centsToEur(summary.inputVatCent)} hint="KZ 61, 66 und 67" />
-          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(Math.abs(summary.payableCent))} hint="KZ 83" />
+          {@const remaining = remainingPayableCent(report, summary)}
+          <Stat
+            label={payableLabel(remaining, running)}
+            value={centsToEur(Math.abs(remaining))}
+            hint={remaining === summary.payableCent ? "KZ 83" : "KZ 83, nach Abzug der Sondervorauszahlung"}
+          />
         </StatRow>
       {:else if summary.kind === "kleinunternehmerReverseCharge"}
         <StatRow>
@@ -328,6 +361,99 @@
         />
       {/if}
 
+      {#if ustva.data.specialPrepayment}
+        {@const { proposal, filings: announcements } = ustva.data.specialPrepayment}
+        <section class="mt-8" aria-labelledby="ustva-special-prepayment">
+          <div class="mb-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-2">
+            <h3 id="ustva-special-prepayment">Sondervorauszahlung {proposal.year}</h3>
+            <Button
+              variant="outline"
+              size="sm"
+              class="ml-auto"
+              onclick={() => {
+                announcedPrepaymentEuros = proposal.amountCent / CENTS_PER_EURO;
+                prepaymentDialogOpen = true;
+              }}
+              disabled={!exportable}
+            >
+              {announcements.length > 0 ? "Berichtigte Anmeldung vermerken" : "Anmeldung vermerken"}
+            </Button>
+          </div>
+          <p class="mb-2.5 max-w-[78ch] text-[13px] text-muted-foreground">
+            Ein Elftel der Vorauszahlungen {proposal.year - 1} von {centsToEur(proposal.baseCent)}:
+            <strong class="text-foreground">{centsToEur(proposal.amountCent)}</strong> in Kennzahl 38, anzumelden und zu
+            zahlen bis {formatDate(proposal.dueDate)}. Die Voranmeldung für Dezember zieht den vermerkten Betrag ab
+            (Kennzahl 39). Warst du {proposal.year - 1} nur einen Teil des Jahres tätig oder fängst du {proposal.year} an,
+            rechnest du selbst (§ 47 UStDV). Die Zahlung erfasst du unter Vorgänge als Steuerzahlung Umsatzsteuer für
+            {proposal.year}.
+          </p>
+          {#if announcements.length > 0}
+            <table class="data-list">
+              <thead>
+                <tr>
+                  <th>Angemeldet am</th>
+                  <th>Weg</th>
+                  <th>Transferticket</th>
+                  <th class="text-right">KZ 38</th>
+                  <th class="w-28"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each announcements as announcement (announcement.id)}
+                  <tr>
+                    <td class="tabular-nums">
+                      {formatDate(announcement.filedAt)}
+                      {#if announcement.isCorrection}<span class="text-[13px] text-muted-foreground">(berichtigt)</span>{/if}
+                    </td>
+                    <td>
+                      <div>{ANNUAL_FILING_CHANNEL_LABELS[announcement.channel]}</div>
+                      {#if announcement.note}<div class="text-[13px] text-muted-foreground">{announcement.note}</div>{/if}
+                    </td>
+                    <td class="tabular-nums">{announcement.transferTicket ?? "–"}</td>
+                    <td class="text-right whitespace-nowrap tabular-nums">{centsToEur(announcement.resultCent)}</td>
+                    <td class="text-right">
+                      {#if announcement.protocolPath}
+                        {@const protocolPath = announcement.protocolPath}
+                        <Button variant="ghost" size="sm" onclick={() => openFilingProtocol(protocolPath)}>Protokoll</Button>
+                      {/if}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        </section>
+        <FilingDialog
+          bind:open={prepaymentDialogOpen}
+          title={announcements.length > 0 ? "Berichtigte Anmeldung vermerken" : "Anmeldung vermerken"}
+          description={`Sondervorauszahlung ${proposal.year}. Trag den Betrag ein, den du angemeldet hast; die Voranmeldung für Dezember zieht ihn ab. Ein Vermerk lässt sich danach nicht mehr ändern.`}
+          channelLabels={ANNUAL_FILING_CHANNEL_LABELS}
+          protocolForm="ustva"
+          year={proposal.year}
+          complete={isWholeEuroAmount(announcedPrepaymentEuros)}
+          record={(entry) => {
+            const amountCent = (announcedPrepaymentEuros ?? 0) * CENTS_PER_EURO;
+            return recordAnnualFiling({
+              ...entry,
+              kind: "vat_special_prepayment",
+              year: proposal.year,
+              resultCent: amountCent,
+              kennzahlen: { "38": amountCent },
+            });
+          }}
+          onRecorded={() => ustva.reload()}
+        >
+          {#snippet fields()}
+            <Field
+              label="Angemeldete Sondervorauszahlung (Kennzahl 38)"
+              hint={`In ganzen Euro. Zettel schlägt ${centsToEur(proposal.amountCent)} vor.`}
+            >
+              <Input type="number" min="0" step="1" inputmode="numeric" bind:value={announcedPrepaymentEuros} />
+            </Field>
+          {/snippet}
+        </FilingDialog>
+      {/if}
+
       <div class="mt-5 max-w-[78ch] space-y-1.5 text-[13px] text-muted-foreground">
         <p>
           Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Abgeben musst du selbst: Die
@@ -337,8 +463,10 @@
         </p>
         <p>
           Sach- und Nutzungsentnahmen zählen nur, soweit sie als Pauschale (private Kfz-Nutzung) oder als Abgang im
-          Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorzeiträumen sind nicht enthalten, ebenso eine
-          Sondervorauszahlung (Kennzahl 39). Lass die Werte vor der Abgabe von deiner Steuerberatung prüfen.
+          Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorzeiträumen sind nicht enthalten. Eine
+          Sondervorauszahlung (Kennzahl 39) zieht Zettel ab, wenn unter Einstellungen › Steuern eine
+          Dauerfristverlängerung steht und ihre Anmeldung vermerkt ist. Lass die Werte vor der Abgabe von deiner
+          Steuerberatung prüfen.
         </p>
         <p>
           Was du für die Steuer beiseitelegen solltest, siehst du unter

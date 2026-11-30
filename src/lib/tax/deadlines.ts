@@ -1,9 +1,9 @@
 /**
- * When a Voranmeldung is due: on the tenth day after its month or quarter (§ 18 Abs. 1 UStG). A due
- * date on a Saturday, Sunday or public holiday moves to the next working day (§ 108 Abs. 3 AO).
- * Zettel knows the nationwide holidays only, so in a Land with a holiday of its own the date can be
- * a day early, never late. A Dauerfristverlängerung (§ 46 UStDV), which moves every date by a
- * month, is not supported yet.
+ * When a Voranmeldung is due: on the tenth day after its month or quarter (§ 18 Abs. 1 UStG), a month
+ * later under a Dauerfristverlängerung (§ 46 UStDV). The Sondervorauszahlung that comes with it for
+ * monthly filers is due on 10 February (§ 48 Abs. 2 UStDV). A due date on a Saturday, Sunday or
+ * public holiday moves to the next working day (§ 108 Abs. 3 AO). Zettel knows the nationwide
+ * holidays only, so in a Land with a holiday of its own the date can be a day early, never late.
  */
 import { vatPeriodSpan, type VatPeriod } from "$lib/reports/vat-period";
 import { toUnix } from "$lib/utils/date";
@@ -59,10 +59,22 @@ function isWorkday(date: Date): boolean {
   return date.getDay() !== SUNDAY && date.getDay() !== SATURDAY && !isNationwideHoliday(date);
 }
 
-/** Local midnight (unix seconds) of the day the Voranmeldung for `period` is due. */
-export function vatReturnDueDate(period: VatPeriod): number {
-  const dayAfter = new Date(vatPeriodSpan(period).end * 1000);
-  const due = new Date(dayAfter.getFullYear(), dayAfter.getMonth(), VAT_RETURN_DAY);
+const FEBRUARY = 1;
+
+/** Local midnight (unix seconds) of `due`, or of the next working day when it is none. */
+function onWorkday(due: Date): number {
   while (!isWorkday(due)) due.setDate(due.getDate() + 1);
   return toUnix(due);
+}
+
+/** Local midnight (unix seconds) of the day the Voranmeldung for `period` is due. */
+export function vatReturnDueDate(period: VatPeriod, hasDeadlineExtension: boolean): number {
+  const dayAfter = new Date(vatPeriodSpan(period).end * 1000);
+  const monthsAfter = hasDeadlineExtension ? 1 : 0;
+  return onWorkday(new Date(dayAfter.getFullYear(), dayAfter.getMonth() + monthsAfter, VAT_RETURN_DAY));
+}
+
+/** Local midnight (unix seconds) of the day the Sondervorauszahlung for `year` is due. */
+export function specialPrepaymentDueDate(year: number): number {
+  return onWorkday(new Date(year, FEBRUARY, VAT_RETURN_DAY));
 }

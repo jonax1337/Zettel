@@ -1,6 +1,6 @@
 import type { TaxRücklageResult } from "$lib/dashboard/tax";
 import type { EuerReport } from "$lib/reports/euer";
-import type { UstvaReport, UstvaSummary } from "$lib/reports/ustva";
+import { remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { vatPeriodPhrase } from "$lib/reports/vat-period";
 import { centsToEur } from "$lib/utils/money";
 import type { ReserveView } from "./reserve-summary";
@@ -18,9 +18,11 @@ export function ustvaFigure(report: UstvaReport, summary: UstvaSummary, nowUnix:
       caption: `Zahllast aus Auslandsbezügen ${period}${since}`,
     };
   }
+  // Kennzahl 83, as the report shows it: in December after the deduction of the Sondervorauszahlung.
+  const remaining = remainingPayableCent(report, summary);
   return {
-    value: centsToEur(Math.abs(summary.payableCent)),
-    caption: `${payableNoun(summary.payableCent)} ${period}${since}`,
+    value: centsToEur(Math.abs(remaining)),
+    caption: `${payableNoun(remaining)} ${period}${since}`,
   };
 }
 

@@ -3,7 +3,7 @@
   import PauschalReserveField from "./PauschalReserveField.svelte";
   import KleinunternehmerStatusField from "./KleinunternehmerStatusField.svelte";
   import type { Settings } from "$lib/db/schema";
-  import { Input, Select, Textarea, FormSection, FieldGrid, Field } from "$lib/ui";
+  import { CheckField, Input, Select, Textarea, FormSection, FieldGrid, Field } from "$lib/ui";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
   import { FEDERAL_STATES, toElsterTaxNumber } from "$lib/elster/tax-number";
 
@@ -85,6 +85,16 @@
           >
             <Select items={vatFilingPeriodItems} bind:value={s.vatFilingPeriod} />
           </Field>
+          {#if s.vatFilingPeriod !== "none"}
+            <CheckField
+              wide
+              bind:checked={s.vatDeadlineExtension}
+              label="Dauerfristverlängerung"
+              hint={s.vatFilingPeriod === "month"
+                ? "Jede Voranmeldung ist einen Monat später fällig (§ 46 UStDV). Bei monatlicher Abgabe gehört eine Sondervorauszahlung bis 10. Februar dazu: Zettel schlägt sie in der UStVA vor und zieht sie im Dezember ab."
+                : "Jede Voranmeldung ist einen Monat später fällig (§ 46 UStDV). Bei vierteljährlicher Abgabe ohne Sondervorauszahlung."}
+            />
+          {/if}
         {/if}
       </FieldGrid>
     </FormSection>

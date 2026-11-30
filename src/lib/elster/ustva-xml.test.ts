@@ -194,6 +194,18 @@ describe("ustvaFiledValues", () => {
   });
 });
 
+describe("buildUstvaXml with a Sondervorauszahlung", () => {
+  it("writes Kennzahl 39 after 21 and before 41 and takes it off Kennzahl 83", () => {
+    const rows = [row("21", 100_000), row("41", 50_000), row("81", 1_000_000), row("39", 34_500, false)];
+    const xml = buildUstvaXml({ report: report(rows), summary: COMPUTED, settings: SETTINGS, isCorrection: false, createdOn: CREATED });
+    const kennzahlen = [...xml.matchAll(/<Kz(\d+)>/g)].map((match) => match[1]);
+
+    expect(kennzahlen).toEqual(["09", "21", "39", "41", "81", "83"]);
+    expect(xml).toContain("<Kz39>345.00</Kz39>");
+    expect(xml).toContain(`<Kz83>${((177_655 - 34_500) / 100).toFixed(2)}</Kz83>`);
+  });
+});
+
 describe("buildUstvaXml with an innergemeinschaftlicher Erwerb", () => {
   it("writes 61 before 66 and 89 after 86, as the schema orders them", () => {
     const rows = [row("81", 100_000), row("86", 10_000), row("89", 20_000), row("61", 3_800, false), row("66", 500, false)];

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { VatPeriod } from "$lib/reports/vat-period";
 import { toUnix } from "$lib/utils/date";
-import { easterSunday, isNationwideHoliday, vatReturnDueDate } from "./deadlines";
+import { easterSunday, isNationwideHoliday, specialPrepaymentDueDate, vatReturnDueDate } from "./deadlines";
 
 const day = (year: number, month: number, date: number) => toUnix(new Date(year, month - 1, date));
 const month = (year: number, index: number): VatPeriod => ({ year, kind: "month", index });
@@ -30,17 +30,32 @@ describe("isNationwideHoliday", () => {
 
 describe("vatReturnDueDate", () => {
   it("is the tenth of the month after the period", () => {
-    expect(vatReturnDueDate(month(2026, 10))).toBe(day(2026, 11, 10));
-    expect(vatReturnDueDate(quarter(2026, 4))).toBe(day(2027, 1, 11)); // 10.1.2027 is a Sunday
-    expect(vatReturnDueDate(quarter(2026, 1))).toBe(day(2026, 4, 10));
+    expect(vatReturnDueDate(month(2026, 10), false)).toBe(day(2026, 11, 10));
+    expect(vatReturnDueDate(quarter(2026, 4), false)).toBe(day(2027, 1, 11)); // 10.1.2027 is a Sunday
+    expect(vatReturnDueDate(quarter(2026, 1), false)).toBe(day(2026, 4, 10));
   });
 
   it("moves from a weekend to the Monday", () => {
-    expect(vatReturnDueDate(month(2026, 9))).toBe(day(2026, 10, 12)); // 10.10.2026 is a Saturday
+    expect(vatReturnDueDate(month(2026, 9), false)).toBe(day(2026, 10, 12)); // 10.10.2026 is a Saturday
   });
 
   it("moves from a holiday to the next working day", () => {
-    expect(vatReturnDueDate(quarter(2023, 1))).toBe(day(2023, 4, 11)); // Ostermontag
-    expect(vatReturnDueDate(month(2029, 4))).toBe(day(2029, 5, 11)); // Christi Himmelfahrt
+    expect(vatReturnDueDate(quarter(2023, 1), false)).toBe(day(2023, 4, 11)); // Ostermontag
+    expect(vatReturnDueDate(month(2029, 4), false)).toBe(day(2029, 5, 11)); // Christi Himmelfahrt
+  });
+});
+
+describe("vatReturnDueDate with a Dauerfristverlängerung", () => {
+  it("is a month later, moved off weekends and holidays the same way", () => {
+    expect(vatReturnDueDate(month(2026, 10), true)).toBe(day(2026, 12, 10));
+    expect(vatReturnDueDate(month(2026, 11), true)).toBe(day(2027, 1, 11)); // 10.1.2027 is a Sunday
+    expect(vatReturnDueDate(quarter(2026, 4), true)).toBe(day(2027, 2, 10));
+  });
+});
+
+describe("specialPrepaymentDueDate", () => {
+  it("is 10 February, or the next working day", () => {
+    expect(specialPrepaymentDueDate(2027)).toBe(day(2027, 2, 10));
+    expect(specialPrepaymentDueDate(2029)).toBe(day(2029, 2, 12)); // 10.2.2029 is a Saturday
   });
 });

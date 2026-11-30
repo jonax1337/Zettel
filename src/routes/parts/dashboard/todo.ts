@@ -12,6 +12,7 @@ import {
   type KleinunternehmerTurnover,
 } from "$lib/tax/kleinunternehmer-limits";
 import type { VatReturnStatus } from "$lib/reports/vat-return-status";
+import type { DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
 import { vatPeriodLabel, type VatPeriod } from "$lib/reports/vat-period";
 import { formatDuration } from "$lib/time/duration";
 import { formatDate, SECONDS_PER_DAY, startOfDayUnix } from "$lib/utils/date";
@@ -51,6 +52,8 @@ export type TodoSources = {
   vatReturns: VatReturnStatus;
   /** Years whose Anlage EÜR changed after its last filing. */
   changedEuerYears: number[];
+  /** This year's Sondervorauszahlung while it is owed and not recorded. */
+  specialPrepayment: DueSpecialPrepayment | null;
 };
 
 const URGENCY_RANK: Record<TodoUrgency, number> = { late: 0, due: 1, calm: 2 };
@@ -247,6 +250,22 @@ function changedEuerFilings({ changedEuerYears }: TodoSources): TodoItem[] {
   }));
 }
 
+/** The Sondervorauszahlung of a monthly filer with Dauerfristverlängerung, until its Anmeldung is recorded. */
+function dueSpecialPrepayment({ specialPrepayment, now }: TodoSources): TodoItem[] {
+  if (!specialPrepayment) return [];
+  const { year, dueDate } = specialPrepayment;
+  const late = dueDate < startOfDayUnix(new Date(now * 1000));
+  return [{
+    id: `special-prepayment-${year}`,
+    urgency: late ? "late" : "due",
+    title: late
+      ? `Sondervorauszahlung ${year} war am ${formatDate(dueDate)} fällig`
+      : `Sondervorauszahlung ${year} bis ${formatDate(dueDate)} anmelden`,
+    detail: `Ein Elftel der Vorauszahlungen ${year - 1}, Auflage der Dauerfristverlängerung. Schon angemeldet, auch mit 0 €? Dann vermerke es in der UStVA.`,
+    action: { kind: "link", label: "Öffnen", href: `/reports/ustva?year=${year}&period=1` },
+  }];
+}
+
 const TAX_SETTINGS_HREF = "/settings/tax";
 
 /** The one limit that matters most right now; a switch is recorded in the tax settings. */
@@ -304,6 +323,7 @@ export function buildTodoItems(sources: TodoSources): TodoItem[] {
     ...changedVatReturns(sources),
     ...changedEuerFilings(sources),
     ...unfiledVatReturns(sources),
+    ...dueSpecialPrepayment(sources),
     ...kleinunternehmerLimit(sources),
     ...dueTemplates(sources),
     ...expiringOffers(sources),
