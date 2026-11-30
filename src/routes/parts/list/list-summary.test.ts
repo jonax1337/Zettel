@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   expenseSummary,
+  flatRateSummary,
   formatTotals,
   invoiceSummary,
   offerSummary,
@@ -143,5 +144,22 @@ describe("reminderSummary", () => {
     ]);
     expect(segments[0].label).toBe("3 Mahnungen");
     expect(plain(segments[1].value)).toBe("1.394,75 € + 10,00 $");
+  });
+});
+
+describe("flatRateSummary", () => {
+  it("sums the Pauschalen and the private use of the company car on their own", () => {
+    const summary = flatRateSummary([
+      { type: "home_office_day", amountCent: 6_000 },
+      { type: "commute", amountCent: 4_000 },
+      { type: "company_car_private_use", amountCent: 48_000 },
+      { type: "company_car_commute", amountCent: 21_600 },
+    ]);
+
+    expect(summary.map((s) => [s.label, plain(s.value)])).toEqual([
+      ["4 Pauschalen", undefined],
+      ["Pauschalen", "100,00 €"],
+      ["private Kfz-Nutzung", "480,00 €"],
+    ]);
   });
 });

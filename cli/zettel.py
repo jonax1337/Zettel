@@ -44,7 +44,7 @@ from typing import Iterator
 
 APP_IDENTIFIER = "digital.laux.zettel"
 # Must equal CURRENT_DB_SCHEMA_VERSION in src/lib/utils/schema-version.ts (a test pins that).
-EXPECTED_SCHEMA = 36
+EXPECTED_SCHEMA = 38
 DEFAULT_PAYMENT_TERMS_DAYS = 14
 DEFAULT_OFFER_VALIDITY_DAYS = 30
 SECONDS_PER_DAY = 86400

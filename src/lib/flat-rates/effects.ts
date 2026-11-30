@@ -1,0 +1,99 @@
+/**
+ * What Pauschalen and the company car do to the Anlage EÜR, the UStVA, the tax reserve and the
+ * DATEV export. One place, so the four agree, the Höchstbeträge included.
+ */
+import type { FlatRate, FlatRateType } from "$lib/db/schema";
+import { EUER_KZ } from "$lib/reports/euer-form";
+import { ratesFor, yearOf } from "./rules";
+
+export type FlatRateEntry = Pick<FlatRate, "id" | "type" | "entryDate" | "amountCent" | "allowanceCent"> & {
+  /** Status on the entry's date: a Kleinunternehmer owes no VAT on the private use of the car. */
+  isKleinunternehmer: boolean;
+};
+
+export type CountedFlatRate = FlatRateEntry & {
+  /** The part of `amountCent` within the year's Höchstbetrag; the amount itself for uncapped types. */
+  countedCent: number;
+};
+
+/** § 4 Abs. 5 Satz 1 Nr. 6b and 6c EStG: at most 1.260 € a year each. */
+const CAPPED_TYPES: ReadonlySet<FlatRateType> = new Set(["home_office_day", "study_annual"]);
+
+/** Applies the Höchstbeträge in date order: the entry that crosses one counts in part, later ones not at all. */
+export function capFlatRates<T extends FlatRateEntry>(entries: T[]): (T & { countedCent: number })[] {
+  const used = new Map<string, number>();
+  const ordered = [...entries].sort((a, b) => a.entryDate - b.entryDate || a.id - b.id);
+  return ordered.map((entry) => {
+    if (!CAPPED_TYPES.has(entry.type)) return { ...entry, countedCent: entry.amountCent };
+    const year = yearOf(entry.entryDate);
+    const key = `${year}|${entry.type}`;
+    const before = used.get(key) ?? 0;
+    const countedCent = Math.max(0, Math.min(entry.amountCent, ratesFor(year).rates.homeOfficeMaxCent - before));
+    used.set(key, before + countedCent);
+    return { ...entry, countedCent };
+  });
+}
+
+/** Whether capping cut any entry. */
+export function isCapped(counted: CountedFlatRate[]): boolean {
+  return counted.some((entry) => entry.countedCent < entry.amountCent);
+}
+
+/** Simplification for the VAT on the private use: 20 % of the value stand for costs without input VAT. */
+const PRIVATE_USE_VAT_BASE_PERCENT = 80;
+export const PRIVATE_USE_VAT_RATE = 19;
+
+/** Bemessungsgrundlage of the VAT on the private use of the car (UStVA Kz 81). */
+export function privateUseVatBaseCent(entry: Pick<FlatRateEntry, "amountCent" | "isKleinunternehmer">): number {
+  if (entry.isKleinunternehmer) return 0;
+  return Math.round((entry.amountCent * PRIVATE_USE_VAT_BASE_PERCENT) / 100);
+}
+
+export function privateUseVatCent(entry: Pick<FlatRateEntry, "amountCent" | "isKleinunternehmer">): number {
+  return Math.round((privateUseVatBaseCent(entry) * PRIVATE_USE_VAT_RATE) / 100);
+}
+
+const EXPENSE_KZ: Partial<Record<FlatRateType, string>> = {
+  home_office_day: EUER_KZ.homeOfficeDay,
+  study_annual: EUER_KZ.studyDeductible,
+  meals_partial: EUER_KZ.meals,
+  meals_full: EUER_KZ.meals,
+  private_car_trips: EUER_KZ.privateCarTrips,
+  commute: EUER_KZ.commuteAllowance,
+};
+
+export type KzCents = { kz: string; cents: number };
+
+/**
+ * The Kennzahlen an entry fills. Costs borne privately are also Einlagen (Kz 123), the private
+ * use with its VAT an Entnahme (Kz 122).
+ */
+export function euerAmountsOf(entry: CountedFlatRate): KzCents[] {
+  const expenseKz = EXPENSE_KZ[entry.type];
+  if (expenseKz) {
+    if (entry.countedCent === 0) return [];
+    return [
+      { kz: expenseKz, cents: entry.countedCent },
+      { kz: EUER_KZ.deposits, cents: entry.countedCent },
+    ];
+  }
+  if (entry.type === "company_car_private_use") {
+    const vat = privateUseVatCent(entry);
+    return [
+      { kz: EUER_KZ.privateCarUse, cents: entry.amountCent },
+      ...(vat > 0 ? [{ kz: EUER_KZ.incomeVat, cents: vat }] : []),
+      { kz: EUER_KZ.withdrawals, cents: entry.amountCent + vat },
+    ];
+  }
+  return [
+    { kz: EUER_KZ.commuteReduction, cents: entry.amountCent },
+    { kz: EUER_KZ.commuteAllowance, cents: entry.allowanceCent ?? 0 },
+  ];
+}
+
+/** Profit effect of an entry before income tax: positive raises the profit. */
+export function profitEffectCent(entry: CountedFlatRate): number {
+  if (EXPENSE_KZ[entry.type]) return 0 - entry.countedCent;
+  if (entry.type === "company_car_private_use") return entry.amountCent;
+  return entry.amountCent - (entry.allowanceCent ?? 0);
+}

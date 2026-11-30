@@ -3,6 +3,7 @@ import type { InvoiceListRow } from "$lib/db/invoices";
 import type { OfferListRow } from "$lib/db/offers";
 import type { ExpenseListRow } from "$lib/db/expenses";
 import type { TransactionListRow } from "$lib/db/transactions";
+import type { FlatRate } from "$lib/db/schema";
 import { isIncoming } from "$lib/transactions/rules";
 import { formatMoney } from "$lib/utils/currency";
 import { canRecordPayments, isOverdue } from "../../invoice/invoice-actions";
@@ -108,6 +109,19 @@ export function transactionSummary(rows: TransactionSummaryRow[]): SummarySegmen
     { label: count(rows.length, "Vorgang", "Vorgänge") },
     { label: "Eingänge", value: money(rows.filter((r) => isIncoming(r.kind)).map(amount)) },
     { label: "Ausgänge", value: money(rows.filter((r) => !isIncoming(r.kind)).map(amount)) },
+  ];
+}
+
+export type FlatRateSummaryRow = Pick<FlatRate, "type" | "amountCent">;
+
+/** Pauschalen lower the profit, the private use of the company car raises it; each is summed on its own. */
+export function flatRateSummary(rows: FlatRateSummaryRow[]): SummarySegment[] {
+  const amount = (r: FlatRateSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.amountCent });
+  const isCompanyCar = (r: FlatRateSummaryRow) => r.type === "company_car_private_use" || r.type === "company_car_commute";
+  return [
+    { label: count(rows.length, "Pauschale", "Pauschalen") },
+    { label: "Pauschalen", value: money(rows.filter((r) => !isCompanyCar(r)).map(amount)) },
+    { label: "private Kfz-Nutzung", value: money(rows.filter((r) => r.type === "company_car_private_use").map(amount)) },
   ];
 }
 

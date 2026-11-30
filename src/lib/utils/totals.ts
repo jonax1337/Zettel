@@ -72,6 +72,11 @@ function floorDivide(dividend: bigint, divisor: bigint): bigint {
   return dividend % divisor < 0n ? quotient - 1n : quotient;
 }
 
+/** VAT of one position, rounded per line like every document total. */
+export function lineVatCent(lineTotal: number, vatRate: number): number {
+  return Math.round((lineTotal * vatRate) / 100);
+}
+
 export function computeTotals(items: TotalsItem[], opts: TotalsOpts): Totals {
   const vatExempt = opts.isKleinunternehmer || opts.isReverseCharge;
   let subtotal = 0;
@@ -80,7 +85,7 @@ export function computeTotals(items: TotalsItem[], opts: TotalsOpts): Totals {
     const line = computeLineTotal(item);
     subtotal += line;
     if (!vatExempt) {
-      vatAmount += Math.round((line * item.vatRate) / 100);
+      vatAmount += lineVatCent(line, item.vatRate);
     }
   }
   return { subtotal, vatAmount, total: subtotal + vatAmount };

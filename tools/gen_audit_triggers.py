@@ -32,6 +32,7 @@ AUDITED_TABLES: dict[str, str | None] = {
     "kleinunternehmer_periods": None,
     "expense_categories": None,
     "transactions": None,
+    "flat_rates": None,
 }
 
 # Bookkeeping columns that change on every save or on a timer; the audit row

@@ -1,6 +1,7 @@
 import { periodForYear } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
 import { kleinunternehmerAtSql } from "$lib/db/kleinunternehmer";
+import { loadFlatRatesBetween } from "$lib/db/flat-rates";
 import { loadTransactionsPaidBetween } from "$lib/db/transactions";
 import { euerYearOf } from "$lib/transactions/rules";
 import {
@@ -36,6 +37,7 @@ type ExpenseRow = {
   total: number;
   vat_amount: number;
   line_total: number;
+  vat_rate: number;
   euer_kz: string | null;
 };
 
@@ -96,7 +98,7 @@ async function loadInvoices(from: number, to: number): Promise<EuerInvoice[]> {
 async function loadExpenses(from: number, to: number): Promise<EuerExpense[]> {
   const rows = await select<ExpenseRow>(
     `SELECT e.id, e.internal_number, e.currency, e.is_reverse_charge, e.total, e.vat_amount,
-            ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer, ii.line_total, c.euer_kz
+            ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer, ii.line_total, ii.vat_rate, c.euer_kz
      FROM expenses e
      JOIN expense_items ii ON ii.expense_id = e.id
      LEFT JOIN expense_categories c ON c.id = ii.category_id
@@ -111,7 +113,7 @@ async function loadExpenses(from: number, to: number): Promise<EuerExpense[]> {
     isKleinunternehmer: itemRows[0].is_kleinunternehmer === 1,
     total: itemRows[0].total,
     vatAmount: itemRows[0].vat_amount,
-    items: itemRows.map((r) => ({ lineTotal: r.line_total, euerKz: r.euer_kz })),
+    items: itemRows.map((r) => ({ lineTotal: r.line_total, vatRate: r.vat_rate, euerKz: r.euer_kz })),
   }));
 }
 
@@ -130,10 +132,11 @@ export async function buildEuerReport(year: number): Promise<EuerReport> {
   const { start, end } = periodForYear(year);
   const from = start;
   const to = end - 1;
-  const [invoices, expenses, transactions] = await Promise.all([
+  const [invoices, expenses, transactions, flatRates] = await Promise.all([
     loadInvoices(from, to),
     loadExpenses(from, to),
     loadTransactions(year),
+    loadFlatRatesBetween(start, end),
   ]);
-  return composeEuerReport({ year, invoices, expenses, transactions, from, to });
+  return composeEuerReport({ year, invoices, expenses, transactions, flatRates, from, to });
 }

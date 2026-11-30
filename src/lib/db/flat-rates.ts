@@ -1,0 +1,161 @@
+import { containsPattern, execute, insert, select } from "./client";
+import { kleinunternehmerAtSql } from "./kleinunternehmer";
+import type { FlatRate, FlatRateType } from "./schema";
+import type { FlatRateEntry } from "$lib/flat-rates/effects";
+import {
+  computeFlatRateAmounts,
+  flatRateErrors,
+  FLAT_RATE_TYPE_LABELS,
+  normalizeFlatRateInput,
+  type FlatRateInput,
+} from "$lib/flat-rates/rules";
+
+type FlatRateRow = {
+  id: number;
+  type: FlatRateType;
+  entry_date: number;
+  quantity: number;
+  distance_km: number | null;
+  list_price_cent: number | null;
+  list_price_percent: number | null;
+  amount_cent: number;
+  work_days: number | null;
+  allowance_cent: number | null;
+  description: string | null;
+  notes: string | null;
+  created_at: number;
+  updated_at: number;
+};
+
+function mapFlatRate(r: FlatRateRow): FlatRate {
+  return {
+    id: r.id,
+    type: r.type,
+    entryDate: r.entry_date,
+    quantity: r.quantity,
+    distanceKm: r.distance_km,
+    listPriceCent: r.list_price_cent,
+    listPricePercent: r.list_price_percent,
+    amountCent: r.amount_cent,
+    workDays: r.work_days,
+    allowanceCent: r.allowance_cent,
+    description: r.description,
+    notes: r.notes,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export type FlatRateFilter = { year?: number | "all"; search?: string };
+
+const LOCAL_YEAR_SQL = "CAST(strftime('%Y', entry_date, 'unixepoch', 'localtime') AS INTEGER)";
+
+/** Types whose label matches the search, so "Homeoffice" finds entries without a description too. */
+function typesMatching(search: string): FlatRateType[] {
+  const needle = search.trim().toLocaleLowerCase("de-DE");
+  if (!needle) return [];
+  return (Object.keys(FLAT_RATE_TYPE_LABELS) as FlatRateType[]).filter((type) =>
+    FLAT_RATE_TYPE_LABELS[type].toLocaleLowerCase("de-DE").includes(needle),
+  );
+}
+
+export async function listFlatRates(filter: FlatRateFilter = {}): Promise<FlatRate[]> {
+  const conditions: string[] = [];
+  const binds: unknown[] = [];
+  if (filter.year && filter.year !== "all") {
+    conditions.push(`${LOCAL_YEAR_SQL} = ?`);
+    binds.push(filter.year);
+  }
+  const pattern = containsPattern(filter.search ?? "");
+  if (pattern) {
+    const types = typesMatching(filter.search ?? "");
+    const typeCondition = types.length ? ` OR type IN (${types.map(() => "?").join(", ")})` : "";
+    conditions.push(`(description LIKE ? OR notes LIKE ?${typeCondition})`);
+    binds.push(pattern, pattern, ...types);
+  }
+  const rows = await select<FlatRateRow>(
+    `SELECT * FROM flat_rates
+     ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""}
+     ORDER BY entry_date DESC, id DESC`,
+    binds,
+  );
+  return rows.map(mapFlatRate);
+}
+
+export async function getFlatRate(id: number): Promise<FlatRate | null> {
+  const [row] = await select<FlatRateRow>("SELECT * FROM flat_rates WHERE id = ?", [id]);
+  return row ? mapFlatRate(row) : null;
+}
+
+/** Years in local time that have an entry, newest first. */
+export async function getFlatRateYears(): Promise<number[]> {
+  const rows = await select<{ y: number }>(`SELECT DISTINCT ${LOCAL_YEAR_SQL} AS y FROM flat_rates ORDER BY y DESC`);
+  return rows.map((r) => r.y).filter((y) => Number.isFinite(y));
+}
+
+function validated(input: FlatRateInput): FlatRateInput {
+  const [firstError] = Object.values(flatRateErrors(input));
+  if (firstError) throw new Error(firstError);
+  return normalizeFlatRateInput(input);
+}
+
+function columnValues(input: FlatRateInput): unknown[] {
+  const t = validated(input);
+  const { amountCent, allowanceCent } = computeFlatRateAmounts(t);
+  return [
+    t.type,
+    t.entryDate,
+    t.quantity,
+    t.distanceKm,
+    t.listPriceCent,
+    t.listPricePercent,
+    amountCent,
+    t.workDays,
+    allowanceCent,
+    t.description,
+    t.notes,
+  ];
+}
+
+export async function createFlatRate(input: FlatRateInput): Promise<number> {
+  return insert(
+    `INSERT INTO flat_rates (type, entry_date, quantity, distance_km, list_price_cent, list_price_percent,
+       amount_cent, work_days, allowance_cent, description, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    columnValues(input),
+  );
+}
+
+/** Saving again recomputes the amount with the rates of the entry's year. */
+export async function updateFlatRate(id: number, input: FlatRateInput): Promise<void> {
+  await execute(
+    `UPDATE flat_rates SET type = ?, entry_date = ?, quantity = ?, distance_km = ?, list_price_cent = ?,
+       list_price_percent = ?, amount_cent = ?, work_days = ?, allowance_cent = ?, description = ?, notes = ?,
+       updated_at = unixepoch()
+     WHERE id = ?`,
+    [...columnValues(input), id],
+  );
+}
+
+/** Deleting is logged like every change. */
+export async function deleteFlatRate(id: number): Promise<void> {
+  await execute("DELETE FROM flat_rates WHERE id = ?", [id]);
+}
+
+/** An entry as the reports need it, with the Kleinunternehmer status on its day. */
+export type ReportFlatRate = FlatRate & FlatRateEntry;
+
+/**
+ * Entries dated in [from, toExclusive) with the Kleinunternehmer status on their day. The
+ * Höchstbeträge apply per calendar year, so callers that cap pass whole years.
+ */
+export async function loadFlatRatesBetween(from: number, toExclusive: number): Promise<ReportFlatRate[]> {
+  const rows = await select<FlatRateRow & { is_kleinunternehmer: number }>(
+    `SELECT *, ${kleinunternehmerAtSql("entry_date")} AS is_kleinunternehmer
+     FROM flat_rates
+     WHERE entry_date >= ? AND entry_date < ?
+     ORDER BY entry_date, id`,
+    [from, toExclusive],
+  );
+  return rows.map((r) => ({ ...mapFlatRate(r), isKleinunternehmer: r.is_kleinunternehmer === 1 }));
+}

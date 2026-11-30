@@ -534,6 +534,42 @@ export type TransactionKind = Transaction["kind"];
 export type TaxType = NonNullable<Transaction["taxType"]>;
 export type PaymentMethod = Transaction["paymentMethod"];
 
+/** Amounts without receipt or business payment (Pauschalen, company car), see migration 0036. */
+export const flatRates = sqliteTable("flat_rates", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  type: text("type", {
+    enum: [
+      "home_office_day",
+      "study_annual",
+      "meals_partial",
+      "meals_full",
+      "private_car_trips",
+      "commute",
+      "company_car_private_use",
+      "company_car_commute",
+    ],
+  }).notNull(),
+  entryDate: integer("entry_date").notNull(),
+  quantity: integer("quantity").notNull(),
+  distanceKm: integer("distance_km"),
+  listPriceCent: integer("list_price_cent"),
+  listPricePercent: integer("list_price_percent"),
+  amountCent: integer("amount_cent").notNull(),
+  workDays: integer("work_days"),
+  allowanceCent: integer("allowance_cent"),
+  description: text("description"),
+  notes: text("notes"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type FlatRate = typeof flatRates.$inferSelect;
+export type FlatRateType = FlatRate["type"];
+
 /** Kleinunternehmer status (§ 19 UStG) from `validFrom` (local midnight) until the next row; 0 = from the beginning. */
 export const kleinunternehmerPeriods = sqliteTable("kleinunternehmer_periods", {
   id: integer("id").primaryKey({ autoIncrement: true }),

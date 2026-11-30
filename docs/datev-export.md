@@ -1,7 +1,7 @@
 # DATEV-Export
 
-Zettel exportiert deine **Rechnungen (Erlöse)** und **Ausgaben (Aufwände)**
-als **DATEV-Buchungsstapel** (Format 700, Format-Name „Buchungsstapel" = 21).
+Zettel exportiert deine **Rechnungen (Erlöse)**, **Ausgaben (Aufwände)**,
+**Vorgänge** und **Pauschalen** als **DATEV-Buchungsstapel** (Format 700, Format-Name „Buchungsstapel" = 21).
 Die CSV kannst du deinem Steuerberater geben — DATEV-Unternehmen-Online und
 DATEV Kanzlei-Rechnungswesen importieren das Format direkt.
 
@@ -12,8 +12,8 @@ DATEV Kanzlei-Rechnungswesen importieren das Format direkt.
    **ein Wirtschaftsjahr** umfassen: das DATEV-Belegdatum hat kein Jahr (`TTMM`),
    Zettel lehnt längere Zeiträume ab. Jedes Jahr einzeln exportieren.
 3. Kontenrahmen wählen (SKR03 oder SKR04)
-4. Festlegen, ob Rechnungen, Ausgaben und stornierte Ausgaben
-   mit in den Stapel sollen (Standard: alles); die Vorschau zeigt die Anzahl
+4. Festlegen, ob Rechnungen, Ausgaben, stornierte Ausgaben, Vorgänge und
+   Pauschalen mit in den Stapel sollen (Standard: alles); die Vorschau zeigt die Anzahl
 5. Datei speichern, dem Steuerberater per Mail/Cloud schicken
 
 Berater- und Mandantennummer im Header kannst du auf dem Export-Bildschirm eintragen
@@ -28,10 +28,11 @@ BOM, Zeilenenden sind CRLF.
 |---|---|---|
 | Rechnungen und Stornorechnungen | Status **Versendet**, **Teilbezahlt** oder **Bezahlt** | Rechnungsdatum |
 | Ausgaben | Status **Offen** oder **Bezahlt**; **Storniert** nur, wenn die Option gesetzt ist | Belegdatum |
+| Vorgänge | alle | Zahlungsdatum |
+| Pauschalen und Firmenwagen | alle, höchstens bis zum Jahreshöchstbetrag | Datum des Eintrags |
 
-Entwürfe und verworfene Rechnungen bleiben draußen. Exportiert werden nur
-Rechnungen und Ausgaben — **Zahlungsein- und -ausgänge werden nicht
-gebucht**.
+Entwürfe und verworfene Rechnungen bleiben draußen. Zahlungen auf Rechnungen
+und Ausgaben werden nicht gebucht, nur Vorgänge laufen über Bank oder Kasse.
 
 ## Kontenmapping
 
@@ -68,7 +69,7 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 
 1. Ein am Posten eingetragenes **DATEV-Konto** (Katalog-Vorgabe oder von Hand).
 2. Das Konto der gewählten **Ausgaben-Kategorie** für den gewählten Kontenrahmen
-   (die zehn mitgelieferten Kategorien tragen SKR03- und SKR04-Konten; Konten und
+   (die mitgelieferten Kategorien tragen SKR03- und SKR04-Konten; Konten und
    eigene Kategorien legst du unter Einstellungen → Ausgabenkategorien fest).
 3. Das Standardkonto aus der Tabelle oben, nach USt-Satz bzw. Reverse Charge.
    Ausgaben, deren Rechnungsdatum in die Zeit als Kleinunternehmer fällt
@@ -76,6 +77,23 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
    Vorsteuerabzug ist der Bruttobetrag der Aufwand. Reverse-Charge-Bezüge
    bleiben auch dann auf dem § 13b-Konto; ob das für Kleinunternehmer passt,
    klärt die Steuerberatung.
+
+**Beschränkt abziehbare Posten:** Ein Posten einer Kategorie auf der Zeile
+Bewirtung geht zu 70 % auf das Konto der Kategorie und zu 30 % auf „Nicht
+abzugsfähige Bewirtungskosten“ (SKR03 4654, SKR04 6644), beide brutto. Ein Posten
+auf „Geschenke über 50 €“ oder „nicht abziehbar“ ohne eigenes Konto geht auf das
+Aufwandskonto ohne Vorsteuerabzug (3200/5200), denn seine Vorsteuer ist nicht
+abziehbar (§ 15 Abs. 1a UStG). Die mitgelieferten Kategorien dafür:
+
+| Kategorie | SKR03 | SKR04 |
+|---|---|---|
+| Bewirtung | 4650 | 6640 |
+| Geschenke bis 50 € | 4630 | 6610 |
+| Geschenke über 50 € | 4635 | 6620 |
+| Kfz-Leasing | 4570 | 6560 |
+| Kfz-Steuer | 4510 | 7685 |
+| Kfz-Versicherung | 4520 | 6520 |
+| Kfz-Betriebskosten und Reparaturen | 4530 | 6530 |
 
 Ausgaben, die mit v0.22 erfasst wurden, tragen das **SKR03**-Konto ihrer Kategorie
 als DATEV-Konto am Posten. Solange es dem SKR03-Konto der Kategorie entspricht,
@@ -105,6 +123,30 @@ das steuerfreie), sonstige Ausgaben auf das Konto ihrer Kategorie, sonst auf das
 Aufwandskonto ihres Satzes. Die Konten stammen aus den DATEV-Kontenrahmen 2026
 (Art.-Nr. 11174 und 11175). Ob Umsatzsteuer für das Vorjahr auf ein eigenes Konto
 gehört, entscheidet die Steuerberatung beim Import.
+
+### Pauschalen und Firmenwagen
+
+Pauschalen (Vorgänge → Pauschalen) sind nicht vom Geschäftskonto bezahlt: Sie gehen mit
+einer Zeile je Eintrag auf ihr Aufwandskonto gegen **Privateinlagen** (1890/2180),
+zum Datum des Eintrags und höchstens bis zum Jahreshöchstbetrag (1.260 € für
+Tagespauschale und Jahrespauschale fürs Arbeitszimmer; ein Eintrag darüber hinaus
+geht nicht in den Stapel). Belegfeld 1 ist die Nummer der Pauschale (`PA-…`).
+
+| Sachverhalt | Soll SKR03 | Haben SKR03 | Soll SKR04 | Haben SKR04 |
+|---|---|---|---|---|
+| Homeoffice-Tagespauschale | 4287 | 1890 | 6347 | 2180 |
+| Arbeitszimmer, Jahrespauschale | 4288 | 1890 | 6348 | 2180 |
+| Verpflegungsmehraufwand | 4674 | 1890 | 6674 | 2180 |
+| Fahrten mit dem Privatwagen | 4590 | 1890 | 6590 | 2180 |
+| Entfernungspauschale | 4678 | 1890 | 6688 | 2180 |
+| Firmenwagen, private Nutzung: 80 % mit 19 % USt | 1800 | 8921 | 2100 | 4645 |
+| Firmenwagen, private Nutzung: 20 % ohne USt | 1800 | 8924 | 2100 | 4639 |
+| Firmenwagen, Wege: 0,03 % abzüglich Entfernungspauschale | 4679 | 4680 | 6689 | 6690 |
+
+Die private Nutzung bucht Zettel brutto auf die Erlöskonten mit automatischer
+Umsatzsteuer; als Kleinunternehmer geht der ganze Wert auf das Konto ohne
+Umsatzsteuer. Übersteigt die Entfernungspauschale die 0,03-%-Kürzung, dreht die
+Wege-Buchung Soll und Haben.
 
 ## Was ein Beleg in DATEV-Zeilen wird
 

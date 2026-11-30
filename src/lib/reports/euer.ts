@@ -17,7 +17,10 @@ import {
   formYearFor,
   type EuerLineKind,
 } from "./euer-form";
+import { capFlatRates, euerAmountsOf, isCapped, type FlatRateEntry } from "$lib/flat-rates/effects";
+import { allowsInputVat, splitByKz } from "./euer-deduction";
 import { apportion, isForeignCurrency, recognisedEurNet, type RateNet } from "./ustva-cash";
+import { lineVatCent } from "$lib/utils/totals";
 
 const CENTS_PER_EURO = 100;
 // Float sums of payment shares can overshoot 1 by rounding noise; real overpayments are far above this.
@@ -49,6 +52,7 @@ export type EuerInvoice = {
 
 export type EuerExpenseItem = {
   lineTotal: number;
+  vatRate: number;
   /** Kennzahl of the item's category; null when it has none. */
   euerKz: string | null;
 };
@@ -85,6 +89,8 @@ export type EuerLine = {
   /** Null when no document contributes: the form wants such lines empty, not 0,00. */
   amountCent: number | null;
   hint?: string;
+  /** Entered as a positive amount that the form subtracts from the sum (Kz 142). */
+  subtracts?: true;
 };
 
 export type EuerReport = {
@@ -101,6 +107,11 @@ type Amounts = Map<string, number>;
 
 function addTo(amounts: Amounts, kz: string, cents: number): void {
   amounts.set(kz, (amounts.get(kz) ?? 0) + cents);
+}
+
+/** Books an expense amount on its Kennzahl, Bewirtung split into the deductible and the non-deductible column. */
+function addExpenseAmount(amounts: Amounts, kz: string, cents: number): void {
+  for (const part of splitByKz(kz, cents)) addTo(amounts, part.kz, part.cents);
 }
 
 function sumOf(values: number[]): number {
@@ -176,9 +187,9 @@ function addInvoiceIncome(amounts: Amounts, invoice: EuerInvoice, from: number, 
   if (taxFree.length > 0) addTo(amounts, EUER_KZ.incomeTaxFree, sumOf(taxFree));
 }
 
-/** Items without a category Kz, or with one the form does not know, count as "Übrige Betriebsausgaben". */
-function kzOf(item: EuerExpenseItem): string {
-  return item.euerKz !== null && CATEGORY_KZ.has(item.euerKz) ? item.euerKz : EUER_KZ.expenseOther;
+/** Without a category Kz, or with one the form does not know, an expense counts as "Übrige Betriebsausgaben". */
+function kzOf(euerKz: string | null): string {
+  return euerKz !== null && CATEGORY_KZ.has(euerKz) ? euerKz : EUER_KZ.expenseOther;
 }
 
 function addExpense(amounts: Amounts, expense: EuerExpense): void {
@@ -189,19 +200,26 @@ function addExpense(amounts: Amounts, expense: EuerExpense): void {
       expense.items.map((item) => ({ net: item.lineTotal })),
       expense.total,
     );
-    expense.items.forEach((item, i) => addTo(amounts, kzOf(item), grossShares[i]));
+    expense.items.forEach((item, i) => addExpenseAmount(amounts, kzOf(item.euerKz), grossShares[i]));
     return;
   }
-  for (const item of expense.items) addTo(amounts, kzOf(item), item.lineTotal);
   // A § 13b purchase carries no deductible input VAT: the owed tax is deducted at once.
   const deductsInputVat = !expense.isKleinunternehmer && !expense.isReverseCharge;
-  if (deductsInputVat && expense.vatAmount !== 0) addTo(amounts, EUER_KZ.expenseInputVat, expense.vatAmount);
+  let barredInputVat = 0;
+  for (const item of expense.items) {
+    const kz = kzOf(item.euerKz);
+    const vat = deductsInputVat && !allowsInputVat(kz) ? lineVatCent(item.lineTotal, item.vatRate) : 0;
+    addExpenseAmount(amounts, kz, item.lineTotal + vat);
+    barredInputVat += vat;
+  }
+  const inputVat = expense.vatAmount - barredInputVat;
+  if (deductsInputVat && inputVat !== 0) addTo(amounts, EUER_KZ.expenseInputVat, inputVat);
 }
 
 /**
  * Income and expenses like invoices and supplier invoices, private withdrawals and deposits as
- * information (no profit effect), VAT payments and refunds on Kz 186 and 141. Income tax and
- * trade tax are no deductible expense and stay out.
+ * information (no profit effect), VAT payments and refunds on Kz 186 and 141. Trade tax goes to
+ * the non-deductible column of Kz 168 (refunds lower it), income tax is private and stays out.
  */
 function addTransaction(amounts: Amounts, t: EuerTransaction): void {
   const net = t.amountCent - t.vatCent;
@@ -214,12 +232,12 @@ function addTransaction(amounts: Amounts, t: EuerTransaction): void {
       } else addTo(amounts, EUER_KZ.incomeTaxFree, t.amountCent);
       return;
     case "expense": {
-      const kz = kzOf({ lineTotal: 0, euerKz: t.euerKz });
-      if (t.isKleinunternehmer) {
-        addTo(amounts, kz, t.amountCent);
+      const kz = kzOf(t.euerKz);
+      if (t.isKleinunternehmer || !allowsInputVat(kz)) {
+        addExpenseAmount(amounts, kz, t.amountCent);
         return;
       }
-      addTo(amounts, kz, net);
+      addExpenseAmount(amounts, kz, net);
       if (t.vatCent > 0) addTo(amounts, EUER_KZ.expenseInputVat, t.vatCent);
       return;
     }
@@ -231,10 +249,18 @@ function addTransaction(amounts: Amounts, t: EuerTransaction): void {
       return;
     case "tax_payment":
       if (t.taxType === "vat") addTo(amounts, EUER_KZ.vatPaid, t.amountCent);
+      if (t.taxType === "trade_tax") addTo(amounts, EUER_KZ.otherRestrictedNondeductible, t.amountCent);
       return;
     case "tax_refund":
       if (t.taxType === "vat") addTo(amounts, EUER_KZ.vatRefunded, t.amountCent);
+      if (t.taxType === "trade_tax") addTo(amounts, EUER_KZ.otherRestrictedNondeductible, -t.amountCent);
       return;
+  }
+}
+
+function addFlatRates(amounts: Amounts, entries: FlatRateEntry[]): void {
+  for (const entry of capFlatRates(entries)) {
+    for (const part of euerAmountsOf(entry)) addTo(amounts, part.kz, part.cents);
   }
 }
 
@@ -250,6 +276,22 @@ function warningAbout(
 
 const INVOICE_NOUNS = { one: "Rechnung", many: "Rechnungen" };
 const EXPENSE_NOUNS = { one: "Ausgabe", many: "Ausgaben" };
+
+function flatRateWarnings(entries: FlatRateEntry[], amounts: Amounts): string[] {
+  const warnings: string[] = [];
+  if (isCapped(capFlatRates(entries))) {
+    warnings.push("Homeoffice-Tagespauschale oder Jahrespauschale fürs Arbeitszimmer übersteigen 1.260 € – gezählt ist der Höchstbetrag.");
+  }
+  if (amounts.has(EUER_KZ.homeOfficeDay) && amounts.has(EUER_KZ.studyDeductible)) {
+    warnings.push(
+      "Tagespauschale und Arbeitszimmer im selben Jahr: Für Tage, für die das Arbeitszimmer abgezogen wird, gibt es keine Tagespauschale – Beträge prüfen.",
+    );
+  }
+  if ((amounts.get(EUER_KZ.otherRestrictedNondeductible) ?? 0) < 0) {
+    warnings.push("Die Gewerbesteuer-Erstattungen übersteigen die Zahlungen im Jahr, Kz 168 ist negativ – mit der Steuerberatung abstimmen.");
+  }
+  return warnings;
+}
 
 function reportWarnings(input: EuerInput): string[] {
   const { invoices, expenses, to } = input;
@@ -280,7 +322,8 @@ function reportWarnings(input: EuerInput): string[] {
 function sumLines(amounts: Amounts, kind: EuerLineKind): number | null {
   const values = EUER_LINES.filter((line) => line.kind === kind).flatMap((line) => {
     const amount = amounts.get(line.kz);
-    return amount === undefined ? [] : [amount];
+    if (amount === undefined) return [];
+    return [line.subtracts ? -amount : amount];
   });
   return values.length === 0 ? null : sumOf(values);
 }
@@ -293,6 +336,8 @@ export type EuerInput = {
   expenses: EuerExpense[];
   /** Vorgänge whose EÜR year is this one. */
   transactions: EuerTransaction[];
+  /** Pauschalen and company car entries dated in the year. */
+  flatRates: FlatRateEntry[];
   /** Unix seconds, inclusive. */
   from: number;
   to: number;
@@ -303,6 +348,7 @@ export function composeEuerReport(input: EuerInput): EuerReport {
   for (const invoice of input.invoices) addInvoiceIncome(amounts, invoice, input.from, input.to);
   for (const expense of input.expenses) addExpense(amounts, expense);
   for (const transaction of input.transactions) addTransaction(amounts, transaction);
+  addFlatRates(amounts, input.flatRates);
 
   const incomeSum = sumLines(amounts, "income");
   const expenseSum = sumLines(amounts, "expense");
@@ -315,16 +361,21 @@ export function composeEuerReport(input: EuerInput): EuerReport {
     year: input.year,
     formYear: formYear.year,
     formYearExact: formYear.exact,
-    lines: EUER_LINES.map((def) => ({
-      kz: def.kz,
-      line: lineNumbers[def.kz],
-      label: def.label,
-      kind: def.kind,
-      amountCent: amounts.get(def.kz) ?? null,
-      ...(def.hint ? { hint: def.hint } : {}),
-    })),
+    lines: EUER_LINES.map((def) => {
+      const amountCent = amounts.get(def.kz) ?? null;
+      const hint = def.hint ?? (amountCent === null ? undefined : def.note);
+      return {
+        kz: def.kz,
+        line: lineNumbers[def.kz],
+        label: def.label,
+        kind: def.kind,
+        amountCent,
+        ...(hint ? { hint } : {}),
+        ...(def.subtracts ? { subtracts: def.subtracts } : {}),
+      };
+    }),
     surplusCent: (incomeSum ?? 0) - (expenseSum ?? 0),
-    warnings: reportWarnings(input),
+    warnings: [...reportWarnings(input), ...flatRateWarnings(input.flatRates, amounts)],
   };
 }
 

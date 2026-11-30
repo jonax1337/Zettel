@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { periodForYear } from "$lib/dashboard/period";
+import type { FlatRateEntry } from "$lib/flat-rates/effects";
 import { UTF8_BOM } from "$lib/utils/csv";
 vi.mock("$lib/db/client", () => ({ select: vi.fn() }));
 
@@ -55,7 +56,13 @@ function expense(overrides: Partial<EuerExpense> = {}): EuerExpense {
 function report(
   year: number,
   /** `isKleinunternehmer` stamps that status onto every expense. */
-  input: { invoices?: EuerInvoice[]; expenses?: EuerExpense[]; transactions?: EuerTransaction[]; isKleinunternehmer?: boolean } = {},
+  input: {
+    invoices?: EuerInvoice[];
+    expenses?: EuerExpense[];
+    transactions?: EuerTransaction[];
+    flatRates?: FlatRateEntry[];
+    isKleinunternehmer?: boolean;
+  } = {},
 ): EuerReport {
   const { start, end } = periodForYear(year);
   const { isKleinunternehmer } = input;
@@ -64,6 +71,7 @@ function report(
     invoices: input.invoices ?? [],
     expenses: (input.expenses ?? []).map((e) => (isKleinunternehmer === undefined ? e : { ...e, isKleinunternehmer })),
     transactions: input.transactions ?? [],
+    flatRates: input.flatRates ?? [],
     from: start,
     to: end - 1,
   });
@@ -265,8 +273,8 @@ describe("composeEuerReport income", () => {
 });
 
 describe("composeEuerReport expenses", () => {
-  const software = { lineTotal: 10_000, euerKz: "228" };
-  const unmapped = { lineTotal: 5_000, euerKz: null };
+  const software = { lineTotal: 10_000, vatRate: 19, euerKz: "228" };
+  const unmapped = { lineTotal: 5_000, vatRate: 19, euerKz: null };
 
   it("books net per mapped Kz and the input VAT on Kz 185", () => {
     const r = report(2026, { expenses: [expense({ total: 17_850, vatAmount: 2_850, items: [software, unmapped] })] });
@@ -278,14 +286,14 @@ describe("composeEuerReport expenses", () => {
   });
 
   it.each(["", "999", "130/131/136", "199"])("books an item with the unknown Kz '%s' on Kz 183", (euerKz) => {
-    const r = report(2026, { expenses: [expense({ total: 5_000, items: [{ lineTotal: 5_000, euerKz }] })] });
+    const r = report(2026, { expenses: [expense({ total: 5_000, items: [{ lineTotal: 5_000, vatRate: 19, euerKz }] })] });
 
     expect(amount(r, "183")).toBe(5_000);
     expect(amount(r, "199")).toBe(5_000);
   });
 
   it("books an item with an unknown Kz of a Kleinunternehmer expense gross on Kz 183", () => {
-    const gross = expense({ total: 5_950, vatAmount: 950, items: [{ lineTotal: 5_000, euerKz: "999" }] });
+    const gross = expense({ total: 5_950, vatAmount: 950, items: [{ lineTotal: 5_000, vatRate: 19, euerKz: "999" }] });
     const r = report(2026, { expenses: [gross], isKleinunternehmer: true });
 
     expect(amount(r, "183")).toBe(5_950);
@@ -361,7 +369,7 @@ describe("composeEuerReport sums and empty lines", () => {
 
   it("sums the filled income and expense lines and reports the surplus", () => {
     const paid = invoice({ payments: [payment(at(2026, 3, 1), GROSS_19_PERCENT)] });
-    const bought = expense({ total: 5_950, vatAmount: 950, items: [{ lineTotal: 5_000, euerKz: "229" }] });
+    const bought = expense({ total: 5_950, vatAmount: 950, items: [{ lineTotal: 5_000, vatRate: 19, euerKz: "229" }] });
     const r = report(2026, { invoices: [paid], expenses: [bought] });
 
     expect(amount(r, "159")).toBe(11_900);
@@ -450,7 +458,7 @@ describe("Vorgänge", () => {
     expect([amount(r, "228"), amount(r, "185"), amount(r, "183")]).toEqual([10_000, 1_900, 1_190]);
   });
 
-  it("books VAT payments on Kz 186 and refunds on Kz 141, but no income or trade tax", () => {
+  it("books VAT payments on Kz 186 and refunds on Kz 141, trade tax as not deductible on Kz 168, no income tax", () => {
     const r = report(2026, {
       transactions: [
         tx({ kind: "tax_payment", amountCent: 40_000, vatCent: 0, taxType: "vat" }),
@@ -459,7 +467,7 @@ describe("Vorgänge", () => {
         tx({ kind: "tax_payment", amountCent: 55_000, vatCent: 0, taxType: "trade_tax" }),
       ],
     });
-    expect([amount(r, "186"), amount(r, "141")]).toEqual([40_000, 7_000]);
+    expect([amount(r, "186"), amount(r, "141"), amount(r, "168")]).toEqual([40_000, 7_000, 55_000]);
     expect([amount(r, "199"), amount(r, "159"), r.surplusCent]).toEqual([40_000, 7_000, -33_000]);
   });
 
@@ -473,5 +481,141 @@ describe("Vorgänge", () => {
     expect([amount(r, "122"), amount(r, "123")]).toEqual([200_000, 50_000]);
     expect([amount(r, "159"), amount(r, "199"), r.surplusCent]).toEqual([null, null, 0]);
     expect(r.lines.find((l) => l.kz === "122")?.line).toBe("107");
+  });
+});
+
+describe("beschränkt abziehbare Betriebsausgaben", () => {
+  const item = (euerKz: string, lineTotal = 10_000) => ({ lineTotal, vatRate: 19, euerKz });
+
+  it("splits Bewirtung 70/30 into Kz 175 and 165, keeps the full input VAT and sums only the 70 %", () => {
+    const meal = expense({ total: 11_900, vatAmount: 1_900, items: [item("175")] });
+    const r = report(2026, { expenses: [meal] });
+
+    expect([amount(r, "175"), amount(r, "165"), amount(r, "185")]).toEqual([7_000, 3_000, 1_900]);
+    expect(amount(r, "199")).toBe(8_900);
+  });
+
+  it("splits an odd Bewirtung amount so both parts add up to the amount exactly", () => {
+    const meal = expense({ total: 1_000, items: [{ lineTotal: 1_001, vatRate: 0, euerKz: "175" }] });
+    const r = report(2026, { expenses: [meal] });
+
+    expect((amount(r, "175") ?? 0) + (amount(r, "165") ?? 0)).toBe(1_001);
+  });
+
+  it("splits a Kleinunternehmer's Bewirtung gross", () => {
+    const meal = expense({ total: 11_900, vatAmount: 1_900, items: [item("175")] });
+    const r = report(2026, { expenses: [meal], isKleinunternehmer: true });
+
+    expect([amount(r, "175"), amount(r, "165"), amount(r, "185")]).toEqual([8_330, 3_570, null]);
+  });
+
+  it("books gifts above the limit gross on Kz 164, without input VAT and outside the sum", () => {
+    const gift = expense({ total: 23_800, vatAmount: 3_800, items: [item("164"), item("229")] });
+    const r = report(2026, { expenses: [gift] });
+
+    expect([amount(r, "164"), amount(r, "229"), amount(r, "185")]).toEqual([11_900, 10_000, 1_900]);
+    expect(amount(r, "199")).toBe(11_900);
+  });
+
+  it("books deductible gifts on Kz 174 with input VAT", () => {
+    const gift = expense({ total: 11_900, vatAmount: 1_900, items: [item("174")] });
+    const r = report(2026, { expenses: [gift] });
+
+    expect([amount(r, "174"), amount(r, "185"), amount(r, "199")]).toEqual([10_000, 1_900, 11_900]);
+  });
+
+  it("keeps the input VAT of a study that is not deductible (Kz 162)", () => {
+    const study = expense({ total: 11_900, vatAmount: 1_900, items: [item("162")] });
+    const r = report(2026, { expenses: [study] });
+
+    expect([amount(r, "162"), amount(r, "185"), amount(r, "199")]).toEqual([10_000, 1_900, 1_900]);
+  });
+
+  it("books a Vorgang on Kz 168 gross without input VAT", () => {
+    const fine = { kind: "expense" as const, amountCent: 11_900, vatCent: 1_900, taxType: null, euerKz: "168", isKleinunternehmer: false };
+    const r = report(2026, { transactions: [fine] });
+
+    expect([amount(r, "168"), amount(r, "185"), amount(r, "199")]).toEqual([11_900, null, null]);
+  });
+
+  it("lowers Kz 168 by trade tax refunds and warns when it turns negative", () => {
+    const refund = { kind: "tax_refund" as const, amountCent: 5_000, vatCent: 0, taxType: "trade_tax" as const, euerKz: null, isKleinunternehmer: false };
+    const r = report(2026, { transactions: [refund] });
+
+    expect(amount(r, "168")).toBe(-5_000);
+    expect(r.warnings.some((w) => w.includes("Kz 168 ist negativ"))).toBe(true);
+  });
+});
+
+describe("Pauschalen und Firmenwagen", () => {
+  let nextId = 1;
+  const entry = (overrides: Partial<FlatRateEntry>): FlatRateEntry => ({
+    id: nextId++,
+    type: "home_office_day",
+    entryDate: at(2026, 3, 31),
+    amountCent: 6_000,
+    allowanceCent: null,
+    isKleinunternehmer: false,
+    ...overrides,
+  });
+
+  it("books the Tagespauschale on Kz 163, also as Einlage on Kz 123, capped at 1.260 € a year", () => {
+    const r = report(2026, {
+      flatRates: [entry({ amountCent: 120_000 }), entry({ amountCent: 12_000, entryDate: at(2026, 12, 31) })],
+    });
+
+    expect([amount(r, "163"), amount(r, "123"), amount(r, "199")]).toEqual([126_000, 126_000, 126_000]);
+    expect(r.warnings.some((w) => w.includes("1.260 €"))).toBe(true);
+  });
+
+  it("books Verpflegung on Kz 171, private car trips on 147 and the Entfernungspauschale on 176", () => {
+    const r = report(2026, {
+      flatRates: [
+        entry({ type: "meals_partial", amountCent: 2_800 }),
+        entry({ type: "meals_full", amountCent: 5_600 }),
+        entry({ type: "private_car_trips", amountCent: 9_000 }),
+        entry({ type: "commute", amountCent: 76_000 }),
+      ],
+    });
+
+    expect([amount(r, "171"), amount(r, "147"), amount(r, "176"), amount(r, "199")]).toEqual([8_400, 9_000, 76_000, 93_400]);
+  });
+
+  it("books the private use of the company car on Kz 106 with VAT on 80 % (Kz 140) and as Entnahme (Kz 122)", () => {
+    const r = report(2026, { flatRates: [entry({ type: "company_car_private_use", amountCent: 480_000 })] });
+
+    expect([amount(r, "106"), amount(r, "140"), amount(r, "122"), amount(r, "159")]).toEqual([480_000, 72_960, 552_960, 552_960]);
+  });
+
+  it("books the private use of a Kleinunternehmer without VAT", () => {
+    const r = report(2026, { flatRates: [entry({ type: "company_car_private_use", amountCent: 480_000, isKleinunternehmer: true })] });
+
+    expect([amount(r, "106"), amount(r, "140"), amount(r, "122")]).toEqual([480_000, null, 480_000]);
+  });
+
+  it("subtracts the 0,03 % reduction (Kz 142) from the sum and adds the Entfernungspauschale (Kz 176)", () => {
+    const r = report(2026, {
+      flatRates: [entry({ type: "company_car_commute", amountCent: 216_000, allowanceCent: 167_200 })],
+      transactions: [{ kind: "expense", amountCent: 500_000, vatCent: 0, taxType: null, euerKz: "146", isKleinunternehmer: false }],
+    });
+
+    expect([amount(r, "142"), amount(r, "176"), amount(r, "123")]).toEqual([216_000, 167_200, null]);
+    expect(amount(r, "199")).toBe(500_000 - 216_000 + 167_200);
+  });
+
+  it("shows the note of a line only once it has an amount, and marks Kz 142 as subtracted", () => {
+    const empty = report(2026).lines.find((l) => l.kz === "142")!;
+    const filled = report(2026, { flatRates: [entry({ type: "company_car_commute", amountCent: 100, allowanceCent: 50 })] }).lines.find(
+      (l) => l.kz === "142",
+    )!;
+
+    expect([empty.hint, empty.subtracts]).toEqual([undefined, true]);
+    expect(filled.hint).toMatch(/0,03/);
+  });
+
+  it("warns when the Tagespauschale and a study fall in the same year", () => {
+    const r = report(2026, { flatRates: [entry({}), entry({ type: "study_annual", amountCent: 10_500 })] });
+
+    expect(r.warnings.some((w) => w.includes("Tagespauschale und Arbeitszimmer"))).toBe(true);
   });
 });

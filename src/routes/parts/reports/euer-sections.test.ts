@@ -15,6 +15,32 @@ describe("splitEuerSections", () => {
   });
 });
 
+describe("splitEuerSections expense blocks", () => {
+  it("shows the restricted and the car lines in blocks of their own, the sum after the last block shown", () => {
+    const lines = [
+      line("159", { kind: "sum" }),
+      line("183"),
+      line("175"),
+      line("165", { kind: "nondeductible" }),
+      line("142"),
+      line("199", { kind: "sum" }),
+      line("122", { kind: "info" }),
+    ];
+    expect(splitEuerSections(lines).map((s) => [s.title, s.lines.map((l) => l.kz)])).toEqual([
+      ["Betriebseinnahmen", ["159"]],
+      ["Betriebsausgaben", ["183"]],
+      ["Beschränkt abziehbare Betriebsausgaben", ["175", "165"]],
+      ["Kfz-Kosten und andere Fahrtkosten", ["142", "199"]],
+      ["Zusätzliche Angaben bei Einzelunternehmen", ["122"]],
+    ]);
+  });
+
+  it("keeps the sum in a block when every expense line is hidden", () => {
+    const sections = splitEuerSections([line("159", { kind: "sum" }), line("199", { kind: "sum" })]);
+    expect(sections.map((s) => s.title)).toEqual(["Betriebseinnahmen", "Betriebsausgaben"]);
+  });
+});
+
 describe("isEmptyEuerLine", () => {
   it("is true for a plain line without amount", () => {
     expect(isEmptyEuerLine(line("100"))).toBe(true);

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { migratedDatabase, type SqliteState } from "./sqlite-test-db";
+import { applyMigration, migratedDatabase, type SqliteState } from "./sqlite-test-db";
 
 const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
 vi.mock("./client", async (importOriginal) => ({
@@ -156,5 +156,48 @@ describe("setCategoryArchived", () => {
 
     await setCategoryArchived(id, false);
     expect(await byName("Hosting")).toMatchObject({ id, archived: false });
+  });
+});
+
+describe("migration 0037", () => {
+  const accounts = (name: string) =>
+    sqlite.current!.prepare("SELECT datev_account_skr03 AS skr03, datev_account_skr04 AS skr04 FROM expense_categories WHERE name = ?").all(name)[0];
+
+  it("gives the built-in categories the accounts of the DATEV charts 2026", () => {
+    expect([
+      accounts("Software / SaaS"),
+      accounts("Reisekosten"),
+      accounts("Fortbildung"),
+      accounts("Honorare / Subunternehmer"),
+      accounts("Werbung / Marketing"),
+      accounts("Bürobedarf"),
+    ]).toEqual([
+      { skr03: "4806", skr04: "6495" },
+      { skr03: "4676", skr04: "6680" },
+      { skr03: "4945", skr04: "6821" },
+      { skr03: "3100", skr04: "5900" },
+      { skr03: "4600", skr04: "6600" },
+      { skr03: "4930", skr04: "6815" },
+    ]);
+  });
+
+  it("keeps an account the user entered and removes v0.22 copies of an old default from positions", () => {
+    const db = migratedDatabase("0037");
+    db.exec(`UPDATE expense_categories SET datev_account_skr03 = '4677' WHERE name = 'Fortbildung';
+      INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Bahn');
+      INSERT INTO expenses (id, internal_number, vendor_id, issue_date) VALUES (1, 'EX-1', 1, 1);
+      INSERT INTO expense_items (expense_id, position, description, category_id, datev_account)
+        SELECT 1, 1, 'Ticket', id, '4660' FROM expense_categories WHERE name = 'Reisekosten';
+      INSERT INTO expense_items (expense_id, position, description, category_id, datev_account)
+        SELECT 1, 2, 'Hotel', id, '4999' FROM expense_categories WHERE name = 'Reisekosten';`);
+    sqlite.current = db;
+
+    applyMigration(db, "0037");
+
+    expect(accounts("Fortbildung")).toEqual({ skr03: "4677", skr04: "6821" });
+    expect(db.prepare("SELECT datev_account FROM expense_items ORDER BY position").all()).toEqual([
+      { datev_account: null },
+      { datev_account: "4999" },
+    ]);
   });
 });
