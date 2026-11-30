@@ -77,7 +77,7 @@
   bind:open
   dismissible={!busy}
   title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
-  description={`Voranmeldung ${vatPeriodLabel(period)}, ${values.payableCent < 0 ? "Erstattung" : "Zahllast"} ${centsToEur(Math.abs(values.payableCent))}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern.`}
+  description={`Voranmeldung ${vatPeriodLabel(period)}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Im Übermittlungsprotokoll muss Kennzahl 83 ${centsToEur(values.payableCent)} lauten.`}
 >
   <Field label="Abgegeben am">
     <DatePicker bind:value={filedOn} required />

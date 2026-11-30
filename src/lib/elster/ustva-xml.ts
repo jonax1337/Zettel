@@ -14,8 +14,8 @@ import type { UstvaReport, UstvaSummary } from "$lib/reports/ustva";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
 import { toElsterTaxNumber } from "./tax-number";
 
-/** Years whose UStVA schema Zettel writes; Mein ELSTER offers the current and the three previous years. */
-export const USTVA_XML_YEARS: readonly number[] = [2023, 2024, 2025, 2026];
+/** Years whose UStVA schema Zettel writes, the years the report offers (the current and two before). */
+export const USTVA_XML_YEARS: readonly number[] = [2024, 2025, 2026];
 
 /**
  * Kennzahl 09 carries the Hersteller-ID. Mein ELSTER ignores it on upload, but the schema rules
@@ -23,7 +23,7 @@ export const USTVA_XML_YEARS: readonly number[] = [2023, 2024, 2025, 2026];
  */
 const PORTAL_IGNORED_MANUFACTURER_ID = "74931";
 
-/** The Kennzahlen Zettel fills, in the order of the schema (identical for 2023 to 2026). */
+/** The Kennzahlen Zettel fills, in the order of the schema (identical for 2024 to 2026). */
 const KZ_ORDER = ["21", "41", "43", "45", "46", "47", "66", "67", "81", "83", "84", "85", "86"] as const;
 /** Base and tax that ELSTER only accepts together. */
 const KZ_PAIRS: [base: string, tax: string][] = [

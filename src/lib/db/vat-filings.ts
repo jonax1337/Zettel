@@ -62,10 +62,13 @@ function mapFiling(r: VatFilingRow): VatFiling {
   };
 }
 
-/** The filings of a period, oldest first; the last one is what the Finanzamt has now. */
+/**
+ * The filings of a period in the order they were recorded; the last one is what the Finanzamt has
+ * now. Recording order, not the entered date, decides: a filing dated back stays the newest.
+ */
 export async function listVatFilings(period: VatPeriod): Promise<VatFiling[]> {
   const rows = await select<VatFilingRow>(
-    "SELECT * FROM vat_filings WHERE year = ? AND period = ? ORDER BY filed_at ASC, id ASC",
+    "SELECT * FROM vat_filings WHERE year = ? AND period = ? ORDER BY id ASC",
     [period.year, elsterZeitraum(period)],
   );
   return rows.map(mapFiling);

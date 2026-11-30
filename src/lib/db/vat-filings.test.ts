@@ -56,6 +56,16 @@ describe("vat filings", () => {
     ]);
   });
 
+  it("keeps the recording order when a correction is dated before the first filing", async () => {
+    await recordVatFiling(FILING);
+    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt - 86_400, payableCent: 150_000 });
+
+    expect((await listVatFilings(NOVEMBER)).map((f) => [f.isCorrection, f.payableCent])).toEqual([
+      [false, 177_655],
+      [true, 150_000],
+    ]);
+  });
+
   it("keeps months and quarters apart", async () => {
     await recordVatFiling(FILING);
 

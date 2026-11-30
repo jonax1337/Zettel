@@ -41,6 +41,9 @@ const LOCAL_DIGITS = 8;
 const FORMAT_KEY = "0";
 /** Hessen prints the office number as 0FF; tax advisers often drop the 0. */
 const HESSEN_CODE = "HE";
+const TAX_ID_LENGTH = 11;
+const TAX_ID_CHECKSUM_MODULUS = 11;
+const DIGIT_BASE = 10;
 
 export type ElsterTaxNumber = { ok: true; value: string } | { ok: false; reason: string };
 
@@ -59,6 +62,27 @@ function bescheidDigits(digits: string, state: FederalState): string {
   return state.code === HESSEN_CODE && digits.length === withLeadingZero && digits.startsWith("0")
     ? digits.slice(1)
     : digits;
+}
+
+/**
+ * Whether the digits form a Steuerliche Identifikationsnummer: 11 digits, the first not 0, exactly one
+ * digit twice or three times among the first ten, and the check digit of ISO 7064 MOD 11,10 (BayLfSt,
+ * „Prüfung der Steuer- und Steueridentifikationsnummer“, Kapitel 2.2).
+ * People mix it up with the Steuernummer; the IdNr belongs to the person, not to the business.
+ */
+export function isTaxIdentificationNumber(digits: string): boolean {
+  if (!/^[1-9]\d{10}$/.test(digits)) return false;
+  const counts = new Map<string, number>();
+  for (const digit of digits.slice(0, TAX_ID_LENGTH - 1)) counts.set(digit, (counts.get(digit) ?? 0) + 1);
+  const repeated = [...counts.values()].filter((count) => count > 1);
+  if (repeated.length !== 1 || repeated[0] > 3) return false;
+  let product = DIGIT_BASE;
+  for (const digit of digits.slice(0, TAX_ID_LENGTH - 1)) {
+    const sum = (Number(digit) + product) % DIGIT_BASE || DIGIT_BASE;
+    product = (sum * 2) % TAX_ID_CHECKSUM_MODULUS;
+  }
+  const check = (TAX_ID_CHECKSUM_MODULUS - product) % DIGIT_BASE;
+  return check === Number(digits[TAX_ID_LENGTH - 1]);
 }
 
 /**
@@ -83,6 +107,9 @@ export function toElsterTaxNumber(taxNumber: string, stateCode: string): ElsterT
     return fail("Die Steuernummer braucht die Finanzamtsnummer davor, so wie auf dem Bescheid.");
   }
   if (local.length !== officeDigits + LOCAL_DIGITS) {
+    if (isTaxIdentificationNumber(digits)) {
+      return fail("Das ist die Steuer-ID (11 Ziffern, persönlich), nicht die Steuernummer, die das Finanzamt für den Betrieb vergibt.");
+    }
     return fail(`Eine Steuernummer aus ${state.name} hat ${officeDigits + LOCAL_DIGITS} Ziffern.`);
   }
   return { ok: true, value: state.prefix + local.slice(0, officeDigits) + FORMAT_KEY + local.slice(officeDigits) };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FEDERAL_STATES, toElsterTaxNumber } from "./tax-number";
+import { FEDERAL_STATES, isTaxIdentificationNumber, toElsterTaxNumber } from "./tax-number";
 
 // Tabelle 4-1 aus „Prüfung der Steuer- und Steueridentifikationsnummer“ (BayLfSt, Stand 02.09.2026):
 // Teststeuernummern im Bescheid- und im ELSTER-Format.
@@ -24,6 +24,23 @@ const OFFICIAL_EXAMPLES: [state: string, bescheid: string, elster: string][] = [
   ["SH", "38/815/08154", "2138081508154"],
   ["TH", "198/815/08152", "4198081508152"],
 ];
+
+// Tabelle 2-1 derselben Quelle: Beispiele für die Steuer-ID (nur zur Veranschaulichung).
+const TAX_ID_EXAMPLES = ["86095742719", "47036892816", "65929970489", "57549285017", "25768131411"];
+
+describe("isTaxIdentificationNumber", () => {
+  it.each(TAX_ID_EXAMPLES)("accepts %s", (taxId) => {
+    expect(isTaxIdentificationNumber(taxId)).toBe(true);
+  });
+
+  it("rejects a wrong check digit, a leading 0, no or two repeated digits and other lengths", () => {
+    expect(isTaxIdentificationNumber("86095742710")).toBe(false);
+    expect(isTaxIdentificationNumber("02476291358")).toBe(false);
+    expect(isTaxIdentificationNumber("12345678903")).toBe(false);
+    expect(isTaxIdentificationNumber("11223456789")).toBe(false);
+    expect(isTaxIdentificationNumber("9708150815")).toBe(false);
+  });
+});
 
 describe("toElsterTaxNumber", () => {
   it.each(OFFICIAL_EXAMPLES)("%s: %s becomes %s", (state, bescheid, elster) => {
@@ -59,6 +76,13 @@ describe("toElsterTaxNumber", () => {
     expect(toElsterTaxNumber("97/815/08154", "BY")).toEqual({
       ok: false,
       reason: "Eine Steuernummer aus Bayern hat 11 Ziffern.",
+    });
+  });
+
+  it("recognises the Steuer-ID entered instead of the Steuernummer", () => {
+    expect(toElsterTaxNumber("86095742719", "BE")).toEqual({
+      ok: false,
+      reason: "Das ist die Steuer-ID (11 Ziffern, persönlich), nicht die Steuernummer, die das Finanzamt für den Betrieb vergibt.",
     });
   });
 
