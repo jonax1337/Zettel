@@ -1,8 +1,8 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
-  import { euerToCsv, EUER_SURPLUS_LABEL, type EuerLine, type EuerReport } from "$lib/reports/euer";
-  import { EUER_KZ } from "$lib/reports/euer-form";
+  import { euerToCsv, type EuerReport } from "$lib/reports/euer";
+  import { EUER_KZ, type EuerFormRow } from "$lib/reports/euer-form";
   import { buildEuerReport } from "$lib/reports/euer-load";
   import { centsToEur } from "$lib/utils/money";
   import { ChevronRight, Download } from "$lib/brand-icons";
@@ -48,7 +48,8 @@
     return report.data?.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
   }
 
-  function formatAmount(line: EuerLine): string {
+  function formatAmount(line: Pick<EuerFormRow, "amountCent" | "subtracts" | "text">): string {
+    if (line.text) return line.text;
     if (line.amountCent === null) return "—";
     return line.subtracts ? `− ${centsToEur(line.amountCent)}` : centsToEur(line.amountCent);
   }
@@ -70,6 +71,27 @@
     }
   }
 </script>
+
+{#snippet formRows(title: string, rows: EuerFormRow[])}
+  <tbody>
+    <tr>
+      <td colspan="4" class="pt-3 font-display font-extrabold">{title}</td>
+    </tr>
+    {#each rows as row (row.line)}
+      <tr>
+        <td class="py-3 align-top tabular-nums">{row.line}</td>
+        <td class="py-3 align-top text-muted-foreground tabular-nums">{row.kz}</td>
+        <td class="py-3">
+          <div>{row.label}</div>
+          {#if row.hint}
+            <div class="text-[13px] font-normal text-muted-foreground">{row.hint}</div>
+          {/if}
+        </td>
+        <td class="py-3 text-right align-top font-bold whitespace-nowrap tabular-nums">{formatAmount(row)}</td>
+      </tr>
+    {/each}
+  </tbody>
+{/snippet}
 
 <ReportsShell active="/reports/euer">
   <ReportToolbar>
@@ -121,6 +143,7 @@
             <th class="text-right">Betrag</th>
           </tr>
         </thead>
+        {@render formRows("Allgemeine Angaben zum Betrieb", current.general)}
         {#each sections as section (section.title)}
           <tbody>
             <tr>
@@ -148,12 +171,7 @@
             {/each}
           </tbody>
         {/each}
-        <tbody>
-          <tr class="font-bold">
-            <td colspan="3" class="py-3">{EUER_SURPLUS_LABEL}</td>
-            <td class="py-3 text-right whitespace-nowrap tabular-nums">{centsToEur(current.surplusCent)}</td>
-          </tr>
-        </tbody>
+        {@render formRows("Ermittlung des Gewinns", current.profit)}
       </table>
       <EmptyLinesToggle count={lines.emptyCount} noun={{ singular: "Zeile", plural: "Zeilen" }} bind:open={showEmptyLines} />
 
@@ -194,8 +212,10 @@
       <div class="mt-5 max-w-[78ch] space-y-1.5 text-[13px] text-muted-foreground">
         <p>
           Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Die Werte sind zum Abtippen in
-          ELSTER gedacht, einen Upload gibt es nicht. Betriebseinnahmen und -ausgaben zählen nach Zahlungsdatum
-          (Zufluss und Abfluss). Leere Zeilen bleiben im Formular leer.
+          ELSTER gedacht, einen Upload gibt es nicht. Name, Steuernummer, Wirtschafts-Identifikationsnummer, Art und
+          Rechtsform des Betriebs, Betriebsinhaber (Kennzahl 104) und ein Betriebsende (Kennzahl 111) trägst du dort
+          selbst ein. Betriebseinnahmen und -ausgaben zählen nach Zahlungsdatum (Zufluss und Abfluss). Leere Zeilen
+          bleiben im Formular leer.
         </p>
         <p>
           Vorgänge zählen mit: sonstige Einnahmen und Ausgaben, Zahlungen und Erstattungen der Umsatzsteuer (Kennzahl

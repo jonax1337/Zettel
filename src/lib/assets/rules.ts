@@ -69,6 +69,11 @@ export function isBuilding(group: AssetGroup): boolean {
   return BUILDINGS.has(group);
 }
 
+/** Land and buildings: the "Grundstücke und grundstücksgleiche Rechte" of the forms. */
+export function isRealEstate(group: AssetGroup): boolean {
+  return NON_DEPRECIABLE.has(group) || BUILDINGS.has(group);
+}
+
 /** The methods a group can use, before the date and value limits; the first is the default. */
 export function methodsFor(group: AssetGroup): AssetMethod[] {
   if (NON_DEPRECIABLE.has(group)) return ["none"];

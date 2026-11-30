@@ -69,6 +69,7 @@ function report(
     flatRates?: FlatRateEntry[];
     assets?: ReportAsset[];
     isKleinunternehmer?: boolean;
+    legalForm?: "freelancer" | "trade";
   } = {},
 ): EuerReport {
   const { start, end } = periodForYear(year);
@@ -86,6 +87,7 @@ function report(
     assets: input.assets ?? [],
     from: start,
     to: end - 1,
+    legalForm: input.legalForm ?? "freelancer",
   });
 }
 
@@ -425,9 +427,8 @@ describe("euerToCsv", () => {
     expect(csv).toContain("\r\n15;112;Umsatzsteuerpflichtige Betriebseinnahmen (netto);100,00\r\n");
     expect(csv).toContain("\r\n18;141;Vom Finanzamt erstattete und ggf. verrechnete Umsatzsteuer;\r\n");
     expect(csv).toContain("\r\n34;130;AfA auf bewegliche Wirtschaftsgüter;\r\n");
-    expect(csv.trimEnd().split("\r\n").at(-1)).toBe(
-      ";;Überschuss/Fehlbetrag (Summe Betriebseinnahmen − Summe Betriebsausgaben);119,00",
-    );
+    expect(csv).toContain("Zeile;Kz;Bezeichnung;Betrag (EUR)\r\n8;103;Einkunftsart;3 = Selbständige Arbeit\r\n");
+    expect(csv.trimEnd().split("\r\n").at(-1)).toBe("98;219;Steuerpflichtiger Gewinn/Verlust;119,00");
   });
 
   it("writes negative amounts with a minus sign", () => {
@@ -856,5 +857,43 @@ describe("euerToCsv with the Anlage AVEÜR", () => {
     expect(csv).toContain("\r\n\r\nAnlage AVEÜR\r\nZeile;Kz;Bezeichnung;Betrag (EUR)\r\n");
     expect(csv).toContain("\r\n57;422;Andere bewegliche Wirtschaftsgüter (z. B. Computer, Maschinen): Summe Zugänge;1200,00\r\n");
     expect(csv).toContain("\r\n63;490;Summen: Summe AfA aller beweglichen Wirtschaftsgüter;400,00\r\n");
+  });
+});
+
+describe("Allgemeine Angaben", () => {
+  const generalText = (r: EuerReport, kz: string) => r.general.find((row) => row.kz === kz)?.text;
+
+  it.each([
+    ["freelancer", "3 = Selbständige Arbeit"],
+    ["trade", "2 = Gewerbebetrieb"],
+  ] as const)("derives the Einkunftsart of a %s", (legalForm, text) => {
+    expect(generalText(report(2026, { legalForm }), "103")).toBe(text);
+  });
+
+  it("answers the land question from sales and withdrawals of land and buildings in the year", () => {
+    const sold = fixedAsset({ group: "land", method: "none", disposedOn: day(2026, 6, 1), disposalKind: "sale" });
+    const withdrawn = fixedAsset({ group: "office_building", method: "building", disposedOn: day(2026, 6, 1), disposalKind: "withdrawal" });
+
+    expect(generalText(report(2026, { assets: [sold] }), "120")).toBe("1 = Ja");
+    expect(generalText(report(2026, { assets: [withdrawn] }), "120")).toBe("1 = Ja");
+  });
+
+  it.each([
+    ["without a disposal", fixedAsset({ group: "land", method: "none" })],
+    ["for a sale in the year before", fixedAsset({ group: "land", method: "none", disposedOn: day(2025, 12, 31), disposalKind: "sale" })],
+    ["for a demolished building", fixedAsset({ group: "building", method: "building", disposedOn: day(2026, 6, 1), disposalKind: "scrapped" })],
+    ["for a sold laptop", fixedAsset({ disposedOn: day(2026, 6, 1), disposalKind: "sale" })],
+  ])("answers no %s", (_, asset) => {
+    expect(generalText(report(2026, { assets: [asset] }), "120")).toBe("2 = Nein");
+  });
+});
+
+describe("Ermittlung des Gewinns", () => {
+  it("ends with the surplus as the taxable profit (Kz 219)", () => {
+    const paid = invoice({ payments: [payment(at(2026, 3, 1), GROSS_19_PERCENT)] });
+    const r = report(2026, { invoices: [paid], expenses: [expense({ total: 5_000, items: [{ lineTotal: 5_000, vatRate: 0, euerKz: "183" }] })] });
+
+    expect(r.profit.find((row) => row.kz === "219")?.amountCent).toBe(r.surplusCent);
+    expect(r.surplusCent).toBe(GROSS_19_PERCENT - 5_000);
   });
 });
