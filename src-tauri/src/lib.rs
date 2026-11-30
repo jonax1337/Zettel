@@ -88,6 +88,11 @@ fn build_migrations() -> Vec<Migration> {
         ),
         (36, "v0.27_transactions", "0035_v0.27_transactions"),
         (37, "v0.27_flat_rates", "0036_v0.27_flat_rates"),
+        (
+            38,
+            "v0.27_builtin_category_accounts",
+            "0037_v0.27_builtin_category_accounts"
+        ),
     ]
 }
 

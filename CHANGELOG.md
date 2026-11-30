@@ -22,6 +22,7 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 - **Einrichtungsassistent** setzt die Besteuerung nur, solange es noch keine Rechnungen oder Ausgaben gibt, und sagt sonst, dass ein Wechsel unter Einstellungen → Steuern erfasst wird.
 
 ### Fixed
+- **Konten der mitgelieferten Ausgabenkategorien.** Fünf Kategorien buchten im DATEV-Export auf Konten, die die DATEV-Kontenrahmen 2026 anders belegen oder nicht kennen: Reisekosten auf „Reisekosten Arbeitnehmer“ (jetzt SKR03 4676, SKR04 6680, Reisekosten Unternehmer), Fortbildung in SKR03 auf „Freiwillige Sozialleistungen“ (jetzt 4945), Honorare / Subunternehmer auf 4783 bzw. „Sonstige betriebliche Aufwendungen“ (jetzt Fremdleistungen 3100/5900), Werbung / Marketing in SKR03 auf 4610 (jetzt 4600) und Software / SaaS in SKR04 auf Bürobedarf (jetzt 6495). Ein Konto, das du selbst eingetragen hast, bleibt; die Kopien der alten Konten an Posten aus v0.22 entfernt die Migration (0037, Schema 38).
 - **UStVA, Kennzahl 66** zählte Vorsteuer aus Ausgaben mit, die in die Zeit als Kleinunternehmer fallen.
 
 ## [0.26.0]
