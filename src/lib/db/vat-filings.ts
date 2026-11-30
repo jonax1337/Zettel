@@ -74,6 +74,21 @@ export async function listVatFilings(period: VatPeriod): Promise<VatFiling[]> {
   return rows.map(mapFiling);
 }
 
+/** Identifies a period among the filings of several years. */
+export function vatFilingKey(period: VatPeriod): string {
+  return `${period.year}-${elsterZeitraum(period)}`;
+}
+
+/** The filing the Finanzamt has now for each period from `fromYear` on, by `vatFilingKey`. */
+export async function latestVatFilingsSince(fromYear: number): Promise<Map<string, VatFiling>> {
+  const rows = await select<VatFilingRow & { year: number; period: string }>(
+    "SELECT * FROM vat_filings WHERE year >= ? ORDER BY id ASC",
+    [fromYear],
+  );
+  // Recording order decides, as in listVatFilings: a later row replaces an earlier one.
+  return new Map(rows.map((r) => [`${r.year}-${r.period}`, mapFiling(r)]));
+}
+
 function blankToNull(text: string | null): string | null {
   return text?.trim() ? text.trim() : null;
 }

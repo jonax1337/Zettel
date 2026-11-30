@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FollowUpItem } from "$lib/dashboard/queries";
+import type { VatPeriod } from "$lib/reports/vat-period";
 import { toUnix } from "$lib/utils/date";
 import { buildTodoItems, type TodoSources } from "./todo";
 
@@ -17,6 +18,7 @@ const NOTHING: TodoSources = {
   unbilled: { minutes: 0, amountCent: 0, projectCount: 0 },
   kleinunternehmer: null,
   openBankBookings: 0,
+  vatReturns: { unfiled: [], changed: [] },
 };
 
 const todo = (overrides: Partial<TodoSources>) => buildTodoItems({ ...NOTHING, ...overrides });
@@ -176,5 +178,58 @@ describe("buildTodoItems", () => {
       "follow-up-customer-1",
       "invoice-drafts",
     ]);
+  });
+
+  describe("Voranmeldungen", () => {
+    const quarter = (index: number, year = 2026): VatPeriod => ({ year, kind: "quarter", index });
+    const october: VatPeriod = { year: 2026, kind: "month", index: 10 };
+    const unfiled = (...returns: { period: VatPeriod; dueDate: number }[]) => todo({ vatReturns: { unfiled: returns, changed: [] } });
+
+    it("lists one coming due with its date and opens its period", () => {
+      const [item] = unfiled({ period: october, dueDate: midnight(11, 27) });
+      expect(item).toMatchObject({
+        urgency: "due",
+        title: "UStVA Oktober 2026 bis 27.11.2026 abgeben",
+        action: { kind: "link", label: "Öffnen", href: "/reports/ustva?year=2026&period=10" },
+      });
+    });
+
+    it("calls a single missed one late", () => {
+      const [item] = unfiled({ period: october, dueDate: midnight(11, 10) });
+      expect(item).toMatchObject({ urgency: "late", title: "UStVA Oktober 2026 war am 10.11.2026 fällig" });
+      expect(item.detail).toContain("vermerke die Abgabe");
+    });
+
+    it("puts several missed ones into one item that starts at the oldest", () => {
+      const items = unfiled(
+        { period: quarter(1), dueDate: midnight(4, 10) },
+        { period: quarter(2), dueDate: midnight(7, 10) },
+        { period: quarter(3), dueDate: midnight(10, 12) },
+      );
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        urgency: "late",
+        title: "3 Voranmeldungen ohne Abgabevermerk",
+        detail: "Q1 2026, Q2 2026, Q3 2026",
+        action: { href: "/reports/ustva?year=2026&period=1" },
+      });
+    });
+
+    it("asks for a corrected Voranmeldung when filed figures changed", () => {
+      const [item] = todo({ vatReturns: { unfiled: [], changed: [quarter(2)] } });
+      expect(item).toMatchObject({
+        urgency: "late",
+        title: "UStVA Q2 2026 hat sich seit der Abgabe geändert",
+        action: { label: "Prüfen", href: "/reports/ustva?year=2026&period=2" },
+      });
+      expect(item.detail).toContain("berichtigte Voranmeldung");
+    });
+
+    it("puts several changed ones into one item", () => {
+      const items = todo({ vatReturns: { unfiled: [], changed: [quarter(1), quarter(2)] } });
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ urgency: "late", title: "2 abgegebene Voranmeldungen haben sich geändert" });
+      expect(items[0].detail).toMatch(/^Q1 2026, Q2 2026\./);
+    });
   });
 });
