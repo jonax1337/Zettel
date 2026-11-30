@@ -38,6 +38,7 @@ AUDITED_TABLES: dict[str, str | None] = {
     "bank_accounts": None,
     "bank_transactions": None,
     "vat_filings": None,
+    "annual_filings": None,
 }
 
 # Bookkeeping columns that change on every save or on a timer; the audit row

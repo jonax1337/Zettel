@@ -1,9 +1,19 @@
 <script lang="ts">
+  import { untrack } from "svelte";
+  import { router } from "svelte-spa-router";
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
+  import {
+    ANNUAL_FILING_CHANNEL_LABELS,
+    listAnnualFilings,
+    recordAnnualFiling,
+    type AnnualFiling,
+  } from "$lib/db/annual-filings";
   import { euerToCsv, type EuerReport } from "$lib/reports/euer";
   import { EUER_KZ, type EuerFormRow } from "$lib/reports/euer-form";
+  import { euerFiledValues, sameAnnualFiledValues } from "$lib/reports/euer-filing";
   import { buildEuerReport } from "$lib/reports/euer-load";
+  import { formatDate } from "$lib/utils/date";
   import { centsToEur } from "$lib/utils/money";
   import { ChevronRight, Download } from "$lib/brand-icons";
   import { createQueryState } from "./parts/entity/query-state.svelte";
@@ -15,10 +25,20 @@
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
   import { saveTextFileWithDialog } from "./parts/reports/save-text-file";
   import { selectableTaxYears } from "./parts/reports/tax-years";
+  import FilingDialog from "./parts/reports/FilingDialog.svelte";
+  import { openFilingProtocol } from "./parts/reports/filing-protocol";
+  import { intQueryParam } from "./invoice/route-query";
+
+  const FIRST_LINKABLE_YEAR = 2000;
 
   const currentYear = new Date().getFullYear();
+  // A link from the to-do list or the year-end page opens its year.
+  const linkedYear = untrack(() => intQueryParam(router.querystring, "year"));
+  const isLinkableYear = (year: number | null): year is number =>
+    year !== null && year >= FIRST_LINKABLE_YEAR && year <= currentYear;
 
-  let yearStr = $state(String(currentYear));
+  let yearStr = $state(String(isLinkableYear(linkedYear) ? linkedYear : currentYear));
+  let filingDialogOpen = $state(false);
   let saving = $state(false);
   let showEmptyLines = $state(false);
 
@@ -29,23 +49,32 @@
     })),
   );
 
-  const report = createQueryState<EuerReport | null>(null, () =>
-    buildEuerReport(Number.parseInt(yearStr, 10)),
-  );
+  type PageData = { euer: EuerReport; filings: AnnualFiling[] };
+  const report = createQueryState<PageData | null>(null, async () => {
+    const year = Number.parseInt(yearStr, 10);
+    const [euer, filings] = await Promise.all([buildEuerReport(year), listAnnualFilings("euer", year)]);
+    return { euer, filings };
+  });
   $effect(() => {
     report.reload();
   });
 
-  const lines = $derived(partitionEmptyLines(report.data?.lines ?? [], isEmptyEuerLine, showEmptyLines));
+  const lines = $derived(partitionEmptyLines(report.data?.euer.lines ?? [], isEmptyEuerLine, showEmptyLines));
   const sections = $derived(splitEuerSections(lines.lines));
 
   // The shown report can be the previous year's while a new one loads, or after it failed; never export that.
   const exportable = $derived(
-    !report.loading && !report.error && report.data?.year === Number.parseInt(yearStr, 10),
+    !report.loading && !report.error && report.data?.euer.year === Number.parseInt(yearStr, 10),
+  );
+
+  const filedValues = $derived(report.data && euerFiledValues(report.data.euer));
+  const lastFiling = $derived(report.data?.filings.at(-1) ?? null);
+  const changedSinceFiling = $derived(
+    lastFiling !== null && filedValues !== null && !sameAnnualFiledValues(lastFiling, filedValues),
   );
 
   function lineAmount(kz: string): number {
-    return report.data?.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
+    return report.data?.euer.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
   }
 
   function formatAmount(line: Pick<EuerFormRow, "amountCent" | "subtracts" | "text">): string {
@@ -104,7 +133,7 @@
       <Button
         variant="outline"
         size="sm"
-        onclick={() => report.data && onSaveCsv(report.data)}
+        onclick={() => report.data && onSaveCsv(report.data.euer)}
         disabled={saving || !exportable}
       >
         <Download />
@@ -115,7 +144,8 @@
 
   <QueryBoundary query={report}>
     {#if report.data}
-      {@const current = report.data}
+      {@const current = report.data.euer}
+      {@const filings = report.data.filings}
       {#if !current.formYearExact}
         <Notice>Zeilennummern für {current.year} nicht hinterlegt, angezeigt nach Formular {current.formYear}.</Notice>
       {/if}
@@ -207,6 +237,72 @@
             </tbody>
           {/each}
         </table>
+      {/if}
+
+      {#if current.year < currentYear && filedValues}
+        {@const values = filedValues}
+        {@const isCorrection = filings.length > 0}
+        <section class="mt-8" aria-labelledby="euer-filing">
+          <div class="mb-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-2">
+            <h3 id="euer-filing">Abgabe</h3>
+            <Button variant="outline" size="sm" class="ml-auto" onclick={() => (filingDialogOpen = true)} disabled={!exportable}>
+              {isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
+            </Button>
+          </div>
+          {#if changedSinceFiling && lastFiling}
+            <Notice tone="warn">
+              Die Werte haben sich seit der Abgabe am {formatDate(lastFiling.filedAt)} geändert. Reiche die Anlage EÜR
+              berichtigt ein, solange der Steuerbescheid noch änderbar ist, oder sprich mit deiner Steuerberatung.
+            </Notice>
+          {/if}
+          {#if filings.length === 0}
+            <p class="text-[13px] text-muted-foreground">Für {current.year} ist noch keine Abgabe vermerkt.</p>
+          {:else}
+            <table class="data-list">
+              <thead>
+                <tr>
+                  <th>Abgegeben am</th>
+                  <th>Weg</th>
+                  <th>Transferticket</th>
+                  <th class="text-right">Gewinn (Kz 219)</th>
+                  <th class="w-28"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each filings as filing (filing.id)}
+                  <tr>
+                    <td class="tabular-nums">
+                      {formatDate(filing.filedAt)}
+                      {#if filing.isCorrection}<span class="text-[13px] text-muted-foreground">(berichtigt)</span>{/if}
+                    </td>
+                    <td>
+                      <div>{ANNUAL_FILING_CHANNEL_LABELS[filing.channel]}</div>
+                      {#if filing.note}<div class="text-[13px] text-muted-foreground">{filing.note}</div>{/if}
+                    </td>
+                    <td class="tabular-nums">{filing.transferTicket ?? "–"}</td>
+                    <td class="text-right whitespace-nowrap tabular-nums">{centsToEur(filing.resultCent)}</td>
+                    <td class="text-right">
+                      {#if filing.protocolPath}
+                        {@const protocolPath = filing.protocolPath}
+                        <Button variant="ghost" size="sm" onclick={() => openFilingProtocol(protocolPath)}>Protokoll</Button>
+                      {/if}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        </section>
+        <FilingDialog
+          bind:open={filingDialogOpen}
+          title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
+          description={`Anlage EÜR ${current.year}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Der steuerpflichtige Gewinn (Kennzahl 219) muss ${centsToEur(values.resultCent)} lauten.`}
+          channelLabels={ANNUAL_FILING_CHANNEL_LABELS}
+          protocolForm="euer"
+          year={current.year}
+          record={(entry) => recordAnnualFiling({ ...values, ...entry, kind: "euer", year: current.year })}
+          onRecorded={() => report.reload()}
+        />
       {/if}
 
       <div class="mt-5 max-w-[78ch] space-y-1.5 text-[13px] text-muted-foreground">

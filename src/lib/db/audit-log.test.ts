@@ -137,6 +137,13 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: null,
   },
+  {
+    table: "annual_filings",
+    insertSql:
+      "INSERT INTO annual_filings (kind, year, filed_at, channel, result_cent, kennzahlen) VALUES ('euer', 2025, 100, 'elster_form', 50000, '{\"112\":50000}')",
+    parentColumn: null,
+    changed: null,
+  },
 ];
 
 type MutableCase = Case & { changed: NonNullable<Case["changed"]> };

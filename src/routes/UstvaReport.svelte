@@ -1,12 +1,9 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
-  import { join } from "@tauri-apps/api/path";
-  import { openPath } from "@tauri-apps/plugin-opener";
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import { loadSettings } from "$lib/db/queries";
   import type { Settings } from "$lib/db/schema";
-  import { listVatFilings, VAT_FILING_CHANNEL_LABELS, type VatFiling } from "$lib/db/vat-filings";
+  import { listVatFilings, recordVatFiling, VAT_FILING_CHANNEL_LABELS, type VatFiling } from "$lib/db/vat-filings";
   import {
     buildUstvaXml,
     encodeLatin9,
@@ -45,7 +42,8 @@
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
   import { saveBinaryFileWithDialog, saveTextFileWithDialog } from "./parts/reports/save-text-file";
   import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./parts/reports/ustva-view";
-  import VatFilingDialog from "./parts/reports/VatFilingDialog.svelte";
+  import FilingDialog from "./parts/reports/FilingDialog.svelte";
+  import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
 
   const SELECTABLE_YEARS = 3;
@@ -152,13 +150,6 @@
     }
   }
 
-  async function openProtocol(relativePath: string) {
-    try {
-      await openPath(await join(await invoke<string>("get_documents_root"), relativePath));
-    } catch (e) {
-      toast.error("Protokoll nicht geöffnet", errorMessage(e));
-    }
-  }
 </script>
 
 <ReportsShell active="/reports/ustva">
@@ -315,7 +306,7 @@
                     <td class="text-right">
                       {#if filing.protocolPath}
                         {@const protocolPath = filing.protocolPath}
-                        <Button variant="ghost" size="sm" onclick={() => openProtocol(protocolPath)}>Protokoll</Button>
+                        <Button variant="ghost" size="sm" onclick={() => openFilingProtocol(protocolPath)}>Protokoll</Button>
                       {/if}
                     </td>
                   </tr>
@@ -324,11 +315,15 @@
             </table>
           {/if}
         </section>
-        <VatFilingDialog
+        {@const values = filedValues}
+        <FilingDialog
           bind:open={filingDialogOpen}
-          period={report.period}
-          values={filedValues}
-          {isCorrection}
+          title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
+          description={`Voranmeldung ${vatPeriodLabel(report.period)}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Im Übermittlungsprotokoll muss Kennzahl 83 ${centsToEur(values.payableCent)} lauten.`}
+          channelLabels={VAT_FILING_CHANNEL_LABELS}
+          protocolForm="ustva"
+          year={report.period.year}
+          record={(entry) => recordVatFiling({ ...values, ...entry, period: report.period })}
           onRecorded={() => ustva.reload()}
         />
       {/if}

@@ -81,6 +81,7 @@ export const EUER_KZ = {
   expenseSum: "199",
   withdrawals: "122",
   deposits: "123",
+  taxableProfit: "219",
 } as const;
 
 export const EUER_LINES: EuerLineDef[] = [
@@ -486,7 +487,7 @@ export function euerProfitRows(formYear: number, incomeCent: number, expenseCent
     },
     {
       line: lines.taxableProfit,
-      kz: "219",
+      kz: EUER_KZ.taxableProfit,
       label: "Steuerpflichtiger Gewinn/Verlust",
       amountCent: surplusCent,
       hint: "Dieser Betrag geht in die Anlage G (Gewerbebetrieb) oder S (selbständige Arbeit) der Einkommensteuererklärung.",

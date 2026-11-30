@@ -22,6 +22,7 @@ pub(crate) const INCOMING_INVOICES_DIR: &str = "Eingangsrechnungen";
 /// Protocols of filed tax returns, below the documents root.
 pub(crate) const TAX_FILINGS_DIR: &str = "Steuer";
 const VAT_RETURNS_DIR: &str = "UStVA";
+const EUER_RETURNS_DIR: &str = "EUER";
 const DEFAULT_PROTOCOL_STEM: &str = "protokoll";
 const VERSIONS_DIR: &str = "Versionen";
 /// Separates the PDF's own name from the mtime in archived file names.
@@ -51,27 +52,50 @@ fn write_creating_parent(path: &str, content: &[u8]) -> Result<String, String> {
     Ok(path_string(&target))
 }
 
-/// Copies the protocol of a filed Voranmeldung to `Steuer/UStVA/<year>/` below the
+/// The return a filing protocol belongs to; each has its folder below `Steuer/`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FilingForm {
+    Ustva,
+    Euer,
+}
+
+impl FilingForm {
+    fn dir(self) -> &'static str {
+        match self {
+            FilingForm::Ustva => VAT_RETURNS_DIR,
+            FilingForm::Euer => EUER_RETURNS_DIR,
+        }
+    }
+}
+
+/// Copies the protocol of a filed return to `Steuer/<form>/<year>/` below the
 /// documents root and returns its path relative to that root, with forward
 /// slashes: the filing row keeps it relative, so a moved root or a restore
 /// does not break it, and the append-only row never needs repointing.
 #[tauri::command]
-pub async fn import_vat_filing_protocol(
+pub async fn import_filing_protocol(
     app: AppHandle,
     src_path: String,
+    form: FilingForm,
     year: i32,
 ) -> Result<String, String> {
     let documents_root = active_documents_root_for(&app)?;
-    import_protocol(Path::new(&src_path), &documents_root, year)
+    import_protocol(Path::new(&src_path), &documents_root, form, year)
 }
 
-fn import_protocol(src: &Path, documents_root: &Path, year: i32) -> Result<String, String> {
+fn import_protocol(
+    src: &Path,
+    documents_root: &Path,
+    form: FilingForm,
+    year: i32,
+) -> Result<String, String> {
     if !src.is_file() {
         return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
     }
     let dest_dir = documents_root
         .join(TAX_FILINGS_DIR)
-        .join(VAT_RETURNS_DIR)
+        .join(form.dir())
         .join(year.to_string());
     fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
     let stem = src
@@ -540,18 +564,26 @@ mod tests {
         fs::write(&source, b"%PDF").unwrap();
         let root = dir.path().join("Zettel");
 
-        let first = import_protocol(&source, &root, 2026).unwrap();
-        let second = import_protocol(&source, &root, 2026).unwrap();
+        let first = import_protocol(&source, &root, FilingForm::Ustva, 2026).unwrap();
+        let second = import_protocol(&source, &root, FilingForm::Ustva, 2026).unwrap();
+        let euer = import_protocol(&source, &root, FilingForm::Euer, 2025).unwrap();
 
         assert_eq!(first, "Steuer/UStVA/2026/Übermittlungsprotokoll.pdf");
         assert_eq!(second, "Steuer/UStVA/2026/Übermittlungsprotokoll-2.pdf");
+        assert_eq!(euer, "Steuer/EUER/2025/Übermittlungsprotokoll.pdf");
         assert_eq!(fs::read(root.join(&first)).unwrap(), b"%PDF");
     }
 
     #[test]
     fn import_protocol_rejects_a_missing_source() {
         let dir = TempDir::new("vat-protocol-missing");
-        let err = import_protocol(&dir.path().join("fehlt.pdf"), dir.path(), 2026).unwrap_err();
+        let err = import_protocol(
+            &dir.path().join("fehlt.pdf"),
+            dir.path(),
+            FilingForm::Ustva,
+            2026,
+        )
+        .unwrap_err();
         assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
     }
 

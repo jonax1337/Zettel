@@ -64,7 +64,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 - Umsatzsteuer-Voranmeldung, Einnahmen-/Ausgabenübersicht, DATEV-Export (Format 700): [Zeitpunkt, Empfänger, Übertragungsweg].
 - Die elektronische Übermittlung an das Finanzamt (ELSTER) erfolgt **außerhalb** von Zettel: in Mein ELSTER, für die Umsatzsteuer-Voranmeldung auf Wunsch per XML-Import aus Zettel.
-- Jede abgegebene Voranmeldung wird in Zettel vermerkt (UStVA → Abgabe vermerken): Datum, Weg, Transferticket, Übermittlungsprotokoll (PDF unter `Steuer/UStVA/<Jahr>/` im Dokumente-Ordner) und die abgegebenen Kennzahlen. Vermerke sind unveränderlich und stehen im Änderungsprotokoll; eine Berichtigung ist ein weiterer Vermerk. [Wer vermerkt, wann (z. B. am Tag der Abgabe).]
+- Jede abgegebene Voranmeldung wird in Zettel vermerkt (UStVA → Abgabe vermerken): Datum, Weg, Transferticket, Übermittlungsprotokoll (PDF unter `Steuer/UStVA/<Jahr>/` im Dokumente-Ordner) und die abgegebenen Kennzahlen. Vermerke sind unveränderlich und stehen im Änderungsprotokoll; eine Berichtigung ist ein weiterer Vermerk. Für die Anlage EÜR gilt dasselbe (Anlage EÜR → Abgabe vermerken, Protokolle unter `Steuer/EUER/<Jahr>/`). [Wer vermerkt, wann (z. B. am Tag der Abgabe).]
 
 ## 3. Technische Systemdokumentation
 

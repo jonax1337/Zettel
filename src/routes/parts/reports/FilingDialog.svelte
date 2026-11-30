@@ -1,31 +1,39 @@
-<script lang="ts">
+<script lang="ts" generics="Channel extends string">
   import { invoke } from "@tauri-apps/api/core";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { Button, DatePicker, Dialog, Field, Input, Select, Textarea, toast } from "$lib/ui";
-  import { recordVatFiling, VAT_FILING_CHANNEL_LABELS, type VatFilingChannel } from "$lib/db/vat-filings";
-  import type { UstvaFiledValues } from "$lib/elster/ustva-xml";
-  import { vatPeriodLabel, type VatPeriod } from "$lib/reports/vat-period";
   import { fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
-  import { centsToEur } from "$lib/utils/money";
+
+  /** What the user enters about a filing; the figures come from the report. */
+  type FilingEntry = {
+    filedAt: number;
+    channel: Channel;
+    transferTicket: string;
+    protocolPath: string | null;
+    note: string;
+  };
 
   type Props = {
     open: boolean;
-    period: VatPeriod;
-    /** The values the filing records: what Zettel computes for the period now. */
-    values: UstvaFiledValues;
-    isCorrection: boolean;
+    title: string;
+    description: string;
+    /** The first channel is preselected. */
+    channelLabels: Record<Channel, string>;
+    /** Decides the folder below `Steuer/` that keeps the protocol. */
+    protocolForm: "ustva" | "euer";
+    year: number;
+    record: (entry: FilingEntry) => Promise<unknown>;
     onRecorded: () => void;
   };
-  let { open = $bindable(), period, values, isCorrection, onRecorded }: Props = $props();
+  let { open = $bindable(), title, description, channelLabels, protocolForm, year, record, onRecorded }: Props =
+    $props();
 
-  const channelItems = (Object.keys(VAT_FILING_CHANNEL_LABELS) as VatFilingChannel[]).map((value) => ({
-    value,
-    label: VAT_FILING_CHANNEL_LABELS[value],
-  }));
+  const channels = $derived(Object.keys(channelLabels) as Channel[]);
+  const channelItems = $derived(channels.map((value) => ({ value, label: channelLabels[value] })));
 
   let filedOn = $state("");
-  let channel = $state<VatFilingChannel>("elster_upload");
+  let channel = $state<Channel | "">("");
   let transferTicket = $state("");
   let note = $state("");
   let protocolSource = $state<string | null>(null);
@@ -34,7 +42,7 @@
   $effect(() => {
     if (!open) return;
     filedOn = toIsoDate(nowUnix());
-    channel = "elster_upload";
+    channel = channels[0];
     transferTicket = "";
     note = "";
     protocolSource = null;
@@ -47,21 +55,13 @@
     if (typeof picked === "string") protocolSource = picked;
   }
 
-  async function record() {
+  async function submit(chosen: Channel) {
     busy = true;
     try {
       const protocolPath = protocolSource
-        ? await invoke<string>("import_vat_filing_protocol", { srcPath: protocolSource, year: period.year })
+        ? await invoke<string>("import_filing_protocol", { srcPath: protocolSource, form: protocolForm, year })
         : null;
-      await recordVatFiling({
-        ...values,
-        period,
-        filedAt: fromIsoDate(filedOn),
-        channel,
-        transferTicket,
-        protocolPath,
-        note,
-      });
+      await record({ filedAt: fromIsoDate(filedOn), channel: chosen, transferTicket, protocolPath, note });
       toast.success("Abgabe vermerkt");
       open = false;
       onRecorded();
@@ -73,12 +73,7 @@
   }
 </script>
 
-<Dialog
-  bind:open
-  dismissible={!busy}
-  title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
-  description={`Voranmeldung ${vatPeriodLabel(period)}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Im Übermittlungsprotokoll muss Kennzahl 83 ${centsToEur(values.payableCent)} lauten.`}
->
+<Dialog bind:open dismissible={!busy} {title} {description}>
   <Field label="Abgegeben am">
     <DatePicker bind:value={filedOn} required />
   </Field>
@@ -99,6 +94,8 @@
   </Field>
   {#snippet footer()}
     <Button variant="outline" onclick={() => (open = false)} disabled={busy}>Abbrechen</Button>
-    <Button onclick={record} disabled={busy || filedOn === ""}>{busy ? "Vermerke…" : "Vermerken"}</Button>
+    <Button onclick={() => channel && submit(channel)} disabled={busy || filedOn === "" || channel === ""}>
+      {busy ? "Vermerke…" : "Vermerken"}
+    </Button>
   {/snippet}
 </Dialog>

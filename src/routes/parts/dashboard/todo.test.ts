@@ -19,6 +19,7 @@ const NOTHING: TodoSources = {
   kleinunternehmer: null,
   openBankBookings: 0,
   vatReturns: { unfiled: [], changed: [] },
+  changedEuerYears: [],
 };
 
 const todo = (overrides: Partial<TodoSources>) => buildTodoItems({ ...NOTHING, ...overrides });
@@ -230,6 +231,16 @@ describe("buildTodoItems", () => {
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ urgency: "late", title: "2 abgegebene Voranmeldungen haben sich geändert" });
       expect(items[0].detail).toMatch(/^Q1 2026, Q2 2026\./);
+    });
+  });
+
+  describe("filed Anlage EÜR", () => {
+    it("names each year whose figures changed after the filing and opens it", () => {
+      const items = todo({ changedEuerYears: [2024, 2025] });
+      expect(items.map((item) => [item.urgency, item.title, item.action])).toEqual([
+        ["late", "Anlage EÜR 2024 hat sich seit der Abgabe geändert", { kind: "link", label: "Prüfen", href: "/reports/euer?year=2024" }],
+        ["late", "Anlage EÜR 2025 hat sich seit der Abgabe geändert", { kind: "link", label: "Prüfen", href: "/reports/euer?year=2025" }],
+      ]);
     });
   });
 });
