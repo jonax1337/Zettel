@@ -1,6 +1,6 @@
 [package]
 name = "zettel"
-version = "0.27.0-rc.5"
+version = "0.27.0-rc.6"
 description = "Zettel — Offline-first invoice generator"
 authors = ["Jonas Laux"]
 edition = "2021"
