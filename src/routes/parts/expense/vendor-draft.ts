@@ -23,6 +23,11 @@ export function emptyVendorDraft(): VendorInput {
   };
 }
 
+/** Prefills a new vendor with the payee of a bank booking. */
+export function vendorDraftFromBooking(booking: { partyName: string; partyIban: string | null }): VendorInput {
+  return { ...emptyVendorDraft(), name: booking.partyName, bankIban: booking.partyIban };
+}
+
 /** Prefills a new vendor from what the imported PDF says about its seller; null when it says nothing. */
 export function vendorDraftFromOutcome(outcome: PdfReadOutcome): VendorInput | null {
   if (outcome.kind === "zugferd") {

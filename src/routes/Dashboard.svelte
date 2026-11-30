@@ -95,6 +95,7 @@
           drafts: overviewData.drafts,
           unbilled: overviewData.unbilled,
           kleinunternehmer: overviewData.kleinunternehmer,
+          openBankBookings: overviewData.openBankBookings,
         })
       : [],
   );

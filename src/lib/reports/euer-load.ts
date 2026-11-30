@@ -96,19 +96,12 @@ async function loadInvoices(from: number, to: number): Promise<EuerInvoice[]> {
   }));
 }
 
-/** Paid expenses whose payment date falls in [from, to], with the Kleinunternehmer status at their date. */
+const EXPENSE_PAID_IN_YEAR_SQL = `SELECT expense_id FROM expense_payments WHERE paid_at >= ? AND paid_at <= ?`;
+
+/** Expenses with a payment in [from, to], with their payments up to `to` and the Kleinunternehmer status at their date. */
 async function loadExpenses(from: number, to: number): Promise<EuerExpense[]> {
-  const rows = await select<ExpenseRow>(
-    `SELECT e.id, e.internal_number, e.currency, e.is_reverse_charge, e.total, e.vat_amount,
-            ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer, ii.line_total, ii.vat_rate, c.euer_kz,
-            EXISTS (SELECT 1 FROM assets a WHERE a.expense_id = e.id) AS has_asset
-     FROM expenses e
-     JOIN expense_items ii ON ii.expense_id = e.id
-     LEFT JOIN expense_categories c ON c.id = ii.category_id
-     WHERE e.status = 'paid' AND e.paid_date >= ? AND e.paid_date <= ?
-     ORDER BY e.id, ii.position`,
-    [from, to],
-  );
+  const [rows, payments] = await Promise.all([loadExpenseItemRows(from, to), loadExpensePayments(from, to)]);
+  const paymentsByExpense = groupBy(payments, (p) => p.expense_id);
   return [...groupBy(rows, (r) => r.id).values()].map((itemRows) => ({
     number: itemRows[0].internal_number,
     currency: itemRows[0].currency,
@@ -118,7 +111,30 @@ async function loadExpenses(from: number, to: number): Promise<EuerExpense[]> {
     vatAmount: itemRows[0].vat_amount,
     items: itemRows.map((r) => ({ lineTotal: r.line_total, vatRate: r.vat_rate, euerKz: r.euer_kz })),
     hasAsset: itemRows[0].has_asset === 1,
+    payments: (paymentsByExpense.get(itemRows[0].id) ?? []).map((p) => ({ paidAt: p.paid_at, amountCent: p.amount_cent })),
   }));
+}
+
+function loadExpensePayments(from: number, to: number) {
+  return select<{ expense_id: number; paid_at: number; amount_cent: number }>(
+    `SELECT expense_id, paid_at, amount_cent FROM expense_payments
+     WHERE paid_at <= ? AND expense_id IN (${EXPENSE_PAID_IN_YEAR_SQL})`,
+    [to, from, to],
+  );
+}
+
+function loadExpenseItemRows(from: number, to: number) {
+  return select<ExpenseRow>(
+    `SELECT e.id, e.internal_number, e.currency, e.is_reverse_charge, e.total, e.vat_amount,
+            ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer, ii.line_total, ii.vat_rate, c.euer_kz,
+            EXISTS (SELECT 1 FROM assets a WHERE a.expense_id = e.id) AS has_asset
+     FROM expenses e
+     JOIN expense_items ii ON ii.expense_id = e.id
+     LEFT JOIN expense_categories c ON c.id = ii.category_id
+     WHERE e.status IN ('partial','paid') AND e.id IN (${EXPENSE_PAID_IN_YEAR_SQL})
+     ORDER BY e.id, ii.position`,
+    [from, to],
+  );
 }
 
 /** The first days of January in which a VAT payment for the previous year may still belong to it (§ 11 EStG). */

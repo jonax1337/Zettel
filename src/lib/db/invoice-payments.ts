@@ -93,19 +93,11 @@ export type AddPaymentInput = {
   source?: InvoicePaymentSource;
   notes?: string | null;
   eurAmountCent?: number | null;
-  /** Dedupe key of an imported bank booking (see `bankBookingKey`); null for manual payments. */
+  /** `booking_key` of the bank booking the payment comes from; null for manual payments. */
   bankTransactionId?: string | null;
   /** Accept more than the open amount, e.g. a customer who paid twice. */
   allowOverpayment?: boolean;
 };
-
-/** Thrown when a bank booking was already recorded, e.g. the same statement imported twice. */
-export class DuplicateBankBookingError extends Error {
-  constructor() {
-    super("Diese Buchung wurde bereits importiert.");
-    this.name = "DuplicateBankBookingError";
-  }
-}
 
 /** `amountPaidCent` is the sum of the recorded payments, not the cached column. */
 export type PayableInvoice = SettlementFacts & { status: InvoiceStatus };
@@ -151,30 +143,22 @@ async function loadPayableInvoice(invoiceId: number): Promise<PayableInvoice | n
   };
 }
 
-async function isBankBookingRecorded(bankTransactionId: string): Promise<boolean> {
-  const rows = await select<{ id: number }>(
-    "SELECT id FROM invoice_payments WHERE bank_transaction_id = ? LIMIT 1",
-    [bankTransactionId],
-  );
-  return rows.length > 0;
+/** What is still owed on the invoice, or null when it does not exist. */
+export async function invoiceOpenBalanceCent(invoiceId: number): Promise<number | null> {
+  const invoice = await loadPayableInvoice(invoiceId);
+  return invoice ? openBalanceCent(invoice) : null;
 }
 
 /**
  * Validates before writing and removes the payment row again if the invoice
- * cannot be updated, so a failed booking never leaves a payment behind that
- * the next import would book a second time.
+ * cannot be updated, so a failed booking never leaves a payment behind.
  */
 export async function addPayment(input: AddPaymentInput): Promise<number> {
   const invoice = await loadPayableInvoice(input.invoiceId);
   if (!invoice) throw new Error(`Rechnung ${input.invoiceId} nicht gefunden.`);
   const rejection = paymentRejection(invoice, input.amountCent, input.allowOverpayment);
   if (rejection) throw new Error(rejection);
-  const bankTransactionId = input.bankTransactionId ?? null;
-  if (bankTransactionId !== null && (await isBankBookingRecorded(bankTransactionId))) {
-    throw new DuplicateBankBookingError();
-  }
-
-  const id = await insertPayment(input, bankTransactionId);
+  const id = await insertPayment(input);
   try {
     await recomputeInvoiceStatus(input.invoiceId);
   } catch (error) {
@@ -184,32 +168,21 @@ export async function addPayment(input: AddPaymentInput): Promise<number> {
   return id;
 }
 
-async function insertPayment(input: AddPaymentInput, bankTransactionId: string | null): Promise<number> {
-  try {
-    return await insert(
-      `INSERT INTO invoice_payments
-         (invoice_id, paid_at, amount_cent, eur_amount_cent, source, notes, bank_transaction_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        input.invoiceId,
-        input.paidAt,
-        input.amountCent,
-        input.eurAmountCent ?? null,
-        input.source ?? "manual",
-        input.notes ?? null,
-        bankTransactionId,
-      ],
-    );
-  } catch (error) {
-    // A concurrent import of the same booking can pass the pre-check; the unique index decides.
-    if (bankTransactionId !== null && isBankTransactionConflict(error)) throw new DuplicateBankBookingError();
-    throw error;
-  }
-}
-
-function isBankTransactionConflict(error: unknown): boolean {
-  const message = String(error);
-  return message.includes("UNIQUE constraint failed") && message.includes("invoice_payments.bank_transaction_id");
+function insertPayment(input: AddPaymentInput): Promise<number> {
+  return insert(
+    `INSERT INTO invoice_payments
+       (invoice_id, paid_at, amount_cent, eur_amount_cent, source, notes, bank_transaction_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      input.invoiceId,
+      input.paidAt,
+      input.amountCent,
+      input.eurAmountCent ?? null,
+      input.source ?? "manual",
+      input.notes ?? null,
+      input.bankTransactionId ?? null,
+    ],
+  );
 }
 
 export async function deletePayment(id: number): Promise<void> {

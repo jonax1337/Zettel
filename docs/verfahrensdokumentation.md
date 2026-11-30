@@ -36,7 +36,7 @@ Bei jedem Versionswechsel von Zettel die Tabelle und die Änderungshistorie (Abs
 2. **Rechnung als Entwurf**: Positionen, Kunde und Konditionen erfassen. Ein Entwurf trägt nur einen Platzhalter (`Entwurf #xxxx`) und noch keine Rechnungsnummer. Entwürfe dürfen frei geändert und gelöscht werden. „PDF-Vorschau“ zeigt einen Entwurf als PDF mit dem Aufdruck „ENTWURF“; sie ist kein Beleg (siehe 3.2).
 3. **Rechnung ausstellen** (Versand oder PDF-Erzeugung): Erst jetzt wird die fortlaufende Rechnungsnummer (`RE-JJJJ-NNNN`) vergeben, das PDF erzeugt und die Rechnung **versiegelt** (siehe 3.5). Ab hier ist sie nicht mehr änderbar, außer über „Zurück zu Entwurf“ (nur für versendete Rechnungen ohne erfasste Zahlung und ohne Stornorechnung; die Rechnung behält ihre Nummer, der Schritt wird versiegelt und protokolliert, siehe 3.3).
 4. **Versand**: [per E-Mail aus dem Mailprogramm / per Post / Download aus Zettel]. Zettel setzt den Versendet-Zeitpunkt beim Ausstellen, nicht erst, wenn die E-Mail im Mailprogramm tatsächlich abgeschickt wird (Zettel übergibt nur PDF und Empfänger an das Mailprogramm). [Wie du den tatsächlichen Versand nachweist, z. B. gesendete E-Mail im Mail-Archiv.]
-5. **Zahlung**: Zahlungseingänge werden je Rechnung erfasst (Datum, Betrag). Teilzahlungen sind möglich; die Rechnung gilt erst bei vollständiger Zahlung als bezahlt.
+5. **Zahlung**: Zahlungseingänge werden je Rechnung erfasst (Datum, Betrag), von Hand oder aus dem Kontoauszug (2.3). Teilzahlungen sind möglich; die Rechnung gilt erst bei vollständiger Zahlung als bezahlt.
 6. **Mahnung** (`MA-JJJJ-NNNN`): bei Zahlungsverzug erzeugt Zettel eine Mahnung als PDF zur Rechnung.
 7. **Korrektur / Storno**: Fehler in einer ausgestellten Rechnung werden nicht durch Ändern, sondern durch eine **Stornorechnung** (Gutschrift mit Bezug auf die Originalrechnung) und eine neue Rechnung korrigiert. [Ergänzen: eigener Ablauf bei Stornos, z. B. Rücksprache mit dem Kunden.]
 
@@ -47,6 +47,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 - Eingangsrechnungen werden als Ausgabe erfasst (Lieferant, Datum, Beträge, Positionen) und das Original-PDF importiert. Zettel legt es unter `Eingangsrechnungen/<Lieferant>/` ab.
 - ZUGFeRD-/Factur-X-Rechnungen werden beim Import ausgelesen; bei reinen PDFs werden Datum, Betrag und Rechnungsnummer als Vorschlag erkannt und von dir geprüft.
 - Das Originalbeleg-PDF ist maßgeblich, nicht die erfassten Felder.
+- Zahlungen werden je Ausgabe erfasst (Datum, Betrag, Bank oder bar), von Hand oder aus dem Kontoauszug (2.3). Teilzahlungen sind möglich; die Ausgabe gilt erst bei vollständiger Zahlung als bezahlt, und die Anlage EÜR zählt jede Zahlung an ihrem Tag. Eine Ausgabe mit Zahlungen ist nicht mehr änderbar, bis die Zahlungen entfernt sind.
 - Prüfung und Freigabe: [wer, wann, z. B. wöchentlich].
 - Geld ohne Rechnung wird als **Vorgang** erfasst (Finanzen → Vorgänge): sonstige Einnahmen und Ausgaben ohne Kunden oder Lieferanten, Privatentnahmen und -einlagen, Zahlungen an das und Erstattungen vom Finanzamt, jeweils per Bank oder bar. Jeder Vorgang trägt eine Nummer `VG-…`, die auch im DATEV-Export als Belegfeld steht. Zettel speichert zu einem Vorgang keine Datei: [wo der Beleg liegt, z. B. Kassenbon im Ordner „Belege 2026“, Kontoauszug, Steuerbescheid; wann ein Eigenbeleg angefertigt wird].
 - Beträge ohne Beleg und ohne Zahlung vom Geschäftskonto werden als **Pauschale** erfasst (Vorgänge → Pauschalen): Homeoffice-Tagespauschale, Jahrespauschale fürs Arbeitszimmer, Verpflegungsmehraufwand, Fahrten mit dem Privatwagen, Entfernungspauschale sowie private Nutzung und Wege mit dem Firmenwagen. Zettel rechnet den Betrag aus Tagen, Monaten oder Kilometern mit den Sätzen des Jahres und speichert ihn; jede Pauschale trägt eine Nummer `PA-…`. Die Aufzeichnungen dazu liegen außerhalb von Zettel: [z. B. Kalender für Homeoffice-Tage, Reisekostenaufstellung, Fahrtenliste, Bruttolistenpreis aus dem Kaufvertrag].
@@ -54,9 +55,10 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 2.3 Bankimport und Zahlungsabgleich
 
-- [Beschreibe, ob und wie Kontoauszüge importiert oder Zahlungen von Hand zugeordnet werden, z. B. CSV-Export des Online-Banking, Abgleich einmal wöchentlich.]
-- Jede Zuordnung einer Zahlung zu einer Rechnung erscheint im Änderungsprotokoll (3.4).
-- Nicht zuordenbare Zahlungen: [Vorgehen].
+- Kontoauszüge werden als CAMT.053- oder MT940-Datei aus dem Online-Banking eingelesen (Finanzen → Bank-Abgleich). Zettel speichert jeden Umsatz mit Konto, Datum, Betrag, Gegenpartei, IBAN und Verwendungszweck; ein Umsatz, der schon eingelesen ist, wird an Datum, Betrag, Währung und Bankreferenz erkannt und nicht doppelt gespeichert. [Wie oft du Auszüge einliest, z. B. monatlich, und welche Konten.]
+- Jeder Umsatz wird zugeordnet: als Zahlung auf eine Rechnung oder Ausgabe (ein Umsatz kann mehrere Rechnungen oder Ausgaben bezahlen), als Vorgang (sonstige Einnahme oder Ausgabe, Privatbewegung, Steuerzahlung) oder als „kein Betriebsvorgang“, etwa eine Umbuchung zwischen eigenen Konten. Zettel schlägt Zuordnungen vor; zugeordnet wird nur, was du bestätigst. Fehlt der Beleg noch, legst du die Ausgabe oder den Vorgang aus dem Umsatz heraus an.
+- Jede Zuordnung, jedes Lösen und jede Markierung erscheint im Änderungsprotokoll (3.4). Offene Umsätze nennt die Aufgabenliste der Übersicht.
+- Nicht zuordenbare Zahlungen: [Vorgehen, z. B. Rückfrage beim Kunden, Eigenbeleg].
 
 ### 2.4 Auswertungen und Übergabe an die Steuerberatung
 
@@ -90,7 +92,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.4 Änderungsprotokoll (Audit-Log)
 
-- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen und Anlagen in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
+- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben und ihren Zahlungen, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten und Kontoumsätzen in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
 - Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`cli/zettel.py`) vollständig.
 - Die Tabelle ist **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen von Protokollzeilen (Schutz vor Versehen und Fehlern der App, nicht vor gezielten Eingriffen in die Datenbank, siehe 3.5).
 - Daten löschen („Gefahrenbereich“) entfernt das Protokoll nicht; gelöschte ausgestellte Rechnungen bleiben darin sichtbar.

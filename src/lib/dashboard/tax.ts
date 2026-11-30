@@ -129,7 +129,7 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
      FROM (
        SELECT e.subtotal, e.total, e.vat_amount, e.is_reverse_charge, ${kleinunternehmerAtSql("e.issue_date")} AS ku
        FROM expenses e
-       WHERE e.status IN ('open','paid')
+       WHERE e.status IN ('open','partial','paid')
          AND e.issue_date >= ? AND e.issue_date <= ?
      )`,
     [yearStart, cutoff],

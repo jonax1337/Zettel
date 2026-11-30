@@ -1,7 +1,8 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
-  import { tick } from "svelte";
-  import { push } from "svelte-spa-router";
+  import { tick, untrack } from "svelte";
+  import { push, router } from "svelte-spa-router";
+  import { getBankBooking, linkBookingToTransaction, transactionLinkRejection, type BankBookingRow } from "$lib/db/bank";
   import { listCategories } from "$lib/db/expense-categories";
   import { isKleinunternehmerAt, listKleinunternehmerPeriods, type KleinunternehmerPeriod } from "$lib/db/kleinunternehmer";
   import type { ExpenseCategory, TaxType, Transaction, TransactionKind } from "$lib/db/schema";
@@ -38,7 +39,10 @@
     toast,
   } from "$lib/ui";
   import { Trash2 } from "$lib/brand-icons";
-  import { nowUnix, toIsoDate } from "$lib/utils/date";
+  import { formatDate, nowUnix, toIsoDate } from "$lib/utils/date";
+  import { centsToEur } from "$lib/utils/money";
+  import { intQueryParam } from "./invoice/route-query";
+  import { transactionFormFromBooking } from "./parts/bank/bank-view";
   import { VAT_RATE_ITEMS } from "$lib/utils/vat";
   import { createEntityForm } from "./parts/entity/entity-form.svelte";
   import { categoryChoices } from "./parts/expense/expense-form";
@@ -57,6 +61,10 @@
   let { mode, params }: Props = $props();
 
   const LIST_ROUTE = "/transactions";
+  const BANK_ROUTE = "/bank-import";
+  /** Set when the Vorgang is created from a bank booking, which it is then linked to. */
+  const bookingId = untrack(() => (mode === "new" ? intQueryParam(router.querystring, "booking") : null));
+  let sourceBooking = $state<BankBookingRow | null>(null);
 
   let form = $state<TransactionFormState>(emptyTransactionForm(toIsoDate(nowUnix())));
   let existing = $state<Transaction | null>(null);
@@ -71,16 +79,44 @@
       existing = t;
       form = formFromTransaction(t);
     },
-    create: () => createTransaction(inputFromForm(form)),
+    create: createAndLink,
     update: (id) => updateTransaction(id, inputFromForm(form)),
     createdMessage: "Vorgang erfasst",
-    listRoute: LIST_ROUTE,
+    listRoute: bookingId !== null ? BANK_ROUTE : LIST_ROUTE,
     unsavedState: () => form,
   });
 
   $effect(() => {
     if (mode === "edit") entity.loadTarget(params?.id);
   });
+
+  $effect(() => {
+    if (bookingId === null) return;
+    getBankBooking(bookingId)
+      .then((booking) => {
+        if (!booking) throw new Error("Der Kontoumsatz wurde nicht gefunden.");
+        sourceBooking = booking;
+        form = transactionFormFromBooking(booking, untrack(() => form));
+      })
+      .catch((e) => toast.error("Kontoumsatz konnte nicht geladen werden", errorMessage(e)));
+  });
+
+  async function createAndLink(): Promise<number> {
+    const id = await createTransaction(inputFromForm(form));
+    if (sourceBooking) await linkBookingToTransaction(sourceBooking.id, id);
+    return id;
+  }
+
+  /** Checked before saving, so a Vorgang that cannot stand for the booking is not created at all. */
+  const bookingError = $derived(
+    sourceBooking
+      ? transactionLinkRejection(sourceBooking, {
+          kind: form.kind,
+          amountCent: inputFromForm(form).amountCent,
+          paymentMethod: form.paymentMethod,
+        })
+      : null,
+  );
 
   $effect(() => {
     Promise.all([listCategories({ includeArchived: true }), listKleinunternehmerPeriods()])
@@ -131,6 +167,10 @@
   async function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
     attempted = true;
+    if (bookingError) {
+      toast.error("Passt nicht zum Kontoumsatz", bookingError);
+      return;
+    }
     if (Object.keys(transactionErrors(input, isKleinunternehmer)).length > 0) {
       await tick();
       if (formEl) focusFirstInvalid(formEl);
@@ -155,7 +195,10 @@
 
 <PageHeader
   title={existing ? `Vorgang ${transactionReference(existing.id)}` : "Neuer Vorgang"}
-  back={{ href: LIST_ROUTE, label: "Vorgänge" }}
+  subtitle={sourceBooking
+    ? `Aus dem Kontoumsatz vom ${formatDate(sourceBooking.bookedOn)} über ${centsToEur(Math.abs(sourceBooking.openCent))}. Beim Speichern wird der Vorgang mit ihm verbunden.`
+    : undefined}
+  back={bookingId !== null ? { href: BANK_ROUTE, label: "Bank-Abgleich" } : { href: LIST_ROUTE, label: "Vorgänge" }}
 >
   {#snippet actions()}
     {#if existing}

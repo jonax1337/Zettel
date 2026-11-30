@@ -14,7 +14,6 @@ import {
   getExpenseYears,
   listExpenses,
   loadExpensesForExport,
-  markExpensePaid,
   recordExpenseValidation,
 } from "./expenses";
 
@@ -97,8 +96,8 @@ describe("loadExpensesForExport", () => {
     await loadExpensesForExport(0, 1000);
     await loadExpensesForExport(0, 1000, { includeCancelled: true });
 
-    expect(select.mock.calls[0][0]).toContain("status IN ('open','paid')");
-    expect(select.mock.calls[1][0]).toContain("status IN ('open','paid','cancelled')");
+    expect(select.mock.calls[0][0]).toContain("status IN ('open','partial','paid')");
+    expect(select.mock.calls[1][0]).toContain("status IN ('open','partial','paid','cancelled')");
   });
 
   it("skips the item query when no expense matches", async () => {
@@ -146,14 +145,6 @@ describe("recordExpenseValidation", () => {
     const [sql, binds] = execute.mock.calls[0];
     expect(sql).toContain("UPDATE expenses SET last_validation_status = ?");
     expect(binds).toEqual(["valid", 0, 4]);
-  });
-});
-
-describe("markExpensePaid", () => {
-  it("uses the given paid date", async () => {
-    await markExpensePaid(4, 1234);
-
-    expect(execute.mock.calls[0][1]).toEqual([1234, 4]);
   });
 });
 

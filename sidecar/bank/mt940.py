@@ -12,7 +12,7 @@ from typing import Any
 from .booking import make_booking, to_cents
 
 
-def _transaction_to_booking(data: dict[str, Any]) -> dict[str, Any]:
+def _transaction_to_booking(data: dict[str, Any], account: str) -> dict[str, Any]:
     amount = data.get("amount")
 
     val_dt = data.get("date") or data.get("entry_date")
@@ -29,18 +29,22 @@ def _transaction_to_booking(data: dict[str, Any]) -> dict[str, Any]:
         amount_cent=to_cents(amount.amount) if amount is not None else 0,
         currency=(amount.currency or "") if amount is not None else "",
         party_name=str(partner).strip(),
+        party_iban=str(data.get("applicant_iban") or ""),
         purpose=str(purpose).strip(),
         transaction_id=str(data.get("bank_reference") or data.get("customer_reference") or ""),
+        account_iban=account,
     )
 
 
 def parse_mt940(content: str) -> list[dict[str, Any]]:
     import mt940  # type: ignore[import-untyped]
 
-    transactions = mt940.models.Transactions()
+    # Without applicant_iban the library glues the counterparty IBAN (?31) in front of the name.
+    transactions = mt940.models.Transactions(options=mt940.Options(applicant_iban=True))
     try:
         transactions.parse(content)
     except Exception as e:
         raise ValueError(f"MT940-Parse fehlgeschlagen: {e}") from e
 
-    return [_transaction_to_booking(tx.data) for tx in transactions]
+    account = str(transactions.data.get("account_identification") or "")
+    return [_transaction_to_booking(tx.data, account) for tx in transactions]

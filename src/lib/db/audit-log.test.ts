@@ -110,6 +110,25 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: { column: "useful_life_years", value: 4 },
   },
+  {
+    table: "expense_payments",
+    insertSql: "INSERT INTO expense_payments (expense_id, paid_at, amount_cent) VALUES (1, 100, 500)",
+    parentColumn: "expense_id",
+    changed: { column: "amount_cent", value: 700 },
+  },
+  {
+    table: "bank_accounts",
+    insertSql: "INSERT INTO bank_accounts (iban, name) VALUES ('DE02120300000000202051', 'Geschäftskonto')",
+    parentColumn: null,
+    changed: { column: "name", value: "Girokonto" },
+  },
+  {
+    table: "bank_transactions",
+    insertSql:
+      "INSERT INTO bank_transactions (booking_key, booked_on, amount_cent, source) VALUES ('2026-03-02|500|EUR|ref:1', 100, 500, 'camt053')",
+    parentColumn: null,
+    changed: { column: "ignored", value: 1 },
+  },
 ];
 
 let db: SqliteDatabase;

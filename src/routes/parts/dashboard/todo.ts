@@ -44,6 +44,8 @@ export type TodoSources = {
   unbilled: UnbilledTime;
   /** Null when the Kleinunternehmer status does not apply now. */
   kleinunternehmer: KleinunternehmerTurnover | null;
+  /** Imported bank bookings that are neither assigned nor marked as kein Betriebsvorgang. */
+  openBankBookings: number;
 };
 
 const URGENCY_RANK: Record<TodoUrgency, number> = { late: 0, due: 1, calm: 2 };
@@ -153,6 +155,19 @@ function invoiceDrafts({ drafts }: TodoSources): TodoItem[] {
   ];
 }
 
+function openBankBookings({ openBankBookings: open }: TodoSources): TodoItem[] {
+  if (open === 0) return [];
+  return [
+    {
+      id: "open-bank-bookings",
+      urgency: "calm",
+      title: `${count(open, "Kontoumsatz ist", "Kontoumsätze sind")} noch nicht zugeordnet`,
+      detail: "Erst wenn jeder Umsatz zugeordnet ist, sind Einnahmen und Ausgaben vollständig.",
+      action: { kind: "link", label: "Zuordnen", href: "/bank-import" },
+    },
+  ];
+}
+
 const TAX_SETTINGS_HREF = "/settings/tax";
 
 /** The one limit that matters most right now; a switch is recorded in the tax settings. */
@@ -213,5 +228,6 @@ export function buildTodoItems(sources: TodoSources): TodoItem[] {
     ...followUpItems(sources),
     ...unbilledTime(sources),
     ...invoiceDrafts(sources),
+    ...openBankBookings(sources),
   ].sort((a, b) => URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency]);
 }

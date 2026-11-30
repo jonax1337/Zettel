@@ -24,6 +24,7 @@ import {
   type TopCustomerRow,
 } from "$lib/dashboard/queries";
 import { loadKleinunternehmerTurnover } from "$lib/dashboard/kleinunternehmer-turnover";
+import { countOpenBankBookings } from "$lib/db/bank";
 import type { ExpectedPayments } from "$lib/dashboard/weeks";
 import type { KleinunternehmerTurnover } from "$lib/tax/kleinunternehmer-limits";
 import { listCustomers } from "$lib/db/queries";
@@ -57,6 +58,7 @@ export type OverviewData = {
   unbilled: UnbilledTime;
   /** Null when the Kleinunternehmer status does not apply now. */
   kleinunternehmer: KleinunternehmerTurnover | null;
+  openBankBookings: number;
 };
 
 /** The figures of the selected period and of the same span one year earlier. */
@@ -93,6 +95,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     drafts,
     unbilled,
     kleinunternehmer,
+    openBankBookings,
   ] = await Promise.all([
     listCustomers(),
     oldestOverdue(openInvoices),
@@ -105,6 +108,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     draftInvoiceSummary(),
     loadUnbilledTime(),
     loadKleinunternehmerTurnover(now),
+    countOpenBankBookings(),
   ]);
   return {
     customerCount: customers.length,
@@ -118,6 +122,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     drafts,
     unbilled,
     kleinunternehmer,
+    openBankBookings,
   };
 }
 

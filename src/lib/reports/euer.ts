@@ -7,6 +7,7 @@
  * Ist-Versteuerung (`ustva-cash.ts`) wird der Anteil der Rechnung, den die
  * Zahlungen bis zum Stichtag begleichen, kumuliert berechnet: Die Jahre
  * ergeben zusammen exakt den Rechnungsbetrag, Überzahlungen bleiben außen vor.
+ * Ausgaben zählen genauso nach ihren Zahlungen.
  */
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
 import {
@@ -72,7 +73,11 @@ export type EuerExpense = {
   items: EuerExpenseItem[];
   /** An asset in the Anlageverzeichnis points at this expense. */
   hasAsset: boolean;
+  /** Payments up to the end of the year, signed like `total`. */
+  payments: EuerExpensePayment[];
 };
+
+export type EuerExpensePayment = { paidAt: number; amountCent: number };
 
 /** A Vorgang counted in the year's EÜR (already filtered by `euerYearOf`). */
 export type EuerTransaction = {
@@ -203,6 +208,46 @@ function kzOf(euerKz: string | null): string {
 /** A fixed asset's cost reaches the EÜR through the Anlage AVEÜR, not as an expense. */
 function isFixedAsset(euerKz: string | null): boolean {
   return euerKz === FIXED_ASSET_KZ;
+}
+
+/** Share of the expense that its payments up to `cutoff` cover, 0..1; an expense of 0,00 € is paid by its payment. */
+function expensePaidRatio(expense: EuerExpense, cutoff: number): number {
+  const payments = expense.payments.filter((p) => p.paidAt <= cutoff);
+  if (expense.total === 0) return payments.length > 0 ? 1 : 0;
+  const paid = sumOf(payments.map((p) => p.amountCent));
+  return Math.min(1, Math.max(0, shareOf(paid, expense.total)));
+}
+
+/** The part `ratio` of an expense, rounded per item; the whole expense at 1. */
+function expenseShare(expense: EuerExpense, ratio: number): EuerExpense {
+  if (ratio === 1) return expense;
+  const lineTotals = apportion(
+    expense.items.map((item) => ({ net: item.lineTotal })),
+    Math.round(sumOf(expense.items.map((item) => item.lineTotal)) * ratio),
+  );
+  return {
+    ...expense,
+    total: Math.round(expense.total * ratio),
+    vatAmount: Math.round(expense.vatAmount * ratio),
+    items: expense.items.map((item, i) => ({ ...item, lineTotal: lineTotals[i] })),
+  };
+}
+
+/**
+ * An expense counts when it is paid (§ 11 Abs. 2 EStG): each payment of the year adds its share,
+ * computed as the paid share up to the year's end less the share paid before it, so the shares of
+ * several years add up to the whole expense without rounding drift.
+ */
+function addPaidExpense(amounts: Amounts, expense: EuerExpense, from: number, to: number): void {
+  if (!expense.payments.some((p) => p.paidAt >= from && p.paidAt <= to)) return;
+  const ratioBefore = expensePaidRatio(expense, from - 1);
+  const ratioThrough = expensePaidRatio(expense, to);
+  if (ratioThrough === ratioBefore) return;
+  const through: Amounts = new Map();
+  const before: Amounts = new Map();
+  addExpense(through, expenseShare(expense, ratioThrough));
+  if (ratioBefore > 0) addExpense(before, expenseShare(expense, ratioBefore));
+  for (const [kz, cents] of through) addTo(amounts, kz, cents - (before.get(kz) ?? 0));
 }
 
 function addExpense(amounts: Amounts, expense: EuerExpense): void {
@@ -415,7 +460,7 @@ export type EuerInput = {
   year: number;
   /** Invoices with their payments up to the end of the year; only those paid in the year count. */
   invoices: EuerInvoice[];
-  /** Expenses paid in the year. */
+  /** Expenses with a payment in the year, carrying their payments up to its end. */
   expenses: EuerExpense[];
   /** Vorgänge whose EÜR year is this one. */
   transactions: EuerTransaction[];
@@ -431,7 +476,7 @@ export type EuerInput = {
 export function composeEuerReport(input: EuerInput): EuerReport {
   const amounts: Amounts = new Map();
   for (const invoice of input.invoices) addInvoiceIncome(amounts, invoice, input.from, input.to);
-  for (const expense of input.expenses) addExpense(amounts, expense);
+  for (const expense of input.expenses) addPaidExpense(amounts, expense, input.from, input.to);
   for (const transaction of input.transactions) addTransaction(amounts, transaction);
   addFlatRates(amounts, input.flatRates);
   addAssets(amounts, input.assets, input.year);

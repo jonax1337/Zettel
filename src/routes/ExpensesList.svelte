@@ -128,7 +128,7 @@
   let paidDate = $state(toIsoDate(nowUnix()));
 
   const canBulkMarkPaid = $derived(
-    selection.selected.length > 0 && selection.selected.every((e) => e.status === "open"),
+    selection.selected.length > 0 && selection.selected.every((e) => e.status === "open" || e.status === "partial"),
   );
   const canBulkDelete = $derived(
     selection.selected.length > 0 &&
@@ -265,7 +265,7 @@
   bind:open={paidDialogOpen}
   bind:date={paidDate}
   title="Als bezahlt markieren"
-  description="{selection.selected.length} {selectionLabel} werden mit diesem Zahldatum als bezahlt markiert."
+  description="{selection.selected.length} {selectionLabel} werden mit diesem Zahldatum als bezahlt markiert; was offen ist, wird als eine Zahlung erfasst."
   dateInputId="expense-paid-date"
   dateLabel="Zahldatum"
   hint="Standard ist heute. Bei Nacherfassung das echte Zahldatum eintragen."
