@@ -79,6 +79,7 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/transactions",
         label: "Vorgänge",
         icon: ArrowUpDown,
+        match: ["/flat-rates"],
         keywords:
           "sonstige einnahmen ausgaben ohne rechnung privatentnahme privateinlage steuerzahlung vorauszahlung erstattung finanzamt bar kasse",
       },
@@ -137,10 +138,22 @@ const INVOICE_SUBPAGES: NavItem[] = [
   { href: "/recurring", label: "Wiederkehrende Rechnungen", icon: Repeat, keywords: "serien abo" },
 ];
 
+/** The tab next to "Vorgänge". */
+const TRANSACTION_SUBPAGES: NavItem[] = [
+  {
+    href: "/flat-rates",
+    label: "Pauschalen",
+    icon: ArrowUpDown,
+    keywords:
+      "homeoffice tagespauschale arbeitszimmer verpflegungsmehraufwand kilometer fahrtkosten entfernungspauschale pendlerpauschale firmenwagen dienstwagen 1-%-regel",
+  },
+];
+
 /** Every page the command palette's "Gehe zu" reaches: the sidebar plus the pages behind its entries. */
 export const PALETTE_DESTINATIONS: NavItem[] = [
   ...NAV_GROUPS.flatMap((group) => group.items),
   ...INVOICE_SUBPAGES,
+  ...TRANSACTION_SUBPAGES,
   ...REPORT_PAGES,
   SETTINGS_NAV_ITEM,
 ];
@@ -232,5 +245,10 @@ export const CREATE_ACTIONS = [
     href: "/transactions/new",
     label: "Neuer Vorgang",
     keywords: "vorgang erfassen privatentnahme einlage steuerzahlung bar einnahme ohne rechnung",
+  },
+  {
+    href: "/flat-rates/new",
+    label: "Neue Pauschale",
+    keywords: "pauschale erfassen homeoffice verpflegung kilometer fahrten entfernungspauschale firmenwagen",
   },
 ] as const;

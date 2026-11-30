@@ -1,6 +1,11 @@
 import { select } from "$lib/db/client";
 import { isKleinunternehmerAt, kleinunternehmerAtSql, listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
+import { loadFlatRatesBetween } from "$lib/db/flat-rates";
+import { loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
+import { capFlatRates, privateUseVatCent, profitEffectCent, type FlatRateEntry } from "$lib/flat-rates/effects";
+import { allowsInputVat, deductibleCent, restrictedExpenseCorrection } from "$lib/reports/euer-deduction";
+import { EUER_KZ } from "$lib/reports/euer-form";
 import { loadTransactionsPaidBetween, sumTaxPaidForPeriodYear, type ReportTransaction } from "$lib/db/transactions";
 import { marginalIncomeTax, type FilingStatus, type IncomeTaxResult } from "$lib/tax/income";
 import { reverseChargeTaxCent } from "$lib/tax/reverse-charge";
@@ -66,6 +71,8 @@ export interface TaxRücklageResult {
 const MAX_PAUSCHAL_PERCENT = 50;
 
 interface YearAggRow {
+  /** What Pauschalen and the company car add to the profit (negative: they lower it). */
+  flatRateProfit: number;
   revenueNet: number;
   revenueGross: number;
   expenseNet: number;
@@ -118,23 +125,41 @@ async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRo
     [yearStart, cutoff],
   );
   const fromTransactions = sumTransactionAgg(await loadTransactionsPaidBetween(yearStart, cutoff + 1));
+  // The sums above count every position in full; Bewirtung, gifts and the like are not.
+  const restricted = restrictedExpenseCorrection(await loadRestrictedExpenseItems(yearStart, cutoff));
+  const flatRates = sumFlatRateAgg(await loadFlatRatesBetween(yearStart, cutoff + 1));
   return {
+    flatRateProfit: flatRates.profit,
     revenueNet: Math.round(inv[0]?.revenue_net ?? 0) + fromTransactions.revenueNet,
     revenueGross: Math.round(inv[0]?.revenue_gross ?? 0) + fromTransactions.revenueGross,
-    expenseNet: (exp[0]?.expense_net ?? 0) + fromTransactions.expenseNet,
+    expenseNet: (exp[0]?.expense_net ?? 0) - restricted.netCent + fromTransactions.expenseNet,
     expenseNetWithKleinunternehmerGross:
-      (exp[0]?.expense_net_ku_gross ?? 0) + fromTransactions.expenseNetWithKleinunternehmerGross,
-    invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0) + fromTransactions.invoiceVat,
-    expenseVat: (exp[0]?.expense_vat ?? 0) + fromTransactions.expenseVat,
+      (exp[0]?.expense_net_ku_gross ?? 0) -
+      restricted.netWithKleinunternehmerGrossCent +
+      fromTransactions.expenseNetWithKleinunternehmerGross,
+    invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0) + fromTransactions.invoiceVat + flatRates.vat,
+    expenseVat: (exp[0]?.expense_vat ?? 0) - restricted.inputVatCent + fromTransactions.expenseVat,
     reverseChargeKleinunternehmerNet: exp[0]?.reverse_charge_ku_net ?? 0,
   };
 }
 
-type TransactionAgg = Omit<YearAggRow, "reverseChargeKleinunternehmerNet">;
+/** Profit effect and VAT of the year's Pauschalen and company car entries, within the Höchstbeträge. */
+export function sumFlatRateAgg(entries: FlatRateEntry[]): { profit: number; vat: number } {
+  const counted = capFlatRates(entries);
+  return {
+    profit: counted.reduce((total, entry) => total + profitEffectCent(entry), 0),
+    vat: counted
+      .filter((entry) => entry.type === "company_car_private_use")
+      .reduce((total, entry) => total + privateUseVatCent(entry), 0),
+  };
+}
+
+type TransactionAgg = Omit<YearAggRow, "reverseChargeKleinunternehmerNet" | "flatRateProfit">;
 
 /**
  * Other income and expenses count like invoices and supplier invoices: VAT only outside the
- * time as Kleinunternehmer. Private movements and tax payments are no profit.
+ * time as Kleinunternehmer, restricted categories only with their deductible part. Private
+ * movements and tax payments are no profit.
  */
 export function sumTransactionAgg(transactions: ReportTransaction[]): TransactionAgg {
   const agg: TransactionAgg = {
@@ -152,9 +177,12 @@ export function sumTransactionAgg(transactions: ReportTransaction[]): Transactio
       agg.revenueGross += t.amountCent;
       agg.invoiceVat += vat;
     } else if (t.kind === "expense") {
-      agg.expenseNet += t.amountCent - t.vatCent;
-      agg.expenseNetWithKleinunternehmerGross += t.isKleinunternehmer ? t.amountCent : t.amountCent - t.vatCent;
-      agg.expenseVat += vat;
+      const kz = t.euerKz ?? EUER_KZ.expenseOther;
+      // Without input VAT deduction the gross amount is the expense, deductible or not.
+      const net = allowsInputVat(kz) ? t.amountCent - t.vatCent : t.amountCent;
+      agg.expenseNet += deductibleCent(kz, net);
+      agg.expenseNetWithKleinunternehmerGross += deductibleCent(kz, t.isKleinunternehmer ? t.amountCent : net);
+      agg.expenseVat += allowsInputVat(kz) ? vat : 0;
     }
   }
   return agg;
@@ -218,7 +246,7 @@ export async function computeTaxRücklage(year?: number): Promise<TaxRücklageRe
     { netCent: agg.expenseNet, netWithKleinunternehmerGrossCent: agg.expenseNetWithKleinunternehmerGross },
     settings.taxReserveExpensesGross,
   );
-  const profitYtdCent = agg.revenueNet - deductibleExpense;
+  const profitYtdCent = agg.revenueNet - deductibleExpense + agg.flatRateProfit;
   const projectedAnnualProfitCent = Math.floor((profitYtdCent / daysElapsed) * daysInYear);
 
   // Rechnungen aus der Zeit als Kleinunternehmer tragen keine USt, ihre Ausgaben keine abziehbare Vorsteuer.

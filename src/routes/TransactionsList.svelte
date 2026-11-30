@@ -27,6 +27,7 @@
   import SearchInput from "./parts/entity/SearchInput.svelte";
   import ListSummary from "./parts/list/ListSummary.svelte";
   import ListToolbar from "./parts/list/ListToolbar.svelte";
+  import TransactionTabs from "./parts/list/TransactionTabs.svelte";
   import { transactionSummary } from "./parts/list/list-summary";
 
   const NEW_ROUTE = "/transactions/new";
@@ -79,6 +80,8 @@
     </Button>
   {/snippet}
 </PageHeader>
+
+<TransactionTabs active="/transactions" />
 
 <ListToolbar>
   <SearchInput

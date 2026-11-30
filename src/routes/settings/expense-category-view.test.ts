@@ -9,6 +9,15 @@ describe("euerLineItems", () => {
     expect(items).toHaveLength(EUER_CATEGORY_LINES.length);
     expect(items.find((i) => i.value === "228")?.label).toBe("Kz 228 · Zeile 50 · Laufende EDV-Kosten");
   });
+
+  it("names a restricted line by what the category means, and never offers the split share on its own", () => {
+    const items = euerLineItems(2026);
+
+    expect(items.find((i) => i.value === "175")?.label).toBe(
+      "Kz 175 · Zeile 64 · Bewirtungsaufwendungen (70 % abziehbar, 30 % nicht abziehbar)",
+    );
+    expect(items.some((i) => i.value === "165")).toBe(false);
+  });
 });
 
 describe("euerLineSummary", () => {

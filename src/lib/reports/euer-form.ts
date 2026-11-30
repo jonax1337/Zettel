@@ -7,18 +7,34 @@
  * (Anlage EÜR 2026), bundesfinanzministerium.de.
  */
 
-export type EuerLineKind = "income" | "expense" | "sum" | "info";
+/** "nondeductible" is the form's column "nicht abziehbar": shown, but not part of Kz 199. */
+export type EuerLineKind = "income" | "expense" | "nondeductible" | "sum" | "info";
 
 /** Where the amount of a line comes from. */
-export type EuerLineSource = "payments" | "categories" | "expenses" | "transactions" | "sum" | "none";
+export type EuerLineSource =
+  | "payments"
+  | "categories"
+  | "expenses"
+  | "transactions"
+  | "flatRates"
+  /** The non-deductible share of a line that is split, filled together with it. */
+  | "split"
+  | "sum"
+  | "none";
 
 export type EuerLineDef = {
   kz: string;
   label: string;
   kind: EuerLineKind;
   filledBy: EuerLineSource;
-  /** Shown for lines Zettel cannot fill or fills with a caveat. */
+  /** Shown for lines Zettel cannot fill or fills with a caveat; keeps the line visible when empty. */
   hint?: string;
+  /** Like `hint`, but only shown once the line has an amount. */
+  note?: string;
+  /** The form subtracts the line from the sum (Kz 142). */
+  subtracts?: true;
+  /** How the category picker names the line when the label alone would mislead. */
+  categoryLabel?: string;
 };
 
 export const EUER_KZ = {
@@ -28,9 +44,26 @@ export const EUER_KZ = {
   incomeVat: "140",
   incomeSum: "159",
   vatRefunded: "141",
+  privateCarUse: "106",
   expenseInputVat: "185",
   vatPaid: "186",
   expenseOther: "183",
+  giftsDeductible: "174",
+  giftsNondeductible: "164",
+  entertainment: "175",
+  entertainmentNondeductible: "165",
+  meals: "171",
+  studyDeductible: "172",
+  studyNondeductible: "162",
+  homeOfficeDay: "163",
+  otherRestrictedDeductible: "177",
+  otherRestrictedNondeductible: "168",
+  carLeasing: "144",
+  carTaxesInsurance: "145",
+  carOther: "146",
+  privateCarTrips: "147",
+  commuteReduction: "142",
+  commuteAllowance: "176",
   expenseSum: "199",
   withdrawals: "122",
   deposits: "123",
@@ -56,6 +89,13 @@ export const EUER_LINES: EuerLineDef[] = [
     label: "Vom Finanzamt erstattete und ggf. verrechnete Umsatzsteuer",
     kind: "income",
     filledBy: "transactions",
+  },
+  {
+    kz: "106",
+    label: "Private Kfz-Nutzung",
+    kind: "income",
+    filledBy: "flatRates",
+    note: "Nach der 1-%-Regel aus den Pauschalen. Ohne Kostendeckelung: Übersteigt der Wert die tatsächlichen Kfz-Kosten samt AfA, gilt der niedrigere Betrag. Mit Fahrtenbuch selbst ermitteln.",
   },
   { kz: "159", label: "Summe Betriebseinnahmen", kind: "sum", filledBy: "sum" },
   { kz: "100", label: "Waren, Rohstoffe und Hilfsstoffe einschließlich Nebenkosten", kind: "expense", filledBy: "categories" },
@@ -95,20 +135,101 @@ export const EUER_LINES: EuerLineDef[] = [
     filledBy: "transactions",
   },
   { kz: "183", label: "Übrige unbeschränkt abziehbare Betriebsausgaben", kind: "expense", filledBy: "categories" },
+  { kz: "174", label: "Geschenke, abziehbar", kind: "expense", filledBy: "categories", categoryLabel: "Geschenke bis 50 € je Empfänger und Jahr (abziehbar)" },
+  {
+    kz: "164",
+    label: "Geschenke, nicht abziehbar",
+    kind: "nondeductible",
+    filledBy: "categories",
+    categoryLabel: "Geschenke über 50 € je Empfänger und Jahr (nicht abziehbar, ohne Vorsteuer)",
+    note: "Brutto: Die Vorsteuer ist nicht abziehbar (§ 15 Abs. 1a UStG).",
+  },
+  {
+    kz: "175",
+    label: "Bewirtungsaufwendungen, abziehbar (70 %)",
+    kind: "expense",
+    filledBy: "categories",
+    categoryLabel: "Bewirtungsaufwendungen (70 % abziehbar, 30 % nicht abziehbar)",
+  },
+  { kz: "165", label: "Bewirtungsaufwendungen, nicht abziehbar (30 %)", kind: "nondeductible", filledBy: "split" },
+  { kz: "171", label: "Verpflegungsmehraufwendungen", kind: "expense", filledBy: "flatRates" },
+  {
+    kz: "172",
+    label: "Aufwendungen für ein häusliches Arbeitszimmer, abziehbar",
+    kind: "expense",
+    filledBy: "categories",
+    categoryLabel: "Häusliches Arbeitszimmer als Mittelpunkt der Tätigkeit (abziehbar)",
+    note: "Tatsächliche Kosten oder die Jahrespauschale aus den Pauschalen, nicht beides.",
+  },
+  {
+    kz: "162",
+    label: "Aufwendungen für ein häusliches Arbeitszimmer, nicht abziehbar",
+    kind: "nondeductible",
+    filledBy: "categories",
+    categoryLabel: "Häusliches Arbeitszimmer, nicht abziehbar",
+  },
+  {
+    kz: "163",
+    label: "Tagespauschale für die Tätigkeit in der häuslichen Wohnung",
+    kind: "expense",
+    filledBy: "flatRates",
+  },
+  {
+    kz: "177",
+    label: "Sonstige beschränkt abziehbare Betriebsausgaben, abziehbar",
+    kind: "expense",
+    filledBy: "categories",
+  },
+  {
+    kz: "168",
+    label: "Sonstige beschränkt abziehbare Betriebsausgaben, nicht abziehbar",
+    kind: "nondeductible",
+    filledBy: "categories",
+    categoryLabel: "Nicht abziehbare Betriebsausgaben, z. B. Geldbußen (ohne Vorsteuer)",
+    note: "Enthält die Gewerbesteuer aus den Vorgängen, Erstattungen mindern sie. Brutto: Die Vorsteuer ist nicht abziehbar (§ 15 Abs. 1a UStG).",
+  },
+  { kz: "144", label: "Kfz-Kosten: Leasingkosten", kind: "expense", filledBy: "categories" },
+  { kz: "145", label: "Kfz-Kosten: Steuern, Versicherungen und Maut", kind: "expense", filledBy: "categories" },
+  {
+    kz: "146",
+    label: "Sonstige tatsächliche Fahrtkosten ohne AfA und Zinsen (z. B. Reparaturen, Treibstoff, öffentliche Verkehrsmittel)",
+    kind: "expense",
+    filledBy: "categories",
+  },
+  {
+    kz: "147",
+    label: "Fahrtkosten für nicht zum Betriebsvermögen gehörende Fahrzeuge (Nutzungseinlage)",
+    kind: "expense",
+    filledBy: "flatRates",
+  },
+  {
+    kz: "142",
+    label: "Fahrtkosten für Wege zwischen Wohnung und erster Betriebsstätte (Kürzung)",
+    kind: "expense",
+    filledBy: "flatRates",
+    subtracts: true,
+    note: "Mit dem Firmenwagen nach der 0,03-%-Regel aus den Pauschalen; wird von der Summe abgezogen.",
+  },
+  {
+    kz: "176",
+    label: "Mindestens abziehbare Fahrtkosten für Wege zwischen Wohnung und erster Betriebsstätte (Entfernungspauschale)",
+    kind: "expense",
+    filledBy: "flatRates",
+  },
   { kz: "199", label: "Summe Betriebsausgaben", kind: "sum", filledBy: "sum" },
   {
     kz: "122",
     label: "Entnahmen einschließlich Sach-, Leistungs- und Nutzungsentnahmen",
     kind: "info",
     filledBy: "transactions",
-    hint: "Die als Privatentnahme erfassten Geldbeträge. Sach- und Nutzungsentnahmen sowie private Steuern vom Geschäftskonto selbst ergänzen.",
+    hint: "Die als Privatentnahme erfassten Geldbeträge und die private Kfz-Nutzung samt Umsatzsteuer. Andere Sach- und Nutzungsentnahmen sowie private Steuern vom Geschäftskonto selbst ergänzen.",
   },
   {
     kz: "123",
     label: "Einlagen einschließlich Sach-, Leistungs- und Nutzungseinlagen",
     kind: "info",
     filledBy: "transactions",
-    hint: "Die als Privateinlage erfassten Geldbeträge. Sach- und Nutzungseinlagen selbst ergänzen.",
+    hint: "Die als Privateinlage erfassten Geldbeträge und die Pauschalen, deren Kosten du privat getragen hast. Andere Sach- und Nutzungseinlagen selbst ergänzen.",
   },
 ];
 
@@ -125,6 +246,7 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "103": "16",
     "140": "17",
     "141": "18",
+    "106": "20",
     "159": "23",
     "100": "27",
     "110": "29",
@@ -141,6 +263,22 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "185": "57",
     "186": "58",
     "183": "60",
+    "174": "62",
+    "164": "62",
+    "175": "63",
+    "165": "63",
+    "171": "64",
+    "172": "65",
+    "162": "65",
+    "163": "66",
+    "177": "67",
+    "168": "67",
+    "144": "68",
+    "145": "69",
+    "146": "70",
+    "147": "71",
+    "142": "72",
+    "176": "73",
     "199": "75",
     "122": "106",
     "123": "107",
@@ -151,6 +289,7 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "103": "16",
     "140": "17",
     "141": "18",
+    "106": "20",
     "159": "23",
     "100": "29",
     "110": "30",
@@ -167,6 +306,22 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "185": "58",
     "186": "59",
     "183": "61",
+    "174": "63",
+    "164": "63",
+    "175": "64",
+    "165": "64",
+    "171": "65",
+    "172": "66",
+    "162": "66",
+    "163": "67",
+    "177": "68",
+    "168": "68",
+    "144": "69",
+    "145": "70",
+    "146": "71",
+    "147": "72",
+    "142": "73",
+    "176": "74",
     "199": "76",
     "122": "107",
     "123": "108",

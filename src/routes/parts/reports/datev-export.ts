@@ -17,19 +17,21 @@ export function fiscalYearStart(rangeStartUnix: number): Date {
 }
 
 /**
- * Items with a curated category get that category's account for the chosen SKR.
- * An account typed in explicitly always wins.
+ * Items with a curated category get that category's account for the chosen SKR and its
+ * Kennzahl of the Anlage EÜR. An account typed in explicitly always wins.
  */
 export function resolveItemAccounts<I extends CategorizedItem>(
   items: I[],
   categoriesById: Map<number, ExpenseCategory>,
   skr: Skr,
-): I[] {
+): (I & { euerKz: string | null })[] {
   return items.map((item) => {
-    if (!item.categoryId) return item;
-    const category = categoriesById.get(item.categoryId);
-    if (!category || isExplicitAccount(item.datevAccount, category, skr)) return item;
-    return { ...item, datevAccount: accountForSkr(category, skr) };
+    const category = item.categoryId ? categoriesById.get(item.categoryId) : undefined;
+    if (!category) return { ...item, euerKz: null };
+    const datevAccount = isExplicitAccount(item.datevAccount, category, skr)
+      ? item.datevAccount
+      : accountForSkr(category, skr);
+    return { ...item, datevAccount, euerKz: category.euerKz };
   });
 }
 
@@ -44,13 +46,19 @@ function isExplicitAccount(account: string | null, category: ExpenseCategory, sk
   return !isStaleSkr03Hint;
 }
 
-export function describeExportCounts(invoiceCount: number, expenseCount: number, transactionCount = 0): string {
+export function describeExportCounts(
+  invoiceCount: number,
+  expenseCount: number,
+  transactionCount = 0,
+  flatRateCount = 0,
+): string {
   const parts: string[] = [];
   if (invoiceCount) parts.push(`${invoiceCount} ${pluralize(invoiceCount, "Rechnung", "Rechnungen")}`);
   if (expenseCount) {
     parts.push(`${expenseCount} ${pluralize(expenseCount, "Ausgabe", "Ausgaben")}`);
   }
   if (transactionCount) parts.push(`${transactionCount} ${pluralize(transactionCount, "Vorgang", "Vorgänge")}`);
+  if (flatRateCount) parts.push(`${flatRateCount} ${pluralize(flatRateCount, "Pauschale", "Pauschalen")}`);
   return parts.join(" + ");
 }
 

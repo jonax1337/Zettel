@@ -73,6 +73,13 @@ beforeEach(() => {
     CREATE TABLE expenses (
       id INTEGER PRIMARY KEY, status TEXT, issue_date INTEGER,
       subtotal INTEGER, total INTEGER, vat_amount INTEGER, is_reverse_charge INTEGER);
+    CREATE TABLE expense_items (
+      id INTEGER PRIMARY KEY, expense_id INTEGER, line_total INTEGER, vat_rate INTEGER, category_id INTEGER);
+    CREATE TABLE expense_categories (id INTEGER PRIMARY KEY, euer_kz TEXT);
+    CREATE TABLE flat_rates (
+      id INTEGER PRIMARY KEY, type TEXT, entry_date INTEGER, quantity INTEGER, distance_km INTEGER,
+      list_price_cent INTEGER, list_price_percent INTEGER, amount_cent INTEGER, work_days INTEGER,
+      allowance_cent INTEGER, description TEXT, notes TEXT, created_at INTEGER, updated_at INTEGER);
     CREATE TABLE kleinunternehmer_periods (id INTEGER PRIMARY KEY, valid_from INTEGER, is_kleinunternehmer INTEGER);
     INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (0, 0);`);
   settings.taxReserveExpensesGross = false;
@@ -250,5 +257,77 @@ describe("computeTaxRücklage with Vorgänge", () => {
     const r = await computeTaxRücklage(PAST_YEAR);
 
     expect([r.ustOwedYtdCent, r.ustSchuldYtdCent]).toEqual([0, 0]);
+  });
+});
+
+describe("computeTaxRücklage with restricted expenses and Pauschalen", () => {
+  function seedExpenseWithItem(euerKz: string, net: number, vat: number): void {
+    const db = sqlite.current!;
+    db.prepare("INSERT INTO expense_categories (euer_kz) VALUES (?)").run(euerKz);
+    db.prepare(
+      `INSERT INTO expenses (status, issue_date, subtotal, total, vat_amount, is_reverse_charge)
+       VALUES ('paid', ?, ?, ?, ?, 0)`,
+    ).run(ISSUED_IN_YEAR, net, net + vat, vat);
+    db.prepare(
+      `INSERT INTO expense_items (expense_id, line_total, vat_rate, category_id)
+       VALUES ((SELECT MAX(id) FROM expenses), ?, 19, (SELECT MAX(id) FROM expense_categories))`,
+    ).run(net);
+  }
+
+  function seedFlatRate(type: string, amountCent: number, allowanceCent: number | null = null): void {
+    sqlite
+      .current!.prepare(
+        "INSERT INTO flat_rates (type, entry_date, quantity, amount_cent, allowance_cent) VALUES (?, ?, 1, ?, ?)",
+      )
+      .run(type, ISSUED_IN_YEAR, amountCent, allowanceCent);
+  }
+
+  beforeEach(() => seedInvoice({ subtotal: 100_000, vatAmount: 19_000, total: 119_000 }));
+
+  it("lowers the profit by 70 % of a Bewirtung and keeps its full input VAT", async () => {
+    seedExpenseWithItem("175", 10_000, 1_900);
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect([r.profitYtdCent, r.ustOwedYtdCent]).toEqual([100_000 - 7_000, 19_000 - 1_900]);
+  });
+
+  it("does not deduct a gift above the limit, nor its input VAT", async () => {
+    seedExpenseWithItem("164", 10_000, 1_900);
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect([r.profitYtdCent, r.ustOwedYtdCent]).toEqual([100_000, 19_000]);
+  });
+
+  it("lowers the profit by Pauschalen up to the Höchstbetrag", async () => {
+    seedFlatRate("home_office_day", 100_000);
+    seedFlatRate("home_office_day", 50_000);
+    seedFlatRate("meals_full", 2_800);
+
+    expect((await computeTaxRücklage(PAST_YEAR)).profitYtdCent).toBe(100_000 - 126_000 - 2_800);
+  });
+
+  it("raises profit and VAT by the private use of the company car", async () => {
+    seedFlatRate("company_car_private_use", 48_000);
+    seedFlatRate("company_car_commute", 21_600, 16_720);
+
+    const r = await computeTaxRücklage(PAST_YEAR);
+
+    expect(r.profitYtdCent).toBe(100_000 + 48_000 + 21_600 - 16_720);
+    expect(r.ustOwedYtdCent).toBe(19_000 + 7_296);
+  });
+});
+
+describe("sumTransactionAgg with restricted categories", () => {
+  it("counts 70 % of a Bewirtung and nothing of a gift above the limit, without its input VAT", async () => {
+    const { sumTransactionAgg } = await import("./tax");
+    const base = { kind: "expense", amountCent: 11_900, vatCent: 1_900, isKleinunternehmer: false } as const;
+    const agg = sumTransactionAgg([
+      { ...base, euerKz: "175" },
+      { ...base, euerKz: "164" },
+    ] as import("$lib/db/transactions").ReportTransaction[]);
+
+    expect([agg.expenseNet, agg.expenseVat]).toEqual([7_000, 1_900]);
   });
 });

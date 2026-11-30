@@ -25,7 +25,9 @@
  * Regelsatz gerechnet (`REVERSE_CHARGE_VAT_RATE`).
  *
  * Sonstige Einnahmen und Ausgaben (Vorgänge) zählen in 81/86 und 66 zu ihrem Zahlungsdatum,
- * bei Soll- wie Ist-Versteuerung; Rechnung und Zahlung fallen bei ihnen zusammen.
+ * bei Soll- wie Ist-Versteuerung; Rechnung und Zahlung fallen bei ihnen zusammen. Die private
+ * Nutzung des Firmenwagens ist eine unentgeltliche Wertabgabe (§ 3 Abs. 9a UStG): 80 % des
+ * Werts nach der 1-%-Regel zählen in 81, zum Datum des Eintrags.
  *
  * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41, 21
  * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
@@ -39,10 +41,14 @@ import {
   listKleinunternehmerPeriods,
 } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
+import { loadFlatRatesBetween, type ReportFlatRate } from "$lib/db/flat-rates";
+import { loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
+import { privateUseVatBaseCent } from "$lib/flat-rates/effects";
 import { loadTransactionsPaidBetween, type ReportTransaction } from "$lib/db/transactions";
 import type { Settings } from "$lib/db/schema";
 import { REVERSE_CHARGE_VAT_RATE, reverseChargeTaxCent } from "$lib/tax/reverse-charge";
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
+import { allowsInputVat, barredInputVatCent } from "./euer-deduction";
 import { centsToEur } from "$lib/utils/money";
 import {
   apportion,
@@ -188,11 +194,13 @@ function eurGroupsOfInvoice(groups: InvoiceGroupRow[]): VatGroupRow[] {
 /**
  * Vorsteuer aus Eingangsrechnungen ohne Reverse-Charge, deren Datum nicht in
  * die Zeit als Kleinunternehmer fällt (§ 19 UStG schließt den Vorsteuerabzug
- * aus). Stornierte Eingangsrechnungen fehlen absichtlich (Status-Filter open/paid). Nutzt die beim
+ * aus), ohne die nach § 15 Abs. 1a UStG gesperrte Vorsteuer (Geschenke über 50 €, nicht
+ * abziehbare Betriebsausgaben). Stornierte Eingangsrechnungen fehlen absichtlich (Status-Filter open/paid). Nutzt die beim
  * Speichern berechnete `vat_amount` (Rundung je Position wie in der App); eine
  * SQL-ROUND-Neuberechnung rundet negative Halbcent-Werte von Null weg.
  */
 async function loadDeductibleInputVat(from: number, to: number): Promise<number> {
+  const barred = barredInputVatCent(await loadRestrictedExpenseItems(from, to));
   const rows = await select<{ vat: number | null }>(
     `SELECT SUM(e.vat_amount) AS vat
      FROM expenses e
@@ -202,7 +210,7 @@ async function loadDeductibleInputVat(from: number, to: number): Promise<number>
        AND e.issue_date >= ? AND e.issue_date <= ?`,
     [from, to],
   );
-  return rows[0]?.vat ?? 0;
+  return (rows[0]?.vat ?? 0) - barred;
 }
 
 export type ReverseChargePurchaseRow = {
@@ -311,7 +319,8 @@ type TransactionVat = { net19: number; net7: number; inputVat: number };
 
 /**
  * Other income at 19 % or 7 % and the input VAT of other expenses, outside the time as
- * Kleinunternehmer. Income without VAT is no turnover these Kennzahlen show.
+ * Kleinunternehmer and without the input VAT § 15 Abs. 1a UStG bars. Income without VAT is no
+ * turnover these Kennzahlen show.
  */
 export function sumTransactionVat(transactions: ReportTransaction[]): TransactionVat {
   const sums: TransactionVat = { net19: 0, net7: 0, inputVat: 0 };
@@ -320,9 +329,21 @@ export function sumTransactionVat(transactions: ReportTransaction[]): Transactio
     const net = t.amountCent - t.vatCent;
     if (t.kind === "income" && t.vatRate === STANDARD_VAT_RATE) sums.net19 += net;
     else if (t.kind === "income" && t.vatRate === REDUCED_VAT_RATE) sums.net7 += net;
-    else if (t.kind === "expense") sums.inputVat += t.vatCent;
+    else if (t.kind === "expense" && (t.euerKz === null || allowsInputVat(t.euerKz))) sums.inputVat += t.vatCent;
   }
   return sums;
+}
+
+/** Bemessungsgrundlage of the private use of the company car, outside the time as Kleinunternehmer. */
+export function sumPrivateUseBase(entries: ReportFlatRate[]): number {
+  return entries
+    .filter((entry) => entry.type === "company_car_private_use")
+    .reduce((total, entry) => total + privateUseVatBaseCent(entry), 0);
+}
+
+function otherIncomeOf(rate: number): string {
+  const income = `sonstige Einnahmen zu ${rate} %`;
+  return rate === STANDARD_VAT_RATE ? `${income} und 80 % der privaten Nutzung des Firmenwagens` : income;
 }
 
 type DomesticNet = { net19: number; net7: number; computedFrom: (rate: number) => string };
@@ -338,7 +359,7 @@ async function loadDomesticNet(
       net19: outgoing.net19,
       net7: outgoing.net7,
       computedFrom: (rate) =>
-        `Rechnungen mit USt-Satz ${rate} % (Status versendet/bezahlt), Stornos negativ, dazu sonstige Einnahmen zu ${rate} %.`,
+        `Rechnungen mit USt-Satz ${rate} % (Status versendet/bezahlt), Stornos negativ, dazu ${otherIncomeOf(rate)}.`,
     };
   }
   const netByRate = cashBasisNetByRate(await loadCashBasisRows(from, to));
@@ -348,7 +369,7 @@ async function loadDomesticNet(
     computedFrom: (rate) =>
       `Ist-Versteuerung: im Quartal vereinnahmte Zahlungen auf Rechnungen mit USt-Satz ${rate} %, ` +
       `bei Teilzahlung anteilig. Erstattungen zu Stornorechnungen mindern im Quartal der Rückzahlung. ` +
-      `Dazu sonstige Einnahmen zu ${rate} %.`,
+      `Dazu ${otherIncomeOf(rate)}.`,
   };
 }
 
@@ -358,18 +379,19 @@ export async function buildUstvaReport(
   vatAccounting: VatAccounting,
 ): Promise<UstvaReport> {
   const { from, to } = quarterRange(year, quarter);
-  const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions] = await Promise.all([
+  const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates] = await Promise.all([
     loadInvoiceGroups(from, to),
     loadDeductibleInputVat(from, to),
     loadReverseChargePurchases(from, to),
     loadTransactionsPaidBetween(from, to + 1),
+    loadFlatRatesBetween(from, to + 1),
   ]);
   const outgoing = sumOutgoingNet(convertGroupsToEur(invoiceGroups));
   const invoiceDomestic = await loadDomesticNet(vatAccounting, from, to, outgoing);
   const other = sumTransactionVat(transactions);
   const domestic = {
     ...invoiceDomestic,
-    net19: invoiceDomestic.net19 + other.net19,
+    net19: invoiceDomestic.net19 + other.net19 + sumPrivateUseBase(flatRates),
     net7: invoiceDomestic.net7 + other.net7,
   };
   const inputVat = invoiceInputVat + other.inputVat;

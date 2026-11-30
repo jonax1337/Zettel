@@ -49,7 +49,8 @@
   }
 
   function formatAmount(line: EuerLine): string {
-    return line.amountCent === null ? "—" : centsToEur(line.amountCent);
+    if (line.amountCent === null) return "—";
+    return line.subtracts ? `− ${centsToEur(line.amountCent)}` : centsToEur(line.amountCent);
   }
 
   async function onSaveCsv(current: EuerReport) {
@@ -135,7 +136,14 @@
                     <div class="text-[13px] font-normal text-muted-foreground">{line.hint}</div>
                   {/if}
                 </td>
-                <td class="py-3 text-right align-top font-bold whitespace-nowrap tabular-nums">{formatAmount(line)}</td>
+                <!-- The column "nicht abziehbar" does not count towards the sum, so its amounts stay quiet. -->
+                <td
+                  class="py-3 text-right align-top whitespace-nowrap tabular-nums {line.kind === 'nondeductible'
+                    ? 'text-muted-foreground'
+                    : 'font-bold'}"
+                >
+                  {formatAmount(line)}
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -157,9 +165,10 @@
         </p>
         <p>
           Vorgänge zählen mit: sonstige Einnahmen und Ausgaben, Zahlungen und Erstattungen der Umsatzsteuer (Kennzahl
-          186 und 141) und Privatentnahmen und -einlagen. Einkommen- und Gewerbesteuer mindern den Gewinn nicht. AfA,
-          Anlagevermögen, private Nutzung und Sonderfälle sind nicht enthalten. Stimme die Werte mit deiner
-          Steuerberatung ab.
+          186 und 141) und Privatentnahmen und -einlagen. Einkommen- und Gewerbesteuer mindern den Gewinn nicht; die
+          Gewerbesteuer steht in der Spalte „nicht abziehbar“ (Kennzahl 168). Pauschalen und der Firmenwagen zählen
+          zu ihrem Datum, Bewirtung zu 70 %. Beträge der Spalte „nicht abziehbar“ zählen nicht zur Summe. AfA und
+          Anlagevermögen sind nicht enthalten. Stimme die Werte mit deiner Steuerberatung ab.
         </p>
         <p>
           Ob Ausgaben brutto (Kleinunternehmer) oder netto mit Vorsteuer gebucht werden, richtet sich nach der

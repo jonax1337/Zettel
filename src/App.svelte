@@ -34,6 +34,8 @@
   import SettingsTax from "./routes/settings/Tax.svelte";
   import TransactionsList from "./routes/TransactionsList.svelte";
   import TransactionEdit from "./routes/TransactionEdit.svelte";
+  import FlatRatesList from "./routes/FlatRatesList.svelte";
+  import FlatRateEdit from "./routes/FlatRateEdit.svelte";
   import SettingsExpenseCategories from "./routes/settings/ExpenseCategories.svelte";
   import SettingsDocuments from "./routes/settings/Documents.svelte";
   import SettingsEInvoice from "./routes/settings/EInvoice.svelte";
@@ -112,6 +114,9 @@
     "/transactions": TransactionsList,
     "/transactions/new": editorRoute(TransactionEdit, "new"),
     "/transactions/:id": editorRoute(TransactionEdit, "edit"),
+    "/flat-rates": FlatRatesList,
+    "/flat-rates/new": editorRoute(FlatRateEdit, "new"),
+    "/flat-rates/:id": editorRoute(FlatRateEdit, "edit"),
     "/bank-import": BankImport,
     "/reports": ReportsHub,
     "/reports/ustva": UstvaReport,

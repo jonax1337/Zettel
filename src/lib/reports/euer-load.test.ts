@@ -461,7 +461,7 @@ describe("buildEuerReport invoice income by payment date", () => {
   });
 });
 
-describe("expense category mapping (migration 0030)", () => {
+describe("expense category mapping (migrations 0030 and 0036)", () => {
   it("maps the built-in categories to their Kennzahl", async () => {
     const mapping = Object.fromEntries((await listCategories()).map((c) => [c.name, c.euerKz]));
 
@@ -476,6 +476,13 @@ describe("expense category mapping (migration 0030)", () => {
       "Werbung / Marketing": "224",
       Bankgebühren: "183",
       "Sonstige Betriebsausgaben": "183",
+      Bewirtung: "175",
+      "Geschenke bis 50 €": "174",
+      "Geschenke über 50 €": "164",
+      "Kfz-Leasing": "144",
+      "Kfz-Steuer": "145",
+      "Kfz-Versicherung": "145",
+      "Kfz-Betriebskosten und Reparaturen": "146",
     });
   });
 

@@ -110,10 +110,11 @@
         dein Steuerprofil in den Einstellungen.
       </p>
       <p>
-        Die Umsatzsteuer ist angenähert als Umsatzsteuer aus Rechnungen und sonstigen Einnahmen minus Vorsteuer aus
-        Ausgaben und sonstigen Ausgaben, dazu die Steuer auf Reverse-Charge-Bezüge (§ 13b) aus der Zeit als
-        Kleinunternehmer; sonst hebt sie sich mit der Vorsteuer auf. Steuerzahlungen unter Vorgänge zählen für das Jahr,
-        für das sie geleistet sind. Für die echte Voranmeldung siehe
+        Die Umsatzsteuer ist angenähert als Umsatzsteuer aus Rechnungen, sonstigen Einnahmen und der privaten Nutzung
+        des Firmenwagens minus Vorsteuer aus Ausgaben und sonstigen Ausgaben (ohne die von Geschenken über 50 € und
+        nicht abziehbaren Ausgaben), dazu die Steuer auf Reverse-Charge-Bezüge (§ 13b) aus der Zeit als
+        Kleinunternehmer; sonst hebt sie sich mit der Vorsteuer auf. Bewirtung mindert den Gewinn zu 70 %, Pauschalen
+        bis zu ihrem Höchstbetrag. Steuerzahlungen unter Vorgänge zählen für das Jahr, für das sie geleistet sind. Für die echte Voranmeldung siehe
         <a href="/reports/ustva" use:link class="underline underline-offset-2 hover:text-foreground">UStVA</a>.
       </p>
       <p>Für eine verbindliche Steuererklärung wende dich an deine Steuerberatung. Zettel hat keine ELSTER-Anbindung.</p>

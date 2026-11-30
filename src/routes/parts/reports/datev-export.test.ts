@@ -82,7 +82,7 @@ describe("resolveItemAccounts", () => {
       { categoryId: null, datevAccount: null },
       { categoryId: 99, datevAccount: null },
     ];
-    expect(resolveItemAccounts(items, categories, "SKR03")).toEqual(items);
+    expect(resolveItemAccounts(items, categories, "SKR03")).toEqual(items.map((item) => ({ ...item, euerKz: null })));
   });
 
   it("keeps the account empty when the category has none for this SKR", () => {
