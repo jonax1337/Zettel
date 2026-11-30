@@ -1,7 +1,7 @@
 # DATEV-Export
 
-Zettel exportiert deine **Rechnungen (Erlöse)** und **Ausgaben (Aufwände)**
-als **DATEV-Buchungsstapel** (Format 700, Format-Name „Buchungsstapel" = 21).
+Zettel exportiert deine **Rechnungen (Erlöse)**, **Ausgaben (Aufwände)**,
+**Vorgänge** und **Pauschalen** als **DATEV-Buchungsstapel** (Format 700, Format-Name „Buchungsstapel" = 21).
 Die CSV kannst du deinem Steuerberater geben — DATEV-Unternehmen-Online und
 DATEV Kanzlei-Rechnungswesen importieren das Format direkt.
 
@@ -12,8 +12,8 @@ DATEV Kanzlei-Rechnungswesen importieren das Format direkt.
    **ein Wirtschaftsjahr** umfassen: das DATEV-Belegdatum hat kein Jahr (`TTMM`),
    Zettel lehnt längere Zeiträume ab. Jedes Jahr einzeln exportieren.
 3. Kontenrahmen wählen (SKR03 oder SKR04)
-4. Festlegen, ob Rechnungen, Ausgaben und stornierte Ausgaben
-   mit in den Stapel sollen (Standard: alles); die Vorschau zeigt die Anzahl
+4. Festlegen, ob Rechnungen, Ausgaben, stornierte Ausgaben, Vorgänge und
+   Pauschalen mit in den Stapel sollen (Standard: alles); die Vorschau zeigt die Anzahl
 5. Datei speichern, dem Steuerberater per Mail/Cloud schicken
 
 Berater- und Mandantennummer im Header kannst du auf dem Export-Bildschirm eintragen
