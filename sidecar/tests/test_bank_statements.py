@@ -8,12 +8,14 @@ from bank.mt940 import parse_mt940
 
 CAMT_STATEMENT = """<?xml version="1.0" encoding="UTF-8"?>
 <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt>
+  <Acct><Id><IBAN>DE02 1203 0000 0000 2020 51</IBAN></Id></Acct>
   <Ntry>
     <Amt Ccy="EUR">119.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>
     <BookgDt><Dt>2025-03-01</Dt></BookgDt><ValDt><Dt>2025-03-02</Dt></ValDt>
     <NtryDtls><TxDtls>
       <Refs><EndToEndId>E2E-1</EndToEndId></Refs>
-      <RltdPties><Dbtr><Nm>Kunde GmbH</Nm></Dbtr><Cdtr><Nm>Ich Freiberufler</Nm></Cdtr></RltdPties>
+      <RltdPties><Dbtr><Nm>Kunde GmbH</Nm></Dbtr><DbtrAcct><Id><IBAN>DE89370400440532013000</IBAN></Id></DbtrAcct>
+        <Cdtr><Nm>Ich Freiberufler</Nm></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></Id></CdtrAcct></RltdPties>
       <RmtInf><Ustrd>RE-2025-0001</Ustrd><Ustrd>Danke</Ustrd></RmtInf>
     </TxDtls></NtryDtls>
   </Ntry>
@@ -24,12 +26,17 @@ CAMT_STATEMENT = """<?xml version="1.0" encoding="UTF-8"?>
       <RltdPties><Dbtr><Nm>Ich Freiberufler</Nm></Dbtr><Cdtr><Nm>Lieferant AG</Nm></Cdtr></RltdPties>
     </TxDtls></NtryDtls>
   </Ntry>
+</Stmt><Stmt>
+  <Acct><Id><Othr><Id>0123456789</Id></Othr></Id></Acct>
+  <Ntry>
+    <Amt Ccy="EUR">10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><ValDt><Dt>2025-03-06</Dt></ValDt>
+  </Ntry>
 </Stmt></BkToCstmrStmt></Document>"""
 
 
 class TestCamt:
     def setup_method(self):
-        self.credit, self.debit = parse_camt053(CAMT_STATEMENT)
+        self.credit, self.debit, self.other_account = parse_camt053(CAMT_STATEMENT)
 
     def test_credit_is_positive_with_payer_as_partner(self):
         assert self.credit["amountCent"] == 11900
@@ -51,6 +58,17 @@ class TestCamt:
     def test_transaction_id_and_currency(self):
         assert self.credit["transactionId"] == "E2E-1"
         assert self.credit["currency"] == "EUR"
+
+    def test_counterparty_iban_is_the_payers_for_money_received(self):
+        assert self.credit["partyIban"] == "DE89370400440532013000"
+
+    def test_counterparty_iban_is_empty_when_the_bank_gives_none(self):
+        assert self.debit["partyIban"] == ""
+
+    def test_account_iban_of_each_statement_without_spaces(self):
+        assert self.credit["accountIban"] == "DE02120300000000202051"
+        assert self.debit["accountIban"] == "DE02120300000000202051"
+        assert self.other_account["accountIban"] == "0123456789"
 
     def test_malformed_amount_fails_loudly(self):
         broken = CAMT_STATEMENT.replace("119.00", "1,19")
@@ -76,8 +94,16 @@ class TestMt940:
         assert booking["currency"] == "EUR"
         assert booking["valutaDate"] == "2025-03-02"
         assert set(booking) == {
-            "valutaDate", "amountCent", "currency", "partyName", "purpose", "transactionId"
+            "valutaDate", "amountCent", "currency", "partyName", "partyIban", "purpose", "transactionId",
+            "accountIban",
         }
+        assert booking["accountIban"] == "12345678/0123456789"
+
+    def test_counterparty_iban_is_split_off_the_name(self):
+        statement = MT940_STATEMENT.replace("?32Kunde GmbH", "?30BYLADEM1001?31DE89370400440532013000?32Kunde GmbH")
+        (booking,) = parse_mt940(statement)
+        assert booking["partyName"] == "Kunde GmbH"
+        assert booking["partyIban"] == "DE89370400440532013000"
 
 
 class TestDetectFormat:

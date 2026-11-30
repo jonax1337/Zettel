@@ -94,9 +94,10 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **PDF-Vorschau für Entwürfe:** Entwurfs-Rechnungen, Stornorechnungs- und Angebotsentwürfe lassen sich als PDF mit „ENTWURF“ auf jeder Seite ansehen, ohne dass etwas ausgestellt, nummeriert, versiegelt oder archiviert wird (kein XML, kein Zahlungs-QR-Code; die Datei liegt nur im Cache-Ordner der App)
 
 ### Buchhaltungs-Light
-- **Ausgaben** (Eingangsrechnungen) mit Drop-Zone für ZUGFeRD-PDFs (automatisches Parsing) und OCR-Light-Fallback (Text-Layer-Extraktion, kein Tesseract)
+- **Ausgaben** (Eingangsrechnungen) mit Drop-Zone für ZUGFeRD-PDFs (automatisches Parsing) und OCR-Light-Fallback (Text-Layer-Extraktion, kein Tesseract); Zahlungen je Ausgabe mit Teilzahlungen, Bank oder bar
 - **Lieferanten-Verwaltung** mit USt-IdNr.-Matching beim Drop
 - **Ausgabenkategorien** mit SKR03- und SKR04-Konto und Zeile der Anlage EÜR: mitgelieferte (Software, Hardware, Reise, Bewirtung, Geschenke, Kfz, …), eigene anlegen, umbenennen und archivieren; Bewirtung zählt zu 70 %, Geschenke über 50 € ohne Vorsteuer
+- **Bank-Abgleich**: Kontoauszüge (CAMT.053, MT940) einlesen, jeden Umsatz einer Rechnung, Ausgabe oder einem Vorgang zuordnen (mit Vorschlägen, Sammelüberweisungen auf mehrere Belege) oder als „kein Betriebsvorgang“ markieren; offene Umsätze stehen in der Aufgabenliste
 - **Vorgänge** für Geld ohne Rechnung: sonstige Einnahmen und Ausgaben, Privatentnahmen und -einlagen, Steuerzahlungen und -erstattungen, bar oder per Bank; sie zählen in Anlage EÜR (auch Kz 141/186/122/123, Gewerbesteuer in Kz 168), UStVA, Steuer-Rücklage und DATEV-Export
 - **Pauschalen** ohne Beleg: Homeoffice-Tagespauschale, Arbeitszimmer, Verpflegung, Fahrten mit dem Privatwagen, Entfernungspauschale und der Firmenwagen (1-%-Regel mit Umsatzsteuer und Kostendeckelung, 0,03 % für die Wege), mit den Sätzen und Höchstbeträgen des Jahres
 - **Anlagen**: Anlageverzeichnis mit AfA (linear, degressiv, E-Auto, Gebäude, GWG, Sammelposten, § 7g), Abgängen und der Anlage AVEÜR; aus einer Ausgabe heraus anlegbar

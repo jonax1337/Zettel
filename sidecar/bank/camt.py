@@ -4,9 +4,10 @@ We only extract the minimum needed for invoice-matching:
 - valuta date
 - amount (in cents, signed: credit = positive, debit = negative)
 - currency code
-- partner name
+- partner name and IBAN
 - unstructured remittance / purpose
 - transaction-ID for idempotency
+- IBAN of the statement's own account
 
 The XML namespace varies (camt.053.001.02, .04, .08…). We strip namespaces
 defensively rather than trying to keep up.
@@ -87,11 +88,22 @@ def _counterparty_name(entry: ET.Element, is_debit: bool) -> str:
     return _text(_find(party, "Nm"))
 
 
+def _counterparty_iban(entry: ET.Element, is_debit: bool) -> str:
+    """IBAN of the other account, from CdtrAcct for outgoing and DbtrAcct for incoming money."""
+    return _text(_find(_find(entry, "CdtrAcct" if is_debit else "DbtrAcct"), "IBAN"))
+
+
+def _account_iban(statement: ET.Element) -> str:
+    """The statement's own account: Stmt/Acct/Id holds an IBAN, or another identifier under Othr."""
+    account_id = _find_direct(_find_direct(statement, "Acct"), "Id")
+    return _text(_find_direct(account_id, "IBAN")) or _text(_find(_find_direct(account_id, "Othr"), "Id"))
+
+
 def _purpose(entry: ET.Element) -> str:
     return " ".join(text for text in map(_text, _findall(entry, "Ustrd")) if text)
 
 
-def _entry_to_booking(entry: ET.Element) -> dict[str, Any]:
+def _entry_to_booking(entry: ET.Element, account_iban: str) -> dict[str, Any]:
     amount_el = _find_direct(entry, "Amt")
     # CdtDbtInd: CRDT = Geldeingang (positiv), DBIT = Geldausgang (negativ).
     is_debit = _text(_find_direct(entry, "CdtDbtInd")) == DEBIT_INDICATOR
@@ -102,15 +114,21 @@ def _entry_to_booking(entry: ET.Element) -> dict[str, Any]:
         amount_cent=-amount if is_debit else amount,
         currency=amount_el.attrib.get("Ccy", "") if amount_el is not None else "",
         party_name=_counterparty_name(entry, is_debit),
+        party_iban=_counterparty_iban(entry, is_debit),
         purpose=_purpose(entry),
         transaction_id=_text(_find(entry, "AcctSvcrRef")) or _text(_find(entry, "EndToEndId")),
+        account_iban=account_iban,
     )
 
 
 def parse_camt053(content: str) -> list[dict[str, Any]]:
-    """Parse a CAMT.053 file. Returns list of booking dicts."""
+    """Parse a CAMT.053 file, whose statements may cover several accounts. Returns list of booking dicts."""
     root = ET.fromstring(content)
-    return [_entry_to_booking(e) for e in _findall(root, "Ntry")]
+    return [
+        _entry_to_booking(entry, _account_iban(statement))
+        for statement in _findall(root, "Stmt")
+        for entry in _findall(statement, "Ntry")
+    ]
 
 
 def detect_format(content: str) -> str:

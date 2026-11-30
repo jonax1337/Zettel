@@ -1,0 +1,253 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { migratedDatabase, type SqliteState } from "./sqlite-test-db";
+
+const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
+vi.mock("./client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./client")>()),
+  ...(await import("./sqlite-test-db")).sqliteClient(sqlite),
+}));
+
+import {
+  assignBookingToExpense,
+  assignBookingToInvoice,
+  bookingState,
+  countOpenBankBookings,
+  getBankBooking,
+  importBankBookings,
+  linkBookingToTransaction,
+  listBankAccounts,
+  listBankBookings,
+  listBookingLinks,
+  loadAllBookingLinks,
+  setBankBookingIgnored,
+  unlinkBankBooking,
+} from "./bank";
+import { bankBookingKey, type Booking } from "$lib/bank/match";
+
+const db = () => sqlite.current!;
+const IBAN = "DE02120300000000202051";
+
+function booking(overrides: Partial<Booking> = {}): Booking {
+  return {
+    valutaDate: "2026-03-02",
+    amountCent: 11_900,
+    currency: "EUR",
+    partyName: "Kunde GmbH",
+    partyIban: "DE89370400440532013000",
+    purpose: "RE-2026-0001",
+    transactionId: "ref-1",
+    accountIban: IBAN,
+    ...overrides,
+  };
+}
+
+function seedInvoice(number: string, total: number, currency = "EUR"): number {
+  const { lastInsertRowid } = db()
+    .prepare(
+      `INSERT INTO invoices (number, customer_id, customer_snapshot, issue_date, due_date, status, subtotal, vat_amount, total, currency)
+       VALUES (?, 1, '{"name":"Kunde GmbH"}', 100, 100, 'sent', ?, 0, ?, ?)`,
+    )
+    .run(number, total, total, currency);
+  return Number(lastInsertRowid);
+}
+
+function seedExpense(total: number): number {
+  const { lastInsertRowid } = db()
+    .prepare(
+      `INSERT INTO expenses (internal_number, vendor_id, issue_date, status, subtotal, vat_amount, total)
+       VALUES (?, 1, 100, 'open', ?, 0, ?)`,
+    )
+    .run(`EX-2026-${total}`, total, total);
+  return Number(lastInsertRowid);
+}
+
+function seedTransaction(kind: string, amountCent: number, paymentMethod = "bank"): number {
+  const { lastInsertRowid } = db()
+    .prepare("INSERT INTO transactions (kind, paid_at, amount_cent, payment_method, description) VALUES (?, 100, ?, ?, 'Porto')")
+    .run(kind, amountCent, paymentMethod);
+  return Number(lastInsertRowid);
+}
+
+async function onlyBooking() {
+  const [row] = await listBankBookings();
+  return row;
+}
+
+const status = (table: string, id: number) =>
+  (db().prepare(`SELECT status FROM ${table} WHERE id = ?`).all(id) as { status: string }[])[0].status;
+
+beforeEach(() => {
+  sqlite.current = migratedDatabase();
+  db().prepare("INSERT INTO vendors (vendor_number, name) VALUES ('L-0001', 'Papierladen')").run();
+  db().prepare("INSERT INTO customers (customer_number, name) VALUES ('K-0001', 'Kunde GmbH')").run();
+});
+
+describe("bookingState", () => {
+  it.each([
+    [11_900, 0, false, "open"],
+    [11_900, 5_000, false, "partial"],
+    [11_900, 11_900, false, "assigned"],
+    [-5_000, -5_000, false, "assigned"],
+    [11_900, 0, true, "ignored"],
+  ])("amount %i with %i assigned (ignored: %s) is %s", (amount, assigned, ignored, state) => {
+    expect(bookingState(amount, assigned, ignored)).toBe(state);
+  });
+});
+
+describe("importBankBookings", () => {
+  it("stores the bookings with their account and recognises them on the next import", async () => {
+    expect(await importBankBookings([booking(), booking({ transactionId: "ref-2", amountCent: -5_000 })], "camt053")).toEqual({
+      added: 2,
+      known: 0,
+      skipped: 0,
+    });
+    expect(await importBankBookings([booking()], "camt053")).toEqual({ added: 0, known: 1, skipped: 0 });
+
+    expect(await listBankAccounts()).toMatchObject([{ iban: IBAN, name: "Konto …2051" }]);
+    const rows = await listBankBookings();
+    // Newest first: on the same day the later booking of the statement leads.
+    expect(rows.map((r) => [r.amountCent, r.accountName, r.state])).toEqual([
+      [-5_000, "Konto …2051", "open"],
+      [11_900, "Konto …2051", "open"],
+    ]);
+  });
+
+  it("keeps two identical bookings of one statement apart", async () => {
+    const card = booking({ transactionId: "NONREF", amountCent: -450, purpose: "Kartenzahlung" });
+
+    expect((await importBankBookings([card, card], "camt053")).added).toBe(2);
+    expect((await importBankBookings([card, card], "camt053")).known).toBe(2);
+  });
+
+  it("skips bookings without a date", async () => {
+    expect(await importBankBookings([booking({ valutaDate: "" })], "mt940")).toEqual({ added: 0, known: 0, skipped: 1 });
+  });
+
+  it("shows a booking a former import already paid an invoice with as assigned", async () => {
+    const invoiceId = seedInvoice("RE-2026-0001", 11_900);
+    db()
+      .prepare("INSERT INTO invoice_payments (invoice_id, paid_at, amount_cent, bank_transaction_id) VALUES (?, 1, 11900, ?)")
+      .run(invoiceId, bankBookingKey(booking()));
+
+    await importBankBookings([booking()], "camt053");
+
+    expect((await onlyBooking()).state).toBe("assigned");
+  });
+});
+
+describe("assigning a booking", () => {
+  it("pays several invoices from one collective transfer", async () => {
+    const first = seedInvoice("RE-2026-0001", 7_000);
+    const second = seedInvoice("RE-2026-0002", 4_900);
+    await importBankBookings([booking()], "camt053");
+    const { id } = await onlyBooking();
+
+    await assignBookingToInvoice(id, first);
+    expect(await getBankBooking(id)).toMatchObject({ state: "partial", openCent: 4_900 });
+    await assignBookingToInvoice(id, second);
+
+    expect(await getBankBooking(id)).toMatchObject({ state: "assigned", openCent: 0 });
+    expect([status("invoices", first), status("invoices", second)]).toEqual(["paid", "paid"]);
+    const { bookingKey } = await onlyBooking();
+    expect((await listBookingLinks(bookingKey)).map((l) => [l.label, l.amountCent])).toEqual([
+      ["RE-2026-0001", 7_000],
+      ["RE-2026-0002", 4_900],
+    ]);
+    expect((await loadAllBookingLinks()).get(bookingKey)?.map((l) => l.targetId)).toEqual([first, second]);
+  });
+
+  it("records a partial payment when the booking is less than the invoice", async () => {
+    const invoiceId = seedInvoice("RE-2026-0001", 20_000);
+    await importBankBookings([booking()], "camt053");
+
+    await assignBookingToInvoice((await onlyBooking()).id, invoiceId);
+
+    expect(status("invoices", invoiceId)).toBe("partial");
+    expect((await onlyBooking()).state).toBe("assigned");
+  });
+
+  it("refuses an invoice in another currency, and money paid out for an invoice", async () => {
+    const usd = seedInvoice("RE-2026-0003", 11_900, "USD");
+    await importBankBookings([booking(), booking({ transactionId: "ref-2", amountCent: -100 })], "camt053");
+    const [incoming, outgoing] = (await listBankBookings()).sort((a, b) => b.amountCent - a.amountCent);
+
+    await expect(assignBookingToInvoice(incoming.id, usd)).rejects.toThrow("lautet auf USD");
+    await expect(assignBookingToInvoice(outgoing.id, usd)).rejects.toThrow("Geldausgang");
+  });
+
+  it("pays an expense from money paid out", async () => {
+    const expenseId = seedExpense(5_000);
+    await importBankBookings([booking({ amountCent: -5_000 })], "camt053");
+
+    await assignBookingToExpense((await onlyBooking()).id, expenseId);
+
+    expect(status("expenses", expenseId)).toBe("paid");
+    expect((await onlyBooking()).state).toBe("assigned");
+  });
+
+  it("links a Vorgang in the booking's direction and up to its open amount", async () => {
+    await importBankBookings([booking({ amountCent: -5_000 })], "camt053");
+    const { id } = await onlyBooking();
+
+    await expect(linkBookingToTransaction(id, seedTransaction("income", 5_000))).rejects.toThrow("Geldausgang");
+    await expect(linkBookingToTransaction(id, seedTransaction("expense", 6_000))).rejects.toThrow("höher als");
+    await expect(linkBookingToTransaction(id, seedTransaction("expense", 5_000, "cash"))).rejects.toThrow("bar");
+    await linkBookingToTransaction(id, seedTransaction("private_withdrawal", 5_000));
+
+    expect((await onlyBooking()).state).toBe("assigned");
+  });
+
+  it("refuses a fully assigned or ignored booking", async () => {
+    const expenseId = seedExpense(5_000);
+    await importBankBookings([booking({ amountCent: -5_000 })], "camt053");
+    const { id } = await onlyBooking();
+    await setBankBookingIgnored(id, true, "Umbuchung aufs Tagesgeld");
+
+    await expect(assignBookingToExpense(id, expenseId)).rejects.toThrow("kein Betriebsvorgang");
+    expect(await onlyBooking()).toMatchObject({ state: "ignored", note: "Umbuchung aufs Tagesgeld" });
+  });
+});
+
+describe("unlinkBankBooking", () => {
+  it("removes the payments, keeps the Vorgang and reopens everything", async () => {
+    const invoiceId = seedInvoice("RE-2026-0001", 10_000);
+    const transactionId = seedTransaction("income", 1_900);
+    await importBankBookings([booking()], "camt053");
+    const { id } = await onlyBooking();
+    await assignBookingToInvoice(id, invoiceId);
+    await linkBookingToTransaction(id, transactionId);
+    expect((await onlyBooking()).state).toBe("assigned");
+
+    await unlinkBankBooking(id);
+
+    expect((await onlyBooking()).state).toBe("open");
+    expect(status("invoices", invoiceId)).toBe("sent");
+    expect(db().prepare("SELECT bank_transaction_id FROM transactions WHERE id = ?").all(transactionId)).toEqual([
+      { bank_transaction_id: null },
+    ]);
+  });
+});
+
+describe("listBankBookings and countOpenBankBookings", () => {
+  it("filter by what still needs a decision", async () => {
+    const expenseId = seedExpense(5_000);
+    await importBankBookings(
+      [
+        booking(),
+        booking({ transactionId: "ref-2", amountCent: -5_000, purpose: "Toner" }),
+        booking({ transactionId: "ref-3", amountCent: -200, purpose: "Umbuchung" }),
+      ],
+      "camt053",
+    );
+    const rows = await listBankBookings();
+    await assignBookingToExpense(rows.find((r) => r.amountCent === -5_000)!.id, expenseId);
+    await setBankBookingIgnored(rows.find((r) => r.amountCent === -200)!.id, true);
+
+    expect(await countOpenBankBookings()).toBe(1);
+    expect((await listBankBookings({ state: "todo" })).map((r) => r.amountCent)).toEqual([11_900]);
+    expect((await listBankBookings({ state: "assigned" })).map((r) => r.amountCent)).toEqual([-5_000]);
+    expect((await listBankBookings({ state: "ignored" })).map((r) => r.amountCent)).toEqual([-200]);
+    expect((await listBankBookings({ search: "toner" })).map((r) => r.amountCent)).toEqual([-5_000]);
+    expect(await listBankBookings({ year: 2025 })).toEqual([]);
+  });
+});

@@ -5,7 +5,6 @@ vi.mock("./client", () => db);
 
 import {
   addPayment,
-  DuplicateBankBookingError,
   paymentRejection,
   statusForPaidAmount,
   type PayableInvoice,
@@ -86,9 +85,8 @@ describe("addPayment", () => {
   const payable = { status: "sent", total: 10_000, paid_cent: 0, credited_cent: 0 };
   const payment = { invoiceId: 7, paidAt: 1_750_000_000, amountCent: 4_000 };
 
-  function invoiceInDb(invoice: object | null, opts: { bookingRecorded?: boolean } = {}) {
+  function invoiceInDb(invoice: object | null) {
     db.select.mockImplementation(async (sql: string) => {
-      if (sql.includes("bank_transaction_id = ?")) return opts.bookingRecorded ? [{ id: 1 }] : [];
       if (sql.includes("MAX(paid_at)")) return [{ paid_cent: 4_000, last_paid_at: 1_750_000_000 }];
       return invoice ? [invoice] : [];
     });
@@ -141,34 +139,14 @@ describe("addPayment", () => {
     expect(db.execute.mock.calls.at(-1)).toEqual(["DELETE FROM invoice_payments WHERE id = ?", [55]]);
   });
 
-  it("refuses a bank booking that an earlier import already recorded", async () => {
-    invoiceInDb(payable, { bookingRecorded: true });
-
-    await expect(addPayment({ ...payment, bankTransactionId: "2026-03-05|4000|EUR|ref:T1" })).rejects.toBeInstanceOf(
-      DuplicateBankBookingError,
-    );
-    expect(db.insert).not.toHaveBeenCalled();
-  });
-
-  it("reports a booking recorded concurrently as a duplicate, not as a raw SQL error", async () => {
-    invoiceInDb(payable);
-    db.insert.mockRejectedValueOnce(
-      new Error("error returned from database: (code: 2067) UNIQUE constraint failed: invoice_payments.bank_transaction_id"),
-    );
-
-    await expect(addPayment({ ...payment, bankTransactionId: "key-1" })).rejects.toBeInstanceOf(
-      DuplicateBankBookingError,
-    );
-  });
-
-  it("passes other insert failures through unchanged", async () => {
+  it("passes insert failures through unchanged", async () => {
     invoiceInDb(payable);
     db.insert.mockRejectedValueOnce(new Error("FOREIGN KEY constraint failed"));
 
     await expect(addPayment({ ...payment, bankTransactionId: "key-1" })).rejects.toThrow("FOREIGN KEY");
   });
 
-  it("stores the dedupe key of an imported booking", async () => {
+  it("stores the key of the bank booking it comes from", async () => {
     invoiceInDb(payable);
 
     await addPayment({ ...payment, source: "camt053", bankTransactionId: "key-1" });

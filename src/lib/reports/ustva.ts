@@ -198,7 +198,7 @@ function eurGroupsOfInvoice(groups: InvoiceGroupRow[]): VatGroupRow[] {
  * Vorsteuer aus Eingangsrechnungen ohne Reverse-Charge, deren Datum nicht in
  * die Zeit als Kleinunternehmer fällt (§ 19 UStG schließt den Vorsteuerabzug
  * aus), ohne die nach § 15 Abs. 1a UStG gesperrte Vorsteuer (Geschenke über 50 €, nicht
- * abziehbare Betriebsausgaben). Stornierte Eingangsrechnungen fehlen absichtlich (Status-Filter open/paid). Nutzt die beim
+ * abziehbare Betriebsausgaben). Stornierte Eingangsrechnungen fehlen absichtlich (Status-Filter offen, teilbezahlt, bezahlt). Nutzt die beim
  * Speichern berechnete `vat_amount` (Rundung je Position wie in der App); eine
  * SQL-ROUND-Neuberechnung rundet negative Halbcent-Werte von Null weg.
  */
@@ -207,7 +207,7 @@ async function loadDeductibleInputVat(from: number, to: number): Promise<number>
   const rows = await select<{ vat: number | null }>(
     `SELECT SUM(e.vat_amount) AS vat
      FROM expenses e
-     WHERE e.status IN ('open','paid')
+     WHERE e.status IN ('open','partial','paid')
        AND e.is_reverse_charge = 0
        AND ${kleinunternehmerAtSql("e.issue_date")} = 0
        AND e.issue_date >= ? AND e.issue_date <= ?`,
@@ -235,7 +235,7 @@ async function loadReverseChargePurchases(
        SUM(ii.line_total) AS net
      FROM expenses e
      JOIN expense_items ii ON ii.expense_id = e.id
-     WHERE e.status IN ('open','paid')
+     WHERE e.status IN ('open','partial','paid')
        AND e.is_reverse_charge = 1
        AND e.issue_date >= ? AND e.issue_date <= ?
      GROUP BY e.reverse_charge_type, is_kleinunternehmer`,

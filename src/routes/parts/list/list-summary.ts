@@ -91,14 +91,19 @@ export function offerSummary(rows: OfferSummaryRow[]): SummarySegment[] {
   ];
 }
 
-export type ExpenseSummaryRow = Pick<ExpenseListRow, "status" | "total">;
+export type ExpenseSummaryRow = Pick<ExpenseListRow, "status" | "total" | "paidCent">;
 
+/** What is still to pay counts as open: the whole of an open expense, the rest of a partly paid one. */
 export function expenseSummary(rows: ExpenseSummaryRow[]): SummarySegment[] {
   const amount = (r: ExpenseSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.total });
+  const openAmount = (r: ExpenseSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.total - r.paidCent });
   return [
     { label: count(rows.length, "Ausgabe", "Ausgaben") },
     { label: "Summe", value: money(rows.map(amount)) },
-    { label: "offen", value: money(rows.filter((r) => r.status === "open").map(amount)) },
+    {
+      label: "offen",
+      value: money(rows.filter((r) => r.status === "open" || r.status === "partial").map(openAmount)),
+    },
   ];
 }
 

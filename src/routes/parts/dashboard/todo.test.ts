@@ -16,6 +16,7 @@ const NOTHING: TodoSources = {
   drafts: { count: 0, total: 0, unconvertedCount: 0 },
   unbilled: { minutes: 0, amountCent: 0, projectCount: 0 },
   kleinunternehmer: null,
+  openBankBookings: 0,
 };
 
 const todo = (overrides: Partial<TodoSources>) => buildTodoItems({ ...NOTHING, ...overrides });
@@ -148,6 +149,16 @@ describe("buildTodoItems", () => {
 
     expect(item.title).toBe("2 Rechnungsentwürfe warten");
     expect(item.detail).toMatch(/^zusammen 1\.186,03\s€, 1 ohne Wechselkurs nicht in der Summe$/);
+  });
+
+  it("asks to assign open bank bookings and leads to the bank page", () => {
+    const [item] = todo({ openBankBookings: 3 });
+
+    expect(item).toMatchObject({
+      title: "3 Kontoumsätze sind noch nicht zugeordnet",
+      action: { kind: "link", href: "/bank-import" },
+    });
+    expect(todo({ openBankBookings: 1 })[0].title).toBe("1 Kontoumsatz ist noch nicht zugeordnet");
   });
 
   it("orders by urgency and keeps the order within one urgency", () => {

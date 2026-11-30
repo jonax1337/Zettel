@@ -10,7 +10,7 @@ import type { OpenInvoiceRow } from "./age-buckets";
 import type { RecurringEstimate } from "./weeks";
 
 export const REVENUE_STATUSES = `('sent','partial','paid')`;
-export const EXPENSE_STATUSES = `('open','paid')`;
+export const EXPENSE_STATUSES = `('open','partial','paid')`;
 // Credit notes never get payments and stay 'sent', and an invoice they fully
 // offset is no longer due, so neither counts as an open receivable. A partially
 // credited invoice stays open with its remainder (see OPEN_BALANCE_SQL).

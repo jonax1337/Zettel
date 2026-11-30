@@ -122,6 +122,9 @@ function seedPaidExpense(expense: SeedExpense): void {
       expense.reverseCharge ? 1 : 0,
       expense.reverseCharge ? "intra_eu" : "none",
     );
+  db()
+    .prepare("INSERT INTO expense_payments (expense_id, paid_at, amount_cent) VALUES (?, ?, ?)")
+    .run(Number(lastInsertRowid), expense.paidAt, subtotal + expense.vat);
   expense.items.forEach((item, position) => {
     db()
       .prepare(

@@ -19,7 +19,7 @@ export async function loadExpenseItemsOfKz(from: number, to: number, kzs: readon
      FROM expenses e
      JOIN expense_items ii ON ii.expense_id = e.id
      JOIN expense_categories c ON c.id = ii.category_id
-     WHERE e.status IN ('open','paid')
+     WHERE e.status IN ('open','partial','paid')
        AND e.issue_date >= ? AND e.issue_date <= ?
        AND c.euer_kz IN (${kzs.map(() => "?").join(", ")})`,
     [from, to, ...kzs],

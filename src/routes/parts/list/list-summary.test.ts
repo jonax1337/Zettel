@@ -127,12 +127,17 @@ describe("offerSummary", () => {
 describe("expenseSummary", () => {
   it("treats open expenses as open", () => {
     const segments = expenseSummary([
-      { status: "open", total: 46_41 },
-      { status: "paid", total: 45_00 },
+      { status: "open", total: 46_41, paidCent: 0 },
+      { status: "paid", total: 45_00, paidCent: 45_00 },
     ]);
     expect(segments[0].label).toBe("2 Ausgaben");
     expect(plain(segments[1].value)).toBe("91,41 €");
     expect(plain(segments[2].value)).toBe("46,41 €");
+  });
+
+  it("counts only the unpaid rest of a partly paid expense as open", () => {
+    const segments = expenseSummary([{ status: "partial", total: 100_00, paidCent: 30_00 }]);
+    expect(plain(segments[2].value)).toBe("70,00 €");
   });
 });
 

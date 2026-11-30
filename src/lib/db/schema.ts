@@ -398,7 +398,7 @@ export const expenses = sqliteTable("expenses", {
   dueDate: integer("due_date"),
   paidDate: integer("paid_date"),
   status: text("status", {
-    enum: ["draft", "open", "paid", "cancelled"],
+    enum: ["draft", "open", "partial", "paid", "cancelled"],
   })
     .notNull()
     .default("open"),
@@ -602,6 +602,63 @@ export const assets = sqliteTable("assets", {
     .notNull()
     .default(sql`(unixepoch())`),
 });
+
+/** Payments on an expense (migration 0039); amounts carry the sign of the expense total. */
+export const expensePayments = sqliteTable("expense_payments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  expenseId: integer("expense_id").notNull(),
+  paidAt: integer("paid_at").notNull(),
+  amountCent: integer("amount_cent").notNull(),
+  paymentMethod: text("payment_method", { enum: ["bank", "cash"] }).notNull().default("bank"),
+  notes: text("notes"),
+  bankTransactionId: text("bank_transaction_id"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type ExpensePayment = typeof expensePayments.$inferSelect;
+
+export const bankAccounts = sqliteTable("bank_accounts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  iban: text("iban").notNull().unique(),
+  name: text("name").notNull(),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type BankAccount = typeof bankAccounts.$inferSelect;
+
+/** Imported bank bookings; `bookingKey` is what payments and Vorgänge store as `bank_transaction_id`. */
+export const bankTransactions = sqliteTable("bank_transactions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  bookingKey: text("booking_key").notNull().unique(),
+  accountId: integer("account_id"),
+  /** Local midnight of the value date. */
+  bookedOn: integer("booked_on").notNull(),
+  /** Signed: positive is money received. */
+  amountCent: integer("amount_cent").notNull(),
+  currency: text("currency").notNull().default("EUR"),
+  partyName: text("party_name").notNull().default(""),
+  partyIban: text("party_iban"),
+  purpose: text("purpose").notNull().default(""),
+  bankReference: text("bank_reference").notNull().default(""),
+  source: text("source", { enum: ["camt053", "mt940"] }).notNull(),
+  ignored: integer("ignored", { mode: "boolean" }).notNull().default(false),
+  note: text("note"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type BankTransaction = typeof bankTransactions.$inferSelect;
 
 export type Asset = typeof assets.$inferSelect;
 export type AssetGroup = Asset["assetGroup"];

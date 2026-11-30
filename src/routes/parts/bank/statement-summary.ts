@@ -1,7 +1,12 @@
-import { PAYMENT_ROUNDING_TOLERANCE_CENT } from "$lib/db/invoice-lifecycle";
-import { formatMoney } from "$lib/utils/currency";
+import { formatDate, fromIsoDate } from "$lib/utils/date";
 import { pluralize } from "../entity/format";
-import { formatBookingDate } from "./import-view";
+
+const MISSING_DATE = "—";
+
+/** Bank statements carry ISO dates; the UI shows them the German way. */
+export function formatBookingDate(isoDate: string): string {
+  return isoDate ? formatDate(fromIsoDate(isoDate)) : MISSING_DATE;
+}
 
 /** The file name without its folders, for either path separator. */
 export function fileNameOf(path: string): string {
@@ -17,13 +22,4 @@ export function statementSummary(bookings: { valutaDate: string }[]): string {
   return first === last
     ? `${count} vom ${formatBookingDate(first)}`
     : `${count} vom ${formatBookingDate(first)} bis ${formatBookingDate(last)}`;
-}
-
-/** What a payment leaves open, or what it exceeds the open balance by; null when it settles it. */
-export function remainderNote(amountCent: number, openCent: number, currency: string): string | null {
-  const diff = openCent - amountCent;
-  if (Math.abs(diff) <= PAYMENT_ROUNDING_TOLERANCE_CENT) return null;
-  return diff > 0
-    ? `Teilzahlung, ${formatMoney(diff, currency)} bleiben offen`
-    : `${formatMoney(-diff, currency)} mehr als offen`;
 }

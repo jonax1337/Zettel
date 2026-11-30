@@ -51,13 +51,17 @@ function expense(overrides: Partial<EuerExpense> = {}): EuerExpense {
     vatAmount: 0,
     items: [],
     hasAsset: false,
+    payments: [],
     ...overrides,
   };
 }
 
 function report(
   year: number,
-  /** `isKleinunternehmer` stamps that status onto every expense. */
+  /**
+   * `isKleinunternehmer` stamps that status onto every expense. An expense without payments counts as
+   * paid in full on the first day of the year, since most tests are about where an amount goes, not when.
+   */
   input: {
     invoices?: EuerInvoice[];
     expenses?: EuerExpense[];
@@ -72,7 +76,11 @@ function report(
   return composeEuerReport({
     year,
     invoices: input.invoices ?? [],
-    expenses: (input.expenses ?? []).map((e) => (isKleinunternehmer === undefined ? e : { ...e, isKleinunternehmer })),
+    expenses: (input.expenses ?? []).map((e) => ({
+      ...e,
+      payments: e.payments.length > 0 ? e.payments : [{ paidAt: start, amountCent: e.total }],
+      ...(isKleinunternehmer === undefined ? {} : { isKleinunternehmer }),
+    })),
     transactions: input.transactions ?? [],
     flatRates: input.flatRates ?? [],
     assets: input.assets ?? [],
@@ -770,6 +778,60 @@ describe("composeEuerReport Kostendeckelung", () => {
 
     expect(amount(r, "106")).toBe(480_000);
     expect(r.warnings.join(" ")).toContain("Mehrere Fahrzeuge");
+  });
+});
+
+describe("composeEuerReport expenses paid in parts", () => {
+  const software = { lineTotal: 10_000, vatRate: 19, euerKz: "228" };
+  const unmapped = { lineTotal: 5_000, vatRate: 19, euerKz: null };
+  const twoItems = { total: 17_850, vatAmount: 2_850, items: [software, unmapped] };
+
+  it("counts two payments in the year like one payment of the whole", () => {
+    const whole = report(2026, { expenses: [expense({ ...twoItems, payments: [payment(at(2026, 3, 1), 17_850)] })] });
+    const parts = report(2026, {
+      expenses: [expense({ ...twoItems, payments: [payment(at(2026, 3, 1), 7_000), payment(at(2026, 5, 1), 10_850)] })],
+    });
+
+    expect(parts.lines).toEqual(whole.lines);
+  });
+
+  it("counts the share paid in each year, and the years add up to the expense", () => {
+    const paidOverTwoYears = expense({
+      ...twoItems,
+      payments: [payment(at(2026, 12, 1), 5_950), payment(at(2027, 1, 15), 11_900)],
+    });
+    const first = report(2026, { expenses: [paidOverTwoYears] });
+    const second = report(2027, { expenses: [paidOverTwoYears] });
+
+    expect(amount(first, "228")).toBe(3_333);
+    expect(amount(first, "183")).toBe(1_667);
+    expect(amount(first, "185")).toBe(950);
+    expect(amount(first, "199")).toBe(5_950);
+    expect(amount(second, "228")).toBe(6_667);
+    expect(amount(second, "183")).toBe(3_333);
+    expect(amount(second, "185")).toBe(1_900);
+    expect(amount(second, "199")).toBe(11_900);
+  });
+
+  it("leaves out an expense whose payments all fall into another year", () => {
+    const paidBefore = expense({ ...twoItems, payments: [payment(at(2025, 12, 20), 17_850)] });
+
+    expect(amount(report(2026, { expenses: [paidBefore] }), "199")).toBeNull();
+  });
+
+  it("does not count more than the expense when it was overpaid", () => {
+    const overpaid = expense({ ...twoItems, payments: [payment(at(2026, 3, 1), 17_850), payment(at(2026, 4, 1), 100)] });
+
+    expect(amount(report(2026, { expenses: [overpaid] }), "199")).toBe(17_850);
+  });
+
+  it("counts the paid share gross for a Kleinunternehmer", () => {
+    const half = expense({ ...twoItems, isKleinunternehmer: true, payments: [payment(at(2026, 6, 1), 8_925)] });
+    const r = report(2026, { expenses: [half] });
+
+    expect(amount(r, "228")).toBe(5_950);
+    expect(amount(r, "183")).toBe(2_975);
+    expect(amount(r, "185")).toBeNull();
   });
 });
 
