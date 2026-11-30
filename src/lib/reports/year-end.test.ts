@@ -76,6 +76,14 @@ describe("loadYearEndFacts", () => {
   });
 });
 
+describe("loadYearEndFacts under Regelbesteuerung", () => {
+  it("notes the Umsatzsteuererklärung once the year is not wholly under the Kleinunternehmer rule", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
+
+    expect((await loadYearEndFacts(YEAR, NOW)).regularTaxation).toBe(true);
+  });
+});
+
 describe("loadYearArchive", () => {
   it("takes the Belege issued or paid in the year and the year's protocols", async () => {
     invoice("sent", at(YEAR, 2, 1), "/docs/Rechnungen/issued.pdf");

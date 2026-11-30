@@ -11,7 +11,7 @@ import { recordVatFiling } from "$lib/db/vat-filings";
 import { ustvaFiledValues } from "$lib/elster/ustva-xml";
 import { toUnix } from "$lib/utils/date";
 import { loadUstvaPeriod } from "./ustva";
-import { loadVatReturnStatus } from "./vat-return-status";
+import { loadVatReturnStatus, loadVatReturnStatusOfYears } from "./vat-return-status";
 import type { VatPeriod } from "./vat-period";
 
 const NOW = toUnix(new Date(2026, 10, 27, 12));
@@ -123,5 +123,22 @@ describe("loadVatReturnStatus", () => {
     seedReverseChargePurchase(at(2026, 5, 4), 50_000);
 
     expect(await status()).toEqual({ unfiled: ["2026-2"], changed: [] });
+  });
+});
+
+describe("loadVatReturnStatusOfYears", () => {
+  it("looks at a year the to-do list has left behind", async () => {
+    seedInvoice(at(2023, 2, 1), 10_000);
+    await fileAsItIs(quarter(2023, 1));
+    seedInvoice(at(2023, 3, 1), 5_000);
+
+    const { unfiled, changed } = await loadVatReturnStatusOfYears([2023], NOW);
+
+    expect(changed.map(label)).toEqual(["2023-1"]);
+    expect(unfiled.map((r) => label(r.period))).toEqual(["2023-2", "2023-3", "2023-4"]);
+    expect(await status()).toEqual({
+      unfiled: ["2025-1", "2025-2", "2025-3", "2025-4", "2026-1", "2026-2", "2026-3"],
+      changed: [],
+    });
   });
 });

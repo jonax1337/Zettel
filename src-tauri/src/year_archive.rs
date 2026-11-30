@@ -2,7 +2,7 @@
 //! checksum per file, so a Betriebsprüfung years later can see that nothing changed.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -84,16 +84,25 @@ fn write_entries(
     for text in texts {
         add(&mut zip, &entry_name(&text.name)?, text.content.as_bytes())?;
     }
-    let root = documents_root.canonicalize().map_err(|e| e.to_string())?;
+    // A documents root that does not exist yet holds no Belege; the generated files still go in.
+    let root = documents_root.canonicalize().ok();
     let mut missing = Vec::new();
     let mut written = texts.len();
     for stored in files {
-        match read_below_root(&root, stored) {
-            Some((name, bytes)) => {
-                add(&mut zip, &name, &bytes)?;
-                written += 1;
-            }
-            None => missing.push(stored.clone()),
+        let found = root.as_deref().and_then(|root| below_root(root, stored));
+        let Some((name, path)) = found else {
+            missing.push(stored.clone());
+            continue;
+        };
+        let Ok(bytes) = fs::read(&path) else {
+            missing.push(stored.clone());
+            continue;
+        };
+        add(&mut zip, &name, &bytes)?;
+        written += 1;
+        if let Some((xml_name, xml)) = xrechnung_next_to(&name, &path) {
+            add(&mut zip, &xml_name, &xml)?;
+            written += 1;
         }
     }
     if !missing.is_empty() {
@@ -117,9 +126,9 @@ fn entry_name(name: &str) -> Result<String, String> {
     Ok(name.replace('\\', "/"))
 }
 
-/// The file's name relative to the root and its bytes; None when it is
+/// The file's name relative to the root and its resolved path; None when it is
 /// missing or lies outside the root (a stored path is data, not a permission).
-fn read_below_root(root: &Path, stored: &str) -> Option<(String, Vec<u8>)> {
+fn below_root(root: &Path, stored: &str) -> Option<(String, PathBuf)> {
     let path = Path::new(stored);
     let joined = if path.is_absolute() {
         path.to_path_buf()
@@ -127,19 +136,32 @@ fn read_below_root(root: &Path, stored: &str) -> Option<(String, Vec<u8>)> {
         root.join(path)
     };
     let resolved = joined.canonicalize().ok()?;
-    let relative = resolved.strip_prefix(root).ok()?;
-    let name = relative.to_string_lossy().replace('\\', "/");
-    let mut bytes = Vec::new();
-    File::open(&resolved)
-        .and_then(|mut f| f.read_to_end(&mut bytes))
-        .ok()?;
-    Some((name, bytes))
+    let name = resolved
+        .strip_prefix(root)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    resolved.is_file().then_some((name, resolved))
+}
+
+/// An XRechnung is the XML file next to its PDF; Zettel stores only the PDF's path.
+fn xrechnung_next_to(name: &str, pdf: &Path) -> Option<(String, Vec<u8>)> {
+    let is_pdf = pdf
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+    if !is_pdf {
+        return None;
+    }
+    let bytes = fs::read(pdf.with_extension("xml")).ok()?;
+    let stem = &name[..name.len() - ".pdf".len()];
+    Some((format!("{stem}.xml"), bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+    use std::io::Read;
     use zip::ZipArchive;
 
     fn text(name: &str, content: &str) -> ArchiveText {
@@ -236,6 +258,48 @@ mod tests {
         assert_eq!(summary.missing.len(), 3);
         let names: Vec<String> = entries(&target).into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, [MISSING_FILE, CHECKSUM_FILE]);
+    }
+
+    #[test]
+    fn packs_the_xrechnung_next_to_its_pdf() {
+        let dir = TempDir::new("year-archive-xrechnung");
+        let root = dir.path().join("Zettel");
+        fs::create_dir_all(root.join("Rechnungen")).unwrap();
+        let pdf = root.join("Rechnungen/RE-2025-0002.pdf");
+        fs::write(&pdf, b"%PDF").unwrap();
+        fs::write(root.join("Rechnungen/RE-2025-0002.xml"), b"<Invoice/>").unwrap();
+        let target = dir.path().join("archiv.zip");
+
+        let summary =
+            write_archive(&target, &root, &[], &[pdf.to_string_lossy().into_owned()]).unwrap();
+
+        assert_eq!(summary.written, 2);
+        let names: Vec<String> = entries(&target).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(
+            names,
+            [
+                "Rechnungen/RE-2025-0002.pdf",
+                "Rechnungen/RE-2025-0002.xml",
+                CHECKSUM_FILE
+            ]
+        );
+    }
+
+    #[test]
+    fn writes_the_generated_files_when_the_documents_root_does_not_exist_yet() {
+        let dir = TempDir::new("year-archive-no-root");
+        let target = dir.path().join("archiv.zip");
+
+        let summary = write_archive(
+            &target,
+            &dir.path().join("fehlt"),
+            &[text("Inhalt.txt", "x")],
+            &["Steuer/EUER/2025/p.pdf".to_string()],
+        )
+        .unwrap();
+
+        assert_eq!(summary.written, 1);
+        assert_eq!(summary.missing, ["Steuer/EUER/2025/p.pdf"]);
     }
 
     #[test]
