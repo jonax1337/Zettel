@@ -17,6 +17,8 @@ export type EuerLineSource =
   | "expenses"
   | "transactions"
   | "flatRates"
+  /** The Anlageverzeichnis: AfA, Sammelposten, disposals. */
+  | "assets"
   /** The non-deductible share of a line that is split, filled together with it. */
   | "split"
   | "sum"
@@ -44,9 +46,17 @@ export const EUER_KZ = {
   incomeVat: "140",
   incomeSum: "159",
   vatRefunded: "141",
+  assetDisposals: "102",
   privateCarUse: "106",
   expenseInputVat: "185",
   vatPaid: "186",
+  afaBuildings: "136",
+  afaIntangible: "131",
+  afaMovable: "130",
+  specialDepreciation: "134",
+  gwg: "132",
+  poolDissolution: "137",
+  residualBookValues: "135",
   expenseOther: "183",
   giftsDeductible: "174",
   giftsNondeductible: "164",
@@ -91,21 +101,30 @@ export const EUER_LINES: EuerLineDef[] = [
     filledBy: "transactions",
   },
   {
+    kz: "102",
+    label: "Veräußerung oder Entnahme von Anlagevermögen",
+    kind: "income",
+    filledBy: "assets",
+    note: "Verkaufspreise ohne Umsatzsteuer und Teilwerte der Entnahmen aus dem Anlageverzeichnis.",
+  },
+  {
     kz: "106",
     label: "Private Kfz-Nutzung",
     kind: "income",
     filledBy: "flatRates",
-    note: "Nach der 1-%-Regel aus den Pauschalen. Ohne Kostendeckelung: Übersteigt der Wert die tatsächlichen Kfz-Kosten samt AfA, gilt der niedrigere Betrag. Mit Fahrtenbuch selbst ermitteln.",
+    note: "Nach der 1-%-Regel aus den Pauschalen, höchstens die Kfz-Kosten samt AfA (Kostendeckelung, ohne Schuldzinsen). Mit Fahrtenbuch selbst ermitteln.",
   },
   { kz: "159", label: "Summe Betriebseinnahmen", kind: "sum", filledBy: "sum" },
   { kz: "100", label: "Waren, Rohstoffe und Hilfsstoffe einschließlich Nebenkosten", kind: "expense", filledBy: "categories" },
   { kz: "110", label: "Bezogene Fremdleistungen", kind: "expense", filledBy: "categories" },
+  { kz: "136", label: "AfA auf Grundstücke/grundstücksgleiche Rechte", kind: "expense", filledBy: "assets" },
+  { kz: "131", label: "AfA auf immaterielle Wirtschaftsgüter", kind: "expense", filledBy: "assets" },
+  { kz: "130", label: "AfA auf bewegliche Wirtschaftsgüter", kind: "expense", filledBy: "assets" },
   {
-    kz: "130/131/136",
-    label: "Absetzung für Abnutzung (Übertrag aus Anlage AVEÜR)",
-    kind: "info",
-    filledBy: "none",
-    hint: "AfA und Anlagevermögen sind in Zettel nicht erfasst – aus der Anlage AVEÜR übernehmen.",
+    kz: "134",
+    label: "Sonderabschreibungen nach § 7b EStG und § 7g Abs. 5 und 6 EStG",
+    kind: "expense",
+    filledBy: "assets",
   },
   {
     kz: "132",
@@ -113,6 +132,8 @@ export const EUER_LINES: EuerLineDef[] = [
     kind: "expense",
     filledBy: "categories",
   },
+  { kz: "137", label: "Auflösung Sammelposten nach § 6 Abs. 2a EStG", kind: "expense", filledBy: "assets" },
+  { kz: "135", label: "Restbuchwerte der ausgeschiedenen Anlagegüter", kind: "expense", filledBy: "assets" },
   { kz: "150", label: "Miete/Pacht für Geschäftsräume", kind: "expense", filledBy: "categories" },
   { kz: "280", label: "Aufwendungen für Telekommunikation (z. B. Telefon, Internet)", kind: "expense", filledBy: "categories" },
   { kz: "221", label: "Übernachtungs- und Reisenebenkosten bei Geschäftsreisen", kind: "expense", filledBy: "categories" },
@@ -236,7 +257,12 @@ export const EUER_LINES: EuerLineDef[] = [
 /** Expense categories can be assigned to these lines. */
 export const EUER_CATEGORY_LINES = EUER_LINES.filter((line) => line.filledBy === "categories");
 
-const AFA_KZ = "130/131/136";
+/**
+ * Not a Kennzahl: a category with this value holds purchases of fixed assets. Their cost
+ * reaches the EÜR through the Anlage AVEÜR (AfA, GWG, Sammelposten), not as an expense; the
+ * input VAT still counts when paid.
+ */
+export const FIXED_ASSET_KZ = "AV";
 
 /** Line number in the official form per tax year; ranges are written with an en dash. */
 export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
@@ -246,12 +272,18 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "103": "16",
     "140": "17",
     "141": "18",
+    "102": "19",
     "106": "20",
     "159": "23",
     "100": "27",
     "110": "29",
-    [AFA_KZ]: "31–33",
+    "136": "31",
+    "131": "32",
+    "130": "33",
+    "134": "34",
     "132": "36",
+    "137": "37",
+    "135": "38",
     "150": "39",
     "280": "43",
     "221": "44",
@@ -289,12 +321,18 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "103": "16",
     "140": "17",
     "141": "18",
+    "102": "19",
     "106": "20",
     "159": "23",
     "100": "29",
     "110": "30",
-    [AFA_KZ]: "32–34",
+    "136": "32",
+    "131": "33",
+    "130": "34",
+    "134": "35",
     "132": "37",
+    "137": "38",
+    "135": "39",
     "150": "40",
     "280": "44",
     "221": "45",

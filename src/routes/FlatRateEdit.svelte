@@ -122,7 +122,7 @@
     commute: () =>
       `Wege zwischen Wohnung und erster Betriebsstätte auf eigene Kosten (Privatwagen, Rad, Bahn): je Arbeitstag die einfache Entfernung, ${commuteRateText(rates.rates)} Mit dem Firmenwagen den Eintrag „Wege zur Betriebsstätte“ nehmen.`,
     company_car_private_use: () =>
-      "Für einen Firmenwagen, den du zu mehr als 50 % betrieblich nutzt: 1 % des Bruttolistenpreises je Monat. Mit Fahrtenbuch, oder wenn die tatsächlichen Kosten samt AfA niedriger sind (Kostendeckelung), gilt etwas anderes; das rechnet Zettel nicht. Die Umsatzsteuer darauf zählt in der Voranmeldung des Datums: Erfasse bei Regelbesteuerung einen Eintrag je Voranmeldungszeitraum.",
+      "Für einen Firmenwagen, den du zu mehr als 50 % betrieblich nutzt: 1 % des Bruttolistenpreises je Monat. Sind die tatsächlichen Kosten samt AfA niedriger, gilt die Kostendeckelung: Zettel rechnet sie in der Anlage EÜR, wenn das Auto im Anlageverzeichnis steht oder geleast ist. Ein Fahrtenbuch rechnet Zettel nicht. Die Umsatzsteuer darauf zählt in der Voranmeldung des Datums: Erfasse bei Regelbesteuerung einen Eintrag je Voranmeldungszeitraum.",
     company_car_commute: () =>
       `0,03 % des Bruttolistenpreises je Monat und Entfernungskilometer kürzen die Kfz-Kosten. Die Entfernungspauschale für die Arbeitstage (${commuteRateText(rates.rates)}) rechnet Zettel gleich dagegen.`,
   };
@@ -259,7 +259,7 @@
             {#if form.type === "company_car_private_use"}
               <Stat
                 label="Umsatzsteuer darauf"
-                value={isKleinunternehmer ? "keine" : centsToEur(privateUseVatCent({ amountCent: amounts.amountCent, isKleinunternehmer }))}
+                value={isKleinunternehmer ? "keine" : centsToEur(privateUseVatCent({ ...input, amountCent: amounts.amountCent, isKleinunternehmer }))}
               />
             {/if}
             {#if amounts.allowanceCent !== null}

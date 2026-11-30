@@ -104,6 +104,12 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: { column: "quantity", value: 12 },
   },
+  {
+    table: "assets",
+    insertSql: "INSERT INTO assets (name, asset_group, method, acquired_on, cost_cent, useful_life_years) VALUES ('Laptop', 'other', 'linear', 100, 120000, 3)",
+    parentColumn: null,
+    changed: { column: "useful_life_years", value: 4 },
+  },
 ];
 
 let db: SqliteDatabase;

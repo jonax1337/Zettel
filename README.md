@@ -98,7 +98,8 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Lieferanten-Verwaltung** mit USt-IdNr.-Matching beim Drop
 - **Ausgabenkategorien** mit SKR03- und SKR04-Konto und Zeile der Anlage EÜR: mitgelieferte (Software, Hardware, Reise, Bewirtung, Geschenke, Kfz, …), eigene anlegen, umbenennen und archivieren; Bewirtung zählt zu 70 %, Geschenke über 50 € ohne Vorsteuer
 - **Vorgänge** für Geld ohne Rechnung: sonstige Einnahmen und Ausgaben, Privatentnahmen und -einlagen, Steuerzahlungen und -erstattungen, bar oder per Bank; sie zählen in Anlage EÜR (auch Kz 141/186/122/123, Gewerbesteuer in Kz 168), UStVA, Steuer-Rücklage und DATEV-Export
-- **Pauschalen** ohne Beleg: Homeoffice-Tagespauschale, Arbeitszimmer, Verpflegung, Fahrten mit dem Privatwagen, Entfernungspauschale und der Firmenwagen (1-%-Regel mit Umsatzsteuer, 0,03 % für die Wege), mit den Sätzen und Höchstbeträgen des Jahres
+- **Pauschalen** ohne Beleg: Homeoffice-Tagespauschale, Arbeitszimmer, Verpflegung, Fahrten mit dem Privatwagen, Entfernungspauschale und der Firmenwagen (1-%-Regel mit Umsatzsteuer und Kostendeckelung, 0,03 % für die Wege), mit den Sätzen und Höchstbeträgen des Jahres
+- **Anlagen**: Anlageverzeichnis mit AfA (linear, degressiv, E-Auto, Gebäude, GWG, Sammelposten, § 7g), Abgängen und der Anlage AVEÜR; aus einer Ausgabe heraus anlegbar
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
 - **Bank-Import** für CAMT.053 (XML) und MT940 (Text) mit Auto-Match auf Rechnungsnummer / Betrag / Kunde
 - **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände, Stornos und Vorgänge gegen Bank oder Kasse in einem Buchungsstapel
@@ -250,7 +251,6 @@ Vollständige Plattform-Voraussetzungen (GTK3-Runtime auf Windows, Tauri-System-
 Ziel für 1.0: Zettel schließt die Steuer ab, vom Beleg bis zur abgegebenen Meldung. Was dafür fehlt und in welcher Reihenfolge es kommt, steht in [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md). Einzelne Vorhaben: [Issues](https://github.com/jonax1337/zettel/issues) und [Discussions](https://github.com/jonax1337/zettel/discussions). Größere Themen daraus:
 
 - Englische UI (PDF auf Englisch existiert seit v0.16, die App-UI ist noch nur Deutsch)
-- AfA / Anlageverzeichnis (die Anlage EÜR enthält AfA und Anlagevermögen bislang nicht)
 
 Was bereits drin ist: [`CHANGELOG.md`](./CHANGELOG.md).
 
@@ -268,7 +268,7 @@ Gute Einstiegspunkte: Issues mit Label [`good first issue`](https://github.com/j
 
 ## Disclaimer
 
-Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA und Anlage EÜR bereiten Werte zum Abtippen in ELSTER vor (ohne AfA, Anlagevermögen und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
+Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA und Anlage EÜR bereiten Werte zum Abtippen in ELSTER vor (ohne Finanzanlagen, Investitionsabzugsbeträge und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
 
 ## Lizenz
 

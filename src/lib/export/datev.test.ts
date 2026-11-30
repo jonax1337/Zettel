@@ -419,6 +419,9 @@ describe("buildDatevCsv (Pauschalen und Firmenwagen)", () => {
         entryDate,
         amountCent: 6_000,
         allowanceCent: null,
+        quantity: 1,
+        listPriceCent: null,
+        listPricePercent: null,
         isKleinunternehmer: false,
         description: "Mai",
         ...o,
@@ -447,6 +450,15 @@ describe("buildDatevCsv (Pauschalen und Firmenwagen)", () => {
     expect(
       booked(entries({ type: "company_car_private_use", amountCent: 48_000, isKleinunternehmer: true }), SKR04).map((r) => [r[0], r[2], r[3]]),
     ).toEqual([["480,00", "2100", "4639"]]);
+  });
+
+  it("books the VAT of an electric car from the full list price and corrects the value on the account without VAT", () => {
+    // Half of 40.000 €: 200 € value; VAT base 80 % of 1 % of 40.000 € = 320 €, so 120 € come back on 8924.
+    const electric = entries({ type: "company_car_private_use", quantity: 1, listPriceCent: 4_000_000, listPricePercent: 50, amountCent: 20_000 });
+    expect(booked(electric).map((r) => [r[0], r[1], r[2], r[3]])).toEqual([
+      ["380,80", '"S"', "1800", "8921"],
+      ["120,00", '"H"', "1800", "8924"],
+    ]);
   });
 
   it("books the trips with the company car net of the Entfernungspauschale, reversed when the allowance is higher", () => {

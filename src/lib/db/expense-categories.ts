@@ -1,6 +1,6 @@
 import { execute, insert, select, toSqlBool } from "./client";
 import type { ExpenseCategory } from "./schema";
-import { EUER_CATEGORY_LINES } from "$lib/reports/euer-form";
+import { EUER_CATEGORY_LINES, FIXED_ASSET_KZ } from "$lib/reports/euer-form";
 import { DATEV_ACCOUNT_LENGTH } from "$lib/export/datev";
 
 type CategoryRow = {
@@ -36,7 +36,7 @@ export type ExpenseCategoryErrors = Partial<Record<keyof ExpenseCategoryInput, s
 /** New categories go after the existing ones, which are numbered in steps of ten. */
 const SORT_ORDER_STEP = 10;
 const ACCOUNT_PATTERN = new RegExp(`^\\d{${DATEV_ACCOUNT_LENGTH}}$`);
-const CATEGORY_KZ = new Set(EUER_CATEGORY_LINES.map((line) => line.kz));
+const CATEGORY_KZ = new Set([...EUER_CATEGORY_LINES.map((line) => line.kz), FIXED_ASSET_KZ]);
 
 export async function listCategories(opts: { includeArchived?: boolean } = {}): Promise<ExpenseCategory[]> {
   const where = opts.includeArchived ? "" : "WHERE archived = 0";

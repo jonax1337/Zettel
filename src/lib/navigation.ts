@@ -1,6 +1,7 @@
 import {
   ArrowUpDown,
   BarChart3,
+  Building2,
   Clock,
   Download,
   FileInput,
@@ -82,6 +83,12 @@ export const NAV_GROUPS: NavGroup[] = [
         match: ["/flat-rates"],
         keywords:
           "sonstige einnahmen ausgaben ohne rechnung privatentnahme privateinlage steuerzahlung vorauszahlung erstattung finanzamt bar kasse",
+      },
+      {
+        href: "/assets",
+        label: "Anlagen",
+        icon: Building2,
+        keywords: "anlagevermögen anlageverzeichnis afa abschreibung aveür gwg sammelposten firmenwagen",
       },
       { href: "/bank-import", label: "Bank-Abgleich", icon: Landmark, keywords: "bank-import kontoauszug" },
     ],
@@ -245,6 +252,11 @@ export const CREATE_ACTIONS = [
     href: "/transactions/new",
     label: "Neuer Vorgang",
     keywords: "vorgang erfassen privatentnahme einlage steuerzahlung bar einnahme ohne rechnung",
+  },
+  {
+    href: "/assets/new",
+    label: "Neues Anlagegut",
+    keywords: "anlagegut erfassen anlagevermögen afa abschreibung gwg sammelposten",
   },
   {
     href: "/flat-rates/new",

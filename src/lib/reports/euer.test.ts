@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { periodForYear } from "$lib/dashboard/period";
+import type { ReportAsset } from "$lib/assets/aveur";
 import type { FlatRateEntry } from "$lib/flat-rates/effects";
 import { UTF8_BOM } from "$lib/utils/csv";
 vi.mock("$lib/db/client", () => ({ select: vi.fn() }));
@@ -49,6 +50,7 @@ function expense(overrides: Partial<EuerExpense> = {}): EuerExpense {
     total: 0,
     vatAmount: 0,
     items: [],
+    hasAsset: false,
     ...overrides,
   };
 }
@@ -61,6 +63,7 @@ function report(
     expenses?: EuerExpense[];
     transactions?: EuerTransaction[];
     flatRates?: FlatRateEntry[];
+    assets?: ReportAsset[];
     isKleinunternehmer?: boolean;
   } = {},
 ): EuerReport {
@@ -72,6 +75,7 @@ function report(
     expenses: (input.expenses ?? []).map((e) => (isKleinunternehmer === undefined ? e : { ...e, isKleinunternehmer })),
     transactions: input.transactions ?? [],
     flatRates: input.flatRates ?? [],
+    assets: input.assets ?? [],
     from: start,
     to: end - 1,
   });
@@ -285,7 +289,7 @@ describe("composeEuerReport expenses", () => {
     expect(amount(r, "199")).toBe(17_850);
   });
 
-  it.each(["", "999", "130/131/136", "199"])("books an item with the unknown Kz '%s' on Kz 183", (euerKz) => {
+  it.each(["", "999", "130", "199"])("books an item with the unknown Kz '%s' on Kz 183", (euerKz) => {
     const r = report(2026, { expenses: [expense({ total: 5_000, items: [{ lineTotal: 5_000, vatRate: 19, euerKz }] })] });
 
     expect(amount(r, "183")).toBe(5_000);
@@ -381,7 +385,7 @@ describe("composeEuerReport sums and empty lines", () => {
     const paid = invoice({ payments: [payment(at(2026, 3, 1), GROSS_19_PERCENT)] });
     const r = report(2026, { invoices: [paid] });
 
-    for (const kz of ["141", "186", "130/131/136"]) expect(amount(r, kz)).toBeNull();
+    for (const kz of ["141", "186", "130"]) expect(amount(r, kz)).toBeNull();
   });
 });
 
@@ -412,7 +416,7 @@ describe("euerToCsv", () => {
     expect(csv).toContain("Zeile;Kz;Bezeichnung;Betrag (EUR)\r\n");
     expect(csv).toContain("\r\n15;112;Umsatzsteuerpflichtige Betriebseinnahmen (netto);100,00\r\n");
     expect(csv).toContain("\r\n18;141;Vom Finanzamt erstattete und ggf. verrechnete Umsatzsteuer;\r\n");
-    expect(csv).toContain("\r\n32–34;130/131/136;");
+    expect(csv).toContain("\r\n34;130;AfA auf bewegliche Wirtschaftsgüter;\r\n");
     expect(csv.trimEnd().split("\r\n").at(-1)).toBe(
       ";;Überschuss/Fehlbetrag (Summe Betriebseinnahmen − Summe Betriebsausgaben);119,00",
     );
@@ -555,6 +559,9 @@ describe("Pauschalen und Firmenwagen", () => {
     entryDate: at(2026, 3, 31),
     amountCent: 6_000,
     allowanceCent: null,
+    quantity: 1,
+    listPriceCent: null,
+    listPricePercent: null,
     isKleinunternehmer: false,
     ...overrides,
   });
@@ -617,5 +624,161 @@ describe("Pauschalen und Firmenwagen", () => {
     const r = report(2026, { flatRates: [entry({}), entry({ type: "study_annual", amountCent: 10_500 })] });
 
     expect(r.warnings.some((w) => w.includes("Tagespauschale und Arbeitszimmer"))).toBe(true);
+  });
+});
+
+const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
+
+function fixedAsset(overrides: Partial<ReportAsset> = {}): ReportAsset {
+  return {
+    id: 1,
+    name: "Laptop",
+    group: "other",
+    method: "linear",
+    acquiredOn: day(2026, 1, 10),
+    contributed: false,
+    costCent: 120_000,
+    includedVatCent: 0,
+    usefulLifeYears: 3,
+    buildingRateBp: null,
+    drive: null,
+    specialDepreciation: [],
+    expenseId: null,
+    disposedOn: null,
+    disposalKind: null,
+    disposalProceedsCent: null,
+    disposalVatRate: null,
+    notes: null,
+    disposalIsKleinunternehmer: false,
+    ...overrides,
+  };
+}
+
+describe("composeEuerReport fixed assets", () => {
+  const purchase = expense({
+    total: 142_800,
+    vatAmount: 22_800,
+    items: [{ lineTotal: 120_000, vatRate: 19, euerKz: "AV" }],
+    hasAsset: true,
+  });
+
+  it("counts an asset purchase through the AfA, not as an expense, and keeps its input VAT", () => {
+    const r = report(2026, { expenses: [purchase], assets: [fixedAsset()] });
+
+    expect(amount(r, "183")).toBeNull();
+    expect(amount(r, "130")).toBe(40_000);
+    expect(amount(r, "185")).toBe(22_800);
+    expect(amount(r, "199")).toBe(62_800);
+  });
+
+  it("leaves a Kleinunternehmer's asset purchase out completely, the gross cost is the asset's", () => {
+    const r = report(2026, { expenses: [purchase], isKleinunternehmer: true });
+
+    expect(amount(r, "183")).toBeNull();
+    expect(amount(r, "199")).toBeNull();
+  });
+
+  it("treats a Vorgang in the asset category like the purchase on an invoice", () => {
+    const bought: EuerTransaction = { kind: "expense", amountCent: 142_800, vatCent: 22_800, taxType: null, euerKz: "AV", isKleinunternehmer: false };
+    const r = report(2026, { transactions: [bought] });
+
+    expect(amount(r, "183")).toBeNull();
+    expect(amount(r, "185")).toBe(22_800);
+  });
+
+  it("warns about an asset purchase without an entry in the Anlageverzeichnis", () => {
+    const r = report(2026, { expenses: [{ ...purchase, hasAsset: false }] });
+
+    expect(r.warnings.join(" ")).toContain("ohne Eintrag im Anlageverzeichnis");
+  });
+
+  it("warns when an expense bought an asset but books it in an ordinary category", () => {
+    const r = report(2026, { expenses: [{ ...purchase, items: [{ lineTotal: 120_000, vatRate: 19, euerKz: "228" }] }] });
+
+    expect(r.warnings.join(" ")).toContain("der Kauf zählt doppelt");
+  });
+
+  it("fills the AfA lines, the disposal lines and the AVEÜR", () => {
+    const sold = fixedAsset({ acquiredOn: day(2025, 3, 15), disposedOn: day(2026, 6, 10), disposalKind: "sale", disposalProceedsCent: 50_000, disposalVatRate: 19 });
+    const r = report(2026, { assets: [sold] });
+
+    expect(amount(r, "102")).toBe(50_000);
+    expect(amount(r, "140")).toBe(9_500);
+    expect(amount(r, "130")).toBe(20_000);
+    expect(amount(r, "135")).toBe(66_667);
+    expect(amount(r, "159")).toBe(59_500);
+    expect(amount(r, "199")).toBe(86_667);
+    expect(r.aveur.map((s) => s.title)).toEqual(["Andere bewegliche Wirtschaftsgüter (z. B. Computer, Maschinen)", "Summen"]);
+  });
+});
+
+describe("composeEuerReport Kostendeckelung", () => {
+  const privateUse = (amountCent: number): FlatRateEntry => ({
+    id: 1,
+    type: "company_car_private_use",
+    entryDate: day(2026, 12, 31),
+    amountCent,
+    allowanceCent: null,
+    quantity: 12,
+    listPriceCent: null,
+    listPricePercent: null,
+    isKleinunternehmer: true,
+  });
+  const carCosts = (lineTotal: number) =>
+    expense({ total: lineTotal, items: [{ lineTotal, vatRate: 0, euerKz: "146" }], isKleinunternehmer: false });
+  const car = fixedAsset({ group: "vehicle", drive: "combustion", costCent: 1_200_000, usefulLifeYears: 6, acquiredOn: day(2026, 1, 1) });
+
+  it("caps the private use at the car costs plus the car's AfA and lowers the Entnahme with it", () => {
+    // Costs 1.000 € + AfA 2.000 € = 3.000 € < 4.800 € by the 1-%-Regel.
+    const r = report(2026, { expenses: [carCosts(100_000)], assets: [car], flatRates: [privateUse(480_000)] });
+
+    expect(amount(r, "106")).toBe(300_000);
+    expect(amount(r, "122")).toBe(300_000);
+    expect(r.warnings.join(" ")).toContain("Kostendeckelung");
+    expect(r.warnings.join(" ")).not.toContain("Umsatzsteuer");
+  });
+
+  it("points at the VAT, which then needs an estimate, when the private use carried VAT", () => {
+    const taxed = { ...privateUse(480_000), isKleinunternehmer: false };
+    const r = report(2026, { expenses: [carCosts(100_000)], assets: [car], flatRates: [taxed] });
+
+    expect(r.warnings.join(" ")).toContain("UStAE 15.23 Abs. 5");
+  });
+
+  it("leaves the private use when the costs are higher", () => {
+    const r = report(2026, { expenses: [carCosts(400_000)], assets: [car], flatRates: [privateUse(480_000)] });
+
+    expect(amount(r, "106")).toBe(480_000);
+    expect(r.warnings.join(" ")).not.toContain("Kostendeckelung");
+  });
+
+  it("does not cap without a car in the Anlageverzeichnis or leasing costs: the costs are unknown", () => {
+    const r = report(2026, { expenses: [carCosts(100_000)], flatRates: [privateUse(480_000)] });
+
+    expect(amount(r, "106")).toBe(480_000);
+  });
+
+  it("caps a leased car at its costs", () => {
+    const leasing = expense({ total: 200_000, items: [{ lineTotal: 200_000, vatRate: 0, euerKz: "144" }] });
+    const r = report(2026, { expenses: [leasing], flatRates: [privateUse(480_000)] });
+
+    expect(amount(r, "106")).toBe(200_000);
+  });
+
+  it("does not cap with two cars, it cannot tell whose costs they are", () => {
+    const r = report(2026, { expenses: [carCosts(100_000)], assets: [car, { ...car, id: 2 }], flatRates: [privateUse(480_000)] });
+
+    expect(amount(r, "106")).toBe(480_000);
+    expect(r.warnings.join(" ")).toContain("Mehrere Fahrzeuge");
+  });
+});
+
+describe("euerToCsv with the Anlage AVEÜR", () => {
+  it("appends the AVEÜR rows after the EÜR", () => {
+    const csv = euerToCsv(report(2026, { assets: [fixedAsset()] }));
+
+    expect(csv).toContain("\r\n\r\nAnlage AVEÜR\r\nZeile;Kz;Bezeichnung;Betrag (EUR)\r\n");
+    expect(csv).toContain("\r\n57;422;Andere bewegliche Wirtschaftsgüter (z. B. Computer, Maschinen): Summe Zugänge;1200,00\r\n");
+    expect(csv).toContain("\r\n63;490;Summen: Summe AfA aller beweglichen Wirtschaftsgüter;400,00\r\n");
   });
 });

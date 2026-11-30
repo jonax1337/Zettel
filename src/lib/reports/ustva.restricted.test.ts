@@ -67,3 +67,37 @@ describe("UStVA with the private use of the company car", () => {
     expect(await kz("81")).toBe(0);
   });
 });
+
+describe("UStVA with the private use of an electric company car", () => {
+  it("adds 80 % of the value from the full list price to Kz 81, not from the half", async () => {
+    // Half of 40.000 €: 1 % of 20.000 € for income tax, for VAT 80 % of 1 % of 40.000 €.
+    db()
+      .prepare("INSERT INTO flat_rates (type, entry_date, quantity, list_price_cent, list_price_percent, amount_cent) VALUES (?, ?, 1, 4000000, 50, 20000)")
+      .run("company_car_private_use", IN_QUARTER_1);
+
+    expect(await kz("81")).toBe(32_000);
+  });
+});
+
+describe("UStVA with fixed assets", () => {
+  it("keeps the input VAT of an asset purchase in Kz 66", async () => {
+    seedExpense("AV");
+
+    expect(await kz("66")).toBe(1_900);
+  });
+
+  it("adds a sale at 19 % to Kz 81 on the day of disposal, not as Kleinunternehmer", async () => {
+    db()
+      .prepare(
+        `INSERT INTO assets (name, asset_group, method, acquired_on, cost_cent, useful_life_years,
+           disposed_on, disposal_kind, disposal_proceeds_cent, disposal_vat_rate)
+         VALUES ('Laptop', 'other', 'linear', ?, 120000, 3, ?, 'sale', 50000, 19)`,
+      )
+      .run(Math.floor(new Date(2025, 2, 1).getTime() / 1000), IN_QUARTER_1);
+
+    expect(await kz("81")).toBe(50_000);
+
+    db().prepare("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1 WHERE valid_from = 0").run();
+    expect(await kz("81")).toBe(0);
+  });
+});

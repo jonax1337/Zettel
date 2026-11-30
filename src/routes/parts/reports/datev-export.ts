@@ -1,6 +1,9 @@
 import type { ExpenseCategory } from "$lib/db/schema";
 import { accountForSkr } from "$lib/db/expense-categories";
-import type { Skr } from "$lib/export/datev";
+import type { ReportAsset } from "$lib/assets/aveur";
+import { DATEV_ACCOUNT_LENGTH, type DatevAccountMap, type Skr } from "$lib/export/datev";
+import { assetAccountOf, bookingsForAsset } from "$lib/export/datev-assets";
+import { FIXED_ASSET_KZ } from "$lib/reports/euer-form";
 import { addDaysUnix } from "$lib/utils/date";
 import { pluralize } from "../entity/format";
 
@@ -46,11 +49,38 @@ function isExplicitAccount(account: string | null, category: ExpenseCategory, sk
   return !isStaleSkr03Hint;
 }
 
+/**
+ * Positions in the asset category of an expense that bought exactly one asset book on that
+ * asset's Bestandskonto, which its AfA later credits. With several assets the category's
+ * account stays: Zettel cannot tell which position is which.
+ */
+export function withAssetAccount<I extends { datevAccount: string | null; euerKz: string | null }>(
+  items: I[],
+  assetsOfExpense: Pick<ReportAsset, "group" | "method">[],
+  accounts: DatevAccountMap,
+): I[] {
+  if (assetsOfExpense.length !== 1) return items;
+  const account = String(assetAccountOf(assetsOfExpense[0], accounts.assets)).padStart(DATEV_ACCOUNT_LENGTH, "0");
+  return items.map((item) => (item.euerKz === FIXED_ASSET_KZ ? { ...item, datevAccount: account } : item));
+}
+
+/** The assets with a contribution, AfA or disposal to book in [from, to]. */
+export function assetsBookedBetween(assets: ReportAsset[], from: number, to: number, accounts: DatevAccountMap): ReportAsset[] {
+  const bookingAccounts = {
+    assets: accounts.assets,
+    bank: accounts.bank,
+    privateWithdrawal: accounts.privateWithdrawal,
+    privateDeposit: accounts.privateDeposit,
+  };
+  return assets.filter((asset) => bookingsForAsset(asset, from, to, bookingAccounts).length > 0);
+}
+
 export function describeExportCounts(
   invoiceCount: number,
   expenseCount: number,
   transactionCount = 0,
   flatRateCount = 0,
+  assetCount = 0,
 ): string {
   const parts: string[] = [];
   if (invoiceCount) parts.push(`${invoiceCount} ${pluralize(invoiceCount, "Rechnung", "Rechnungen")}`);
@@ -59,6 +89,7 @@ export function describeExportCounts(
   }
   if (transactionCount) parts.push(`${transactionCount} ${pluralize(transactionCount, "Vorgang", "Vorgänge")}`);
   if (flatRateCount) parts.push(`${flatRateCount} ${pluralize(flatRateCount, "Pauschale", "Pauschalen")}`);
+  if (assetCount) parts.push(`${assetCount} ${pluralize(assetCount, "Anlagegut", "Anlagegüter")}`);
   return parts.join(" + ");
 }
 

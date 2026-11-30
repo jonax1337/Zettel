@@ -18,6 +18,9 @@ const entry = (overrides: Partial<FlatRateEntry> = {}): FlatRateEntry => ({
   entryDate: at(2026, 6, 30),
   amountCent: 60_000,
   allowanceCent: null,
+  quantity: 1,
+  listPriceCent: null,
+  listPricePercent: null,
   isKleinunternehmer: false,
   ...overrides,
 });
@@ -56,6 +59,18 @@ describe("private use of the company car", () => {
       38_400, 7_296,
     ]);
     expect(privateUseVatCent(entry({ amountCent: 48_000, isKleinunternehmer: true }))).toBe(0);
+  });
+
+  it("bases the VAT of an electric or hybrid car on the full list price (UStAE 15.23 Abs. 5)", () => {
+    // 40.000 € list price, a quarter for income tax: 1 % of 10.000 € × 12 = 1.200 €; for VAT 1 % of 40.000 € × 12.
+    const electric = entry({ type: "company_car_private_use", quantity: 12, listPriceCent: 4_000_000, listPricePercent: 25, amountCent: 120_000 });
+    expect(privateUseVatBaseCent(electric)).toBe(384_000);
+    expect(privateUseVatCent(electric)).toBe(72_960);
+    expect(euerAmountsOf(capFlatRates([electric])[0])).toEqual([
+      { kz: "106", cents: 120_000 },
+      { kz: "140", cents: 72_960 },
+      { kz: "122", cents: 192_960 },
+    ]);
   });
 });
 

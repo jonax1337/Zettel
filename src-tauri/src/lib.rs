@@ -93,6 +93,7 @@ fn build_migrations() -> Vec<Migration> {
             "v0.27_builtin_category_accounts",
             "0037_v0.27_builtin_category_accounts"
         ),
+        (39, "v0.27_assets", "0038_v0.27_assets"),
     ]
 }
 

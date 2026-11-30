@@ -35,6 +35,16 @@ describe("splitEuerSections expense blocks", () => {
     ]);
   });
 
+  it("gives the AfA lines their own block between the goods and the other expenses", () => {
+    const lines = [line("159", { kind: "sum" }), line("100"), line("130"), line("135"), line("183"), line("199", { kind: "sum" })];
+    expect(splitEuerSections(lines).map((s) => [s.title, s.lines.map((l) => l.kz)])).toEqual([
+      ["Betriebseinnahmen", ["159"]],
+      ["Betriebsausgaben", ["100"]],
+      ["Absetzung für Abnutzung (AfA)", ["130", "135"]],
+      ["Sonstige unbeschränkt abziehbare Betriebsausgaben", ["183", "199"]],
+    ]);
+  });
+
   it("keeps the sum in a block when every expense line is hidden", () => {
     const sections = splitEuerSections([line("159", { kind: "sum" }), line("199", { kind: "sum" })]);
     expect(sections.map((s) => s.title)).toEqual(["Betriebseinnahmen", "Betriebsausgaben"]);

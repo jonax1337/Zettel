@@ -13,7 +13,10 @@
  * kann das beim Schreiben übersetzen.
  */
 import type { Expense, ExpenseItem, FlatRate, FlatRateType, Invoice, InvoiceItem, TaxType, Transaction } from "$lib/db/schema";
+import type { ReportAsset } from "$lib/assets/aveur";
+import { assetReference } from "$lib/assets/rules";
 import { privateUseVatBaseCent, privateUseVatCent, type CountedFlatRate } from "$lib/flat-rates/effects";
+import { bookingsForAsset, SKR03_ASSETS, SKR04_ASSETS, type AssetAccountMap } from "./datev-assets";
 import { FLAT_RATE_TYPE_LABELS, flatRateReference } from "$lib/flat-rates/rules";
 import { allowsInputVat, splitByKz } from "$lib/reports/euer-deduction";
 import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
@@ -72,6 +75,8 @@ export type DatevAccountMap = {
   /** Private Kfz-Nutzung: 80 % mit 19 % USt, 20 % ohne. */
   privateCarUse19: number;
   privateCarUseNoVat: number;
+  /** Anlagevermögen: Bestandskonten, AfA und Abgänge. */
+  assets: AssetAccountMap;
 };
 
 /** Zettel exports four-digit Sachkonten; accounts entered at a category must have this length. */
@@ -108,6 +113,7 @@ export const SKR03: DatevAccountMap = {
   commuteCredit: 4680,
   privateCarUse19: 8921,
   privateCarUseNoVat: 8924,
+  assets: SKR03_ASSETS,
 };
 
 export const SKR04: DatevAccountMap = {
@@ -141,6 +147,7 @@ export const SKR04: DatevAccountMap = {
   commuteCredit: 6690,
   privateCarUse19: 4645,
   privateCarUseNoVat: 4639,
+  assets: SKR04_ASSETS,
 };
 
 export type Skr = "SKR03" | "SKR04";
@@ -540,6 +547,28 @@ function bookingsForFlatRate(entry: DatevFlatRateInput, accounts: DatevAccountMa
   return [booking(entry.countedCent, flatRateExpenseAccount(entry.type, accounts), accounts.privateDeposit)];
 }
 
+/** Contributions, AfA and disposals of an asset within the export range. */
+function bookingsForAssetInRange(asset: ReportAsset, opts: DatevExportOpts): Booking[] {
+  const from = Math.floor(opts.dateFrom.getTime() / 1000);
+  const to = Math.floor(opts.dateTo.getTime() / 1000);
+  const { accounts } = opts;
+  return bookingsForAsset(asset, from, to, {
+    assets: accounts.assets,
+    bank: accounts.bank,
+    privateWithdrawal: accounts.privateWithdrawal,
+    privateDeposit: accounts.privateDeposit,
+  }).map((b) => ({
+    amountCents: b.amountCents,
+    debit: b.debit,
+    credit: b.credit,
+    sollHaben: "S",
+    belegdatum: new Date(b.date * 1000),
+    belegfeld1: assetReference(asset.id),
+    buchungstext: truncate(b.text, MAX_BOOKING_TEXT_LENGTH),
+    euVatId: null,
+  }));
+}
+
 // ----- CSV assembly -----
 
 /** DATEV-Spalten in der Reihenfolge laut Spec 7.00 (Auszug, nur Pflicht + EU). */
@@ -674,6 +703,8 @@ export type DatevBatchInput = {
   expenses?: DatevExpenseInput[];
   transactions?: DatevTransactionInput[];
   flatRates?: DatevFlatRateInput[];
+  /** The Anlageverzeichnis; each asset adds what falls into the export range. */
+  assets?: ReportAsset[];
 };
 
 /**
@@ -704,6 +735,7 @@ export function buildDatevCsv(
     ...(batch.expenses ?? []).flatMap((input) => bookingsForExpense(input, opts.accounts)),
     ...(batch.transactions ?? []).flatMap((input) => bookingsForTransaction(input, opts.accounts)),
     ...(batch.flatRates ?? []).flatMap((entry) => bookingsForFlatRate(entry, opts.accounts)),
+    ...(batch.assets ?? []).flatMap((asset) => bookingsForAssetInRange(asset, opts)),
   ];
   const lines = [headerLine, columnLine, ...bookings.map(rowFor)];
   // DATEV erwartet CRLF.

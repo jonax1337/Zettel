@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assetSummary,
   expenseSummary,
   flatRateSummary,
   formatTotals,
@@ -161,5 +162,41 @@ describe("flatRateSummary", () => {
       ["Pauschalen", "100,00 €"],
       ["private Kfz-Nutzung", "480,00 €"],
     ]);
+  });
+});
+
+describe("assetSummary", () => {
+  const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
+  const laptop = {
+    id: 1,
+    name: "Laptop",
+    group: "other" as const,
+    method: "linear" as const,
+    acquiredOn: day(2025, 3, 15),
+    contributed: false,
+    costCent: 120_000,
+    includedVatCent: 0,
+    usefulLifeYears: 3,
+    buildingRateBp: null,
+    drive: null,
+    specialDepreciation: [],
+    expenseId: null,
+    disposedOn: null,
+    disposalKind: null,
+    disposalProceedsCent: null,
+    disposalVatRate: null,
+    notes: null,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+
+  it("counts the assets and sums cost and book value at the end of the year", () => {
+    const segments = assetSummary([laptop, { ...laptop, id: 2, disposedOn: day(2026, 2, 1), disposalKind: "scrapped" as const }], 2026);
+    expect(segments.map((s) => s.label)).toEqual(["2 Anlagegüter", "Anschaffungskosten", "Buchwert Ende 2026"]);
+    expect(segments.map((s) => s.value?.replace(/\u00a0/g, " "))).toEqual([undefined, "2.400,00 €", "466,67 €"]);
+  });
+
+  it("is empty without assets", () => {
+    expect(assetSummary([], 2026)).toEqual([]);
   });
 });

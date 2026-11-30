@@ -49,6 +49,8 @@
   import DateConfirmDialog from "./invoice/DateConfirmDialog.svelte";
   import { paidDateWarning } from "./invoice/date-warnings";
   import ExpenseItemsTable from "./parts/expense/ExpenseItemsTable.svelte";
+  import ExpenseAssets from "./parts/expense/ExpenseAssets.svelte";
+  import { FIXED_ASSET_KZ } from "$lib/reports/euer-form";
   import PdfDropZone from "./parts/expense/PdfDropZone.svelte";
   import { hasErrors, validateExpenseForm } from "./parts/expense/form-validation";
   import { importWhenReady, takePendingImport } from "./parts/expense/pending-import";
@@ -649,6 +651,15 @@
         quantityRows={fieldErrors.quantityRows}
       />
     </FormSection>
+
+    {#if existing && id !== null}
+      <ExpenseAssets
+        expenseId={id}
+        hasAssetItems={form.items.some(
+          (item) => curatedCategories.find((c) => c.id === item.categoryId)?.euerKz === FIXED_ASSET_KZ,
+        )}
+      />
+    {/if}
 
     {#if existing}
       <FormSection title="Zahlung">

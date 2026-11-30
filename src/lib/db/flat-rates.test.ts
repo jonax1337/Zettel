@@ -122,8 +122,9 @@ describe("migration 0036", () => {
 
   it("adds the categories for the restricted lines and the car after the existing ones", () => {
     const names = categoryNames(migratedDatabase());
+    const first = names.indexOf("Bewirtung");
 
-    expect(names.slice(-7)).toEqual([
+    expect(names.slice(first, first + 7)).toEqual([
       "Bewirtung",
       "Geschenke bis 50 €",
       "Geschenke über 50 €",

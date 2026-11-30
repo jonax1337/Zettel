@@ -50,6 +50,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 - Prüfung und Freigabe: [wer, wann, z. B. wöchentlich].
 - Geld ohne Rechnung wird als **Vorgang** erfasst (Finanzen → Vorgänge): sonstige Einnahmen und Ausgaben ohne Kunden oder Lieferanten, Privatentnahmen und -einlagen, Zahlungen an das und Erstattungen vom Finanzamt, jeweils per Bank oder bar. Jeder Vorgang trägt eine Nummer `VG-…`, die auch im DATEV-Export als Belegfeld steht. Zettel speichert zu einem Vorgang keine Datei: [wo der Beleg liegt, z. B. Kassenbon im Ordner „Belege 2026“, Kontoauszug, Steuerbescheid; wann ein Eigenbeleg angefertigt wird].
 - Beträge ohne Beleg und ohne Zahlung vom Geschäftskonto werden als **Pauschale** erfasst (Vorgänge → Pauschalen): Homeoffice-Tagespauschale, Jahrespauschale fürs Arbeitszimmer, Verpflegungsmehraufwand, Fahrten mit dem Privatwagen, Entfernungspauschale sowie private Nutzung und Wege mit dem Firmenwagen. Zettel rechnet den Betrag aus Tagen, Monaten oder Kilometern mit den Sätzen des Jahres und speichert ihn; jede Pauschale trägt eine Nummer `PA-…`. Die Aufzeichnungen dazu liegen außerhalb von Zettel: [z. B. Kalender für Homeoffice-Tage, Reisekostenaufstellung, Fahrtenliste, Bruttolistenpreis aus dem Kaufvertrag].
+- Das **Anlageverzeichnis** (§ 4 Abs. 3 Satz 5 EStG) führt Zettel unter Finanzen → Anlagen: Bezeichnung, Tag der Anschaffung oder Einlage, Anschaffungskosten oder Einlagewert, Abschreibungsmethode und Nutzungsdauer, Abgang mit Tag, Art und Erlös. Die AfA rechnet Zettel bei jeder Auswertung neu aus diesen Angaben; jedes Anlagegut trägt eine Nummer `AV-…`, ein Kauf verweist auf seine Ausgabe. GWG über 250 € stehen im Verzeichnis, wenn sie als Anlagegut erfasst sind; als Ausgabe der Kategorie „Hardware (Sofortabschreibung GWG)“ gehen Tag und Kosten aus der Ausgabe hervor (§ 6 Abs. 2 Satz 5 EStG). [Wo Kaufverträge, Gutachten zum Teilwert und Nachweise zur betrieblichen Nutzung liegen].
 
 ### 2.3 Bankimport und Zahlungsabgleich
 
@@ -89,7 +90,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.4 Änderungsprotokoll (Audit-Log)
 
-- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen und Pauschalen in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
+- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen und Anlagen in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
 - Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`cli/zettel.py`) vollständig.
 - Die Tabelle ist **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen von Protokollzeilen (Schutz vor Versehen und Fehlern der App, nicht vor gezielten Eingriffen in die Datenbank, siehe 3.5).
 - Daten löschen („Gefahrenbereich“) entfernt das Protokoll nicht; gelöschte ausgestellte Rechnungen bleiben darin sichtbar.

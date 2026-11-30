@@ -1,7 +1,7 @@
 # DATEV-Export
 
 Zettel exportiert deine **Rechnungen (Erlöse)**, **Ausgaben (Aufwände)**,
-**Vorgänge** und **Pauschalen** als **DATEV-Buchungsstapel** (Format 700, Format-Name „Buchungsstapel" = 21).
+**Vorgänge**, **Pauschalen** und das **Anlagevermögen** als **DATEV-Buchungsstapel** (Format 700, Format-Name „Buchungsstapel" = 21).
 Die CSV kannst du deinem Steuerberater geben — DATEV-Unternehmen-Online und
 DATEV Kanzlei-Rechnungswesen importieren das Format direkt.
 
@@ -12,8 +12,8 @@ DATEV Kanzlei-Rechnungswesen importieren das Format direkt.
    **ein Wirtschaftsjahr** umfassen: das DATEV-Belegdatum hat kein Jahr (`TTMM`),
    Zettel lehnt längere Zeiträume ab. Jedes Jahr einzeln exportieren.
 3. Kontenrahmen wählen (SKR03 oder SKR04)
-4. Festlegen, ob Rechnungen, Ausgaben, stornierte Ausgaben, Vorgänge und
-   Pauschalen mit in den Stapel sollen (Standard: alles); die Vorschau zeigt die Anzahl
+4. Festlegen, ob Rechnungen, Ausgaben, stornierte Ausgaben, Vorgänge, Pauschalen
+   und Anlagevermögen mit in den Stapel sollen (Standard: alles); die Vorschau zeigt die Anzahl
 5. Datei speichern, dem Steuerberater per Mail/Cloud schicken
 
 Berater- und Mandantennummer im Header kannst du auf dem Export-Bildschirm eintragen
@@ -30,6 +30,7 @@ BOM, Zeilenenden sind CRLF.
 | Ausgaben | Status **Offen** oder **Bezahlt**; **Storniert** nur, wenn die Option gesetzt ist | Belegdatum |
 | Vorgänge | alle | Zahlungsdatum |
 | Pauschalen und Firmenwagen | alle, höchstens bis zum Jahreshöchstbetrag | Datum des Eintrags |
+| Anlagevermögen | Einlagen, AfA und Abgänge im Zeitraum | Einlagetag, 31.12. bzw. Tag des Abgangs |
 
 Entwürfe und verworfene Rechnungen bleiben draußen. Zahlungen auf Rechnungen
 und Ausgaben werden nicht gebucht, nur Vorgänge laufen über Bank oder Kasse.
@@ -145,8 +146,46 @@ geht nicht in den Stapel). Belegfeld 1 ist die Nummer der Pauschale (`PA-…`).
 
 Die private Nutzung bucht Zettel brutto auf die Erlöskonten mit automatischer
 Umsatzsteuer; als Kleinunternehmer geht der ganze Wert auf das Konto ohne
-Umsatzsteuer. Übersteigt die Entfernungspauschale die 0,03-%-Kürzung, dreht die
+Umsatzsteuer. Bei Elektro- und Hybridautos rechnet die Umsatzsteuer mit dem vollen
+Listenpreis (UStAE 15.23 Abs. 5): Das Konto mit Umsatzsteuer bekommt 80 % des Werts
+aus dem vollen Preis, das Konto ohne Umsatzsteuer den Rest bis zum gekürzten Wert der
+Einkommensteuer, also oft einen Betrag im Haben (Soll und Haben gedreht). Übersteigt die Entfernungspauschale die 0,03-%-Kürzung, dreht die
 Wege-Buchung Soll und Haben.
+
+### Anlagevermögen
+
+Anlagegüter (Finanzen → Anlagen) bringen ihre AfA, Einlagen und Abgänge mit. Der Kauf
+selbst kommt mit der Ausgabe: Positionen der Kategorie „Anlagegut (wird abgeschrieben)“
+buchen auf das Konto der Kategorie (0490/0690); hat die Ausgabe genau ein Anlagegut,
+auf dessen Anlagenkonto. Ein Kauf ohne Ausgabe (etwa per Vorgang oder vor Zettel)
+bucht Zettel nicht nach. Belegfeld 1 ist die Nummer des Anlageguts (`AV-…`).
+
+| Anlagenkonto | SKR03 | SKR04 | AfA SKR03 | AfA SKR04 |
+|---|---|---|---|---|
+| Grund und Boden | 0085 | 0235 | – | – |
+| Gebäude | 0090 | 0240 | 4831 | 6221 |
+| Arbeitszimmer: Grundstücksanteil | 0059 | 0229 | – | – |
+| Arbeitszimmer: Gebäudeteil | 0149 | 0329 | 4833 | 6223 |
+| Immaterielle Wirtschaftsgüter (EDV-Software) | 0027 | 0135 | 4822 | 6200 |
+| Kfz (Pkw) | 0320 | 0520 | 4832 | 6222 |
+| Büroeinrichtung | 0420 | 0650 | 4830 | 6220 |
+| Sonstige Betriebs- und Geschäftsausstattung | 0490 | 0690 | 4830 | 6220 |
+| Geringwertige Wirtschaftsgüter | 0480 | 0670 | 4855 | 6260 |
+| Sammelposten | 0485 | 0675 | 4862 | 6264 |
+
+| Sachverhalt | Soll SKR03 | Haben SKR03 | Soll SKR04 | Haben SKR04 |
+|---|---|---|---|---|
+| AfA, GWG, Sammelposten (31.12. oder Tag des Abgangs) | AfA-Konto | Anlagenkonto | AfA-Konto | Anlagenkonto |
+| Sonderabschreibung § 7g (Kfz / sonstige) | 4852 / 4851 | Anlagenkonto | 6242 / 6241 | Anlagenkonto |
+| Einlage aus dem Privatvermögen | Anlagenkonto | 1890 | Anlagenkonto | 2180 |
+| Restbuchwert beim Abgang (Buchverlust / Buchgewinn) | 2310 / 2315 | Anlagenkonto | 6895 / 4855 | Anlagenkonto |
+| dito immaterielle Wirtschaftsgüter | 2311 / 2316 | Anlagenkonto | 6896 / 4856 | Anlagenkonto |
+| Verkauf mit 19 % USt (Buchverlust / Buchgewinn), brutto | 1200 | 8801 / 8820 | 1800 | 6885 / 4845 |
+| Verkauf ohne USt (Buchverlust / Buchgewinn) | 1200 | 8800 / 8829 | 1800 | 6889 / 4849 |
+| Entnahme mit 19 % / ohne USt, brutto | 1800 | 8910 / 8905 | 2100 | 4620 / 4605 |
+
+Buchgewinn heißt: Der Erlös ohne Umsatzsteuer liegt über dem Restbuchwert. Der
+Verkaufserlös geht auf das Bankkonto; lief das Geld anders, bucht deine Steuerberatung um.
 
 ## Was ein Beleg in DATEV-Zeilen wird
 
@@ -181,6 +220,10 @@ Wege-Buchung Soll und Haben.
 - BU-Schlüssel (Steuerschlüssel-Override) — die Erlöskonten sind bereits
   steuersatz-codiert; das Feld bleibt leer
 - Kostenstellen (KOST1/KOST2)
+- Vorsteuer beim Kauf von Anlagegütern: Die Position bucht brutto auf das Anlagenkonto
+  (ein Konto ohne automatische Vorsteuer), die AfA danach netto. Deine Steuerberatung
+  trennt die Vorsteuer beim Import, ebenso bei anderen Kategorien mit eigenem Bestandskonto
+  wie GWG (0480/0670).
 
 Diese Felder können in einer späteren Version dazukommen — meld dich gern in
 einem Issue, wenn du sie brauchst.
