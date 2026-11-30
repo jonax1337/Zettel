@@ -79,11 +79,10 @@ describe("toElsterTaxNumber", () => {
     });
   });
 
-  it("recognises the Steuer-ID entered instead of the Steuernummer", () => {
-    expect(toElsterTaxNumber("86095742719", "BE")).toEqual({
-      ok: false,
-      reason: "Das ist die Steuer-ID (11 Ziffern, persönlich), nicht die Steuernummer, die das Finanzamt für den Betrieb vergibt.",
-    });
+  it("recognises the Steuer-ID entered instead of the Steuernummer, with or without a Land", () => {
+    const reason = "Das ist die Steuer-ID (11 Ziffern, persönlich), nicht die Steuernummer, die das Finanzamt für den Betrieb vergibt.";
+    expect(toElsterTaxNumber("86095742719", "BE")).toEqual({ ok: false, reason });
+    expect(toElsterTaxNumber("86095742719", "")).toEqual({ ok: false, reason });
   });
 
   it("names what is missing", () => {

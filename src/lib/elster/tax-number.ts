@@ -44,6 +44,9 @@ const HESSEN_CODE = "HE";
 const TAX_ID_LENGTH = 11;
 const TAX_ID_CHECKSUM_MODULUS = 11;
 const DIGIT_BASE = 10;
+/** Rechnungen brauchen Steuernummer oder USt-IdNr. (§ 14 Abs. 4 UStG, § 34a UStDV), nie die Steuer-ID. */
+const TAX_ID_INSTEAD =
+  "Das ist die Steuer-ID (11 Ziffern, persönlich), nicht die Steuernummer, die das Finanzamt für den Betrieb vergibt.";
 
 export type ElsterTaxNumber = { ok: true; value: string } | { ok: false; reason: string };
 
@@ -93,7 +96,9 @@ export function toElsterTaxNumber(taxNumber: string, stateCode: string): ElsterT
   const digits = taxNumber.replace(/\D/g, "");
   if (digits === "") return fail("Die Steuernummer fehlt.");
   const state = FEDERAL_STATES.find((s) => s.code === stateCode);
-  if (!state) return fail("Das Bundesland des Finanzamts fehlt.");
+  if (!state) {
+    return fail(isTaxIdentificationNumber(digits) ? TAX_ID_INSTEAD : "Das Bundesland des Finanzamts fehlt.");
+  }
 
   if (isElsterFormat(digits)) {
     return digits.startsWith(state.prefix)
@@ -107,9 +112,7 @@ export function toElsterTaxNumber(taxNumber: string, stateCode: string): ElsterT
     return fail("Die Steuernummer braucht die Finanzamtsnummer davor, so wie auf dem Bescheid.");
   }
   if (local.length !== officeDigits + LOCAL_DIGITS) {
-    if (isTaxIdentificationNumber(digits)) {
-      return fail("Das ist die Steuer-ID (11 Ziffern, persönlich), nicht die Steuernummer, die das Finanzamt für den Betrieb vergibt.");
-    }
+    if (isTaxIdentificationNumber(digits)) return fail(TAX_ID_INSTEAD);
     return fail(`Eine Steuernummer aus ${state.name} hat ${officeDigits + LOCAL_DIGITS} Ziffern.`);
   }
   return { ok: true, value: state.prefix + local.slice(0, officeDigits) + FORMAT_KEY + local.slice(officeDigits) };
