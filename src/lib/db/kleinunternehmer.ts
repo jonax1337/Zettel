@@ -46,6 +46,12 @@ export function isKleinunternehmerThroughout(periods: KleinunternehmerPeriod[], 
   return isKleinunternehmerAt(periods, from) && changesInside.every((p) => p.isKleinunternehmer);
 }
 
+/** True when the Kleinunternehmer status applies on no day of [from, to] (unix seconds, inclusive). */
+export function isRegularThroughout(periods: KleinunternehmerPeriod[], from: number, to: number): boolean {
+  const changesInside = periods.filter((p) => p.validFrom > from && p.validFrom <= to);
+  return !isKleinunternehmerAt(periods, from) && changesInside.every((p) => !p.isKleinunternehmer);
+}
+
 /** Why a change of status from `validFrom` cannot be recorded, or null when it can. */
 export function statusChangeError(
   periods: KleinunternehmerPeriod[],

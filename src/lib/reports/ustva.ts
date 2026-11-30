@@ -39,6 +39,7 @@ import {
   isKleinunternehmerThroughout,
   kleinunternehmerAtSql,
   listKleinunternehmerPeriods,
+  type KleinunternehmerPeriod,
 } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
 import { loadReportAssets } from "$lib/db/assets";
@@ -517,22 +518,28 @@ export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean)
   return { kind: "computed", outputVatCent, inputVatCent, payableCent: outputVatCent - inputVatCent };
 }
 
-type KleinunternehmerPeriods = Awaited<ReturnType<typeof listKleinunternehmerPeriods>>;
+export type LoadedUstva = { report: UstvaReport; summary: UstvaSummary };
 
 async function loadUstvaUnder(
   period: VatPeriod,
   vatAccounting: VatAccounting,
-  kleinunternehmerPeriods: KleinunternehmerPeriods,
-): Promise<{ report: UstvaReport; summary: UstvaSummary }> {
+  kleinunternehmerPeriods: KleinunternehmerPeriod[],
+): Promise<LoadedUstva> {
   const report = await buildUstvaReport(period, vatAccounting);
   const kleinunternehmer = isKleinunternehmerThroughout(kleinunternehmerPeriods, report.dateFrom, report.dateTo);
   return { report, summary: summarizeUstva(report, kleinunternehmer) };
 }
 
 /** The period's report with its summary, under the status that applied in the period. */
-export async function loadUstvaPeriod(period: VatPeriod): Promise<{ report: UstvaReport; summary: UstvaSummary }> {
-  const [{ vatAccounting }, periods] = await Promise.all([loadSettings(), listKleinunternehmerPeriods()]);
-  return await loadUstvaUnder(period, vatAccounting, periods);
+export async function loadUstvaPeriod(period: VatPeriod): Promise<LoadedUstva> {
+  const [loaded] = await loadUstvaPeriods([period]);
+  return loaded;
+}
+
+/** Like `loadUstvaPeriod` for several periods, reading settings and status history once. */
+export async function loadUstvaPeriods(periods: VatPeriod[]): Promise<LoadedUstva[]> {
+  const [{ vatAccounting }, kleinunternehmerPeriods] = await Promise.all([loadSettings(), listKleinunternehmerPeriods()]);
+  return await Promise.all(periods.map((p) => loadUstvaUnder(p, vatAccounting, kleinunternehmerPeriods)));
 }
 
 /** What a period's Voranmeldung comes to: Zahllast positive, Erstattung negative, nothing for a Kleinunternehmer. */
@@ -545,14 +552,14 @@ export function payableOf(summary: UstvaSummary): number {
  * say) that has begun by `until`. The running period counts with everything dated in it so far.
  */
 export async function sumUstvaPayableOfYear(year: number, until: number): Promise<number> {
-  const [{ vatAccounting, vatFilingPeriod }, periods] = await Promise.all([loadSettings(), listKleinunternehmerPeriods()]);
+  const { vatFilingPeriod } = await loadSettings();
   const begun = vatPeriodsOfYear(year, vatPeriodKind(vatFilingPeriod)).filter((p) => vatPeriodSpan(p).start <= until);
-  const loaded = await Promise.all(begun.map((p) => loadUstvaUnder(p, vatAccounting, periods)));
+  const loaded = await loadUstvaPeriods(begun);
   return loaded.reduce((total, { summary }) => total + payableOf(summary), 0);
 }
 
 /** The month or quarter the day falls in, as the Voranmeldungszeitraum in the settings says. */
-export async function loadUstvaContaining(day: Date): Promise<{ report: UstvaReport; summary: UstvaSummary }> {
+export async function loadUstvaContaining(day: Date): Promise<LoadedUstva> {
   const { vatFilingPeriod } = await loadSettings();
   return await loadUstvaPeriod(vatPeriodContaining(day, vatPeriodKind(vatFilingPeriod)));
 }

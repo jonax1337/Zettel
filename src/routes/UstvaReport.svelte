@@ -35,7 +35,8 @@
   import { formatDate, nowUnix } from "$lib/utils/date";
   import { centsToEur } from "$lib/utils/money";
   import { Download } from "$lib/brand-icons";
-  import { link } from "svelte-spa-router";
+  import { untrack } from "svelte";
+  import { link, router } from "svelte-spa-router";
   import { createQueryState } from "./parts/entity/query-state.svelte";
   import EmptyLinesToggle from "./parts/reports/EmptyLinesToggle.svelte";
   import { partitionEmptyLines } from "./parts/reports/empty-lines";
@@ -45,22 +46,29 @@
   import { saveBinaryFileWithDialog, saveTextFileWithDialog } from "./parts/reports/save-text-file";
   import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./parts/reports/ustva-view";
   import VatFilingDialog from "./parts/reports/VatFilingDialog.svelte";
+  import { intQueryParam } from "./invoice/route-query";
 
   const SELECTABLE_YEARS = 3;
 
   const now = new Date();
   const currentYear = now.getFullYear();
 
+  // A link from the to-do list opens its month or quarter.
+  const linkedYear = untrack(() => intQueryParam(router.querystring, "year"));
+  const linkedIndex = untrack(() => intQueryParam(router.querystring, "period"));
+  const isSelectableYear = (year: number | null) => year !== null && year <= currentYear && year > currentYear - SELECTABLE_YEARS;
+
   let settings = $state<Settings | null>(null);
-  let yearStr = $state(String(currentYear));
+  let yearStr = $state(String(isSelectableYear(linkedYear) ? linkedYear : currentYear));
   /** Empty until the user picks a period: then the current month or quarter is shown. */
-  let pickedIndex = $state("");
+  let pickedIndex = $state(linkedIndex === null ? "" : String(linkedIndex));
   let saving = $state(false);
   let showEmptyRows = $state(false);
   let filingDialogOpen = $state(false);
 
   const kind = $derived(vatPeriodKind(settings?.vatFilingPeriod ?? "quarter"));
-  const periodIndex = $derived(pickedIndex || String(vatPeriodContaining(now, kind).index));
+  const isPeriodOfKind = (index: string) => Number(index) >= 1 && Number(index) <= vatPeriodsOfYear(currentYear, kind).length;
+  const periodIndex = $derived(isPeriodOfKind(pickedIndex) ? pickedIndex : String(vatPeriodContaining(now, kind).index));
   const selected = $derived<VatPeriod>({ year: Number.parseInt(yearStr, 10), kind, index: Number.parseInt(periodIndex, 10) });
 
   const yearItems = Array.from({ length: SELECTABLE_YEARS }, (_, i) => {

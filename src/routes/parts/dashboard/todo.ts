@@ -11,6 +11,8 @@ import {
   PRIOR_YEAR_LIMIT_LABEL,
   type KleinunternehmerTurnover,
 } from "$lib/tax/kleinunternehmer-limits";
+import type { VatReturnStatus } from "$lib/reports/vat-return-status";
+import { vatPeriodLabel, type VatPeriod } from "$lib/reports/vat-period";
 import { formatDuration } from "$lib/time/duration";
 import { formatDate, SECONDS_PER_DAY, startOfDayUnix } from "$lib/utils/date";
 import { centsToEur } from "$lib/utils/money";
@@ -46,6 +48,7 @@ export type TodoSources = {
   kleinunternehmer: KleinunternehmerTurnover | null;
   /** Imported bank bookings that are neither assigned nor marked as kein Betriebsvorgang. */
   openBankBookings: number;
+  vatReturns: VatReturnStatus;
 };
 
 const URGENCY_RANK: Record<TodoUrgency, number> = { late: 0, due: 1, calm: 2 };
@@ -168,6 +171,69 @@ function openBankBookings({ openBankBookings: open }: TodoSources): TodoItem[] {
   ];
 }
 
+function ustvaLink(label: string, period: VatPeriod): TodoAction {
+  return { kind: "link", label, href: `/reports/ustva?year=${period.year}&period=${period.index}` };
+}
+
+const RECORD_FILING_HINT = "Schon abgegeben? Dann vermerke die Abgabe in der UStVA.";
+
+/** Voranmeldungen without a filing record: each one coming due, the late ones together when there are several. */
+function unfiledVatReturns({ vatReturns, now }: TodoSources): TodoItem[] {
+  const today = startOfDayUnix(new Date(now * 1000));
+  const late = vatReturns.unfiled.filter((r) => r.dueDate < today);
+  const coming = vatReturns.unfiled.filter((r) => r.dueDate >= today);
+  const items: TodoItem[] = coming.map(({ period, dueDate }) => ({
+    id: `vat-return-${period.year}-${period.index}`,
+    urgency: "due",
+    title: `UStVA ${vatPeriodLabel(period)} bis ${formatDate(dueDate)} abgeben`,
+    detail: RECORD_FILING_HINT,
+    action: ustvaLink("Öffnen", period),
+  }));
+  if (late.length === 1) {
+    const [{ period, dueDate }] = late;
+    items.push({
+      id: `vat-return-${period.year}-${period.index}`,
+      urgency: "late",
+      title: `UStVA ${vatPeriodLabel(period)} war am ${formatDate(dueDate)} fällig`,
+      detail: RECORD_FILING_HINT,
+      action: ustvaLink("Öffnen", period),
+    });
+  } else if (late.length > 1) {
+    items.push({
+      id: "vat-returns-late",
+      urgency: "late",
+      title: `${late.length} Voranmeldungen ohne Abgabevermerk`,
+      detail: late.map((r) => vatPeriodLabel(r.period)).join(", "),
+      action: ustvaLink("Ansehen", late[0].period),
+    });
+  }
+  return items;
+}
+
+const CORRECTION_HINT = "Die Werte weichen vom letzten Abgabevermerk ab; eine berichtigte Voranmeldung ist fällig.";
+
+/** Filed Voranmeldungen whose figures changed afterwards: a corrected one is due (§ 153 AO). */
+function changedVatReturns({ vatReturns: { changed } }: TodoSources): TodoItem[] {
+  if (changed.length === 0) return [];
+  if (changed.length === 1) {
+    const [period] = changed;
+    return [{
+      id: `vat-return-changed-${period.year}-${period.index}`,
+      urgency: "late",
+      title: `UStVA ${vatPeriodLabel(period)} hat sich seit der Abgabe geändert`,
+      detail: CORRECTION_HINT,
+      action: ustvaLink("Prüfen", period),
+    }];
+  }
+  return [{
+    id: "vat-returns-changed",
+    urgency: "late",
+    title: `${changed.length} abgegebene Voranmeldungen haben sich geändert`,
+    detail: `${changed.map(vatPeriodLabel).join(", ")}. ${CORRECTION_HINT}`,
+    action: ustvaLink("Prüfen", changed[0]),
+  }];
+}
+
 const TAX_SETTINGS_HREF = "/settings/tax";
 
 /** The one limit that matters most right now; a switch is recorded in the tax settings. */
@@ -222,6 +288,8 @@ function kleinunternehmerLimit({ kleinunternehmer: turnover }: TodoSources): Tod
 export function buildTodoItems(sources: TodoSources): TodoItem[] {
   return [
     ...overdueInvoices(sources),
+    ...changedVatReturns(sources),
+    ...unfiledVatReturns(sources),
     ...kleinunternehmerLimit(sources),
     ...dueTemplates(sources),
     ...expiringOffers(sources),
