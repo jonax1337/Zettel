@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssetRecord } from "$lib/db/assets";
-import { emptyAssetForm, formFromAsset, formFromPurchase, inputFromForm, scheduleRows } from "./asset-form";
+import { emptyAssetForm, formFromAsset, formFromPurchase, inputFromForm, methodShortLabel, scheduleRows } from "./asset-form";
 
 const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
 
@@ -83,11 +83,34 @@ describe("formFromPurchase", () => {
 describe("scheduleRows", () => {
   it("lists the years until the asset is written off", () => {
     const input = inputFromForm({ ...emptyAssetForm("2025-03-15"), name: "Laptop", costText: "1200", usefulLifeYears: "3" });
-    expect(scheduleRows(input).map((r) => [r.year, r.afaCent, r.endBookCent])).toEqual([
+    expect(scheduleRows(input, 2026).map((r) => [r.year, r.afaCent, r.endBookCent])).toEqual([
       [2025, 33_333, 86_667],
       [2026, 40_000, 46_667],
       [2027, 40_000, 6_667],
       [2028, 6_667, 0],
     ]);
+  });
+
+  it("stops in the year of an immediate write-off", () => {
+    const input = inputFromForm({ ...emptyAssetForm("2026-03-10"), name: "Notebook", costText: "1785", method: "immediate" });
+    expect(scheduleRows(input, 2026).map((r) => r.year)).toEqual([2026]);
+  });
+
+  it("shows land up to the current year", () => {
+    const input = inputFromForm({ ...emptyAssetForm("2024-05-01"), name: "Grundstück", group: "land", costText: "50000" });
+    expect(scheduleRows(input, 2026).map((r) => [r.year, r.endBookCent])).toEqual([
+      [2024, 5_000_000],
+      [2025, 5_000_000],
+      [2026, 5_000_000],
+    ]);
+  });
+});
+
+describe("methodShortLabel", () => {
+  it("names the method briefly, with the useful life or the rate", () => {
+    expect(methodShortLabel({ method: "linear", usefulLifeYears: 6, buildingRateBp: null })).toBe("Linear, 6 Jahre");
+    expect(methodShortLabel({ method: "degressive", usefulLifeYears: 1, buildingRateBp: null })).toBe("Degressiv, 1 Jahr");
+    expect(methodShortLabel({ method: "building", usefulLifeYears: null, buildingRateBp: 250 })).toBe("Gebäude, 2,5 %");
+    expect(methodShortLabel({ method: "gwg", usefulLifeYears: null, buildingRateBp: null })).toBe("GWG");
   });
 });

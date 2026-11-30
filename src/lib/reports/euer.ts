@@ -298,7 +298,7 @@ const CAR_COST_KZ = [EUER_KZ.carLeasing, EUER_KZ.carTaxesInsurance, EUER_KZ.carO
  * for one car in the Anlageverzeichnis or a leased one; without either it leaves the values.
  * Interest on a car loan is not recorded in Zettel and stays out.
  */
-function applyCarCostCap(amounts: Amounts, assets: ReportAsset[], year: number): string[] {
+function applyCarCostCap(amounts: Amounts, assets: ReportAsset[], flatRates: FlatRateEntry[], year: number): string[] {
   const privateUseCent = amounts.get(EUER_KZ.privateCarUse) ?? 0;
   if (privateUseCent <= 0) return [];
   const cars = vehicleAfa(assets, year);
@@ -317,8 +317,12 @@ function applyCarCostCap(amounts: Amounts, assets: ReportAsset[], year: number):
   amounts.set(EUER_KZ.privateCarUse, capped.privateUseCent);
   addTo(amounts, EUER_KZ.withdrawals, -cut);
   if (capped.commuteReductionCent !== commuteReductionCent) amounts.set(EUER_KZ.commuteReduction, capped.commuteReductionCent);
+  const chargedVat = flatRates.some((e) => e.type === "company_car_private_use" && !e.isKleinunternehmer);
   return [
-    `Kostendeckelung: Die Kfz-Kosten samt AfA (${centsToEur(actualCostCent)}, ohne Schuldzinsen) liegen unter der 1-%-Regel; Kz 106 ist auf ${centsToEur(capped.privateUseCent)} begrenzt. Die Umsatzsteuer auf die private Nutzung ist dann zu schätzen statt nach der 1-%-Regel (UStAE 15.23 Abs. 5); Zettel lässt sie unverändert – mit der Steuerberatung klären.`,
+    `Kostendeckelung: Die Kfz-Kosten samt AfA (${centsToEur(actualCostCent)}, ohne Schuldzinsen) liegen unter der 1-%-Regel; Kz 106 ist auf ${centsToEur(capped.privateUseCent)} begrenzt.` +
+      (chargedVat
+        ? " Die Umsatzsteuer auf die private Nutzung ist dann zu schätzen statt nach der 1-%-Regel (UStAE 15.23 Abs. 5); Zettel lässt sie unverändert – mit der Steuerberatung klären."
+        : ""),
   ];
 }
 
@@ -424,7 +428,7 @@ export function composeEuerReport(input: EuerInput): EuerReport {
   for (const transaction of input.transactions) addTransaction(amounts, transaction);
   addFlatRates(amounts, input.flatRates);
   addAssets(amounts, input.assets, input.year);
-  const capWarnings = applyCarCostCap(amounts, input.assets, input.year);
+  const capWarnings = applyCarCostCap(amounts, input.assets, input.flatRates, input.year);
 
   const incomeSum = sumLines(amounts, "income");
   const expenseSum = sumLines(amounts, "expense");

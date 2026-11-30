@@ -150,7 +150,7 @@
   const allErrors = $derived(assetErrors(input));
   const errors = $derived(attempted ? allErrors : {});
   const complete = $derived(Object.keys(allErrors).length === 0);
-  const schedule = $derived(complete ? scheduleRows(input) : []);
+  const schedule = $derived(complete ? scheduleRows(input, new Date().getFullYear()) : []);
   const firstYear = $derived(input.acquiredOn > 0 ? localDateOf(input.acquiredOn).year : new Date().getFullYear());
 
   function degressiveHint(): string {

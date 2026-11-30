@@ -139,6 +139,31 @@ export function inputFromForm(form: AssetFormState): AssetInput {
   };
 }
 
+const PERCENT_FORMAT = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
+
+/** The method in a few words for the list, e.g. "Linear, 6 Jahre". */
+export function methodShortLabel(asset: Pick<AssetInput, "method" | "usefulLifeYears" | "buildingRateBp">): string {
+  const years = asset.usefulLifeYears === null ? "" : `, ${asset.usefulLifeYears} ${asset.usefulLifeYears === 1 ? "Jahr" : "Jahre"}`;
+  switch (asset.method) {
+    case "none":
+      return "Keine AfA";
+    case "building":
+      return `Gebäude, ${PERCENT_FORMAT.format((asset.buildingRateBp ?? 0) / BASIS_POINTS_PER_PERCENT)} %`;
+    case "linear":
+      return `Linear${years}`;
+    case "degressive":
+      return `Degressiv${years}`;
+    case "electric":
+      return "Elektro, § 7 Abs. 2a";
+    case "immediate":
+      return "Sofort (digital)";
+    case "gwg":
+      return "GWG";
+    case "pool":
+      return "Sammelposten";
+  }
+}
+
 /** Whether the editor shows the § 7g fields. */
 export function showsSpecialDepreciation(form: Pick<AssetFormState, "group" | "method">): boolean {
   return allowsSpecialDepreciation(form.group, form.method);
@@ -148,13 +173,17 @@ export type ScheduleRow = { year: number; afaCent: number; specialCent: number; 
 
 const MAX_SCHEDULE_ROWS = 60;
 
-/** The asset's years until it is written off or gone, for the editor's table. */
-export function scheduleRows(input: AssetInput): ScheduleRow[] {
+/**
+ * The asset's years until it is written off or gone, for the editor's table. Land never is, so
+ * its table ends with `currentYear`.
+ */
+export function scheduleRows(input: AssetInput, currentYear: number): ScheduleRow[] {
   const first = localDateOf(input.acquiredOn).year;
+  const last = input.method === "none" ? Math.max(first, currentYear) : first + MAX_SCHEDULE_ROWS;
   const rows: ScheduleRow[] = [];
-  for (const [year, y] of assetSchedule(input, first + MAX_SCHEDULE_ROWS)) {
+  for (const [year, y] of assetSchedule(input, last)) {
     rows.push({ year, afaCent: y.afaCent, specialCent: y.specialCent, disposalCent: y.disposalCent, endBookCent: y.endBookCent });
-    if (y.endBookCent === 0 && year > first) break;
+    if (y.endBookCent === 0) break;
   }
   return rows;
 }

@@ -203,7 +203,8 @@
   <div class="max-w-[720px]">
     <p class="mb-5 text-muted-foreground">
       DATEV-konformer Buchungsstapel für deine Steuerberatung, im Format 700 mit einer Buchungszeile pro Umsatzsteuersatz.
-      Exportiert werden Rechnungen (Erlöse) und Ausgaben (Aufwände), jeweils mit Stornos, und Vorgänge gegen Bank oder Kasse.
+      Exportiert werden Rechnungen (Erlöse) und Ausgaben (Aufwände), jeweils mit Stornos, Vorgänge gegen Bank oder Kasse,
+      Pauschalen und das Anlagevermögen.
     </p>
 
     <div class="grid grid-cols-2 items-start gap-x-4 gap-y-3.5">

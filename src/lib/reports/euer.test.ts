@@ -729,6 +729,14 @@ describe("composeEuerReport Kostendeckelung", () => {
     expect(amount(r, "106")).toBe(300_000);
     expect(amount(r, "122")).toBe(300_000);
     expect(r.warnings.join(" ")).toContain("Kostendeckelung");
+    expect(r.warnings.join(" ")).not.toContain("Umsatzsteuer");
+  });
+
+  it("points at the VAT, which then needs an estimate, when the private use carried VAT", () => {
+    const taxed = { ...privateUse(480_000), isKleinunternehmer: false };
+    const r = report(2026, { expenses: [carCosts(100_000)], assets: [car], flatRates: [taxed] });
+
+    expect(r.warnings.join(" ")).toContain("UStAE 15.23 Abs. 5");
   });
 
   it("leaves the private use when the costs are higher", () => {

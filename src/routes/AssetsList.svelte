@@ -3,6 +3,7 @@
   import { listAssets, type AssetFilter, type AssetRecord, type AssetStatusFilter } from "$lib/db/assets";
   import { bookValueAt } from "$lib/assets/depreciation";
   import { ASSET_GROUP_LABELS, ASSET_METHOD_LABELS, assetReference } from "$lib/assets/rules";
+  import { methodShortLabel } from "./parts/asset/asset-form";
   import { centsToEur } from "$lib/utils/money";
   import { formatDate } from "$lib/utils/date";
   import { Button, PageHeader, QueryBoundary, Select } from "$lib/ui";
@@ -97,8 +98,8 @@
               {ASSET_GROUP_LABELS[asset.group]}{asset.disposedOn !== null ? ` · ausgeschieden am ${formatDate(asset.disposedOn)}` : ""}
             </span>
           </td>
-          <td class="{WIDE_ONLY} text-muted-foreground">
-            <span class="line-clamp-1">{ASSET_METHOD_LABELS[asset.method]}</span>
+          <td class="{WIDE_ONLY} text-muted-foreground whitespace-nowrap" title={ASSET_METHOD_LABELS[asset.method]}>
+            {methodShortLabel(asset)}
           </td>
           <td class="text-right whitespace-nowrap tabular-nums">{centsToEur(asset.costCent)}</td>
           <td class="text-right font-semibold whitespace-nowrap tabular-nums">{centsToEur(bookValueAt(asset, year))}</td>
