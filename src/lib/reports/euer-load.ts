@@ -140,23 +140,30 @@ function loadExpenseItemRows(from: number, to: number) {
 /** The first days of January in which a VAT payment for the previous year may still belong to it (§ 11 EStG). */
 const TEN_DAY_WINDOW_DAYS = 10;
 
-/** Vorgänge of the year's EÜR: paid in the year, or in the next January's first ten days for this year. */
-async function loadTransactions(year: number): Promise<EuerTransaction[]> {
+/**
+ * Vorgänge of the year's EÜR: paid in the year, or in the next January's first ten days for this
+ * year. A report up to a day inside the year takes only what was paid by then.
+ */
+async function loadTransactions(year: number, to: number, isWholeYear: boolean): Promise<EuerTransaction[]> {
   const { start } = periodForYear(year);
-  const windowEnd = Math.floor(new Date(year + 1, 0, TEN_DAY_WINDOW_DAYS + 1).getTime() / 1000);
+  const windowEnd = isWholeYear ? Math.floor(new Date(year + 1, 0, TEN_DAY_WINDOW_DAYS + 1).getTime() / 1000) : to + 1;
   const rows = await loadTransactionsPaidBetween(start, windowEnd);
   return rows.filter((t) => euerYearOf(t) === year);
 }
 
-export async function buildEuerReport(year: number): Promise<EuerReport> {
+/**
+ * The Anlage EÜR of `year`. With `until` (Unix seconds, inclusive) inside the year it covers only
+ * what happened up to then, the way the tax reserve needs it for the running year.
+ */
+export async function buildEuerReport(year: number, until?: number): Promise<EuerReport> {
   const { start, end } = periodForYear(year);
   const from = start;
-  const to = end - 1;
+  const to = Math.min(end - 1, until ?? end - 1);
   const [invoices, expenses, transactions, flatRates, assets] = await Promise.all([
     loadInvoices(from, to),
     loadExpenses(from, to),
-    loadTransactions(year),
-    loadFlatRatesBetween(start, end),
+    loadTransactions(year, to, to === end - 1),
+    loadFlatRatesBetween(start, to + 1),
     loadReportAssets(),
   ]);
   return composeEuerReport({ year, invoices, expenses, transactions, flatRates, assets, from, to });

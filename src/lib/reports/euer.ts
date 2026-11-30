@@ -329,9 +329,9 @@ function addFlatRates(amounts: Amounts, entries: FlatRateEntry[]): void {
   }
 }
 
-function addAssets(amounts: Amounts, assets: ReportAsset[], year: number): void {
+function addAssets(amounts: Amounts, assets: ReportAsset[], year: number, to: number): void {
   for (const asset of assets) {
-    for (const part of assetEuerAmounts(asset, year)) addTo(amounts, part.kz, part.cents);
+    for (const part of assetEuerAmounts(asset, year, to)) addTo(amounts, part.kz, part.cents);
   }
 }
 
@@ -343,10 +343,16 @@ const CAR_COST_KZ = [EUER_KZ.carLeasing, EUER_KZ.carTaxesInsurance, EUER_KZ.carO
  * for one car in the Anlageverzeichnis or a leased one; without either it leaves the values.
  * Interest on a car loan is not recorded in Zettel and stays out.
  */
-function applyCarCostCap(amounts: Amounts, assets: ReportAsset[], flatRates: FlatRateEntry[], year: number): string[] {
+function applyCarCostCap(
+  amounts: Amounts,
+  assets: ReportAsset[],
+  flatRates: FlatRateEntry[],
+  year: number,
+  to: number,
+): string[] {
   const privateUseCent = amounts.get(EUER_KZ.privateCarUse) ?? 0;
   if (privateUseCent <= 0) return [];
-  const cars = vehicleAfa(assets, year);
+  const cars = vehicleAfa(assets, year, to);
   if (cars.vehicles > 1) {
     return [
       "Mehrere Fahrzeuge im Anlageverzeichnis: Die Kostendeckelung der 1-%-Regel gilt je Fahrzeug, die Kfz-Kosten sind keinem Fahrzeug zugeordnet – selbst prüfen.",
@@ -466,9 +472,9 @@ export type EuerInput = {
   transactions: EuerTransaction[];
   /** Pauschalen and company car entries dated in the year. */
   flatRates: FlatRateEntry[];
-  /** The whole Anlageverzeichnis; each asset contributes what falls into the year. */
+  /** The whole Anlageverzeichnis; each asset contributes what falls into the year up to `to`. */
   assets: ReportAsset[];
-  /** Unix seconds, inclusive. */
+  /** Unix seconds, inclusive; `to` before the year's end makes a report up to that day. */
   from: number;
   to: number;
 };
@@ -479,8 +485,8 @@ export function composeEuerReport(input: EuerInput): EuerReport {
   for (const expense of input.expenses) addPaidExpense(amounts, expense, input.from, input.to);
   for (const transaction of input.transactions) addTransaction(amounts, transaction);
   addFlatRates(amounts, input.flatRates);
-  addAssets(amounts, input.assets, input.year);
-  const capWarnings = applyCarCostCap(amounts, input.assets, input.flatRates, input.year);
+  addAssets(amounts, input.assets, input.year, input.to);
+  const capWarnings = applyCarCostCap(amounts, input.assets, input.flatRates, input.year, input.to);
 
   const incomeSum = sumLines(amounts, "income");
   const expenseSum = sumLines(amounts, "expense");

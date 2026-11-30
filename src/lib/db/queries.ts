@@ -71,7 +71,6 @@ type SettingsRow = {
   vat_accounting: string | null;
   vat_filing_period: string | null;
   tax_office_state: string | null;
-  tax_reserve_expenses_gross: number | null;
   mail_invoice_subject: string | null;
   mail_invoice_body: string | null;
   mail_offer_subject: string | null;
@@ -179,7 +178,6 @@ function mapSettings(r: SettingsRow): Settings {
     vatAccounting: (r.vat_accounting ?? d.vatAccounting) as Settings["vatAccounting"],
     vatFilingPeriod: (r.vat_filing_period ?? d.vatFilingPeriod) as Settings["vatFilingPeriod"],
     taxOfficeState: r.tax_office_state ?? "",
-    taxReserveExpensesGross: r.tax_reserve_expenses_gross === 1,
     mailInvoiceSubject: r.mail_invoice_subject,
     mailInvoiceBody: r.mail_invoice_body,
     mailOfferSubject: r.mail_offer_subject,
@@ -272,7 +270,6 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
     ["vat_accounting", s.vatAccounting ?? d.vatAccounting],
     ["vat_filing_period", s.vatFilingPeriod ?? d.vatFilingPeriod],
     ["tax_office_state", s.taxOfficeState ?? ""],
-    ["tax_reserve_expenses_gross", toSqlBool(s.taxReserveExpensesGross)],
     ["mail_invoice_subject", blankToNull(s.mailInvoiceSubject)],
     ["mail_invoice_body", blankToNull(s.mailInvoiceBody)],
     ["mail_offer_subject", blankToNull(s.mailOfferSubject)],

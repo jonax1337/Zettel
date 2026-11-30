@@ -151,7 +151,9 @@ Auswertung → „Anlage EÜR" fasst Betriebseinnahmen und Betriebsausgaben eine
 Die Berechnung der Steuer-Rücklage (Auswertungen → Steuer-Rücklage, Kurzfassung auf der Übersicht) nutzt den **§ 32a EStG-Tarif für VZ 2024, 2025 und 2026** (BMF-Bekanntmachung, hartcodiert). Sie ist eine **Schätzung**, kein Steuerbescheid:
 
 - Berücksichtigt: ESt, Soli (Milderungszone), Kirchensteuer 8/9 %, GewSt mit § 35-Anrechnung, Splittingtarif bei Verheirateten
-- Bewirtung zählt zu 70 %, Geschenke über 50 € und nicht abziehbare Ausgaben mindern den Gewinn nicht und ihre Vorsteuer nicht die Umsatzsteuer. Pauschalen mindern den Gewinn bis zu ihrem Höchstbetrag, die private Nutzung des Firmenwagens erhöht ihn und die Umsatzsteuer. Statt der Käufe von Anlagegütern zählt ihre AfA bis zum Monat des Stichtags; Abgänge zählen mit Erlös, Umsatzsteuer und Restbuchwert.
+- Gewinn ist der Überschuss der Anlage EÜR bis zum Stichtag (heute, für vergangene Jahre der 31.12.), mit allem, was dort gilt: Zufluss und Abfluss, beschränkt abziehbare Ausgaben, Pauschalen, Firmenwagen und AfA. Anlagen mit monatlicher AfA zählen bis zum Monat des Stichtags; Abgänge zählen mit Erlös, Umsatzsteuer und Restbuchwert, sobald sie erfasst sind.
+- Die Hochrechnung skaliert den Überschuss ohne die Umsatzsteuer darin (Kz 140, 141, 185, 186) linear aufs Jahr und rechnet diese unverändert dazu, weil sie mit der nächsten Voranmeldung abfließt.
+- Die Umsatzsteuer ist die Summe der Voranmeldungen der begonnenen Monate oder Quartale (Soll- oder Ist-Versteuerung wie eingestellt), für Kleinunternehmer nur die Steuer auf § 13b-Bezüge.
 - Steuerzahlungen aus den Vorgängen zählen für das Jahr, für das sie geleistet sind: Einkommen- und Gewerbesteuer als Vorauszahlung, gezahlte Umsatzsteuer (abzüglich Erstattungen) mindert die noch offene Umsatzsteuer. Die früheren Vorauszahlungen aus den Einstellungen sind beim Update zu Vorgängen mit dem Fälligkeitstag als Datum geworden.
 - **Nicht berücksichtigt:** Werbungskosten, Sonderausgaben, außergewöhnliche Belastungen, Verlustvorträge, individuelle Freibeträge, Kirchensteuer-Sonderausgaben-Abzug, Nebenberuf-Spezialfälle jenseits einfacher marginaler ESt
 

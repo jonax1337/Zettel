@@ -108,9 +108,6 @@ export const settings = sqliteTable("settings", {
   vatFilingPeriod: text("vat_filing_period", { enum: ["month", "quarter", "none"] }).notNull().default("quarter"),
   /** Land of the Finanzamt (two-letter code), for the tax number in ELSTER format. Empty until chosen. */
   taxOfficeState: text("tax_office_state").notNull().default(""),
-  taxReserveExpensesGross: integer("tax_reserve_expenses_gross", { mode: "boolean" })
-    .notNull()
-    .default(false),
   mailInvoiceSubject: text("mail_invoice_subject"),
   mailInvoiceBody: text("mail_invoice_body"),
   mailOfferSubject: text("mail_offer_subject"),

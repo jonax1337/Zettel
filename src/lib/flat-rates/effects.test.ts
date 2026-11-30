@@ -5,7 +5,6 @@ import {
   isCapped,
   privateUseVatBaseCent,
   privateUseVatCent,
-  profitEffectCent,
   type FlatRateEntry,
 } from "./effects";
 
@@ -74,7 +73,7 @@ describe("private use of the company car", () => {
   });
 });
 
-describe("euerAmountsOf and profitEffectCent", () => {
+describe("euerAmountsOf", () => {
   const counted = (e: FlatRateEntry) => capFlatRates([e])[0];
 
   it("books a Pauschale as expense and as Einlage", () => {
@@ -82,9 +81,7 @@ describe("euerAmountsOf and profitEffectCent", () => {
     expect(euerAmountsOf(meal)).toEqual([
       { kz: "171", cents: 2_800 },
       { kz: "123", cents: 2_800 },
-    ]);
-    expect(profitEffectCent(meal)).toBe(-2_800);
-  });
+    ]);  });
 
   it("books the private use as income with its VAT and as Entnahme", () => {
     const use = counted(entry({ type: "company_car_private_use", amountCent: 48_000 }));
@@ -92,21 +89,17 @@ describe("euerAmountsOf and profitEffectCent", () => {
       { kz: "106", cents: 48_000 },
       { kz: "140", cents: 7_296 },
       { kz: "122", cents: 55_296 },
-    ]);
-    expect(profitEffectCent(use)).toBe(48_000);
-  });
+    ]);  });
 
   it("books the trips with the company car as reduction and Entfernungspauschale", () => {
     const trips = counted(entry({ type: "company_car_commute", amountCent: 21_600, allowanceCent: 16_720 }));
     expect(euerAmountsOf(trips)).toEqual([
       { kz: "142", cents: 21_600 },
       { kz: "176", cents: 16_720 },
-    ]);
-    expect(profitEffectCent(trips)).toBe(21_600 - 16_720);
-  });
+    ]);  });
 
   it("books nothing for an entry beyond the Höchstbetrag", () => {
     const [, beyond] = capFlatRates([entry({ amountCent: 126_000 }), entry({ entryDate: at(2026, 12, 31) })]);
-    expect([euerAmountsOf(beyond), profitEffectCent(beyond)]).toEqual([[], 0]);
+    expect(euerAmountsOf(beyond)).toEqual([]);
   });
 });

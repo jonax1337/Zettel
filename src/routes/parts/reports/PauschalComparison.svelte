@@ -22,7 +22,7 @@
 </div>
 <p class="mb-3 max-w-[78ch] text-[13px] text-muted-foreground">
   Der Detailmodus rechnet Einkommensteuer, Soli, Kirchensteuer, Gewerbesteuer und Umsatzsteuer aus dem hochgerechneten
-  Gewinn. Der Pauschalmodus nimmt schlicht {percent} % vom Brutto-Umsatz bis heute.
+  Gewinn. Der Pauschalmodus nimmt schlicht {percent} % der Einnahmen bis heute, mit Umsatzsteuer.
 </p>
 <StatRow>
   <Stat
@@ -33,7 +33,7 @@
   <Stat
     label="Pauschale {percent} %"
     value={centsToEur(result.pauschalReserveCent)}
-    hint="{percent} % von {centsToEur(result.revenueYtdGrossCent)} Brutto-Umsatz"
+    hint="{percent} % von {centsToEur(result.receiptsYtdCent)} Einnahmen"
   />
   <Stat label="Differenz" value="{delta >= 0 ? '+' : ''}{centsToEur(delta)}" hint={deltaHint} />
 </StatRow>

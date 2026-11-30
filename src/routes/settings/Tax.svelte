@@ -3,7 +3,7 @@
   import PauschalReserveField from "./PauschalReserveField.svelte";
   import KleinunternehmerStatusField from "./KleinunternehmerStatusField.svelte";
   import type { Settings } from "$lib/db/schema";
-  import { Input, Select, Textarea, FormSection, FieldGrid, Field, CheckField } from "$lib/ui";
+  import { Input, Select, Textarea, FormSection, FieldGrid, Field } from "$lib/ui";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
   import { FEDERAL_STATES, toElsterTaxNumber } from "$lib/elster/tax-number";
 
@@ -138,14 +138,6 @@
             class="max-w-xs"
           />
         </Field>
-        {#if kleinunternehmer}
-          <CheckField
-            bind:checked={s.taxReserveExpensesGross}
-            label="Ausgaben in der Steuerrücklage brutto abziehen"
-            hint="Aus: netto (konservatives Minimum für dein Rücklagenkonto). An: brutto, steuerlich korrekt ohne Vorsteuerabzug."
-            wide
-          />
-        {/if}
       </FieldGrid>
     </FormSection>
 
