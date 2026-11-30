@@ -1,6 +1,6 @@
 {
   "name": "zettel",
-  "version": "0.27.0-rc.4",
+  "version": "0.27.0-rc.5",
   "description": "Offline-first invoice generator with ZUGFeRD/Factur-X support",
   "type": "module",
   "scripts": {

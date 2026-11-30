@@ -6776,7 +6776,7 @@ dependencies = [
 
 [[package]]
 name = "zettel"
-version = "0.27.0-rc.4"
+version = "0.27.0-rc.5"
 dependencies = [
  "aes-gcm",
  "argon2",
