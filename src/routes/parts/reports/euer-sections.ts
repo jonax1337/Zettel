@@ -3,6 +3,9 @@ import { EUER_KZ } from "$lib/reports/euer-form";
 
 export type EuerSection = { title: string; lines: EuerLine[] };
 
+/** The last block; the form's "Ermittlung des Gewinns" comes before it. */
+export const ADDITIONAL_DETAILS_TITLE = "Zusätzliche Angaben bei Einzelunternehmen";
+
 /** The blocks of the form's expense part after the unrestricted ones, by their Kennzahlen. */
 const RESTRICTED_KZ: ReadonlySet<string> = new Set([
   EUER_KZ.giftsDeductible,
@@ -69,7 +72,7 @@ export function splitEuerSections(lines: EuerLine[]): EuerSection[] {
   return [
     { title: "Betriebseinnahmen", lines: lines.slice(0, incomeEnd) },
     ...expenseSections,
-    { title: "Zusätzliche Angaben bei Einzelunternehmen", lines: lines.slice(expenseEnd) },
+    { title: ADDITIONAL_DETAILS_TITLE, lines: lines.slice(expenseEnd) },
   ].filter((section) => section.lines.length > 0);
 }
 

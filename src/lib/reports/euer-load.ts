@@ -3,6 +3,7 @@ import { select } from "$lib/db/client";
 import { kleinunternehmerAtSql } from "$lib/db/kleinunternehmer";
 import { loadReportAssets } from "$lib/db/assets";
 import { loadFlatRatesBetween } from "$lib/db/flat-rates";
+import { loadSettings } from "$lib/db/queries";
 import { loadTransactionsPaidBetween } from "$lib/db/transactions";
 import { euerYearOf } from "$lib/transactions/rules";
 import {
@@ -159,12 +160,23 @@ export async function buildEuerReport(year: number, until?: number): Promise<Eue
   const { start, end } = periodForYear(year);
   const from = start;
   const to = Math.min(end - 1, until ?? end - 1);
-  const [invoices, expenses, transactions, flatRates, assets] = await Promise.all([
+  const [invoices, expenses, transactions, flatRates, assets, settings] = await Promise.all([
     loadInvoices(from, to),
     loadExpenses(from, to),
     loadTransactions(year, to, to === end - 1),
     loadFlatRatesBetween(start, to + 1),
     loadReportAssets(),
+    loadSettings(),
   ]);
-  return composeEuerReport({ year, invoices, expenses, transactions, flatRates, assets, from, to });
+  return composeEuerReport({
+    year,
+    invoices,
+    expenses,
+    transactions,
+    flatRates,
+    assets,
+    from,
+    to,
+    legalForm: settings.legalForm,
+  });
 }

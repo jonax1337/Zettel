@@ -7,6 +7,10 @@
  * (Anlage EÜR 2026), bundesfinanzministerium.de.
  */
 
+import type { Settings } from "$lib/db/schema";
+
+type LegalForm = Settings["legalForm"];
+
 /** "nondeductible" is the form's column "nicht abziehbar": shown, but not part of Kz 199. */
 export type EuerLineKind = "income" | "expense" | "nondeductible" | "sum" | "info";
 
@@ -77,6 +81,7 @@ export const EUER_KZ = {
   expenseSum: "199",
   withdrawals: "122",
   deposits: "123",
+  taxableProfit: "219",
 } as const;
 
 export const EUER_LINES: EuerLineDef[] = [
@@ -365,6 +370,130 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
     "123": "108",
   },
 };
+
+/**
+ * Rows of the form around the income and expense lines that Zettel can fill: from "Allgemeine
+ * Angaben zum Betrieb" the Einkunftsart and the land question, and "Ermittlung des Gewinns" down
+ * to the taxable profit. Their Kennzahlen repeat numbers of the income and expense lines, so they
+ * have line numbers of their own.
+ */
+type EuerFrameRow =
+  | "incomeType"
+  | "landDisposed"
+  | "incomeCarry"
+  | "expenseCarry"
+  | "correctedProfit"
+  | "profitBeforeOverWithdrawals"
+  | "overWithdrawals"
+  | "taxableProfit";
+
+export const EUER_FRAME_LINE_NUMBERS: Record<number, Record<EuerFrameRow, string>> = {
+  2025: {
+    incomeType: "8",
+    landDisposed: "11",
+    incomeCarry: "76",
+    expenseCarry: "77",
+    correctedProfit: "92",
+    profitBeforeOverWithdrawals: "95",
+    overWithdrawals: "96",
+    taxableProfit: "97",
+  },
+  2026: {
+    incomeType: "8",
+    landDisposed: "11",
+    incomeCarry: "77",
+    expenseCarry: "78",
+    correctedProfit: "93",
+    profitBeforeOverWithdrawals: "96",
+    overWithdrawals: "97",
+    taxableProfit: "98",
+  },
+};
+
+/** A form row outside the income and expense lines; `text` holds the key of a choice field. */
+export type EuerFormRow = {
+  line: string;
+  /** Empty for the carried-over sums, which have no Kennzahl. */
+  kz: string;
+  label: string;
+  amountCent: number | null;
+  text?: string;
+  hint?: string;
+  subtracts?: true;
+};
+
+const INCOME_TYPE_CHOICES: Record<LegalForm, string> = {
+  trade: "2 = Gewerbebetrieb",
+  freelancer: "3 = Selbständige Arbeit",
+};
+
+export function euerGeneralRows(formYear: number, legalForm: LegalForm, landDisposed: boolean): EuerFormRow[] {
+  const lines = EUER_FRAME_LINE_NUMBERS[formYear];
+  return [
+    {
+      line: lines.incomeType,
+      kz: "103",
+      label: "Einkunftsart",
+      amountCent: null,
+      text: INCOME_TYPE_CHOICES[legalForm],
+      hint: "Aus der Rechtsform unter Einstellungen → Steuern.",
+    },
+    {
+      line: lines.landDisposed,
+      kz: "120",
+      label: "Wurden Grundstücke oder grundstücksgleiche Rechte entnommen oder veräußert?",
+      amountCent: null,
+      text: landDisposed ? "1 = Ja" : "2 = Nein",
+      hint: "Aus dem Anlageverzeichnis.",
+    },
+  ];
+}
+
+/**
+ * "Ermittlung des Gewinns" for a sole proprietor without the corrections Zettel does not record
+ * (tax-free income, Investitionsabzugsbeträge, partnerships), so every profit line is the surplus.
+ */
+export function euerProfitRows(formYear: number, incomeCent: number, expenseCent: number): EuerFormRow[] {
+  const lines = EUER_FRAME_LINE_NUMBERS[formYear];
+  const surplusCent = incomeCent - expenseCent;
+  return [
+    { line: lines.incomeCarry, kz: "", label: "Summe der Betriebseinnahmen (Übertrag)", amountCent: incomeCent },
+    {
+      line: lines.expenseCarry,
+      kz: "",
+      label: "abzüglich Summe der Betriebsausgaben (Übertrag)",
+      amountCent: expenseCent,
+      subtracts: true,
+    },
+    {
+      line: lines.correctedProfit,
+      kz: "290",
+      label: "Korrigierter Gewinn/Verlust",
+      amountCent: surplusCent,
+      hint: "Steuerfreie Einnahmen, Investitionsabzugsbeträge und Beteiligungen erfasst Zettel nicht; die Zeilen dafür bleiben leer.",
+    },
+    {
+      line: lines.profitBeforeOverWithdrawals,
+      kz: "293",
+      label: "Steuerpflichtiger Gewinn/Verlust vor Anwendung des § 4 Abs. 4a EStG",
+      amountCent: surplusCent,
+    },
+    {
+      line: lines.overWithdrawals,
+      kz: "271",
+      label: "Hinzurechnungsbetrag nach § 4 Abs. 4a EStG",
+      amountCent: null,
+      hint: "Nicht abziehbare Schuldzinsen bei Überentnahmen. Zettel erfasst keine Schuldzinsen; ab 2.050 € Schuldzinsen im Jahr gehört die Anlage SZ dazu.",
+    },
+    {
+      line: lines.taxableProfit,
+      kz: EUER_KZ.taxableProfit,
+      label: "Steuerpflichtiger Gewinn/Verlust",
+      amountCent: surplusCent,
+      hint: "Dieser Betrag geht in die Anlage G (Gewerbebetrieb) oder S (selbständige Arbeit) der Einkommensteuererklärung.",
+    },
+  ];
+}
 
 export type FormYear = {
   year: number;

@@ -10,16 +10,21 @@
  * Ausgaben zählen genauso nach ihren Zahlungen.
  */
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
+import type { Settings } from "$lib/db/schema";
 import {
   EUER_CATEGORY_LINES,
   EUER_KZ,
   EUER_LINE_NUMBERS,
   EUER_LINES,
+  euerGeneralRows,
+  euerProfitRows,
   FIXED_ASSET_KZ,
   formYearFor,
+  type EuerFormRow,
   type EuerLineKind,
 } from "./euer-form";
 import { assetEuerAmounts, aveurSections, mixesPoolAndGwg, vehicleAfa, type AveurSection, type ReportAsset } from "$lib/assets/aveur";
+import { isRealEstate } from "$lib/assets/rules";
 import { capCarFlatValues } from "$lib/flat-rates/cost-cap";
 import { capFlatRates, euerAmountsOf, isCapped, type FlatRateEntry } from "$lib/flat-rates/effects";
 import { centsToEur } from "$lib/utils/money";
@@ -108,7 +113,11 @@ export type EuerReport = {
   year: number;
   formYear: number;
   formYearExact: boolean;
+  /** "Allgemeine Angaben zum Betrieb" that Zettel knows. */
+  general: EuerFormRow[];
   lines: EuerLine[];
+  /** "Ermittlung des Gewinns", from the sums to the taxable profit (Kz 219). */
+  profit: EuerFormRow[];
   /** Anlage AVEÜR: the sections with an asset in the year. */
   aveur: AveurSection[];
   /** Summe Betriebseinnahmen − Summe Betriebsausgaben; the form applies further corrections. */
@@ -477,7 +486,21 @@ export type EuerInput = {
   /** Unix seconds, inclusive; `to` before the year's end makes a report up to that day. */
   from: number;
   to: number;
+  /** Decides the Einkunftsart. */
+  legalForm: Settings["legalForm"];
 };
+
+/** Kz 120: land or a building left the business in the span by sale or withdrawal (demolition does not count). */
+function realEstateDisposed(assets: ReportAsset[], from: number, to: number): boolean {
+  return assets.some(
+    (asset) =>
+      isRealEstate(asset.group) &&
+      asset.disposedOn !== null &&
+      asset.disposedOn >= from &&
+      asset.disposedOn <= to &&
+      asset.disposalKind !== "scrapped",
+  );
+}
 
 export function composeEuerReport(input: EuerInput): EuerReport {
   const amounts: Amounts = new Map();
@@ -499,6 +522,7 @@ export function composeEuerReport(input: EuerInput): EuerReport {
     year: input.year,
     formYear: formYear.year,
     formYearExact: formYear.exact,
+    general: euerGeneralRows(formYear.year, input.legalForm, realEstateDisposed(input.assets, input.from, input.to)),
     lines: EUER_LINES.map((def) => {
       const amountCent = amounts.get(def.kz) ?? null;
       const hint = def.hint ?? (amountCent === null ? undefined : def.note);
@@ -512,6 +536,7 @@ export function composeEuerReport(input: EuerInput): EuerReport {
         ...(def.subtracts ? { subtracts: def.subtracts } : {}),
       };
     }),
+    profit: euerProfitRows(formYear.year, incomeSum ?? 0, expenseSum ?? 0),
     aveur: aveurSections(input.assets, input.year),
     surplusCent: (incomeSum ?? 0) - (expenseSum ?? 0),
     warnings: [
@@ -527,16 +552,25 @@ function centsToCsvAmount(cents: number): string {
   return (cents / CENTS_PER_EURO).toFixed(2).replace(".", ",");
 }
 
-export const EUER_SURPLUS_LABEL = "Überschuss/Fehlbetrag (Summe Betriebseinnahmen − Summe Betriebsausgaben)";
+function formRowToCsv(row: EuerFormRow): string {
+  const value = row.text ?? (row.amountCent === null ? "" : centsToCsvAmount(row.amountCent));
+  return `${row.line};${row.kz};${escapeCsvField(row.label)};${escapeCsvField(value)}`;
+}
 
 export function euerToCsv(report: EuerReport): string {
   // Excel-freundliches CSV: UTF-8-BOM, Semikolon, Komma als Dezimaltrenner.
-  const lines = ["Zeile;Kz;Bezeichnung;Betrag (EUR)"];
-  for (const row of report.lines) {
+  const lines = ["Zeile;Kz;Bezeichnung;Betrag (EUR)", ...report.general.map(formRowToCsv)];
+  const lineToCsv = (row: EuerLine) => {
     const amount = row.amountCent === null ? "" : centsToCsvAmount(row.amountCent);
-    lines.push(`${row.line};${row.kz};${escapeCsvField(row.label)};${amount}`);
-  }
-  lines.push(`;;${escapeCsvField(EUER_SURPLUS_LABEL)};${centsToCsvAmount(report.surplusCent)}`);
+    return `${row.line};${row.kz};${escapeCsvField(row.label)};${amount}`;
+  };
+  // In the form, the profit comes between the expenses and the additional details (Kz 122, 123).
+  const isAdditional = (row: EuerLine) => row.kind === "info";
+  lines.push(
+    ...report.lines.filter((row) => !isAdditional(row)).map(lineToCsv),
+    ...report.profit.map(formRowToCsv),
+    ...report.lines.filter(isAdditional).map(lineToCsv),
+  );
   if (report.aveur.length > 0) {
     lines.push("", "Anlage AVEÜR", "Zeile;Kz;Bezeichnung;Betrag (EUR)");
     for (const section of report.aveur) {
