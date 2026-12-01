@@ -24,6 +24,7 @@ pub(crate) const TAX_FILINGS_DIR: &str = "Steuer";
 const VAT_RETURNS_DIR: &str = "UStVA";
 const EUER_RETURNS_DIR: &str = "EUER";
 const ANNUAL_VAT_RETURNS_DIR: &str = "USt";
+const RECAPITULATIVE_STATEMENTS_DIR: &str = "ZM";
 const DEFAULT_PROTOCOL_STEM: &str = "protokoll";
 const VERSIONS_DIR: &str = "Versionen";
 /// Separates the PDF's own name from the mtime in archived file names.
@@ -61,6 +62,8 @@ pub enum FilingForm {
     Euer,
     /// The Umsatzsteuererklärung for a year.
     Ust,
+    /// A Zusammenfassende Meldung; its protocols go by the year of the period.
+    Zm,
 }
 
 impl FilingForm {
@@ -69,6 +72,7 @@ impl FilingForm {
             FilingForm::Ustva => VAT_RETURNS_DIR,
             FilingForm::Euer => EUER_RETURNS_DIR,
             FilingForm::Ust => ANNUAL_VAT_RETURNS_DIR,
+            FilingForm::Zm => RECAPITULATIVE_STATEMENTS_DIR,
         }
     }
 }
@@ -572,11 +576,13 @@ mod tests {
         let second = import_protocol(&source, &root, FilingForm::Ustva, 2026).unwrap();
         let euer = import_protocol(&source, &root, FilingForm::Euer, 2025).unwrap();
         let ust = import_protocol(&source, &root, FilingForm::Ust, 2025).unwrap();
+        let zm = import_protocol(&source, &root, FilingForm::Zm, 2026).unwrap();
 
         assert_eq!(first, "Steuer/UStVA/2026/Übermittlungsprotokoll.pdf");
         assert_eq!(second, "Steuer/UStVA/2026/Übermittlungsprotokoll-2.pdf");
         assert_eq!(euer, "Steuer/EUER/2025/Übermittlungsprotokoll.pdf");
         assert_eq!(ust, "Steuer/USt/2025/Übermittlungsprotokoll.pdf");
+        assert_eq!(zm, "Steuer/ZM/2026/Übermittlungsprotokoll.pdf");
         assert_eq!(fs::read(root.join(&first)).unwrap(), b"%PDF");
     }
 

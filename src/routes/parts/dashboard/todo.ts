@@ -14,6 +14,8 @@ import {
 import type { VatReturnStatus } from "$lib/reports/vat-return-status";
 import type { DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
 import { vatPeriodLabel, type VatPeriod } from "$lib/reports/vat-period";
+import { zmPeriodLabel, type ZmPeriod } from "$lib/reports/zm";
+import type { ZmStatus } from "$lib/reports/zm-status";
 import { formatDuration } from "$lib/time/duration";
 import { formatDate, SECONDS_PER_DAY, startOfDayUnix } from "$lib/utils/date";
 import { centsToEur } from "$lib/utils/money";
@@ -56,6 +58,7 @@ export type TodoSources = {
   changedVatReturnYears: number[];
   /** This year's Sondervorauszahlung while it is owed and not recorded. */
   specialPrepayment: DueSpecialPrepayment | null;
+  zm: ZmStatus;
 };
 
 const URGENCY_RANK: Record<TodoUrgency, number> = { late: 0, due: 1, calm: 2 };
@@ -279,6 +282,68 @@ function changedVatReturnFilings({ changedVatReturnYears }: TodoSources): TodoIt
   }));
 }
 
+function zmLink(label: string, period: ZmPeriod): TodoAction {
+  return { kind: "link", label, href: `/reports/zm?year=${period.year}&month=${period.lastMonth}` };
+}
+
+const RECORD_ZM_HINT = "Schon abgegeben? Dann vermerke die Abgabe auf der Seite der ZM.";
+
+/** Zusammenfassende Meldungen without a filing record: each one coming due, the late ones together. */
+function unfiledZm({ zm, now }: TodoSources): TodoItem[] {
+  const today = startOfDayUnix(new Date(now * 1000));
+  const late = zm.unfiled.filter((r) => r.dueDate < today);
+  const coming = zm.unfiled.filter((r) => r.dueDate >= today);
+  const items: TodoItem[] = coming.map(({ period, dueDate }) => ({
+    id: `zm-${period.year}-${period.lastMonth}`,
+    urgency: "due",
+    title: `ZM ${zmPeriodLabel(period)} bis ${formatDate(dueDate)} abgeben`,
+    detail: RECORD_ZM_HINT,
+    action: zmLink("Öffnen", period),
+  }));
+  if (late.length === 1) {
+    const [{ period, dueDate }] = late;
+    items.push({
+      id: `zm-${period.year}-${period.lastMonth}`,
+      urgency: "late",
+      title: `ZM ${zmPeriodLabel(period)} war am ${formatDate(dueDate)} fällig`,
+      detail: RECORD_ZM_HINT,
+      action: zmLink("Öffnen", period),
+    });
+  } else if (late.length > 1) {
+    items.push({
+      id: "zm-late",
+      urgency: "late",
+      title: `${late.length} Zusammenfassende Meldungen ohne Abgabevermerk`,
+      detail: late.map((r) => zmPeriodLabel(r.period)).join(", "),
+      action: zmLink("Ansehen", late[0].period),
+    });
+  }
+  return items;
+}
+
+/** Filed Zusammenfassende Meldungen whose lines changed afterwards: a correction is due within a month (§ 18a Abs. 10 UStG). */
+function changedZm({ zm: { changed } }: TodoSources): TodoItem[] {
+  if (changed.length === 0) return [];
+  const detail = "Die Meldezeilen weichen vom letzten Abgabevermerk ab; berichtige die ZM innerhalb eines Monats.";
+  if (changed.length === 1) {
+    const [period] = changed;
+    return [{
+      id: `zm-changed-${period.year}-${period.lastMonth}`,
+      urgency: "late",
+      title: `ZM ${zmPeriodLabel(period)} hat sich seit der Abgabe geändert`,
+      detail,
+      action: zmLink("Prüfen", period),
+    }];
+  }
+  return [{
+    id: "zm-changed",
+    urgency: "late",
+    title: `${changed.length} abgegebene Zusammenfassende Meldungen haben sich geändert`,
+    detail: `${changed.map(zmPeriodLabel).join(", ")}. ${detail}`,
+    action: zmLink("Prüfen", changed[0]),
+  }];
+}
+
 const TAX_SETTINGS_HREF = "/settings/tax";
 
 /** The one limit that matters most right now; a switch is recorded in the tax settings. */
@@ -336,7 +401,9 @@ export function buildTodoItems(sources: TodoSources): TodoItem[] {
     ...changedVatReturns(sources),
     ...changedEuerFilings(sources),
     ...changedVatReturnFilings(sources),
+    ...changedZm(sources),
     ...unfiledVatReturns(sources),
+    ...unfiledZm(sources),
     ...dueSpecialPrepayment(sources),
     ...kleinunternehmerLimit(sources),
     ...dueTemplates(sources),

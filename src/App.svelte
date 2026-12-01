@@ -29,6 +29,7 @@
   import EuerReport from "./routes/EuerReport.svelte";
   import YearEndReport from "./routes/YearEndReport.svelte";
   import VatReturnReport from "./routes/VatReturnReport.svelte";
+  import ZmReport from "./routes/ZmReport.svelte";
   import TaxReport from "./routes/TaxReport.svelte";
   import Validate from "./routes/Validate.svelte";
   import Settings from "./routes/Settings.svelte";
@@ -129,6 +130,7 @@
     "/reports/ustva": UstvaReport,
     "/reports/euer": EuerReport,
     "/reports/vat-return": VatReturnReport,
+    "/reports/zm": ZmReport,
     "/reports/year-end": YearEndReport,
     "/reports/taxes": TaxReport,
     "/validate": Validate,

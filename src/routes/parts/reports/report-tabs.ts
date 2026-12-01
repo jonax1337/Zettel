@@ -6,6 +6,7 @@ export const REPORT_TABS: ReportTab[] = [
   { href: "/reports/ustva", label: "UStVA" },
   { href: "/reports/euer", label: "Anlage EÜR" },
   { href: "/reports/vat-return", label: "USt-Erklärung" },
+  { href: "/reports/zm", label: "ZM" },
   { href: "/reports/year-end", label: "Jahresabschluss" },
   { href: "/reports/taxes", label: "Steuer-Rücklage" },
   { href: "/export", label: "DATEV-Export" },

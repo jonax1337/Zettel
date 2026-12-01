@@ -121,4 +121,26 @@ describe("loadYearArchive", () => {
     ]);
     expect(archive.texts[0].content).toContain("Jahresarchiv 2025 aus Zettel, erstellt am 30.11.2026.");
   });
+
+  it("adds each Zusammenfassende Meldung with lines and the ZM protocols", async () => {
+    const { lastInsertRowid } = db()
+      .prepare(
+        `INSERT INTO invoices (number, customer_id, customer_snapshot, issue_date, due_date, status, subtotal, total,
+           is_reverse_charge, reverse_charge_type) VALUES ('RE-EU', 1, '{"vatId":"ATU12345678"}', ?, ?, 'sent', 50000, 50000, 1, 'intra_eu')`,
+      )
+      .run(at(YEAR, 8, 3), at(YEAR, 8, 3));
+    db()
+      .prepare("INSERT INTO invoice_items (invoice_id, position, description, vat_rate, line_total) VALUES (?, 0, 'Beratung', 0, 50000)")
+      .run(Number(lastInsertRowid));
+    db()
+      .prepare("INSERT INTO zm_filings (year, first_month, last_month, filed_at, channel, lines, protocol_path) VALUES (?, 7, 9, 1, 'other', '[]', ?)")
+      .run(YEAR, "Steuer/ZM/2025/q3.pdf");
+
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+
+    expect(archive.files).toContain("Steuer/ZM/2025/q3.pdf");
+    const zm = archive.texts.filter((t) => t.name.startsWith("ZM/"));
+    expect(zm.map((t) => t.name)).toEqual(["ZM/ZM_2025_07-09.csv"]);
+    expect(zm[0].content).toContain("AT;U12345678;500;Sonstige Leistung");
+  });
 });

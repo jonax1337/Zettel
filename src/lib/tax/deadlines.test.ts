@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { VatPeriod } from "$lib/reports/vat-period";
 import { toUnix } from "$lib/utils/date";
-import { easterSunday, isNationwideHoliday, specialPrepaymentDueDate, vatReturnDueDate } from "./deadlines";
+import { easterSunday, isNationwideHoliday, specialPrepaymentDueDate, vatReturnDueDate, zmDueDate } from "./deadlines";
 
 const day = (year: number, month: number, date: number) => toUnix(new Date(year, month - 1, date));
 const month = (year: number, index: number): VatPeriod => ({ year, kind: "month", index });
@@ -57,5 +57,14 @@ describe("specialPrepaymentDueDate", () => {
   it("is 10 February, or the next working day", () => {
     expect(specialPrepaymentDueDate(2027)).toBe(day(2027, 2, 10));
     expect(specialPrepaymentDueDate(2029)).toBe(day(2029, 2, 12)); // 10.2.2029 is a Saturday
+  });
+});
+
+describe("zmDueDate", () => {
+  it("is the 25th after the period, moved to the next working day", () => {
+    // 25.4.2026 is a Saturday.
+    expect(zmDueDate({ year: 2026, firstMonth: 1, lastMonth: 3 })).toBe(day(2026, 4, 27));
+    expect(zmDueDate({ year: 2026, firstMonth: 5, lastMonth: 5 })).toBe(day(2026, 6, 25));
+    expect(zmDueDate({ year: 2025, firstMonth: 10, lastMonth: 12 })).toBe(day(2026, 1, 26));
   });
 });

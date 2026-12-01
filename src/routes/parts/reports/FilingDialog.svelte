@@ -22,7 +22,7 @@
     /** The first channel is preselected. */
     channelLabels: Record<Channel, string>;
     /** Decides the folder below `Steuer/` that keeps the protocol. */
-    protocolForm: "ustva" | "euer" | "ust";
+    protocolForm: "ustva" | "euer" | "ust" | "zm";
     year: number;
     record: (entry: FilingEntry) => Promise<unknown>;
     onRecorded: () => void;

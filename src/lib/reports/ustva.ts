@@ -34,9 +34,11 @@
  * Werts nach der 1-%-Regel zählen in 81, zum Datum des Eintrags. Verkauf und Entnahme eines
  * Anlageguts zählen mit 19 % in 81, zum Datum des Abgangs.
  *
- * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41, 21
- * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
- * Vorsteuer (66) beim Rechnungseingang.
+ * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41
+ * (§ 18b Satz 2), 21, 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
+ * Vorsteuer (66) beim Rechnungseingang. Für 21 verlangt § 18b Satz 3 eigentlich den
+ * Zeitraum der Ausführung; Zettel bleibt wie die ZM beim Rechnungsdatum (Arbeitsannahme,
+ * docs/roadmap-1.0.md, „Entscheidungen“).
  */
 import { latestAnnualFilings, type AnnualFiling } from "$lib/db/annual-filings";
 import { select } from "$lib/db/client";
@@ -183,15 +185,15 @@ async function loadInvoiceGroups(from: number, to: number): Promise<InvoiceGroup
  * Ist-Versteuerung and the DATEV export. The invoice's EUR net is split across
  * its VAT-rate groups so they add up to it exactly. EUR invoices pass unchanged.
  */
-export function convertGroupsToEur(rows: InvoiceGroupRow[]): VatGroupRow[] {
-  const byInvoice = new Map<number, InvoiceGroupRow[]>();
+export function convertGroupsToEur<T extends InvoiceGroupRow>(rows: T[]): T[] {
+  const byInvoice = new Map<number, T[]>();
   for (const row of rows) {
     byInvoice.set(row.invoice_id, [...(byInvoice.get(row.invoice_id) ?? []), row]);
   }
   return [...byInvoice.values()].flatMap(eurGroupsOfInvoice);
 }
 
-function eurGroupsOfInvoice(groups: InvoiceGroupRow[]): VatGroupRow[] {
+function eurGroupsOfInvoice<T extends InvoiceGroupRow>(groups: T[]): T[] {
   const [first] = groups;
   const grossTotal = Math.abs(first.total);
   if (!isForeignCurrency(first) || grossTotal === 0) return groups;

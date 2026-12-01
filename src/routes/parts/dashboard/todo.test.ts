@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FollowUpItem } from "$lib/dashboard/queries";
 import type { VatPeriod } from "$lib/reports/vat-period";
+import type { ZmPeriod } from "$lib/reports/zm";
 import { toUnix } from "$lib/utils/date";
 import { buildTodoItems, type TodoSources } from "./todo";
 
@@ -22,6 +23,7 @@ const NOTHING: TodoSources = {
   changedEuerYears: [],
   changedVatReturnYears: [],
   specialPrepayment: null,
+  zm: { unfiled: [], changed: [], filed: [] },
 };
 
 const todo = (overrides: Partial<TodoSources>) => buildTodoItems({ ...NOTHING, ...overrides });
@@ -272,5 +274,44 @@ describe("buildTodoItems", () => {
         ["late", "Anlage EÜR 2025 hat sich seit der Abgabe geändert", { kind: "link", label: "Prüfen", href: "/reports/euer?year=2025" }],
       ]);
     });
+  });
+});
+
+describe("Zusammenfassende Meldungen", () => {
+  const q3: ZmPeriod = { year: 2026, firstMonth: 7, lastMonth: 9 };
+  const zmTodo = (zm: Partial<TodoSources["zm"]>) => todo({ zm: { unfiled: [], changed: [], filed: [], ...zm } });
+
+  it("lists one coming due and opens its period by its last month", () => {
+    const [item] = zmTodo({ unfiled: [{ period: q3, dueDate: midnight(11, 27) }] });
+    expect(item).toMatchObject({
+      urgency: "due",
+      title: "ZM Q3 2026 bis 27.11.2026 abgeben",
+      action: { kind: "link", label: "Öffnen", href: "/reports/zm?year=2026&month=9" },
+    });
+  });
+
+  it("calls a missed one late and gathers several", () => {
+    const [single] = zmTodo({ unfiled: [{ period: q3, dueDate: midnight(10, 26) }] });
+    expect(single).toMatchObject({ urgency: "late", title: "ZM Q3 2026 war am 26.10.2026 fällig" });
+
+    const months = [7, 8].map((m): ZmPeriod => ({ year: 2026, firstMonth: m, lastMonth: m }));
+    const items = zmTodo({ unfiled: months.map((period, i) => ({ period, dueDate: midnight(8 + i, 25) })) });
+    expect(items).toEqual([
+      expect.objectContaining({
+        urgency: "late",
+        title: "2 Zusammenfassende Meldungen ohne Abgabevermerk",
+        detail: "Juli 2026, August 2026",
+      }),
+    ]);
+  });
+
+  it("asks for a correction when the filed lines changed", () => {
+    const [item] = zmTodo({ changed: [q3] });
+    expect(item).toMatchObject({
+      urgency: "late",
+      title: "ZM Q3 2026 hat sich seit der Abgabe geändert",
+      action: { label: "Prüfen", href: "/reports/zm?year=2026&month=9" },
+    });
+    expect(item.detail).toContain("innerhalb eines Monats");
   });
 });

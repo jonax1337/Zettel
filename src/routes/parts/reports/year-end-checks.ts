@@ -1,5 +1,6 @@
 import type { YearEndFacts } from "$lib/reports/year-end";
 import { vatPeriodLabel } from "$lib/reports/vat-period";
+import { zmPeriodLabel } from "$lib/reports/zm";
 import type { StatusTable } from "$lib/ui/status-meta";
 import { formatDate } from "$lib/utils/date";
 import { centsToEur } from "$lib/utils/money";
@@ -118,6 +119,32 @@ function vatReturnsCheck({ vatReturns, year }: YearEndFacts): YearEndCheck {
   return { id: "vat-returns", state: "done", title: "Keine Voranmeldung offen" };
 }
 
+/** Only a year with intra-EU sales has Zusammenfassende Meldungen, so the others get no check. */
+function zmCheck({ zm, year }: YearEndFacts): YearEndCheck[] {
+  const { unfiled, changed, filed } = zm;
+  if (unfiled.length + changed.length + filed.length === 0) return [];
+  const link = { label: "ZM", href: `/reports/zm?year=${year}` };
+  if (changed.length > 0) {
+    return [{
+      id: "zm",
+      state: "open",
+      title: `${count(changed.length, "abgegebene ZM hat", "abgegebene ZM haben")} sich geändert`,
+      detail: `${changed.map(zmPeriodLabel).join(", ")}: Berichtige sie und vermerke die Berichtigung.`,
+      link,
+    }];
+  }
+  if (unfiled.length > 0) {
+    return [{
+      id: "zm",
+      state: "open",
+      title: `${count(unfiled.length, "Zusammenfassende Meldung", "Zusammenfassende Meldungen")} ohne Abgabevermerk`,
+      detail: unfiled.map((r) => zmPeriodLabel(r.period)).join(", "),
+      link,
+    }];
+  }
+  return [{ id: "zm", state: "done", title: "Keine Zusammenfassende Meldung offen" }];
+}
+
 function euerWarningsCheck({ euer, year }: YearEndFacts): YearEndCheck {
   if (euer.warnings.length === 0) return { id: "euer-warnings", state: "done", title: "Anlage EÜR ohne Hinweise" };
   const [first, ...rest] = euer.warnings;
@@ -200,6 +227,7 @@ export function yearEndChecks(facts: YearEndFacts, currentYear: number): YearEnd
     documentsCheck(facts),
     ...unpaidNote(facts),
     vatReturnsCheck(facts),
+    ...zmCheck(facts),
     euerWarningsCheck(facts),
     euerFilingCheck(facts, currentYear),
     ...vatAnnualReturnCheck(facts, currentYear),

@@ -19,6 +19,7 @@ const CLEAN: YearEndFacts = {
   vatAnnualReturn: { kind: "none", year: 2025 },
   vatAnnualFilings: [],
   vatAnnualChangedSinceFiling: false,
+  zm: { unfiled: [], changed: [], filed: [] },
   euer: { warnings: [] as string[] } as EuerReport,
   filings: [{ filedAt: Math.floor(new Date(2026, 5, 30).getTime() / 1000) } as AnnualFiling],
   changedSinceFiling: false,
@@ -135,6 +136,35 @@ describe("yearEndChecks", () => {
 
     it("waits for the end of the year", () => {
       expect(check("vat-annual-return", { vatAnnualReturn: due }, 2025)).toMatchObject({ state: "note" });
+    });
+  });
+
+  describe("Zusammenfassende Meldungen", () => {
+    const q1 = { year: 2025, firstMonth: 1, lastMonth: 3 };
+    const q2 = { year: 2025, firstMonth: 4, lastMonth: 6 };
+
+    it("has no check for a year without intra-EU sales", () => {
+      expect(check("zm")).toBeUndefined();
+    });
+
+    it("names the periods without filing and links to the ZM of the year", () => {
+      expect(check("zm", { zm: { unfiled: [{ period: q2, dueDate: 0 }], changed: [], filed: [q1] } })).toMatchObject({
+        state: "open",
+        title: "1 Zusammenfassende Meldung ohne Abgabevermerk",
+        detail: "Q2 2025",
+        link: { href: "/reports/zm?year=2025" },
+      });
+    });
+
+    it("asks for corrections first and is done when every one is filed and unchanged", () => {
+      expect(check("zm", { zm: { unfiled: [{ period: q2, dueDate: 0 }], changed: [q1], filed: [] } })).toMatchObject({
+        state: "open",
+        title: "1 abgegebene ZM hat sich geändert",
+      });
+      expect(check("zm", { zm: { unfiled: [], changed: [], filed: [q1, q2] } })).toMatchObject({
+        state: "done",
+        title: "Keine Zusammenfassende Meldung offen",
+      });
     });
   });
 });

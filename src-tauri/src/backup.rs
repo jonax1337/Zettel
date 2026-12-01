@@ -40,7 +40,7 @@ use crate::tenants::{self, active_documents_root_for};
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
 /// highest migration version in `lib.rs` (a test in `lib.rs` checks the
 /// latter).
-pub(crate) const CURRENT_SCHEMA: u32 = 44;
+pub(crate) const CURRENT_SCHEMA: u32 = 45;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
@@ -53,7 +53,7 @@ const PDF_SOURCES: [(&str, &str); 4] = [
     ("expenses", INCOMING_INVOICES_DIR),
 ];
 /// Folders of the documents root that a backup carries although no row holds
-/// an absolute path into them: vat_filings and annual_filings store their
+/// an absolute path into them: vat_filings, annual_filings and zm_filings store their
 /// protocols relative to the root, so they need no repointing after a restore.
 const DOCUMENT_ONLY_DIRS: [&str; 1] = [TAX_FILINGS_DIR];
 const BACKUPS_DIR: &str = "Backups";
