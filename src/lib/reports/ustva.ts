@@ -34,9 +34,11 @@
  * Werts nach der 1-%-Regel zählen in 81, zum Datum des Eintrags. Verkauf und Entnahme eines
  * Anlageguts zählen mit 19 % in 81, zum Datum des Abgangs.
  *
- * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41, 21
- * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
- * Vorsteuer (66) beim Rechnungseingang.
+ * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41
+ * (§ 18b Satz 2), 21, 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
+ * Vorsteuer (66) beim Rechnungseingang. Für 21 verlangt § 18b Satz 3 eigentlich den
+ * Zeitraum der Ausführung; Zettel bleibt wie die ZM beim Rechnungsdatum (Arbeitsannahme,
+ * docs/roadmap-1.0.md, „Entscheidungen“).
  */
 import { latestAnnualFilings, type AnnualFiling } from "$lib/db/annual-filings";
 import { select } from "$lib/db/client";
