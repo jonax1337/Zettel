@@ -12,6 +12,7 @@ import { euerFiledValues, sameAnnualFiledValues } from "./euer-filing";
 import { buildEuerReport } from "./euer-load";
 import { loadVatReturnStatusOfYears, type VatReturnStatus } from "./vat-return-status";
 import { loadVatAnnualReturn, vatAnnualFiledValues, type VatAnnualReturn } from "./vat-annual";
+import { loadZmStatusOfYears, type ZmStatus } from "./zm-status";
 
 export type YearEndFacts = {
   year: number;
@@ -28,6 +29,7 @@ export type YearEndFacts = {
   vatAnnualReturn: VatAnnualReturn;
   vatAnnualFilings: AnnualFiling[];
   vatAnnualChangedSinceFiling: boolean;
+  zm: ZmStatus;
   euer: EuerReport;
   filings: AnnualFiling[];
   /** The figures differ from the last filing; false without a filing. */
@@ -59,12 +61,13 @@ async function countDocuments(start: number, end: number): Promise<DocumentCount
 
 export async function loadYearEndFacts(year: number, now: number): Promise<YearEndFacts> {
   const { start, end } = periodForYear(year);
-  const [bank, counts, vatReturns, vatAnnualReturn, vatAnnualFilings, euer, filings] = await Promise.all([
+  const [bank, counts, vatReturns, vatAnnualReturn, vatAnnualFilings, zm, euer, filings] = await Promise.all([
     countBankBookingsOfYear(year),
     countDocuments(start, end),
     loadVatReturnStatusOfYears([year], now),
     loadVatAnnualReturn(year),
     listAnnualFilings("vat_return", year),
+    loadZmStatusOfYears([year], now),
     buildEuerReport(year),
     listAnnualFilings("euer", year),
   ]);
@@ -85,6 +88,7 @@ export async function loadYearEndFacts(year: number, now: number): Promise<YearE
       lastVatAnnualFiling !== undefined &&
       (vatAnnualReturn.kind === "none" ||
         !sameAnnualFiledValues(lastVatAnnualFiling, vatAnnualFiledValues(vatAnnualReturn))),
+    zm,
     euer,
     filings,
     changedSinceFiling: lastFiling !== undefined && !sameAnnualFiledValues(lastFiling, euerFiledValues(euer)),

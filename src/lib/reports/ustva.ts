@@ -183,15 +183,15 @@ async function loadInvoiceGroups(from: number, to: number): Promise<InvoiceGroup
  * Ist-Versteuerung and the DATEV export. The invoice's EUR net is split across
  * its VAT-rate groups so they add up to it exactly. EUR invoices pass unchanged.
  */
-export function convertGroupsToEur(rows: InvoiceGroupRow[]): VatGroupRow[] {
-  const byInvoice = new Map<number, InvoiceGroupRow[]>();
+export function convertGroupsToEur<T extends InvoiceGroupRow>(rows: T[]): T[] {
+  const byInvoice = new Map<number, T[]>();
   for (const row of rows) {
     byInvoice.set(row.invoice_id, [...(byInvoice.get(row.invoice_id) ?? []), row]);
   }
   return [...byInvoice.values()].flatMap(eurGroupsOfInvoice);
 }
 
-function eurGroupsOfInvoice(groups: InvoiceGroupRow[]): VatGroupRow[] {
+function eurGroupsOfInvoice<T extends InvoiceGroupRow>(groups: T[]): T[] {
   const [first] = groups;
   const grossTotal = Math.abs(first.total);
   if (!isForeignCurrency(first) || grossTotal === 0) return groups;

@@ -100,6 +100,7 @@
           changedEuerYears: overviewData.changedEuerYears,
           changedVatReturnYears: overviewData.changedVatReturnYears,
           specialPrepayment: overviewData.specialPrepayment,
+          zm: overviewData.zm,
         })
       : [],
   );

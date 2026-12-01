@@ -1,0 +1,106 @@
+import type { ZmLine, ZmPeriod } from "$lib/reports/zm";
+import type { VatFilingChannel } from "./vat-filings";
+import { insert, select } from "./client";
+
+/** How the ZM reached the BZSt; there is no file upload for it yet. */
+export type ZmFilingChannel = Exclude<VatFilingChannel, "elster_upload"> | "bzst_portal";
+
+export const ZM_FILING_CHANNEL_LABELS: Record<ZmFilingChannel, string> = {
+  elster_form: "Mein ELSTER, Formular ausgefüllt",
+  bzst_portal: "BZSt-Online-Portal",
+  tax_advisor: "über die Steuerberatung",
+  other: "anders",
+};
+
+/** A filed ZM, as recorded; rows never change (`zm_filings` is append-only). */
+export type ZmFiling = {
+  id: number;
+  period: ZmPeriod;
+  filedAt: number;
+  channel: ZmFilingChannel;
+  isCorrection: boolean;
+  /** What the BZSt has for the period after this filing, also when the filing was a correction. */
+  lines: ZmLine[];
+  transferTicket: string | null;
+  /** Below the documents root, with forward slashes. */
+  protocolPath: string | null;
+  note: string | null;
+  createdAt: number;
+};
+
+export type NewZmFiling = Pick<ZmFiling, "period" | "filedAt" | "channel" | "lines" | "transferTicket" | "protocolPath" | "note">;
+
+type ZmFilingRow = {
+  id: number;
+  year: number;
+  first_month: number;
+  last_month: number;
+  filed_at: number;
+  channel: ZmFilingChannel;
+  is_correction: number;
+  lines: string;
+  transfer_ticket: string | null;
+  protocol_path: string | null;
+  note: string | null;
+  created_at: number;
+};
+
+function mapFiling(r: ZmFilingRow): ZmFiling {
+  return {
+    id: r.id,
+    period: { year: r.year, firstMonth: r.first_month, lastMonth: r.last_month },
+    filedAt: r.filed_at,
+    channel: r.channel,
+    isCorrection: r.is_correction === 1,
+    lines: JSON.parse(r.lines) as ZmLine[],
+    transferTicket: r.transfer_ticket,
+    protocolPath: r.protocol_path,
+    note: r.note,
+    createdAt: r.created_at,
+  };
+}
+
+/** The filings of a period in the order they were recorded; the last one is what the BZSt has now. */
+export async function listZmFilings(period: ZmPeriod): Promise<ZmFiling[]> {
+  const rows = await select<ZmFilingRow>(
+    "SELECT * FROM zm_filings WHERE year = ? AND first_month = ? AND last_month = ? ORDER BY id ASC",
+    [period.year, period.firstMonth, period.lastMonth],
+  );
+  return rows.map(mapFiling);
+}
+
+/** The filings of every period of `years`, in the order they were recorded. */
+export async function listZmFilingsOfYears(years: number[]): Promise<ZmFiling[]> {
+  if (years.length === 0) return [];
+  const rows = await select<ZmFilingRow>(
+    `SELECT * FROM zm_filings WHERE year IN (${years.map(() => "?").join(", ")}) ORDER BY id ASC`,
+    years,
+  );
+  return rows.map(mapFiling);
+}
+
+function blankToNull(text: string | null): string | null {
+  return text?.trim() ? text.trim() : null;
+}
+
+/** Records a filing; every one after the first for its period is a correction. */
+export async function recordZmFiling(filing: NewZmFiling): Promise<number> {
+  const earlier = await listZmFilings(filing.period);
+  return await insert(
+    `INSERT INTO zm_filings
+       (year, first_month, last_month, filed_at, channel, is_correction, lines, transfer_ticket, protocol_path, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      filing.period.year,
+      filing.period.firstMonth,
+      filing.period.lastMonth,
+      filing.filedAt,
+      filing.channel,
+      earlier.length > 0 ? 1 : 0,
+      JSON.stringify(filing.lines),
+      blankToNull(filing.transferTicket),
+      filing.protocolPath,
+      blankToNull(filing.note),
+    ],
+  );
+}

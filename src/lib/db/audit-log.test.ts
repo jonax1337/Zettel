@@ -144,6 +144,13 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: null,
   },
+  {
+    table: "zm_filings",
+    insertSql:
+      "INSERT INTO zm_filings (year, first_month, last_month, filed_at, channel, lines) VALUES (2026, 1, 3, 100, 'bzst_portal', '[]')",
+    parentColumn: null,
+    changed: null,
+  },
 ];
 
 type MutableCase = Case & { changed: NonNullable<Case["changed"]> };

@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   FileSignature,
   FileText,
+  FileUp,
   FileWarning,
   Landmark,
   LayoutDashboard,
@@ -125,6 +126,13 @@ export const REPORT_PAGES: ReportPage[] = [
     description: "Umsatzsteuer des Jahres in der Ordnung des Vordrucks, mit Abschlusszahlung.",
     icon: FileSignature,
     keywords: "ust jahreserklärung umsatzsteuer jahr ust 2 a",
+  },
+  {
+    href: "/reports/zm",
+    label: "Zusammenfassende Meldung",
+    description: "Innergemeinschaftliche Lieferungen und Leistungen je USt-IdNr. für das BZSt.",
+    icon: FileUp,
+    keywords: "zm bzst eu reverse charge ust-idnr innergemeinschaftlich",
   },
   {
     href: "/reports/year-end",

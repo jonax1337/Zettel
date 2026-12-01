@@ -28,6 +28,7 @@ import { loadVatReturnStatus, type VatReturnStatus } from "$lib/reports/vat-retu
 import { loadChangedEuerYears } from "$lib/reports/euer-filing";
 import { loadChangedVatReturnYears } from "$lib/reports/vat-annual";
 import { loadDueSpecialPrepayment, type DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
+import { loadZmStatus, type ZmStatus } from "$lib/reports/zm-status";
 import { countOpenBankBookings } from "$lib/db/bank";
 import type { ExpectedPayments } from "$lib/dashboard/weeks";
 import type { KleinunternehmerTurnover } from "$lib/tax/kleinunternehmer-limits";
@@ -67,6 +68,7 @@ export type OverviewData = {
   changedEuerYears: number[];
   changedVatReturnYears: number[];
   specialPrepayment: DueSpecialPrepayment | null;
+  zm: ZmStatus;
 };
 
 /** The figures of the selected period and of the same span one year earlier. */
@@ -108,6 +110,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     changedEuerYears,
     changedVatReturnYears,
     specialPrepayment,
+    zm,
   ] = await Promise.all([
     listCustomers(),
     oldestOverdue(openInvoices),
@@ -125,6 +128,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     loadChangedEuerYears(),
     loadChangedVatReturnYears(),
     loadDueSpecialPrepayment(now),
+    loadZmStatus(now),
   ]);
   return {
     customerCount: customers.length,
@@ -143,6 +147,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     changedEuerYears,
     changedVatReturnYears,
     specialPrepayment,
+    zm,
   };
 }
 

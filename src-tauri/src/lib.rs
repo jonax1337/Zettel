@@ -108,6 +108,7 @@ fn build_migrations() -> Vec<Migration> {
             "v0.27_vat_deadline_extension",
             "0043_v0.27_vat_deadline_extension"
         ),
+        (45, "v0.27_zm_filings", "0044_v0.27_zm_filings"),
     ]
 }
 

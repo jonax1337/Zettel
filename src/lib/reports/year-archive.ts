@@ -12,6 +12,7 @@ import { buildEuerReport } from "./euer-load";
 import { loadUstvaPeriods, ustvaToCsv } from "./ustva";
 import { loadVatAnnualReturn, vatAnnualToCsv } from "./vat-annual";
 import { vatPeriodKind, vatPeriodsOfYear } from "./vat-period";
+import { buildZmReport, goodsByMonthOf, loadIntraEuInvoicesForYears, zmPeriodsOfYear, zmToCsv, type ZmReport } from "./zm";
 
 export type ArchiveText = { name: string; content: string };
 
@@ -37,8 +38,10 @@ async function documentPaths(year: number): Promise<string[]> {
      SELECT protocol_path FROM vat_filings WHERE year = ? AND protocol_path IS NOT NULL
      UNION
      SELECT protocol_path FROM annual_filings WHERE year = ? AND protocol_path IS NOT NULL
+     UNION
+     SELECT protocol_path FROM zm_filings WHERE year = ? AND protocol_path IS NOT NULL
      ORDER BY path`,
-    [start, end, start, end, start, end, start, end, year, year],
+    [start, end, start, end, start, end, start, end, year, year, year],
   );
   return rows.map((r) => r.path);
 }
@@ -48,7 +51,7 @@ function contentsNote(year: number, createdAt: Date): string {
     `Jahresarchiv ${year} aus Zettel, erstellt am ${createdAt.toLocaleDateString("de-DE")}.`,
     "",
     "Enthalten:",
-    `- Anlage EÜR ${year}, die Umsatzsteuer-Voranmeldungen und die Umsatzsteuererklärung des Jahres als CSV, wie Zettel sie beim Erstellen berechnet.`,
+    `- Anlage EÜR ${year}, die Umsatzsteuer-Voranmeldungen, die Umsatzsteuererklärung und die Zusammenfassenden Meldungen des Jahres als CSV, wie Zettel sie beim Erstellen berechnet.`,
     `- Die PDFs der Rechnungen und Ausgaben, die ${year} ausgestellt oder bezahlt wurden, in ihren Ordnern; bei einer XRechnung auch die XML-Datei daneben.`,
     `- Die Übermittlungsprotokolle der Abgaben für ${year}.`,
     "",
@@ -58,13 +61,27 @@ function contentsNote(year: number, createdAt: Date): string {
   ].join("\r\n");
 }
 
+/** The Zusammenfassende Meldungen of the year that have lines. */
+async function zmReportsOfYear(year: number): Promise<ZmReport[]> {
+  const invoices = await loadIntraEuInvoicesForYears(year, year);
+  return zmPeriodsOfYear(year, goodsByMonthOf(invoices))
+    .map((period) => buildZmReport(period, invoices))
+    .filter((report) => report.lines.length > 0);
+}
+
+function zmArchiveName({ period }: ZmReport): string {
+  const months = [period.firstMonth, period.lastMonth].map((m) => String(m).padStart(2, "0"));
+  return `ZM/ZM_${period.year}_${period.firstMonth === period.lastMonth ? months[0] : months.join("-")}.csv`;
+}
+
 export async function loadYearArchive(year: number, createdAt: Date): Promise<YearArchive> {
   const { vatFilingPeriod } = await loadSettings();
   const periods = vatPeriodsOfYear(year, vatPeriodKind(vatFilingPeriod));
-  const [euer, ustvas, vatAnnualReturn, files] = await Promise.all([
+  const [euer, ustvas, vatAnnualReturn, zms, files] = await Promise.all([
     buildEuerReport(year),
     loadUstvaPeriods(periods),
     loadVatAnnualReturn(year),
+    zmReportsOfYear(year),
     documentPaths(year),
   ]);
   return {
@@ -78,6 +95,7 @@ export async function loadYearArchive(year: number, createdAt: Date): Promise<Ye
       ...(vatAnnualReturn.kind === "return"
         ? [{ name: `Umsatzsteuererklaerung_${year}.csv`, content: vatAnnualToCsv(vatAnnualReturn) }]
         : []),
+      ...zms.map((report) => ({ name: zmArchiveName(report), content: zmToCsv(report) })),
     ],
     files,
   };
