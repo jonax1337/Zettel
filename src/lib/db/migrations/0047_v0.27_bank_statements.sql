@@ -94,4 +94,4 @@ BEGIN
   );
 END;
 
-PRAGMA user_version = 47;
+PRAGMA user_version = 48;
