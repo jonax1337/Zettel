@@ -40,7 +40,8 @@
     toast,
   } from "$lib/ui";
   import { Trash2 } from "$lib/brand-icons";
-  import { formatDate, nowUnix, toIsoDate } from "$lib/utils/date";  import { centsToEur } from "$lib/utils/money";
+  import { formatDate, nowUnix, toIsoDate } from "$lib/utils/date";
+  import { centsToEur } from "$lib/utils/money";
   import { intQueryParam } from "./invoice/route-query";
   import { transactionFormFromBooking } from "./parts/bank/bank-view";
   import { VAT_RATE_ITEMS } from "$lib/utils/vat";
@@ -115,9 +116,13 @@
     pendingReceiptSource = null;
   }
 
+  /** Drops a picked file first; only without one does it detach the stored Beleg. */
   function removeReceipt() {
+    if (pendingReceiptSource) {
+      pendingReceiptSource = null;
+      return;
+    }
     form.pdfPath = null;
-    pendingReceiptSource = null;
   }
 
   async function createAndLink(): Promise<number> {

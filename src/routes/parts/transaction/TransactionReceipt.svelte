@@ -15,6 +15,11 @@
   };
   let { storedPath, pendingSource, onAttach, onRemove }: Props = $props();
 
+  function attachFirst([path, ...more]: string[]) {
+    if (more.length > 0) toast.warning("Nur ein Beleg pro Vorgang", "Die erste Datei wird verwendet.");
+    onAttach(path);
+  }
+
   async function openStored(path: string) {
     try {
       await openPath(path);
@@ -27,7 +32,7 @@
 <ReceiptDropZone
   importing={false}
   multiple={false}
-  onFiles={([path]) => onAttach(path)}
+  onFiles={attachFirst}
   title="Beleg hierher ziehen."
   hint="PDF, E-Rechnung (XML) oder Foto, zum Beispiel der Kassenbon oder der Steuerbescheid."
 />
@@ -43,6 +48,8 @@
     {#if storedPath && !pendingSource}
       <Button type="button" variant="outline" size="sm" onclick={() => openStored(storedPath)}>Öffnen</Button>
     {/if}
-    <Button type="button" variant="ghost" size="sm" onclick={onRemove}>Beleg entfernen</Button>
+    <Button type="button" variant="ghost" size="sm" onclick={onRemove}>
+      {pendingSource ? "Auswahl verwerfen" : "Beleg entfernen"}
+    </Button>
   </div>
 {/if}
