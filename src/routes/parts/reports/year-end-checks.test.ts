@@ -89,7 +89,7 @@ describe("yearEndChecks", () => {
     it("is done when every account with bookings has statements and no issue", () => {
       expect(check("statements", { bankStatements: [account("Giro", { statements: [january, march] })] })).toMatchObject({
         state: "done",
-        title: "Kontoauszüge lückenlos",
+        title: "Salden der Kontoauszüge stimmig",
         detail: "2 Auszüge geprüft",
       });
     });

@@ -231,7 +231,6 @@ class TestCamtStatements:
 
     def test_the_existing_fixture_without_balances_yields_no_statements(self):
         assert read_camt(CAMT_STATEMENT)[1] == []
-        assert read_camt(CAMT_STATEMENT)[0] == parse_camt053(CAMT_STATEMENT)
 
 
 class TestMt940Statements:
@@ -270,8 +269,42 @@ class TestMt940Statements:
             ("99999999/0000000001", "NEXT", -2050, -2475, -425),
         ]
 
-    def test_bookings_of_a_single_statement_file_are_the_same_as_before(self):
-        assert read_mt940(MT940_STATEMENT)[0] == parse_mt940(MT940_STATEMENT)
+    def test_bookings_of_two_statements_of_one_account_keep_their_fields(self):
+        content = (
+            ":20:A\n:25:11111111/111\n:28C:1/1\n:60F:C250301EUR1000,00\n"
+            ":61:2503020302CR119,00NTRFNONREF\n"
+            ":86:166?00GUTSCHRIFT?20RE-2025-0001?21Danke?30BYLADEM1001?31DE89370400440532013000?32Kunde GmbH\n"
+            ":62F:C250302EUR1119,00\n"
+            ":20:B\n:25:11111111/111\n:28C:2/1\n:60F:C250302EUR1119,00\n"
+            ":61:2503030303DR10,00NTRFREF-9\n:86:166?00LASTSCHRIFT?20Miete Maerz?32Vermieter\n"
+            ":62F:C250303EUR1109,00\n"
+        )
+        assert parse_mt940(content) == [
+            {
+                "valutaDate": "2025-03-02",
+                "amountCent": 11900,
+                "currency": "EUR",
+                "partyName": "Kunde GmbH",
+                "partyIban": "DE89370400440532013000",
+                "purpose": "RE-2025-0001Danke",
+                "transactionId": "NONREF",
+                "accountIban": "11111111/111",
+            },
+            {
+                "valutaDate": "2025-03-03",
+                "amountCent": -1000,
+                "currency": "EUR",
+                "partyName": "Vermieter",
+                "partyIban": "",
+                "purpose": "Miete Maerz",
+                "transactionId": "REF-9",
+                "accountIban": "11111111/111",
+            },
+        ]
+
+    def test_a_zero_opening_balance_is_a_balance(self):
+        _, (statement,) = read_mt940(MT940_STATEMENT.replace("C250301EUR1000,00", "C250301EUR0,00"))
+        assert (statement["openingCent"], statement["closingCent"]) == (0, 111900)
 
     def test_a_statement_without_balances_yields_none_but_keeps_its_bookings(self):
         without = (

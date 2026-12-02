@@ -25,7 +25,7 @@ export const BOOKING_STATE: StatusTable<BankBookingState> = {
 
 /** The Saldenprüfung of an account; "none" when it has no statement balances to check. */
 export const STATEMENT_CHECK_STATE: StatusTable<StatementCheckState | "none"> = {
-  ok: { label: "Lückenlos", variant: "paid" },
+  ok: { label: "Salden stimmig", variant: "paid" },
   gap: { label: "Lücke", variant: "open" },
   unbalanced: { label: "In sich unstimmig", variant: "open" },
   none: { label: "Keine Salden", variant: "calm" },

@@ -92,7 +92,7 @@ function statementsCheck({ bankStatements, year }: YearEndFacts): YearEndCheck[]
     checks.push({
       id: "statements",
       state: "done",
-      title: "Kontoauszüge lückenlos",
+      title: "Salden der Kontoauszüge stimmig",
       detail: `${count(statementCount, "Auszug", "Auszüge")} geprüft`,
     });
   }

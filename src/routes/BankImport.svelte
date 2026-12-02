@@ -209,7 +209,7 @@
         toast.error("Kontoauszug konnte nicht gelesen werden", result.error.message);
         return;
       }
-      if (result.bookings.length === 0) {
+      if (result.bookings.length === 0 && result.statements.length === 0) {
         toast.warning("Keine Umsätze gefunden", "Die Datei enthält keine Buchungen. Ist es der Kontoauszug im Format CAMT oder MT940?");
         return;
       }
