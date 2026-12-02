@@ -97,7 +97,7 @@
   const bookingId = untrack(() => (mode === "new" ? intQueryParam(router.querystring, "booking") : null));
   let sourceBooking = $state<BankBookingRow | null>(null);
   /** Coming from the bank reconciliation, which offers to book a small rest as a Skonto. */
-  const offerDiscount = untrack(() => mode === "edit" && queryParam(router.querystring, "skonto") === "1");
+  const offerDiscount = untrack(() => mode === "edit" && queryParam(router.querystring, "discount") === "1");
 
   let vendors = $state<Vendor[]>([]);
   let categorySuggestions = $state<string[]>([]);

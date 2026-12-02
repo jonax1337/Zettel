@@ -283,7 +283,7 @@
         }
         toast.action(
           "Zugeordnet",
-          { label: "Rest als Skonto ausbuchen", onClick: () => push(`/expenses/${expense.id}?skonto=1`) },
+          { label: "Rest als Skonto ausbuchen", onClick: () => push(`/expenses/${expense.id}?discount=1`) },
           { variant: "success", description: `${centsToEur(preview.amountCent)} der Ausgabe bleiben offen.` },
         );
       },

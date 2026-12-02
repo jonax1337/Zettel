@@ -81,12 +81,14 @@ export function describeExportCounts(
   transactionCount = 0,
   flatRateCount = 0,
   assetCount = 0,
+  discountCount = 0,
 ): string {
   const parts: string[] = [];
   if (invoiceCount) parts.push(`${invoiceCount} ${pluralize(invoiceCount, "Rechnung", "Rechnungen")}`);
   if (expenseCount) {
     parts.push(`${expenseCount} ${pluralize(expenseCount, "Ausgabe", "Ausgaben")}`);
   }
+  if (discountCount) parts.push(`${discountCount} ${pluralize(discountCount, "Skonto", "Skonti")}`);
   if (transactionCount) parts.push(`${transactionCount} ${pluralize(transactionCount, "Vorgang", "Vorgänge")}`);
   if (flatRateCount) parts.push(`${flatRateCount} ${pluralize(flatRateCount, "Pauschale", "Pauschalen")}`);
   if (assetCount) parts.push(`${assetCount} ${pluralize(assetCount, "Anlagegut", "Anlagegüter")}`);

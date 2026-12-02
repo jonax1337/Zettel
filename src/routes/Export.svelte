@@ -56,6 +56,7 @@
   let preview = $state<{
     invoices: number;
     expenses: number;
+    expenseDiscounts: number;
     transactions: number;
     flatRates: number;
     assets: number;
@@ -118,7 +119,14 @@
     d.invoices.length + d.expenses.length + d.expenseDiscounts.length + d.transactions.length + d.flatRates.length + d.assets.length;
 
   const countsOf = (d: Documents) =>
-    describeExportCounts(d.invoices.length, d.expenses.length, d.transactions.length, d.flatRates.length, d.assets.length);
+    describeExportCounts(
+      d.invoices.length,
+      d.expenses.length,
+      d.transactions.length,
+      d.flatRates.length,
+      d.assets.length,
+      d.expenseDiscounts.length,
+    );
 
   $effect(() => {
     saveDatevExportSettings({ beraternr, mandantennr, bezeichnung });
@@ -139,6 +147,7 @@
           preview = {
             invoices: documents.invoices.length,
             expenses: documents.expenses.length,
+            expenseDiscounts: documents.expenseDiscounts.length,
             transactions: documents.transactions.length,
             flatRates: documents.flatRates.length,
             assets: documents.assets.length,
@@ -297,12 +306,19 @@
       </Button>
       {#if preview}
         <p class="text-[13px] text-muted-foreground" aria-live="polite">
-          {#if preview.invoices + preview.expenses + preview.transactions + preview.flatRates + preview.assets === 0}
+          {#if preview.invoices + preview.expenses + preview.expenseDiscounts + preview.transactions + preview.flatRates + preview.assets === 0}
             Keine exportierbaren Belege im gewählten Zeitraum.
           {:else}
             Im Zeitraum:
             <strong class="text-foreground"
-              >{describeExportCounts(preview.invoices, preview.expenses, preview.transactions, preview.flatRates, preview.assets)}</strong
+              >{describeExportCounts(
+                preview.invoices,
+                preview.expenses,
+                preview.transactions,
+                preview.flatRates,
+                preview.assets,
+                preview.expenseDiscounts,
+              )}</strong
             >
           {/if}
         </p>

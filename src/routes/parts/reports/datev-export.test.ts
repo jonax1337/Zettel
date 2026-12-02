@@ -142,5 +142,6 @@ describe("describeExportCounts with assets", () => {
   it("names the assets last", async () => {
     const { describeExportCounts } = await import("./datev-export");
     expect(describeExportCounts(1, 0, 0, 0, 2)).toBe("1 Rechnung + 2 Anlagegüter");
+    expect(describeExportCounts(0, 1, 0, 0, 0, 2)).toBe("1 Ausgabe + 2 Skonti");
   });
 });

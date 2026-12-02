@@ -20,7 +20,7 @@ import { wipeTables } from "./danger";
 const db = () => sqlite.current!;
 const at = (month: number, day: number) => Math.floor(new Date(2026, month - 1, day).getTime() / 1000);
 
-type SeedItem = { net: number; vatRate: number };
+type SeedItem = { net: number; vatRate: number; category?: string };
 
 /** An open expense of the given positions, dated 10 March 2026. */
 function seedExpense(items: SeedItem[], overrides: { reverseChargeType?: string } = {}): number {
@@ -37,8 +37,11 @@ function seedExpense(items: SeedItem[], overrides: { reverseChargeType?: string 
   const id = Number(lastInsertRowid);
   items.forEach((item, position) =>
     db()
-      .prepare("INSERT INTO expense_items (expense_id, position, description, vat_rate, line_total) VALUES (?, ?, 'Papier', ?, ?)")
-      .run(id, position, item.vatRate, item.net),
+      .prepare(
+        `INSERT INTO expense_items (expense_id, position, description, vat_rate, line_total, category_id)
+         VALUES (?, ?, 'Papier', ?, ?, (SELECT id FROM expense_categories WHERE name = ?))`,
+      )
+      .run(id, position, item.vatRate, item.net, item.category ?? null),
   );
   return id;
 }
@@ -65,6 +68,16 @@ describe("previewExpenseDiscount", () => {
     const id = await partlyPaidExpense();
 
     expect(await previewExpenseDiscount(id)).toEqual({ amountCent: 238, inputVatCent: 38, rejection: null, hasAsset: false });
+  });
+
+  it("takes back no Vorsteuer for a position whose category bars it", async () => {
+    const id = seedExpense([
+      { net: 10_000, vatRate: 19 },
+      { net: 10_000, vatRate: 19, category: "Geschenke über 50 €" },
+    ]);
+    await addExpensePayment({ expenseId: id, paidAt: at(3, 20), amountCent: 23_324 });
+
+    expect(await previewExpenseDiscount(id)).toMatchObject({ amountCent: 476, inputVatCent: 38 });
   });
 
   it("takes back no Vorsteuer for an expense from the time as Kleinunternehmer", async () => {
