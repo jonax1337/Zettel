@@ -30,7 +30,9 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::crypto;
-use crate::fs_export::{pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR};
+use crate::fs_export::{
+    pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR, TRANSACTION_DOCUMENTS_DIR,
+};
 use crate::paths::{
     app_config_dir, app_config_dir_static, app_data_dir, app_data_dir_static, documents_dir,
 };
@@ -40,18 +42,19 @@ use crate::tenants::{self, active_documents_root_for};
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
 /// highest migration version in `lib.rs` (a test in `lib.rs` checks the
 /// latter).
-pub(crate) const CURRENT_SCHEMA: u32 = 46;
+pub(crate) const CURRENT_SCHEMA: u32 = 47;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
 /// Tables whose `pdf_path` points at a PDF, and the folder of the documents
 /// root that holds such PDFs (the same names serve as ZIP folders).
-const PDF_SOURCES: [(&str, &str); 5] = [
+const PDF_SOURCES: [(&str, &str); 6] = [
     ("invoices", "Rechnungen"),
     ("offers", "Angebote"),
     ("reminders", "Mahnungen"),
     ("expenses", INCOMING_INVOICES_DIR),
     ("recurring_expenses", INCOMING_INVOICES_DIR),
+    ("transactions", TRANSACTION_DOCUMENTS_DIR),
 ];
 /// Folders of the documents root that a backup carries although no row holds
 /// an absolute path into them: vat_filings, annual_filings and zm_filings store their
@@ -2505,6 +2508,7 @@ mod tests {
             ("Angebote", "AN-1.pdf"),
             ("Mahnungen", "MA-1.pdf"),
             ("Eingangsrechnungen", "Acme/ER-1.pdf"),
+            ("Vorgaenge", "2026/Kassenbon.jpg"),
             ("Steuer", "UStVA/2026/protokoll.pdf"),
         ] {
             write_file(&documents.join(folder).join(file), folder.as_bytes());
@@ -2527,6 +2531,10 @@ mod tests {
         assert_eq!(
             fs::read(restored.join("Eingangsrechnungen/Acme/ER-1.pdf")).unwrap(),
             b"Eingangsrechnungen"
+        );
+        assert_eq!(
+            fs::read(restored.join("Vorgaenge/2026/Kassenbon.jpg")).unwrap(),
+            b"Vorgaenge"
         );
         assert_eq!(
             fs::read(restored.join("Steuer/UStVA/2026/protokoll.pdf")).unwrap(),
@@ -2694,6 +2702,39 @@ mod tests {
     }
 
     #[test]
+    fn full_restore_points_a_transaction_at_its_restored_beleg() {
+        let dirs = AppDirs::new("full-restore-transaction");
+        let elsewhere = dirs
+            .root
+            .path()
+            .join("old-machine/Zettel/Vorgaenge/2026/Kassenbon.jpg");
+        let pending = dirs.stage(RestoreMode::Full, Some(dirs.config.join("zettel.db")));
+        create_snapshot(&pending.join(DB_ENTRY), &[("transactions", &elsewhere)]);
+        write_file(&pending.join("Vorgaenge/2026/Kassenbon.jpg"), b"receipt");
+
+        apply_pending_full_restore(&dirs.data, &dirs.config, Some(&dirs.documents));
+
+        let restored = dirs.documents.join("Zettel/Vorgaenge/2026/Kassenbon.jpg");
+        assert_eq!(
+            pdf_path_of(&dirs.config.join("zettel.db"), "transactions"),
+            restored
+        );
+        assert_eq!(fs::read(&restored).unwrap(), b"receipt");
+    }
+
+    #[test]
+    fn a_backup_from_before_transactions_had_a_beleg_lists_no_stored_pdf_for_them() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions (id INTEGER PRIMARY KEY, description TEXT);
+             INSERT INTO transactions (description) VALUES ('Porto');",
+        )
+        .unwrap();
+
+        assert!(stored_pdfs(&conn).unwrap().is_empty());
+    }
+
+    #[test]
     fn each_document_folder_is_listed_once_although_expenses_and_templates_share_one() {
         let dirs = pdf_dirs();
 
@@ -2706,6 +2747,7 @@ mod tests {
         assert!(PDF_SOURCES
             .iter()
             .any(|(table, _)| *table == "recurring_expenses"));
+        assert!(dirs.contains(&TRANSACTION_DOCUMENTS_DIR));
     }
 
     #[test]

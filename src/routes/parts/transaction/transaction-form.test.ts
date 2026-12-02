@@ -40,6 +40,7 @@ describe("transaction form", () => {
       counterparty: null,
       description: "Parken",
       notes: null,
+      pdfPath: "/docs/Vorgaenge/2026/bon.jpg",
     } as Transaction;
 
     expect(inputFromForm(formFromTransaction(stored))).toMatchObject({
@@ -52,6 +53,7 @@ describe("transaction form", () => {
       counterparty: "",
       description: "Parken",
       notes: "",
+      pdfPath: "/docs/Vorgaenge/2026/bon.jpg",
     });
   });
 });

@@ -18,7 +18,7 @@ Die **generierten PDFs und Backups** liegen unter einem Dokumente-Root im Ordner
 - Sandbox: `<Dokumente>/Zettel-Sandbox`
 - Eigener Mandant: `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>`
 
-Darunter liegen `Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/` (eingelesene Lieferanten-PDFs, der Ordnername ist unverändert) und `Backups/`.
+Darunter liegen `Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/` (eingelesene Lieferanten-PDFs, der Ordnername ist unverändert), `Vorgaenge/<Jahr>/` (Belege von Vorgängen, nach dem Zahlungsjahr) und `Backups/`.
 
 Die **PDF-Vorschau** von Entwürfen („PDF-Vorschau“ bei Rechnungs-, Stornorechnungs- und Angebotsentwürfen) schreibt ihre Dateien nicht dorthin, sondern in den Cache-Ordner der App unter `pdf-preview/`:
 
@@ -59,7 +59,7 @@ Das Änderungsprotokoll überlebt die Funktion „Daten löschen“ (Einstellung
 
 „Daten löschen“ entfernt außerdem nur Datensätze in der Datenbank. Nicht berührt werden:
 
-- die erzeugten PDFs (`Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/`) und alle Backups in `Backups/`
+- die erzeugten PDFs (`Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/`, `Vorgaenge/`) und alle Backups in `Backups/`
 - das **unverschlüsselte** Sicherheits-Backup `pre-wipe-…zip`, das Zettel vor dem Löschen in den Backup-Ordner schreibt; es enthält die Daten von vor dem Löschen im Klartext
 - die vorherige Datenbank `zettel.db.bak` nach einer Vollwiederherstellung
 

@@ -84,6 +84,7 @@ const vorgang = (overrides: Partial<TransactionInput>): TransactionInput => ({
   counterparty: null,
   description: "Vorgang",
   notes: null,
+  pdfPath: null,
   ...overrides,
 });
 

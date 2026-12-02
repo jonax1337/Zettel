@@ -22,6 +22,8 @@ export type TransactionFormState = {
   counterparty: string;
   description: string;
   notes: string;
+  /** The stored Beleg; a file still to be copied is held by the page until it saves. */
+  pdfPath: string | null;
 };
 
 export const WHOLE_YEAR = "";
@@ -41,6 +43,7 @@ export function emptyTransactionForm(todayIso: string): TransactionFormState {
     counterparty: "",
     description: "",
     notes: "",
+    pdfPath: null,
   };
 }
 
@@ -60,6 +63,7 @@ export function formFromTransaction(t: Transaction): TransactionFormState {
     counterparty: t.counterparty ?? "",
     description: t.description,
     notes: t.notes ?? "",
+    pdfPath: t.pdfPath,
   };
 }
 
@@ -84,5 +88,6 @@ export function inputFromForm(form: TransactionFormState): TransactionInput {
     counterparty: form.counterparty,
     description: form.description,
     notes: form.notes,
+    pdfPath: form.pdfPath,
   };
 }

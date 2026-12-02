@@ -98,6 +98,8 @@ export type TransactionInput = {
   counterparty: string | null;
   description: string;
   notes: string | null;
+  /** Stored path of the Beleg; null without one. */
+  pdfPath: string | null;
 };
 
 export type TransactionErrors = Partial<Record<keyof TransactionInput, string>>;

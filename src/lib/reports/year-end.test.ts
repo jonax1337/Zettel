@@ -40,6 +40,15 @@ function expense(status: string, issuedAt: number, pdfPath: string | null = null
   }
 }
 
+function transaction(kind: string, paidAt: number, pdfPath: string | null = null): void {
+  const isTax = kind === "tax_payment" || kind === "tax_refund";
+  db()
+    .prepare(
+      "INSERT INTO transactions (kind, paid_at, amount_cent, description, tax_type, period_year, pdf_path) VALUES (?, ?, 100, 'Vorgang', ?, ?, ?)",
+    )
+    .run(kind, paidAt, isTax ? "vat" : null, isTax ? YEAR : null, pdfPath);
+}
+
 beforeEach(() => {
   sqlite.current = migratedDatabase();
   db().prepare("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Kunde')").run();
@@ -78,6 +87,20 @@ describe("loadYearEndFacts", () => {
   });
 });
 
+describe("loadYearEndFacts for Vorgänge", () => {
+  it("counts the year's other income and expenses without a Beleg, not private movements or tax payments", async () => {
+    transaction("expense", at(YEAR, 3, 1));
+    transaction("income", at(YEAR, 4, 1));
+    transaction("expense", at(YEAR, 5, 1), "/docs/Vorgaenge/2025/bon.jpg");
+    transaction("private_withdrawal", at(YEAR, 6, 1));
+    transaction("tax_payment", at(YEAR, 7, 1));
+    transaction("expense", at(YEAR - 1, 12, 31));
+    transaction("expense", at(YEAR + 1, 1, 1));
+
+    expect((await loadYearEndFacts(YEAR, NOW)).transactionsWithoutDocument).toBe(2);
+  });
+});
+
 describe("loadYearEndFacts under Regelbesteuerung", () => {
   it("brings the Umsatzsteuererklärung once the year is not wholly under the Kleinunternehmer rule", async () => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
@@ -95,6 +118,12 @@ describe("loadYearArchive", () => {
     invoice("cancelled", at(YEAR, 4, 1), "/docs/Rechnungen/cancelled.pdf");
     expense("paid", at(YEAR, 12, 30), "/docs/Eingangsrechnungen/paid-next-year.pdf", at(YEAR + 1, 1, 3));
     expense("open", at(YEAR, 5, 1));
+    transaction("expense", at(YEAR, 6, 1), "/docs/Vorgaenge/2025/kassenbon.jpg");
+    transaction("expense", at(YEAR, 6, 2));
+    transaction("tax_payment", at(YEAR - 1, 12, 31), "/docs/Vorgaenge/2024/bescheid.pdf");
+    transaction("tax_payment", at(YEAR + 1, 1, 1), "/docs/Vorgaenge/2026/bescheid.pdf");
+    transaction("tax_payment", at(YEAR + 1, 1, 5), "/docs/Vorgaenge/2026/zehn-tage.pdf");
+    db().prepare("UPDATE transactions SET books_in_prior_year = 1 WHERE pdf_path LIKE '%zehn-tage.pdf'").run();
     db()
       .prepare("INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen, protocol_path) VALUES (?, '41', 1, 'other', 0, '{}', ?)")
       .run(YEAR, "Steuer/UStVA/2025/q1.pdf");
@@ -109,6 +138,8 @@ describe("loadYearArchive", () => {
       "/docs/Rechnungen/cancelled.pdf",
       "/docs/Rechnungen/issued.pdf",
       "/docs/Rechnungen/paid-in-january.pdf",
+      "/docs/Vorgaenge/2025/kassenbon.jpg",
+      "/docs/Vorgaenge/2026/zehn-tage.pdf",
       "Steuer/UStVA/2025/q1.pdf",
     ]);
     expect(archive.texts.map((t) => t.name)).toEqual([
@@ -120,6 +151,7 @@ describe("loadYearArchive", () => {
       "UStVA/UStVA_2025-Q4.csv",
     ]);
     expect(archive.texts[0].content).toContain("Jahresarchiv 2025 aus Zettel, erstellt am 30.11.2026.");
+    expect(archive.texts[0].content).toContain("Die Belege der Vorgänge, die in der Anlage EÜR 2025 zählen");
   });
 
   it("adds each Zusammenfassende Meldung with lines and the ZM protocols", async () => {

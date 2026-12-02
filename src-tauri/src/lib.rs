@@ -116,6 +116,11 @@ fn build_migrations() -> Vec<Migration> {
             "v0.27_recurring_expenses",
             "0045_v0.27_recurring_expenses"
         ),
+        (
+            47,
+            "v0.27_transaction_documents",
+            "0046_v0.27_transaction_documents"
+        ),
     ]
 }
 
@@ -202,6 +207,7 @@ pub fn run() {
             fs_export::import_filing_protocol,
             year_archive::write_year_archive,
             fs_export::import_expense_pdf,
+            fs_export::import_transaction_document,
             fs_export::archive_pdf_version,
             fs_export::restore_pdf_version,
             fs_export::list_pdf_versions,

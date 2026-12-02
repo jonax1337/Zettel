@@ -79,6 +79,20 @@ function documentsCheck({ expensesWithoutDocument }: YearEndFacts): YearEndCheck
   };
 }
 
+/** Only a hint: the tax authority expects a Beleg for business income and expenses, but Zettel cannot tell which Vorgang had none. */
+function transactionDocumentsNote({ transactionsWithoutDocument: missing, year }: YearEndFacts): YearEndCheck[] {
+  if (missing === 0) return [];
+  return [
+    {
+      id: "transaction-documents",
+      state: "note",
+      title: `${count(missing, "Vorgang", "Vorgänge")} aus ${year} ohne Beleg`,
+      detail: "Gemeint sind sonstige Einnahmen und Ausgaben. Hänge den Kassenbon oder die Quittung an; Privatbewegungen und Steuerzahlungen brauchen keinen.",
+      link: { label: "Vorgänge", href: "/transactions" },
+    },
+  ];
+}
+
 function unpaidNote({ unpaidInvoices, unpaidExpenses, year }: YearEndFacts): YearEndCheck[] {
   if (unpaidInvoices + unpaidExpenses === 0) return [];
   const parts = [
@@ -225,6 +239,7 @@ export function yearEndChecks(facts: YearEndFacts, currentYear: number): YearEnd
     bankCheck(facts),
     draftsCheck(facts),
     documentsCheck(facts),
+    ...transactionDocumentsNote(facts),
     ...unpaidNote(facts),
     vatReturnsCheck(facts),
     ...zmCheck(facts),
