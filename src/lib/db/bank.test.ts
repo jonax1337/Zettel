@@ -12,6 +12,7 @@ import {
   assignBookingToInvoice,
   bookingState,
   countOpenBankBookings,
+  createExpenseFromTemplate,
   getBankBooking,
   importBankBookings,
   linkBookingToTransaction,
@@ -22,7 +23,9 @@ import {
   setBankBookingIgnored,
   unlinkBankBooking,
 } from "./bank";
-import { bankBookingKey, type Booking } from "$lib/bank/match";
+import { createRecurringExpense, listRecurringExpenses, type RecurringExpenseFormInput } from "./recurring-expenses";
+import { bankBookingKey, suggestTemplates, type Booking } from "$lib/bank/match";
+import { toUnix } from "$lib/utils/date";
 
 const db = () => sqlite.current!;
 const IBAN = "DE02120300000000202051";
@@ -294,5 +297,117 @@ describe("listBankBookings and countOpenBankBookings", () => {
     expect((await listBankBookings({ state: "ignored" })).map((r) => r.amountCent)).toEqual([-200]);
     expect((await listBankBookings({ search: "toner" })).map((r) => r.amountCent)).toEqual([-5_000]);
     expect(await listBankBookings({ year: 2025 })).toEqual([]);
+  });
+});
+
+describe("createExpenseFromTemplate", () => {
+  const day = (month: number, date: number) => toUnix(new Date(2026, month - 1, date));
+  const rentTemplate = (overrides: Partial<RecurringExpenseFormInput> = {}) =>
+    createRecurringExpense({
+      name: "Büromiete",
+      vendorId: 1,
+      interval: "monthly",
+      startDate: day(3, 1),
+      paymentTermsDays: 14,
+      reverseChargeType: "none",
+      supplyKind: "services",
+      notes: null,
+      pdfPath: null,
+      active: true,
+      items: [{ description: "Miete", category: null, datevAccount: null, quantity: 1, unit: "Monat", unitPrice: 10_000, vatRate: 19 }],
+      ...overrides,
+    });
+  const rentBooking = (overrides: Partial<Booking> = {}) =>
+    importBankBookings([booking({ amountCent: -11_900, partyName: "Vermieter", purpose: "Miete März", valutaDate: "2026-03-03", ...overrides })], "camt053");
+  const expenses = () =>
+    db().prepare("SELECT id, issue_date, status, total FROM expenses ORDER BY id").all() as { id: number; issue_date: number; status: string; total: number }[];
+  const templateSchedule = (id: number) =>
+    db().prepare("SELECT next_due_date FROM recurring_expenses WHERE id = ?").all(id)[0] as { next_due_date: number };
+
+  it("creates the expense on the booking date, pays it with the booking and advances the template", async () => {
+    const templateId = await rentTemplate();
+    await rentBooking();
+    const { id: bookingId } = await onlyBooking();
+
+    const expenseId = await createExpenseFromTemplate(bookingId, templateId);
+
+    expect(expenses()).toEqual([{ id: expenseId, issue_date: day(3, 3), status: "paid", total: 11_900 }]);
+    expect((await onlyBooking()).state).toBe("assigned");
+    expect((await listBookingLinks((await onlyBooking()).bookingKey)).map((l) => [l.kind, l.targetId])).toEqual([["expense", expenseId]]);
+    expect(templateSchedule(templateId).next_due_date).toBe(day(4, 1));
+  });
+
+  it("is suggested for the stored booking of the same amount, and only for that one", async () => {
+    const templateId = await rentTemplate();
+    await rentBooking();
+    await importBankBookings([booking({ amountCent: -4_200, transactionId: "ref-5", valutaDate: "2026-03-05" })], "camt053");
+    const templates = await listRecurringExpenses();
+    const bookings = await listBankBookings();
+
+    const suggestedFor = (cent: number) =>
+      suggestTemplates(bookings.find((b) => b.amountCent === cent)!, templates, { expenses: [], vendorIbans: new Map() }).map(
+        (c) => c.template.id,
+      );
+
+    expect(suggestedFor(-11_900)).toEqual([templateId]);
+    expect(suggestedFor(-4_200)).toEqual([]);
+  });
+
+  it("takes the expense back when paying it with the booking fails", async () => {
+    const templateId = await rentTemplate();
+    await rentBooking();
+    const { id: bookingId } = await onlyBooking();
+    sqlite.beforeExecute = (query) => {
+      if (query.includes("INSERT INTO expense_payments")) throw new Error("disk full");
+    };
+
+    try {
+      await expect(createExpenseFromTemplate(bookingId, templateId)).rejects.toThrow("disk full");
+    } finally {
+      sqlite.beforeExecute = null;
+    }
+
+    expect(expenses()).toEqual([]);
+    expect(templateSchedule(templateId).next_due_date).toBe(day(3, 1));
+    expect((await onlyBooking()).state).toBe("open");
+  });
+
+  it("does not move the schedule of a template that is not due yet", async () => {
+    const templateId = await rentTemplate({ startDate: day(4, 1) });
+    await rentBooking();
+
+    await createExpenseFromTemplate((await onlyBooking()).id, templateId);
+
+    expect(templateSchedule(templateId).next_due_date).toBe(day(4, 1));
+    expect(expenses()).toHaveLength(1);
+  });
+
+  it("creates nothing the second time, because the booking is assigned by then", async () => {
+    const templateId = await rentTemplate();
+    await rentBooking();
+    const { id: bookingId } = await onlyBooking();
+
+    const results = await Promise.allSettled([
+      createExpenseFromTemplate(bookingId, templateId),
+      createExpenseFromTemplate(bookingId, templateId),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await expect(createExpenseFromTemplate(bookingId, templateId)).rejects.toThrow("bereits vollständig zugeordnet");
+
+    expect(expenses()).toHaveLength(1);
+  });
+
+  it("only pays with money paid out, and not with an ignored booking", async () => {
+    const templateId = await rentTemplate();
+    await rentBooking({ amountCent: 11_900 });
+    const { id: incomingId } = await onlyBooking();
+    await expect(createExpenseFromTemplate(incomingId, templateId)).rejects.toThrow("Geldausgang");
+
+    await importBankBookings([booking({ amountCent: -11_900, transactionId: "ref-9", valutaDate: "2026-03-04" })], "camt053");
+    const outgoing = (await listBankBookings()).find((b) => b.amountCent < 0)!;
+    await setBankBookingIgnored(outgoing.id, true);
+    await expect(createExpenseFromTemplate(outgoing.id, templateId)).rejects.toThrow("kein Betriebsvorgang");
+
+    expect(expenses()).toEqual([]);
   });
 });

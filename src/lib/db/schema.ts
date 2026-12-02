@@ -307,6 +307,43 @@ export type RecurringInvoice = typeof recurringInvoices.$inferSelect;
 export type RecurringInvoiceItem = typeof recurringInvoiceItems.$inferSelect;
 export type RecurringInterval = RecurringInvoice["interval"];
 
+export const recurringExpenses = sqliteTable("recurring_expenses", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  vendorId: integer("vendor_id").notNull(),
+  interval: text("interval", { enum: ["monthly", "quarterly", "yearly"] }).notNull(),
+  startDate: integer("start_date").notNull(),
+  nextDueDate: integer("next_due_date").notNull(),
+  lastGeneratedAt: integer("last_generated_at"),
+  paymentTermsDays: integer("payment_terms_days"),
+  reverseChargeType: text("reverse_charge_type", { enum: ["none", "intra_eu", "third_country"] })
+    .notNull()
+    .default("none"),
+  supplyKind: text("supply_kind", { enum: ["goods", "services"] }).notNull().default("services"),
+  notes: text("notes"),
+  pdfPath: text("pdf_path"),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at").notNull().default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at").notNull().default(sql`(unixepoch())`),
+});
+
+export const recurringExpenseItems = sqliteTable("recurring_expense_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  recurringId: integer("recurring_id").notNull(),
+  position: integer("position").notNull(),
+  description: text("description").notNull().default(""),
+  category: text("category"),
+  categoryId: integer("category_id"),
+  datevAccount: text("datev_account"),
+  quantity: real("quantity").notNull().default(1),
+  unit: text("unit").notNull().default("Stk"),
+  unitPrice: integer("unit_price").notNull().default(0),
+  vatRate: integer("vat_rate").notNull().default(19),
+});
+
+export type RecurringExpense = typeof recurringExpenses.$inferSelect;
+export type RecurringExpenseItem = typeof recurringExpenseItems.$inferSelect;
+
 export const offers = sqliteTable("offers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   number: text("number").notNull().unique(),

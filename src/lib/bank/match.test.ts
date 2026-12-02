@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ExpenseListRow } from "$lib/db/expenses";
 import type { InvoiceListRow } from "$lib/db/invoices";
+import type { RecurringExpenseListRow } from "$lib/db/recurring-expenses";
 import type { TransactionListRow } from "$lib/db/transactions";
 import {
   bankBookingKey,
   bookingKeys,
   suggestMatches,
+  suggestTemplates,
   unambiguousMatch,
   type Booking,
   type MatchBooking,
@@ -232,5 +234,93 @@ describe("unambiguousMatch", () => {
 
   it("is none with only probable candidates", () => {
     expect(unambiguousMatch(suggestMatches(booking(), sources({ invoices: [invoice()] })))).toBeNull();
+  });
+});
+
+function recurringExpense(overrides: Partial<RecurringExpenseListRow> = {}): RecurringExpenseListRow {
+  return {
+    id: 1,
+    name: "Büromiete",
+    vendorId: 1,
+    vendorName: "Vermieter GmbH",
+    totalCent: 5_950,
+    active: true,
+    nextDueDate: BOOKED_ON,
+    lastGeneratedAt: null,
+    ...overrides,
+  } as RecurringExpenseListRow;
+}
+
+describe("suggestTemplates", () => {
+  const paidOut = (overrides: Partial<MatchBooking> = {}) => booking({ openCent: -5_950, ...overrides });
+  const confidencesOf = (b: MatchBooking, templates: RecurringExpenseListRow[], ibans = new Map<number, string>()) =>
+    suggestTemplates(b, templates, sources({ vendorIbans: ibans })).map((c) => c.confidence);
+
+  it("suggests a template of the same gross amount for money paid out", () => {
+    const found = suggestTemplates(paidOut(), [recurringExpense()], sources());
+
+    expect(found).toEqual([
+      { template: recurringExpense(), confidence: "low", reason: "Betrag entspricht der Vorlage" },
+    ]);
+  });
+
+  it("ranks the IBAN of the vendor above its name above the amount alone", () => {
+    const templates = [
+      recurringExpense({ id: 1, vendorId: 1, vendorName: "Andere AG" }),
+      recurringExpense({ id: 2, vendorId: 2, vendorName: "Vermieter GmbH" }),
+      recurringExpense({ id: 3, vendorId: 3, vendorName: "Dritte KG" }),
+    ];
+    const ibans = new Map([[3, "DE89370400440532013000"]]);
+
+    const found = suggestTemplates(
+      paidOut({ partyName: "Vermieter GmbH Berlin", partyIban: "DE89370400440532013000" }),
+      templates,
+      sources({ vendorIbans: ibans }),
+    );
+
+    expect(found.map((c) => [c.template.id, c.confidence])).toEqual([
+      [3, "high"],
+      [2, "medium"],
+      [1, "low"],
+    ]);
+  });
+
+  it("tolerates a cent of rounding and nothing more", () => {
+    expect(confidencesOf(paidOut({ openCent: -5_951 }), [recurringExpense()])).toEqual(["low"]);
+    expect(confidencesOf(paidOut({ openCent: -5_952 }), [recurringExpense()])).toEqual([]);
+  });
+
+  it("skips paused templates, credit notes and templates of another amount", () => {
+    expect(
+      confidencesOf(paidOut(), [
+        recurringExpense({ active: false }),
+        recurringExpense({ totalCent: -5_950 }),
+        recurringExpense({ totalCent: 5_000 }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("suggests nothing for money received or a booking in another currency", () => {
+    expect(confidencesOf(booking({ openCent: 5_950 }), [recurringExpense()])).toEqual([]);
+    expect(confidencesOf(paidOut({ currency: "USD" }), [recurringExpense()])).toEqual([]);
+  });
+
+  it("uses what is still open of a partly assigned booking", () => {
+    expect(confidencesOf(paidOut({ openCent: -2_000 }), [recurringExpense()])).toEqual([]);
+  });
+
+  it("leaves a template out while an open expense of its vendor fits the amount", () => {
+    const open = sources({ expenses: [expense({ vendorId: 1, total: 5_950 })] });
+    const otherVendor = sources({ expenses: [expense({ vendorId: 2, total: 5_950 })] });
+
+    expect(suggestTemplates(paidOut(), [recurringExpense()], open)).toEqual([]);
+    expect(suggestTemplates(paidOut(), [recurringExpense()], otherVendor)).toHaveLength(1);
+  });
+
+  it("leaves a template out for a booking in a period it has generated", () => {
+    const generated = recurringExpense({ nextDueDate: BOOKED_ON + 30 * DAY, lastGeneratedAt: BOOKED_ON - DAY });
+
+    expect(confidencesOf(paidOut(), [generated])).toEqual([]);
+    expect(confidencesOf(paidOut(), [{ ...generated, lastGeneratedAt: null }])).toEqual(["low"]);
   });
 });

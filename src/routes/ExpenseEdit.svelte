@@ -42,7 +42,7 @@
     focusFirstInvalid,
     toast,
   } from "$lib/ui";
-  import { Package, Plus, Trash2, X } from "$lib/brand-icons";
+  import { Package, Plus, Repeat, Trash2, X } from "$lib/brand-icons";
   import { fetchEditTarget, parseId } from "./parts/entity/edit-target";
   import { centsToPriceText } from "./parts/entity/format";
   import { vatRateForNewItem } from "$lib/utils/vat";
@@ -618,11 +618,15 @@
     back={bookingId !== null ? { href: BANK_ROUTE, label: "Bank-Abgleich" } : { href: "/expenses", label: "Ausgaben" }}
   >
     {#snippet actions()}
-      {#if canCancel || canDelete}
+      {#if id !== null}
         <DropdownMenu>
           {#snippet trigger()}
             <MoreActionsTrigger />
           {/snippet}
+          <DropdownItem onSelect={() => push(`/recurring-expenses/new?fromExpense=${id}`)}>
+            <Repeat />
+            Als wiederkehrende Ausgabe anlegen
+          </DropdownItem>
           {#if canCancel}
             <DropdownItem destructive onSelect={() => (confirmCancelOpen = true)}>
               <X />

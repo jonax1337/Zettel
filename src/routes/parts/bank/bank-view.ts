@@ -2,7 +2,8 @@ import type { BankBookingRow, BankBookingState, BankImportResult, BookingLink } 
 import { expenseOpenCent } from "$lib/db/expense-payments";
 import { openBalanceCent } from "$lib/db/invoice-lifecycle";
 import type { TransactionKind, Vendor } from "$lib/db/schema";
-import { expenseFitsBooking, invoiceFitsBooking, isPayableExpense, isPayableInvoice, type MatchCandidate, type MatchConfidence, type MatchSources, type MatchTarget } from "$lib/bank/match";
+import { expenseFitsBooking, invoiceFitsBooking, isPayableExpense, isPayableInvoice, type MatchCandidate, type MatchConfidence, type MatchSources, type MatchTarget, type TemplateCandidate } from "$lib/bank/match";
+import type { RecurringExpenseListRow } from "$lib/db/recurring-expenses";
 import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
 import { formatMoney } from "$lib/utils/currency";
 import { formatDate, toIsoDate } from "$lib/utils/date";
@@ -81,8 +82,19 @@ export function targetKey(target: MatchTarget): string {
   }
 }
 
-export function candidateNote(candidate: MatchCandidate): string {
+export function candidateNote(candidate: MatchCandidate | TemplateCandidate): string {
   return `${CONFIDENCE_LABEL[candidate.confidence]}: ${candidate.reason}`;
+}
+
+/** A recurring expense as a suggestion: "Miete Büro · Vermieter GmbH" over "850,00 €, fällig 01.12.2026". */
+export function templateParts(template: Pick<RecurringExpenseListRow, "name" | "vendorName" | "totalCent" | "nextDueDate">): {
+  title: string;
+  amount: string;
+} {
+  return {
+    title: `${template.name} · ${template.vendorName}`,
+    amount: `${centsToEur(template.totalCent)}, fällig ${formatDate(template.nextDueDate)}`,
+  };
 }
 
 /** "3 neu, 2 schon vorhanden" after an import. */

@@ -1,6 +1,7 @@
 import { containsPattern, execute, select, toSqlBool } from "./client";
 import { addExpensePayment, deleteExpensePayment, expenseOpenCent } from "./expense-payments";
 import { addPayment, deletePayment, invoiceOpenBalanceCent } from "./invoice-payments";
+import { generateExpenseDatedAt } from "./recurring-expenses";
 import type { BankAccount, BankTransaction, InvoicePaymentSource, TransactionKind } from "./schema";
 import { bookingKeys, expenseFitsBooking, invoiceFitsBooking, type Booking } from "$lib/bank/match";
 import { isIncoming, transactionReference } from "$lib/transactions/rules";
@@ -313,6 +314,28 @@ export async function assignBookingToExpense(bookingId: number, expenseId: numbe
     notes: booking.purpose || null,
     bankTransactionId: booking.bookingKey,
   });
+}
+
+/**
+ * Creates the expense a recurring expense stands for, dated on the booking, and pays it with the
+ * booking. Only a money-out booking in EUR qualifies. `requireBooking` is the guard against a second
+ * click: once the first run has assigned the booking, the second finds it fully assigned and stops
+ * before it creates anything.
+ */
+export async function createExpenseFromTemplate(bookingId: number, templateId: number): Promise<number> {
+  const booking = await requireBooking(bookingId);
+  if (booking.openCent >= 0 || booking.currency !== "EUR") {
+    throw new Error("Nur ein Geldausgang in EUR kann eine Ausgabe aus einer Vorlage bezahlen.");
+  }
+  const generated = await generateExpenseDatedAt(templateId, booking.bookedOn);
+  try {
+    await assignBookingToExpense(bookingId, generated.expenseId);
+  } catch (error) {
+    // Left open, the expense would be paid a second time by the next attempt.
+    await generated.revert();
+    throw error;
+  }
+  return generated.expenseId;
 }
 
 /** Why a Vorgang cannot stand for (part of) the booking, or null when it can. */

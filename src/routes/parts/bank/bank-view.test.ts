@@ -14,6 +14,7 @@ import {
   netForGross,
   prefillKind,
   targetLabel,
+  templateParts,
   transactionFormFromBooking,
   vendorForBooking,
   vendorIbanMap,
@@ -166,5 +167,14 @@ describe("texts", () => {
       { amountCent: -1_000, state: "partial" },
     ]);
     expect(segments.map((s) => s.value?.replace(/\u00a0/g, " "))).toEqual([undefined, "119,00 €", "60,00 €", "2"]);
+  });
+});
+
+describe("templateParts", () => {
+  it("names the template with its vendor, its gross amount and its next due date", () => {
+    const parts = templateParts({ name: "Büromiete", vendorName: "Vermieter GmbH", totalCent: 85_000, nextDueDate: BOOKED_ON });
+
+    expect(parts.title).toBe("Büromiete · Vermieter GmbH");
+    expect(parts.amount.replace(/\u00a0/g, " ")).toBe("850,00 €, fällig 2.3.2026");
   });
 });

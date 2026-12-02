@@ -2,6 +2,7 @@ import { openBalanceCent } from "$lib/db/invoice-lifecycle";
 import type { InvoiceListRow } from "$lib/db/invoices";
 import type { OfferListRow } from "$lib/db/offers";
 import type { ExpenseListRow } from "$lib/db/expenses";
+import type { RecurringExpenseListRow } from "$lib/db/recurring-expenses";
 import type { TransactionListRow } from "$lib/db/transactions";
 import type { FlatRate } from "$lib/db/schema";
 import type { AssetRecord } from "$lib/db/assets";
@@ -104,6 +105,26 @@ export function expenseSummary(rows: ExpenseSummaryRow[]): SummarySegment[] {
       label: "offen",
       value: money(rows.filter((r) => r.status === "open" || r.status === "partial").map(openAmount)),
     },
+  ];
+}
+
+export type RecurringExpenseSummaryRow = Pick<RecurringExpenseListRow, "active" | "interval" | "totalCent">;
+
+const GENERATIONS_PER_YEAR: Record<RecurringExpenseSummaryRow["interval"], number> = {
+  monthly: 12,
+  quarterly: 4,
+  yearly: 1,
+};
+
+/** What the active templates cost in a year, from the gross amount of one generated expense each. */
+export function recurringExpenseSummary(rows: RecurringExpenseSummaryRow[]): SummarySegment[] {
+  const yearly = (r: RecurringExpenseSummaryRow): MoneyAmount => ({
+    currency: "EUR",
+    cents: r.totalCent * GENERATIONS_PER_YEAR[r.interval],
+  });
+  return [
+    { label: count(rows.length, "Vorlage", "Vorlagen") },
+    { label: "pro Jahr", value: money(rows.filter((r) => r.active).map(yearly)) },
   ];
 }
 

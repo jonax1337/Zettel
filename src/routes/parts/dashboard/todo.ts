@@ -2,6 +2,7 @@ import type { FollowUpGroup } from "$lib/dashboard/follow-up";
 import type { FollowUpItem } from "$lib/dashboard/queries";
 import type { DraftSummary } from "$lib/dashboard/overview-queries";
 import type { RecurringListRow } from "$lib/db/recurring";
+import type { RecurringExpenseListRow } from "$lib/db/recurring-expenses";
 import {
   CURRENT_YEAR_LIMIT_CENT,
   CURRENT_YEAR_LIMIT_LABEL,
@@ -25,7 +26,8 @@ export type TodoUrgency = "late" | "due" | "calm";
 
 export type TodoAction =
   | { kind: "link"; label: string; href: string }
-  | { kind: "generate"; label: string; recurringId: number };
+  | { kind: "generate"; label: string; recurringId: number }
+  | { kind: "generate-expense"; label: string; recurringExpenseId: number };
 
 export type TodoItem = {
   id: string;
@@ -43,6 +45,7 @@ export type TodoSources = {
   /** Days since the oldest open invoice fell due; null without open invoices. */
   oldestDaysOverdue: number | null;
   dueTemplates: Pick<RecurringListRow, "id" | "name" | "customerName" | "nextDueDate">[];
+  dueExpenseTemplates: Pick<RecurringExpenseListRow, "id" | "name" | "vendorName" | "totalCent" | "nextDueDate">[];
   expiringOffersCount: number;
   followUps: FollowUpItem[];
   drafts: DraftSummary;
@@ -88,26 +91,38 @@ function overdueInvoices({ overdue, oldestDaysOverdue }: TodoSources): TodoItem[
   ];
 }
 
-function dueTemplateTitle(template: TodoSources["dueTemplates"][number], daysUntil: number): string {
-  const when =
-    daysUntil < 0
-      ? `seit ${count(-daysUntil, "Tag", "Tagen")} fällig`
-      : daysUntil === 0
-        ? "heute fällig"
-        : `am ${formatDate(template.nextDueDate)} fällig`;
-  return `Serie „${template.name}“ ist ${when}`;
+/** Days from today to the due date, negative once it has passed. */
+function daysUntilDue(nextDueDate: number, now: number): number {
+  return Math.round((nextDueDate - startOfDayUnix(new Date(now * 1000))) / SECONDS_PER_DAY);
+}
+
+function dueWhen(nextDueDate: number, daysUntil: number): string {
+  if (daysUntil < 0) return `seit ${count(-daysUntil, "Tag", "Tagen")} fällig`;
+  return daysUntil === 0 ? "heute fällig" : `am ${formatDate(nextDueDate)} fällig`;
 }
 
 function dueTemplates({ dueTemplates: templates, now }: TodoSources): TodoItem[] {
-  const today = startOfDayUnix(new Date(now * 1000));
   return templates.map((template) => {
-    const daysUntil = Math.round((template.nextDueDate - today) / SECONDS_PER_DAY);
+    const daysUntil = daysUntilDue(template.nextDueDate, now);
     return {
       id: `recurring-${template.id}`,
       urgency: daysUntil < 0 ? "late" : "due",
-      title: dueTemplateTitle(template, daysUntil),
+      title: `Serie „${template.name}“ ist ${dueWhen(template.nextDueDate, daysUntil)}`,
       detail: template.customerName,
       action: { kind: "generate", label: "Jetzt erzeugen", recurringId: template.id },
+    };
+  });
+}
+
+function dueExpenseTemplates({ dueExpenseTemplates: templates, now }: TodoSources): TodoItem[] {
+  return templates.map((template) => {
+    const daysUntil = daysUntilDue(template.nextDueDate, now);
+    return {
+      id: `recurring-expense-${template.id}`,
+      urgency: daysUntil < 0 ? "late" : "due",
+      title: `Wiederkehrende Ausgabe „${template.name}“ ist ${dueWhen(template.nextDueDate, daysUntil)}`,
+      detail: `${template.vendorName} · ${centsToEur(template.totalCent)}`,
+      action: { kind: "generate-expense", label: "Jetzt erzeugen", recurringExpenseId: template.id },
     };
   });
 }
@@ -422,6 +437,7 @@ export function buildTodoItems(sources: TodoSources): TodoItem[] {
     ...dueSpecialPrepayment(sources),
     ...kleinunternehmerLimit(sources),
     ...dueTemplates(sources),
+    ...dueExpenseTemplates(sources),
     ...expiringOffers(sources),
     ...followUpItems(sources),
     ...unbilledTime(sources),

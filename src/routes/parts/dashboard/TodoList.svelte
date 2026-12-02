@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button } from "$lib/ui";
   import { generateInvoiceAndOpen, generatingRecurringIds } from "../entity/recurring";
+  import { generateExpenseAndOpen, generatingRecurringExpenseIds } from "../entity/recurring-expense";
   import type { TodoItem, TodoUrgency } from "./todo";
 
   type Props = {
@@ -49,6 +50,16 @@
                 size="sm"
                 disabled={generatingRecurringIds.has(recurringId)}
                 onclick={() => generateInvoiceAndOpen(recurringId)}
+              >
+                {item.action.label}
+              </Button>
+            {:else if item.action.kind === "generate-expense"}
+              {@const recurringExpenseId = item.action.recurringExpenseId}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={generatingRecurringExpenseIds.has(recurringExpenseId)}
+                onclick={() => generateExpenseAndOpen(recurringExpenseId)}
               >
                 {item.action.label}
               </Button>

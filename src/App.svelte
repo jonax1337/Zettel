@@ -14,6 +14,8 @@
   import OfferDetail from "./routes/OfferDetail.svelte";
   import RecurringList from "./routes/RecurringList.svelte";
   import RecurringEdit from "./routes/RecurringEdit.svelte";
+  import RecurringExpensesList from "./routes/RecurringExpensesList.svelte";
+  import RecurringExpenseEdit from "./routes/RecurringExpenseEdit.svelte";
   import VendorsList from "./routes/VendorsList.svelte";
   import VendorEdit from "./routes/VendorEdit.svelte";
   import CatalogList from "./routes/CatalogList.svelte";
@@ -107,6 +109,9 @@
     "/vendors": VendorsList,
     "/vendors/new": editorRoute(VendorEdit, "new"),
     "/vendors/:id": editorRoute(VendorEdit, "edit"),
+    "/recurring-expenses": RecurringExpensesList,
+    "/recurring-expenses/new": editorRoute(RecurringExpenseEdit, "new"),
+    "/recurring-expenses/:id": editorRoute(RecurringExpenseEdit, "edit"),
     "/expenses": ExpensesList,
     "/expenses/new": editorRoute(ExpenseEdit, "new"),
     "/expenses/:id": editorRoute(ExpenseEdit, "edit"),

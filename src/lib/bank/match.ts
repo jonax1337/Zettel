@@ -16,6 +16,7 @@ import { openBalanceCent, PAYMENT_ROUNDING_TOLERANCE_CENT } from "$lib/db/invoic
 import { expenseOpenCent } from "$lib/db/expense-payments";
 import type { ExpenseListRow } from "$lib/db/expenses";
 import type { InvoiceListRow } from "$lib/db/invoices";
+import { bookingCoverage, type RecurringExpenseListRow } from "$lib/db/recurring-expenses";
 import type { TransactionListRow } from "$lib/db/transactions";
 import { isIncoming } from "$lib/transactions/rules";
 import { formatDate, SECONDS_PER_DAY } from "$lib/utils/date";
@@ -276,6 +277,48 @@ export function suggestMatches(booking: MatchBooking, sources: MatchSources): Ma
   ].sort(
     (a, b) => CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence],
   );
+}
+
+export type TemplateCandidate = {
+  template: RecurringExpenseListRow;
+  confidence: MatchConfidence;
+  reason: string;
+};
+
+/**
+ * Active recurring expenses that a money-out booking could be the payment of: same gross amount,
+ * ranked by whether the vendor's IBAN or name fits the payee. Kept apart from `suggestMatches`
+ * on purpose: accepting one creates an expense, so it is never part of the bulk confirmation of
+ * sure matches and needs its own click per booking.
+ *
+ * A template is left out where it would book a period twice: when an open expense of its vendor
+ * already fits the amount, or when the booking falls into a period the template has generated.
+ */
+export function suggestTemplates(
+  booking: MatchBooking,
+  templates: RecurringExpenseListRow[],
+  sources: Pick<MatchSources, "expenses" | "vendorIbans">,
+): TemplateCandidate[] {
+  if (booking.openCent >= 0 || bookingCurrency(booking) !== DEFAULT_CURRENCY) return [];
+  const amount = -booking.openCent;
+  const hasOpenExpense = (vendorId: number) =>
+    sources.expenses.some(
+      (e) => e.vendorId === vendorId && isPayableExpense(e) && sameAmount(expenseOpenCent(e.total, e.paidCent), amount),
+    );
+  return templates
+    .filter((t) => t.active && t.totalCent > 0 && sameAmount(t.totalCent, amount))
+    .filter((t) => bookingCoverage(t, booking.bookedOn) !== "generated" && !hasOpenExpense(t.vendorId))
+    .map((template): TemplateCandidate => {
+      const iban = sources.vendorIbans.get(template.vendorId);
+      if (iban && iban === booking.partyIban) {
+        return { template, confidence: "high", reason: "IBAN des Lieferanten und Betrag passen" };
+      }
+      if (nameMatches(booking.partyName, template.vendorName)) {
+        return { template, confidence: "medium", reason: `Betrag passt, Lieferant ${template.vendorName} könnte der Empfänger sein` };
+      }
+      return { template, confidence: "low", reason: "Betrag entspricht der Vorlage" };
+    })
+    .sort((a, b) => CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence]);
 }
 
 /** Exactly one sure candidate: such bookings can be confirmed together. */

@@ -36,6 +36,7 @@ import type { KleinunternehmerTurnover } from "$lib/tax/kleinunternehmer-limits"
 import { listCustomers } from "$lib/db/queries";
 import { expireDueOffers, openOffersStats } from "$lib/db/offers";
 import { dueRecurring, type RecurringListRow } from "$lib/db/recurring";
+import { dueRecurringExpenses, type RecurringExpenseListRow } from "$lib/db/recurring-expenses";
 import { listTimeEntries } from "$lib/db/time-entries";
 import { summarizeEntries } from "$lib/time/summary";
 import { nowUnix } from "$lib/utils/date";
@@ -58,6 +59,7 @@ export type OverviewData = {
   followUps: FollowUpItem[];
   offerStats: OfferStats;
   dueTemplates: RecurringListRow[];
+  dueExpenseTemplates: RecurringExpenseListRow[];
   cashFlow: CashFlowForecast;
   expectedPayments: ExpectedPayments;
   drafts: DraftSummary;
@@ -102,6 +104,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     followUps,
     offerStats,
     dueTemplates,
+    dueExpenseTemplates,
     cashFlow,
     expectedPayments,
     drafts,
@@ -121,6 +124,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     loadFollowUps(),
     openOffersStats(),
     dueRecurring(),
+    dueRecurringExpenses(),
     cashFlowForecast30d(),
     expectedPaymentsByWeek(now, openInvoices),
     draftInvoiceSummary(),
@@ -142,6 +146,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     followUps,
     offerStats,
     dueTemplates,
+    dueExpenseTemplates,
     cashFlow,
     expectedPayments,
     drafts,

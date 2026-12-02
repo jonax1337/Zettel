@@ -90,6 +90,7 @@
           overdue: overdueOf(overviewData.ageBuckets),
           oldestDaysOverdue: overviewData.receivables.daysOverdue,
           dueTemplates: overviewData.dueTemplates,
+          dueExpenseTemplates: overviewData.dueExpenseTemplates,
           expiringOffersCount: overviewData.offerStats.expiringSoonCount,
           followUps: overviewData.followUps,
           drafts: overviewData.drafts,
