@@ -1,14 +1,20 @@
-/** The expense list hands a dropped PDF to the editor, which opens on another route. */
-let pendingPath: string | null = null;
+/** The expense list hands a receipt to the editor, which opens on another route. */
+export type PendingImport = {
+  path: string;
+  /** A receipt from the Eingang folder leaves it once the expense is saved. */
+  fromInbox: boolean;
+};
 
-export function setPendingImport(path: string): void {
-  pendingPath = path;
+let pending: PendingImport | null = null;
+
+export function setPendingImport(next: PendingImport): void {
+  pending = next;
 }
 
-export function takePendingImport(): string | null {
-  const path = pendingPath;
-  pendingPath = null;
-  return path;
+export function takePendingImport(): PendingImport | null {
+  const taken = pending;
+  pending = null;
+  return taken;
 }
 
 /**

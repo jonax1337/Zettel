@@ -120,7 +120,8 @@ fn import_protocol(
     Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
-/// Copy an incoming PDF into the active DB's Eingangsrechnungen/ folder.
+/// Copy an incoming receipt (PDF, e-invoice XML or image) into the active DB's
+/// Eingangsrechnungen/ folder, keeping its extension.
 /// Returns the final destination path. On filename collisions, appends `-2`,
 /// `-3`, etc. — never overwrites an existing file. `vendor_slug` is an
 /// optional sub-folder for organization.
@@ -263,7 +264,7 @@ fn is_same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// Renames, or copies and deletes when `destination` is on another volume.
-fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
     if fs::rename(source, destination).is_ok() {
         return Ok(());
     }
@@ -322,7 +323,7 @@ fn pdf_version(path: &Path, current: bool) -> PdfVersion {
     }
 }
 
-fn file_mtime(path: &Path) -> u64 {
+pub(crate) fn file_mtime(path: &Path) -> u64 {
     path.metadata()
         .and_then(|m| m.modified())
         .ok()
@@ -332,7 +333,7 @@ fn file_mtime(path: &Path) -> u64 {
 }
 
 /// `<dir>/<base>.<ext>`, or `<dir>/<base>-<n>.<ext>` for the first free `n >= 2`.
-fn first_free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
+pub(crate) fn first_free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
     let mut candidate = dir.join(format!("{base}.{ext}"));
     let mut n = 2u32;
     while candidate.exists() {
@@ -416,7 +417,7 @@ fn preview_dir(cache_dir: &Path, documents_root: &Path) -> Result<PathBuf, Strin
 }
 
 /// `path` with symlinks and `..` resolved as far as it exists; the rest is kept as written.
-fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut existing = path;
     let base = loop {

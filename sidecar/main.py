@@ -76,8 +76,9 @@ from invoice.pdf import (  # noqa: E402
     render_reminder_pdf,
 )
 from invoice.extract import extract_from_pdf, extract_xml_only  # noqa: E402
+from invoice.xml_extract import extract_from_xml  # noqa: E402
 from invoice.zugferd import write_xrechnung_xml  # noqa: E402
-from invoice.text_extract import extract_text_heuristic  # noqa: E402
+from invoice.text_extract import extract_fields_from_text, extract_text_heuristic  # noqa: E402
 from bank.camt import detect_format, parse_camt053  # noqa: E402
 from bank.mt940 import parse_mt940  # noqa: E402
 
@@ -171,6 +172,18 @@ def _extract_text_pdf(payload: dict) -> dict:
     return {"success": True, **extract_text_heuristic(_require(payload, "pdfPath"))}
 
 
+def _extract_einvoice_xml(payload: dict) -> dict:
+    return {"success": True, **extract_from_xml(_require(payload, "xmlPath"))}
+
+
+def _extract_text_fields(payload: dict) -> dict:
+    # Text the operating system recognized in a photo or scan.
+    text = payload.get("text")
+    if not isinstance(text, str):
+        raise _RequestError("MISSING_FIELD", "payload.text is required")
+    return {"success": True, **extract_fields_from_text(text)}
+
+
 def _parse_bank_statement(payload: dict) -> dict:
     path = _require(payload, "path")
     fmt = payload.get("format") or "auto"
@@ -215,6 +228,8 @@ _COMMANDS = {
     "extract_zugferd": _Command(_extract_zugferd, "EXTRACT_FAILED", "PDF_NOT_FOUND"),
     "extract_xml_only": _Command(_extract_xml_only, "EXTRACT_FAILED", "PDF_NOT_FOUND"),
     "extract_text_pdf": _Command(_extract_text_pdf, "EXTRACT_FAILED", "PDF_NOT_FOUND"),
+    "extract_einvoice_xml": _Command(_extract_einvoice_xml, "EXTRACT_FAILED", "XML_NOT_FOUND"),
+    "extract_text_fields": _Command(_extract_text_fields, "EXTRACT_FAILED"),
     "parse_bank_statement": _Command(_parse_bank_statement, "PARSE_FAILED", "FILE_NOT_FOUND"),
 }
 

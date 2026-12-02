@@ -6796,6 +6796,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "ureq",
  "walkdir",
+ "windows",
  "zeroize",
  "zip",
 ]

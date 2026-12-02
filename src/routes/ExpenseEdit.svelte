@@ -50,9 +50,11 @@
   import ExpenseAssets from "./parts/expense/ExpenseAssets.svelte";
   import ExpensePayments from "./parts/expense/ExpensePayments.svelte";
   import { FIXED_ASSET_KZ } from "$lib/reports/euer-form";
-  import PdfDropZone from "./parts/expense/PdfDropZone.svelte";
+  import ReceiptDropZone from "./parts/expense/ReceiptDropZone.svelte";
   import { hasErrors, validateExpenseForm } from "./parts/expense/form-validation";
   import { importWhenReady, takePendingImport } from "./parts/expense/pending-import";
+  import { addToInbox, removeInboxFile } from "$lib/inbox";
+  import { pluralize } from "./parts/entity/format";
   import VendorQuickCreateDialog from "./parts/expense/VendorQuickCreateDialog.svelte";
   import { findDuplicateExpense, type ComparableExpense } from "./parts/expense/duplicate-check";
   import { vendorDraftFromBooking, vendorDraftFromOutcome } from "./parts/expense/vendor-draft";
@@ -74,11 +76,11 @@
     type ExpenseFormState,
   } from "./parts/expense/expense-form";
   import {
-    readExpensePdf,
-    validateImportedPdf,
+    readExpenseDocument,
+    validateImportedDocument,
+    type DocumentReadOutcome,
     type ImportValidation,
-    type PdfReadOutcome,
-  } from "./parts/expense/pdf-import";
+  } from "./parts/expense/document-import";
   import { vendorFileSlug } from "./parts/expense/vendor-match";
   import { centsToEur } from "$lib/utils/money";
 
@@ -111,7 +113,10 @@
   let destroyed = false;
   onDestroy(() => (destroyed = true));
   // Taken when the editor is created, so a failed or abandoned load cannot leak it into a later editor.
-  let queuedPdf = $state<string | null>(untrack(() => (mode === "new" ? takePendingImport() : null)));
+  const pendingImport = untrack(() => (mode === "new" ? takePendingImport() : null));
+  let queuedPdf = $state<string | null>(pendingImport?.path ?? null);
+  // The Eingang file this expense is captured from; it leaves the folder once the expense is saved.
+  let inboxSource = $state<string | null>(pendingImport?.fromInbox ? pendingImport.path : null);
 
   type AfterSave = "leave" | "again";
 
@@ -154,8 +159,8 @@
     mode === "new"
       ? undefined
       : pdfPath
-        ? `Aktuell: ${pdfPath}. Eine neue PDF ersetzt sie beim Speichern.`
-        : "Noch keine PDF hinterlegt.",
+        ? `Aktuell: ${pdfPath}. Ein neuer Beleg ersetzt ihn beim Speichern.`
+        : "Noch kein Beleg hinterlegt.",
   );
   const canCancel = $derived(existing?.status === "open");
   const canDelete = $derived(existing !== null && !hasPayments(existing.status));
@@ -207,12 +212,32 @@
     });
   });
 
-  function onPdfFile(path: string) {
+  function onReceiptFiles([first, ...more]: string[]) {
     if (queuedPdf) {
-      toast.warning("Die abgelegte PDF wird noch gelesen", "Lege weitere Dateien danach ab.");
+      toast.warning("Der abgelegte Beleg wird noch gelesen", "Lege weitere Dateien danach ab.");
       return;
     }
-    return handleImport(path);
+    if (more.length > 0) void parkInInbox(more);
+    inboxSource = null;
+    return handleImport(first);
+  }
+
+  /** One expense takes one receipt; the others wait under „Zu erfassen“. */
+  async function parkInInbox(paths: string[]) {
+    try {
+      const parked = await addToInbox(paths);
+      toast.success(
+        `${parked.length} weitere ${pluralize(parked.length, "Beleg wartet", "Belege warten")} unter „Zu erfassen“`,
+        "Du findest sie in der Liste der Ausgaben.",
+      );
+    } catch (e) {
+      toast.error("Weitere Belege nicht übernommen", errorMessage(e));
+    }
+  }
+
+  function onReplacementFiles([first, ...more]: string[]) {
+    if (more.length > 0) toast.warning("Nur ein Beleg pro Ausgabe", "Die erste Datei wird verwendet.");
+    attachPdf(first);
   }
 
   // Only when the vendor changes: a user who clears a category must not get it refilled.
@@ -281,52 +306,54 @@
     );
   }
 
-  function applyReadOutcome(outcome: PdfReadOutcome) {
-    zugferdExtracted = outcome.kind === "zugferd";
-    if (outcome.kind === "zugferd") {
+  function applyReadOutcome(outcome: DocumentReadOutcome) {
+    zugferdExtracted = outcome.kind === "einvoice";
+    if (outcome.kind === "einvoice") {
       applyInvoiceExtract(form, outcome.data, outcome.vendor);
     } else if (outcome.kind === "text") {
       applyTextExtract(form, outcome.data, outcome.vendor);
     }
   }
 
-  function announceImport(outcome: PdfReadOutcome) {
-    const storedNote = "Die PDF wird beim Speichern abgelegt";
+  function announceImport(outcome: DocumentReadOutcome) {
+    const storedNote = "Der Beleg wird beim Speichern abgelegt";
     switch (outcome.kind) {
-      case "zugferd":
-        announceZugferdImport(outcome.vendor, storedNote);
+      case "einvoice":
+        announceEinvoiceImport(outcome.vendor, storedNote);
         break;
       case "text":
         toast.warning(
-          "Keine ZUGFeRD-XML — Text-Heuristik genutzt",
+          outcome.recognized ? "Text des Belegs erkannt" : "Keine E-Rechnung, Werte aus dem Text gelesen",
           outcome.vendor
-            ? `Lieferant „${outcome.vendor.name}" via Text-Match zugeordnet. Bitte alle Felder prüfen.`
-            : "Felder bestmöglich vorbefüllt — bitte alle Werte prüfen.",
+            ? `Lieferant „${outcome.vendor.name}" über den Text zugeordnet. Bitte alle Felder prüfen.`
+            : "Felder bestmöglich vorbefüllt, bitte alle Werte prüfen.",
         );
-        importedNote = `${storedNote}. Heuristisch vorbefüllt — Werte prüfen!`;
+        importedNote = `${storedNote}. Aus dem Text vorbefüllt, Werte prüfen.`;
         break;
       case "extract-failed":
-        toast.error("ZUGFeRD-Extract fehlgeschlagen", outcome.message);
+        toast.error("Beleg konnte nicht gelesen werden", outcome.message);
         importedNote = storedNote;
         break;
       case "empty":
         toast.warning(
-          "Kein extrahierbarer Inhalt in der PDF",
-          "Weder ZUGFeRD-XML noch Text-Layer gefunden — bitte manuell erfassen.",
+          "Nichts zum Übernehmen gefunden",
+          outcome.noRecognition
+            ? "Dieses System hat keine Texterkennung. Bitte die Angaben von Hand eintragen."
+            : "Weder E-Rechnung noch lesbarer Text gefunden. Bitte die Angaben von Hand eintragen.",
         );
         importedNote = storedNote;
         break;
     }
   }
 
-  function announceZugferdImport(vendor: Vendor | null, storedNote: string) {
+  function announceEinvoiceImport(vendor: Vendor | null, storedNote: string) {
     if (vendor) {
-      toast.success("ZUGFeRD übernommen", `Lieferant „${vendor.name}" automatisch zugeordnet.`);
+      toast.success("E-Rechnung übernommen", `Lieferant „${vendor.name}" automatisch zugeordnet.`);
       importedNote = storedNote;
       return;
     }
     toast.action(
-      "ZUGFeRD übernommen",
+      "E-Rechnung übernommen",
       {
         label: "Lieferant anlegen",
         onClick: () => {
@@ -343,12 +370,12 @@
     importing = true;
     importedNote = null;
     try {
-      const outcome = await readExpensePdf(srcPath, vendors);
+      const outcome = await readExpenseDocument(srcPath, vendors);
       applyReadOutcome(outcome);
-      const matchedVendor = outcome.kind === "zugferd" || outcome.kind === "text" ? outcome.vendor : null;
+      const matchedVendor = outcome.kind === "einvoice" || outcome.kind === "text" ? outcome.vendor : null;
       pendingPdfSource = srcPath;
       vendorDraft = matchedVendor ? null : vendorDraftFromOutcome(outcome);
-      validation = outcome.kind === "zugferd" ? await validateImportedPdf(srcPath) : null;
+      validation = outcome.kind === "einvoice" ? await validateImportedDocument(srcPath) : null;
       announceImport(outcome);
     } catch (e) {
       toast.error("Import fehlgeschlagen", errorMessage(e));
@@ -359,7 +386,7 @@
 
   function attachPdf(srcPath: string) {
     pendingPdfSource = srcPath;
-    importedNote = "Die neue PDF wird beim Speichern abgelegt.";
+    importedNote = "Der neue Beleg wird beim Speichern abgelegt.";
   }
 
   async function storePendingPdf(vendorId: number) {
@@ -425,6 +452,7 @@
       await storePendingPdf(vendorId);
       const savedId = await persist(buildInput(vendorId));
       if (savedId !== null && validation) await recordValidation(savedId, validation);
+      if (savedId !== null) await clearInboxSource();
       return savedId;
     } catch (err) {
       error = errorMessage(err);
@@ -432,6 +460,17 @@
       return null;
     } finally {
       saving = false;
+    }
+  }
+
+  /** The expense keeps its own copy now; a receipt left behind only shows up again as „zu erfassen“. */
+  async function clearInboxSource() {
+    if (!inboxSource) return;
+    try {
+      await removeInboxFile(inboxSource);
+      inboxSource = null;
+    } catch (e) {
+      toast.warning("Beleg blieb im Eingangsordner", errorMessage(e));
     }
   }
 
@@ -600,14 +639,15 @@
     <FormSection title="Beleg">
       {#if canAttachPdf}
         {#if mode === "new"}
-          <PdfDropZone importing={importing || queuedPdf !== null} onFile={onPdfFile} />
+          <ReceiptDropZone importing={importing || queuedPdf !== null} onFiles={onReceiptFiles} />
         {:else}
-          <PdfDropZone
+          <ReceiptDropZone
             {importing}
-            onFile={attachPdf}
-            title="PDF hierher ziehen."
+            onFiles={onReplacementFiles}
+            multiple={false}
+            title="Beleg hierher ziehen."
             hint={pdfZoneHint}
-            busyLabel="PDF wird vorbereitet…"
+            busyLabel="Beleg wird vorbereitet…"
           />
         {/if}
         {#if importedNote}
@@ -617,14 +657,14 @@
           <div class="mt-2 flex items-center gap-2">
             <ValidationBadge status={validation.status} findingsCount={validation.findingsCount} />
             {#if validation.status === "invalid"}
-              <span class="text-[13px] text-destructive">Die XML des Lieferanten entspricht nicht der EN16931-Norm.</span>
+              <span class="text-[13px] text-destructive">Die E-Rechnung des Lieferanten entspricht nicht der Norm EN 16931.</span>
             {/if}
           </div>
         {/if}
       {:else if pdfPath}
         <p class="text-sm text-muted-foreground">Beleg: {pdfPath}</p>
       {:else}
-        <p class="text-sm text-muted-foreground">Für diese Ausgabe ist keine PDF hinterlegt.</p>
+        <p class="text-sm text-muted-foreground">Für diese Ausgabe ist kein Beleg hinterlegt.</p>
       {/if}
     </FormSection>
 
@@ -709,7 +749,7 @@
       <FormSection title="Zahlung">
         <ExpensePayments expense={existing} {payments} beforeAdd={savePendingEdits} onChanged={reloadExpense} />
         {#if existing.zugferdExtracted}
-          <p class="mt-2 text-[13px] text-muted-foreground">Aus einer ZUGFeRD-Datei gelesen.</p>
+          <p class="mt-2 text-[13px] text-muted-foreground">Aus einer E-Rechnung gelesen.</p>
         {/if}
       </FormSection>
     {/if}

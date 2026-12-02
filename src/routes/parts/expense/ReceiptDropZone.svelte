@@ -4,12 +4,15 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { Button, toast } from "$lib/ui";
   import { FileUp, Loader2 } from "$lib/brand-icons";
+  import { RECEIPT_FILE_FILTER, splitDroppedReceipts } from "$lib/expense-documents";
   import { listenForFileDrop } from "../entity/file-drop";
-  import { pickDroppedPdf } from "./dropped-files";
+  import { pluralize } from "../entity/format";
 
   type Props = {
     importing: boolean;
-    onFile: (path: string) => void;
+    /** The readable receipts among the dropped or picked files, at least one. */
+    onFiles: (paths: string[]) => void;
+    multiple?: boolean;
     title?: string;
     hint?: string;
     busyLabel?: string;
@@ -17,38 +20,32 @@
   };
   let {
     importing,
-    onFile,
-    title = "PDF oder E-Rechnung hierher ziehen.",
-    hint = "Zettel liest Lieferant, Datum und Beträge aus ZUGFeRD-Dateien aus.",
-    busyLabel = "ZUGFeRD-Daten werden gelesen…",
+    onFiles,
+    multiple = true,
+    title = "Beleg hierher ziehen.",
+    hint = "PDF, E-Rechnung (XML) oder Foto: Zettel liest Lieferant, Datum und Betrag aus.",
+    busyLabel = "Beleg wird gelesen…",
     class: klass = "",
   }: Props = $props();
 
   let dropHover = $state(false);
 
   function handleDrop(paths: string[]) {
-    const { pdf, ignoredCount } = pickDroppedPdf(paths);
-    if (!pdf) {
-      if (paths.length > 0) toast.warning("Nur PDF-Dateien werden unterstützt.");
-      return;
-    }
-    if (ignoredCount > 0) {
+    const { receipts, unsupportedCount } = splitDroppedReceipts(paths);
+    if (unsupportedCount > 0) {
       toast.warning(
-        "Nur eine PDF pro Vorgang",
-        `${ignoredCount} weitere ${ignoredCount === 1 ? "Datei wurde" : "Dateien wurden"} ignoriert — bitte einzeln nacheinander ablegen.`,
+        `${unsupportedCount} ${pluralize(unsupportedCount, "Datei", "Dateien")} übersprungen`,
+        "Belege sind PDFs, E-Rechnungen als XML oder Bilder (JPG, PNG, HEIC, TIFF, WebP).",
       );
     }
-    onFile(pdf);
+    if (receipts.length > 0) onFiles(receipts);
   }
 
-  async function pickFile() {
+  async function pickFiles() {
     try {
-      const selected = await openDialog({
-        multiple: false,
-        directory: false,
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-      });
-      if (typeof selected === "string") onFile(selected);
+      const selected = await openDialog({ multiple, directory: false, filters: [RECEIPT_FILE_FILTER] });
+      const paths = typeof selected === "string" ? [selected] : (selected ?? []);
+      if (paths.length > 0) onFiles(paths);
     } catch (e) {
       toast.error("Datei-Dialog fehlgeschlagen", errorMessage(e));
     }
@@ -71,6 +68,6 @@
       <span class="font-semibold text-foreground">{title}</span>
       {hint}
     </div>
-    <Button type="button" variant="outline" class="ml-auto" onclick={pickFile}>Datei wählen</Button>
+    <Button type="button" variant="outline" class="ml-auto" onclick={pickFiles}>Datei wählen</Button>
   {/if}
 </div>

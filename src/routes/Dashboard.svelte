@@ -96,6 +96,7 @@
           unbilled: overviewData.unbilled,
           kleinunternehmer: overviewData.kleinunternehmer,
           openBankBookings: overviewData.openBankBookings,
+          inboxReceipts: overviewData.inboxReceipts,
           vatReturns: overviewData.vatReturns,
           changedEuerYears: overviewData.changedEuerYears,
           changedVatReturnYears: overviewData.changedVatReturnYears,

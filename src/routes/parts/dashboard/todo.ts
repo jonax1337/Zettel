@@ -51,6 +51,8 @@ export type TodoSources = {
   kleinunternehmer: KleinunternehmerTurnover | null;
   /** Imported bank bookings that are neither assigned nor marked as kein Betriebsvorgang. */
   openBankBookings: number;
+  /** Receipts in the Eingang folder that no expense was captured from yet. */
+  inboxReceipts: number;
   vatReturns: VatReturnStatus;
   /** Years whose Anlage EÜR changed after its last filing. */
   changedEuerYears: number[];
@@ -177,6 +179,19 @@ function openBankBookings({ openBankBookings: open }: TodoSources): TodoItem[] {
       title: `${count(open, "Kontoumsatz ist", "Kontoumsätze sind")} noch nicht zugeordnet`,
       detail: "Erst wenn jeder Umsatz zugeordnet ist, sind Einnahmen und Ausgaben vollständig.",
       action: { kind: "link", label: "Zuordnen", href: "/bank-import" },
+    },
+  ];
+}
+
+function inboxReceipts({ inboxReceipts: waiting }: TodoSources): TodoItem[] {
+  if (waiting === 0) return [];
+  return [
+    {
+      id: "inbox-receipts",
+      urgency: "calm",
+      title: `${count(waiting, "Beleg wartet", "Belege warten")} im Eingangsordner`,
+      detail: "Erfasse sie als Ausgabe oder sortiere sie aus.",
+      action: { kind: "link", label: "Erfassen", href: "/expenses" },
     },
   ];
 }
@@ -412,5 +427,6 @@ export function buildTodoItems(sources: TodoSources): TodoItem[] {
     ...unbilledTime(sources),
     ...invoiceDrafts(sources),
     ...openBankBookings(sources),
+    ...inboxReceipts(sources),
   ].sort((a, b) => URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency]);
 }

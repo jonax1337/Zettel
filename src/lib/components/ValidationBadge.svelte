@@ -17,7 +17,7 @@
 {#if status === "valid"}
   <Badge variant="default" class="gap-1.5 bg-success/15 text-success hover:bg-success/20 border-success/30">
     <ShieldCheck class="size-3.5" />
-    {#if compact}KoSIT OK{:else}ZUGFeRD-konform (KoSIT){/if}
+    {#if compact}KoSIT OK{:else}EN 16931-konform (KoSIT){/if}
   </Badge>
 {:else if status === "invalid"}
   <Badge variant="destructive" class="gap-1.5">

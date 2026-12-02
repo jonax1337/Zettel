@@ -1,5 +1,5 @@
 import type { VendorInput } from "$lib/db/queries";
-import type { PdfReadOutcome } from "./pdf-import";
+import type { DocumentReadOutcome } from "./document-import";
 import { normalizeCountryCode } from "../entity/country";
 
 const DEFAULT_COUNTRY = "DE";
@@ -28,9 +28,9 @@ export function vendorDraftFromBooking(booking: { partyName: string; partyIban: 
   return { ...emptyVendorDraft(), name: booking.partyName, bankIban: booking.partyIban };
 }
 
-/** Prefills a new vendor from what the imported PDF says about its seller; null when it says nothing. */
-export function vendorDraftFromOutcome(outcome: PdfReadOutcome): VendorInput | null {
-  if (outcome.kind === "zugferd") {
+/** Prefills a new vendor from what the imported receipt says about its seller; null when it says nothing. */
+export function vendorDraftFromOutcome(outcome: DocumentReadOutcome): VendorInput | null {
+  if (outcome.kind === "einvoice") {
     const { seller } = outcome.data;
     return {
       ...emptyVendorDraft(),

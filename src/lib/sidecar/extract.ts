@@ -93,6 +93,27 @@ export async function extractTextPdf(pdfPath: string): Promise<ExtractTextResult
   return invoke<ExtractTextResult>("extract_text_pdf", { pdfPath });
 }
 
+export async function extractEinvoiceXml(xmlPath: string): Promise<ExtractResult> {
+  return invoke<ExtractResult>("extract_einvoice_xml", { xmlPath });
+}
+
+/** The heuristics of `extractTextPdf` applied to text the operating system recognized. */
+export async function extractTextFields(text: string): Promise<ExtractTextResult> {
+  return invoke<ExtractTextResult>("extract_text_fields", { text });
+}
+
+export type RecognizedText = {
+  /** False where the operating system offers no text recognition (Linux). */
+  supported: boolean;
+  text: string;
+};
+
+/** Text recognition of the operating system for a photo, a scan or the first pages of a PDF. */
+export async function recognizeDocumentText(path: string): Promise<RecognizedText> {
+  return invoke<RecognizedText>("recognize_document_text", { path });
+}
+
+/** Copies a receipt (PDF, XML or image) into Eingangsrechnungen/<vendor>; returns the copy's path. */
 export async function importExpensePdf(
   srcPath: string,
   vendorSlug?: string | null,

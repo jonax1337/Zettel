@@ -30,6 +30,7 @@ import { loadChangedVatReturnYears } from "$lib/reports/vat-annual";
 import { loadDueSpecialPrepayment, type DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
 import { loadZmStatus, type ZmStatus } from "$lib/reports/zm-status";
 import { countOpenBankBookings } from "$lib/db/bank";
+import { listInbox } from "$lib/inbox";
 import type { ExpectedPayments } from "$lib/dashboard/weeks";
 import type { KleinunternehmerTurnover } from "$lib/tax/kleinunternehmer-limits";
 import { listCustomers } from "$lib/db/queries";
@@ -64,6 +65,7 @@ export type OverviewData = {
   /** Null when the Kleinunternehmer status does not apply now. */
   kleinunternehmer: KleinunternehmerTurnover | null;
   openBankBookings: number;
+  inboxReceipts: number;
   vatReturns: VatReturnStatus;
   changedEuerYears: number[];
   changedVatReturnYears: number[];
@@ -106,6 +108,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     unbilled,
     kleinunternehmer,
     openBankBookings,
+    inboxReceipts,
     vatReturns,
     changedEuerYears,
     changedVatReturnYears,
@@ -124,6 +127,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     loadUnbilledTime(),
     loadKleinunternehmerTurnover(now),
     countOpenBankBookings(),
+    listInbox().then((files) => files.length),
     loadVatReturnStatus(now),
     loadChangedEuerYears(),
     loadChangedVatReturnYears(),
@@ -143,6 +147,7 @@ export async function loadOverviewData(): Promise<OverviewData> {
     unbilled,
     kleinunternehmer,
     openBankBookings,
+    inboxReceipts,
     vatReturns,
     changedEuerYears,
     changedVatReturnYears,

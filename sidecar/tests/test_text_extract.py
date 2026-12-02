@@ -12,6 +12,7 @@ from invoice.text_extract import (
     _find_total_cents,
     _find_vat_id,
     _guess_vendor_name,
+    extract_fields_from_text,
 )
 
 
@@ -27,6 +28,21 @@ def test_amount_parsing(raw, cents):
     assert _de_amount_to_cents(raw) == cents
 
 
+class TestFieldsFromText:
+    def test_recognized_text_yields_the_fields(self):
+        text = "Muster GmbH\nRechnung Nr. RE-77\nRechnungsdatum\n16.05.2025\nGesamtbetrag 119,00 €\nUSt-IdNr. DE123456789"
+        result = extract_fields_from_text(text)
+        assert result["found"] is True
+        data = result["data"]
+        assert (data["vendorName"], data["invoiceNumber"], data["totalCents"], data["vendorVatId"]) == (
+            "Muster GmbH", "RE-77", 11900, "DE123456789",
+        )
+        assert data["issueDate"] is not None
+
+    def test_blank_text_is_not_found(self):
+        assert extract_fields_from_text("  \n ") == {"found": False, "textLength": 0}
+
+
 class TestTotal:
     def test_cue_with_currency(self):
         assert _find_total_cents("Gesamtbetrag: 1.190,00 EUR") == 119000
@@ -39,6 +55,11 @@ class TestTotal:
 
     def test_nothing_found(self):
         assert _find_total_cents("keine Beträge") is None
+
+    def test_a_column_header_does_not_take_the_amount_below_it(self):
+        # Recognized text of a scan lists a table column by column.
+        text = "Gesamt\n960,00 €\n500,00 €\nNetto\n1.460,00 €\nGesamtbetrag\n1.737,40 €"
+        assert _find_total_cents(text) == 173740
 
 
 class TestDates:

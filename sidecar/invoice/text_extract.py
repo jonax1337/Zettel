@@ -10,8 +10,10 @@ elsewhere) and applies regex heuristics to pull out:
  - vendor name guess (first non-empty non-trivial line)
  - vendor VAT-ID (DE + 9 digits, or generic EU pattern)
 
-This is intentionally a fallback for digital PDFs only. Scanned PDFs without a
-text layer return `{found: False}`. We do NOT bundle Tesseract — see issue #43.
+The same heuristics read the text the operating system recognizes in photos
+and scans (`extract_fields_from_text`); Zettel bundles no OCR of its own
+(no Tesseract, see issue #43). Scanned PDFs without a text layer return
+`{found: False}` here.
 
 All matches are returned with their literal source so the UI can show what we
 parsed for user confirmation.
@@ -62,7 +64,7 @@ _RE_DUE_DATE_CUE = re.compile(
 # stay on one line, otherwise it swallows digits of the following line.
 _RE_TOTAL_CUE = re.compile(
     r"(?:Gesamt(?:betrag|summe)?|Rechnungs(?:betrag|summe)|Endbetrag|Zahlbetrag|Summe\s+brutto|Total\s+amount|Total)"
-    r"[:\s]*([0-9][0-9.,\t ]*)\s*(?:EUR|€|\$)?",
+    r"[:\t ]*([0-9][0-9.,\t ]*)\s*(?:EUR|€|\$)?",
     re.IGNORECASE,
 )
 
@@ -196,8 +198,11 @@ def extract_text_heuristic(pdf_path: str) -> dict[str, Any]:
     path = Path(pdf_path)
     if not path.is_file():
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
+    return extract_fields_from_text(_read_pdf_text(path))
 
-    text = _read_pdf_text(path)
+
+def extract_fields_from_text(text: str) -> dict[str, Any]:
+    """The heuristics of `extract_text_heuristic` applied to text from any source."""
     if not text.strip():
         return {"found": False, "textLength": 0}
 

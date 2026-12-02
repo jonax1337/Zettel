@@ -56,6 +56,18 @@ def test_generate_xrechnung_writes_the_xml_file(tmp_path):
     assert "xrechnung_3.0" in target.read_text(encoding="utf-8")
 
 
+def test_einvoice_xml_requires_its_path_and_reports_a_missing_file(tmp_path):
+    assert _error_code(main.handle({"command": "extract_einvoice_xml", "payload": {}})) == "MISSING_FIELD"
+    request = {"command": "extract_einvoice_xml", "payload": {"xmlPath": str(tmp_path / "missing.xml")}}
+    assert _error_code(main.handle(request)) == "XML_NOT_FOUND"
+
+
+def test_text_fields_require_text_but_accept_blank_text():
+    assert _error_code(main.handle({"command": "extract_text_fields", "payload": {}})) == "MISSING_FIELD"
+    response = main.handle({"command": "extract_text_fields", "payload": {"text": ""}})
+    assert response == {"success": True, "found": False, "textLength": 0}
+
+
 def test_bank_statement_requires_path():
     assert _error_code(main.handle({"command": "parse_bank_statement"})) == "MISSING_FIELD"
 
