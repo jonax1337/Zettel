@@ -29,7 +29,7 @@
   } from "$lib/db/bank";
   import { loadAccountStatements, type AccountStatements } from "$lib/db/bank-statements";
   import { listExpenses, type ExpenseListRow } from "$lib/db/expenses";
-  import { previewExpenseDiscount, type DiscountPreview } from "$lib/db/expense-discounts";
+  import { previewExpenseDiscount } from "$lib/db/expense-discounts";
   import { restLooksLikeDiscount } from "$lib/tax/expense-discount";
   import { listInvoices } from "$lib/db/invoices";
   import { listVendors } from "$lib/db/queries";
@@ -247,13 +247,13 @@
     }
   }
 
-  async function runChange<T>(action: () => Promise<T>, success: string | ((result: T) => void), failure: string) {
+  async function runChange(action: () => Promise<unknown>, success: string | (() => Promise<void>), failure: string) {
     if (busy) return;
     busy = true;
     try {
-      const result = await action();
+      await action();
       if (typeof success === "string") toast.success(success);
-      else success(result);
+      else await success();
     } catch (e) {
       toast.error(failure, errorMessage(e));
     } finally {
@@ -269,25 +269,26 @@
     return runChange(() => assignTarget(booking, target), "Zugeordnet", "Zuordnen fehlgeschlagen");
   }
 
-  /** A payment that leaves a Skonto-sized rest open offers to book it, on the expense page where the amounts show. */
   function assignExpense(booking: BankBookingRow, expense: ExpenseListRow) {
     return runChange(
-      async () => {
-        await assignBookingToExpense(booking.id, expense.id);
-        return await previewExpenseDiscount(expense.id);
-      },
-      (preview: DiscountPreview) => {
-        if (preview.rejection || !restLooksLikeDiscount(preview.amountCent, expense.total)) {
-          toast.success("Zugeordnet");
-          return;
-        }
-        toast.action(
-          "Zugeordnet",
-          { label: "Rest als Skonto ausbuchen", onClick: () => push(`/expenses/${expense.id}?discount=1`) },
-          { variant: "success", description: `${centsToEur(preview.amountCent)} der Ausgabe bleiben offen.` },
-        );
-      },
+      () => assignBookingToExpense(booking.id, expense.id),
+      () => confirmAssignedExpense(expense),
       "Zuordnen fehlgeschlagen",
+    );
+  }
+
+  /** A payment that leaves a Skonto-sized rest open offers to book it, on the expense page where the amounts show. */
+  async function confirmAssignedExpense(expense: ExpenseListRow) {
+    // The payment is booked already; without a preview there is just no offer, never a failed assignment.
+    const preview = await previewExpenseDiscount(expense.id).catch(() => null);
+    if (!preview || preview.rejection || !restLooksLikeDiscount(preview.amountCent, expense.total)) {
+      toast.success("Zugeordnet");
+      return;
+    }
+    toast.action(
+      "Zugeordnet",
+      { label: "Rest als Skonto ausbuchen", onClick: () => push(`/expenses/${expense.id}?discount=1`) },
+      { variant: "success", description: `${centsToEur(preview.amountCent)} der Ausgabe bleiben offen.` },
     );
   }
 
