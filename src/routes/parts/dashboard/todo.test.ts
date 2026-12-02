@@ -19,6 +19,7 @@ const NOTHING: TodoSources = {
   unbilled: { minutes: 0, amountCent: 0, projectCount: 0 },
   kleinunternehmer: null,
   openBankBookings: 0,
+  inboxReceipts: 0,
   vatReturns: { unfiled: [], changed: [] },
   changedEuerYears: [],
   changedVatReturnYears: [],
@@ -166,6 +167,17 @@ describe("buildTodoItems", () => {
       action: { kind: "link", href: "/bank-import" },
     });
     expect(todo({ openBankBookings: 1 })[0].title).toBe("1 Kontoumsatz ist noch nicht zugeordnet");
+  });
+
+  it("asks to capture receipts waiting in the Eingang folder", () => {
+    const [item] = todo({ inboxReceipts: 2 });
+
+    expect(item).toMatchObject({
+      title: "2 Belege warten im Eingangsordner",
+      urgency: "calm",
+      action: { kind: "link", href: "/expenses" },
+    });
+    expect(todo({ inboxReceipts: 1 })[0].title).toBe("1 Beleg wartet im Eingangsordner");
   });
 
   it("orders by urgency and keeps the order within one urgency", () => {

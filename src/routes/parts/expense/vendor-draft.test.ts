@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExtractedInvoice, ExtractedText } from "$lib/sidecar/extract";
-import type { PdfReadOutcome } from "./pdf-import";
+import type { DocumentReadOutcome } from "./document-import";
 import { vendorDraftFromOutcome } from "./vendor-draft";
 
 const seller: ExtractedInvoice["seller"] = {
@@ -14,21 +14,21 @@ const seller: ExtractedInvoice["seller"] = {
   email: "rechnung@acme.example",
 };
 
-function zugferd(partial: Partial<ExtractedInvoice["seller"]> = {}): PdfReadOutcome {
+function einvoice(partial: Partial<ExtractedInvoice["seller"]> = {}): DocumentReadOutcome {
   return {
-    kind: "zugferd",
+    kind: "einvoice",
     vendor: null,
     data: { seller: { ...seller, ...partial } } as ExtractedInvoice,
   };
 }
 
-function text(data: Partial<ExtractedText>): PdfReadOutcome {
-  return { kind: "text", vendor: null, data: data as ExtractedText };
+function text(data: Partial<ExtractedText>): DocumentReadOutcome {
+  return { kind: "text", vendor: null, data: data as ExtractedText, recognized: false };
 }
 
 describe("vendorDraftFromOutcome", () => {
-  it("prefills name, address, country and VAT id from the ZUGFeRD seller", () => {
-    expect(vendorDraftFromOutcome(zugferd())).toMatchObject({
+  it("prefills name, address, country and VAT id from the e-invoice seller", () => {
+    expect(vendorDraftFromOutcome(einvoice())).toMatchObject({
       name: "Acme GmbH",
       street: "Hauptstr. 1",
       postalCode: "10115",
@@ -40,11 +40,11 @@ describe("vendorDraftFromOutcome", () => {
   });
 
   it("defaults a missing or malformed country to DE and a missing name to empty", () => {
-    expect(vendorDraftFromOutcome(zugferd({ country: "", name: null }))).toMatchObject({
+    expect(vendorDraftFromOutcome(einvoice({ country: "", name: null }))).toMatchObject({
       country: "DE",
       name: "",
     });
-    expect(vendorDraftFromOutcome(zugferd({ country: "Germany" }))?.country).toBe("DE");
+    expect(vendorDraftFromOutcome(einvoice({ country: "Germany" }))?.country).toBe("DE");
   });
 
   it("takes only the name and VAT id from text heuristics", () => {
@@ -58,7 +58,7 @@ describe("vendorDraftFromOutcome", () => {
 
   it("offers nothing when the PDF told nothing about the vendor", () => {
     expect(vendorDraftFromOutcome(text({ vendorName: null, vendorVatId: null }))).toBeNull();
-    expect(vendorDraftFromOutcome({ kind: "empty" })).toBeNull();
+    expect(vendorDraftFromOutcome({ kind: "empty", noRecognition: false })).toBeNull();
     expect(vendorDraftFromOutcome({ kind: "extract-failed", message: "x" })).toBeNull();
   });
 });

@@ -37,6 +37,16 @@ NS = {
 }
 
 
+# Foreign XML: no DTDs, no entity expansion, no network access (XXE, billion laughs).
+_UNTRUSTED_XML_PARSER = etree.XMLParser(
+    resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False
+)
+
+
+def parse_untrusted_xml(xml_bytes: bytes):
+    return etree.fromstring(xml_bytes, parser=_UNTRUSTED_XML_PARSER)
+
+
 def _text(node, xpath: str, default: str | None = None) -> str | None:
     if node is None:
         return default
@@ -49,6 +59,17 @@ def _text(node, xpath: str, default: str | None = None) -> str | None:
     if val is None:
         return default
     return str(val).strip()
+
+
+EMAIL_SCHEME = "EM"
+
+
+def _email_address(value: str | None, scheme: str | None) -> str | None:
+    """BT-34/BT-49 is an electronic address of any scheme (often a Leitweg-ID or
+    VAT number in XRechnung); only an e-mail scheme or an @ makes it an e-mail."""
+    if value and (scheme == EMAIL_SCHEME or "@" in value):
+        return value
+    return None
 
 
 def _number(raw: str | None, default: float) -> float:
@@ -100,7 +121,10 @@ def _parse_party(node) -> dict[str, Any]:
         "country": _text(node, "ram:PostalTradeAddress/ram:CountryID") or "DE",
         "vatId": _text(node, 'ram:SpecifiedTaxRegistration/ram:ID[@schemeID="VA"]'),
         "taxNumber": _text(node, 'ram:SpecifiedTaxRegistration/ram:ID[@schemeID="FC"]'),
-        "email": _text(node, "ram:URIUniversalCommunication/ram:URIID"),
+        "email": _email_address(
+            _text(node, "ram:URIUniversalCommunication/ram:URIID"),
+            _text(node, "ram:URIUniversalCommunication/ram:URIID/@schemeID"),
+        ),
     }
 
 
@@ -230,7 +254,7 @@ def extract_from_pdf(pdf_path: str) -> dict[str, Any]:
     if not xml_bytes:
         return {"found": False}
 
-    root = etree.fromstring(xml_bytes)
+    root = parse_untrusted_xml(xml_bytes)
     return {
         "found": True,
         "profile": _detect_profile(root),
@@ -246,6 +270,10 @@ def _detect_profile(root) -> str:
         "ram:GuidelineSpecifiedDocumentContextParameter/ram:ID",
         default="",
     ) or ""
+    return _profile_from_urn(urn)
+
+
+def _profile_from_urn(urn: str) -> str:
     urn_lower = urn.lower()
     if "extended" in urn_lower:
         return "extended"

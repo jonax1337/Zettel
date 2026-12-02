@@ -1,3 +1,4 @@
+import { DEFAULT_CURRENCY } from "$lib/db/doc-queries";
 import type { ExpenseItemInput } from "$lib/db/expenses";
 import type { Expense, ExpenseCategory, Vendor } from "$lib/db/schema";
 import type {
@@ -170,7 +171,21 @@ export function applyCategory(item: ExpenseItemRow, category: ExpenseCategory | 
   item.category = category.name;
 }
 
-/** Fills the form from the supplier's ZUGFeRD data; fields the invoice does not carry stay untouched. */
+/**
+ * Why the amounts of an e-invoice cannot become the positions of an expense, or null when they can.
+ * Expenses are positive and in euros, so a credit note or a foreign currency would book wrong figures.
+ */
+export function untakenAmountsReason(data: Pick<ExtractedInvoice, "isCreditNote" | "currency">): string | null {
+  if (data.isCreditNote) {
+    return "Das ist eine Gutschrift des Lieferanten. Zettel bucht sie nicht als Ausgabe; trage die Beträge von Hand ein.";
+  }
+  if (data.currency !== DEFAULT_CURRENCY) {
+    return `Die Rechnung lautet auf ${data.currency}. Trage die Beträge in Euro von Hand ein.`;
+  }
+  return null;
+}
+
+/** Fills the form from the supplier's e-invoice; fields the invoice does not carry stay untouched. */
 export function applyInvoiceExtract(
   form: ExpenseFormState,
   data: ExtractedInvoice,
@@ -180,7 +195,7 @@ export function applyInvoiceExtract(
   form.reverseChargeType = data.reverseChargeType;
   // Category K covers intra-EU goods and services alike, so the file cannot tell an Erwerb; the user picks it.
   form.supplyKind = "services";
-  if (data.lineItems.length === 0) return;
+  if (data.lineItems.length === 0 || untakenAmountsReason(data)) return;
   const category = vendor?.defaultCategory ?? null;
   const lines = data.lineItems.map((line) => lineItemRow(line, category));
   form.items = matchesTaxGroups(lines, data.taxGroups)

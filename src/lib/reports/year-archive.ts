@@ -52,7 +52,7 @@ function contentsNote(year: number, createdAt: Date): string {
     "",
     "Enthalten:",
     `- Anlage EÜR ${year}, die Umsatzsteuer-Voranmeldungen, die Umsatzsteuererklärung und die Zusammenfassenden Meldungen des Jahres als CSV, wie Zettel sie beim Erstellen berechnet.`,
-    `- Die PDFs der Rechnungen und Ausgaben, die ${year} ausgestellt oder bezahlt wurden, in ihren Ordnern; bei einer XRechnung auch die XML-Datei daneben.`,
+    `- Die Belege der Rechnungen und Ausgaben, die ${year} ausgestellt oder bezahlt wurden, in ihren Ordnern: PDFs, bei einer XRechnung auch die XML-Datei daneben, bei Ausgaben auch E-Rechnungen als XML und Fotos.`,
     `- Die Übermittlungsprotokolle der Abgaben für ${year}.`,
     "",
     "Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei (prüfbar mit sha256sum -c).",

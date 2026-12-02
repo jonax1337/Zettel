@@ -8,7 +8,9 @@ mod backup;
 mod crypto;
 mod exchange;
 mod fs_export;
+mod inbox;
 mod mail;
+mod ocr;
 mod paths;
 mod process;
 mod sandbox;
@@ -175,6 +177,15 @@ pub fn run() {
             sidecar::generate_offer,
             sidecar::extract_zugferd,
             sidecar::extract_text_pdf,
+            sidecar::extract_einvoice_xml,
+            sidecar::extract_text_fields,
+            ocr::recognize_document_text,
+            inbox::open_inbox_folder,
+            inbox::inbox_contains,
+            inbox::list_inbox,
+            inbox::add_to_inbox,
+            inbox::remove_inbox_file,
+            inbox::set_aside_inbox_file,
             sidecar::generate_reminder,
             sidecar::render_document_html,
             sidecar::generate_pdf_preview,

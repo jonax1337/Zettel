@@ -34,6 +34,20 @@ rand = "0.10"
 zeroize = "1.7"
 ureq = "3"
 
+[target.'cfg(windows)'.dependencies]
+# Text recognition for receipts (Windows.Media.Ocr); the version Tauri already uses.
+windows = { version = "0.62", features = [
+  "Data_Pdf",
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage",
+  "Storage_Streams",
+  "Win32_System_WinRT",
+] }
+
 [profile.release]
 panic = "abort"
 codegen-units = 1

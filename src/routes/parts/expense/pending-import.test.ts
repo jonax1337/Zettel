@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { importWhenReady, setPendingImport, takePendingImport } from "./pending-import";
 
 describe("pending import", () => {
-  it("hands the path over exactly once", () => {
-    setPendingImport("C:/belege/a.pdf");
-    expect(takePendingImport()).toBe("C:/belege/a.pdf");
+  it("hands the receipt over exactly once", () => {
+    setPendingImport({ path: "C:/belege/a.pdf", fromInbox: true });
+    expect(takePendingImport()).toEqual({ path: "C:/belege/a.pdf", fromInbox: true });
     expect(takePendingImport()).toBeNull();
   });
 });
