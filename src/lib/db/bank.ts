@@ -327,9 +327,15 @@ export async function createExpenseFromTemplate(bookingId: number, templateId: n
   if (booking.openCent >= 0 || booking.currency !== "EUR") {
     throw new Error("Nur ein Geldausgang in EUR kann eine Ausgabe aus einer Vorlage bezahlen.");
   }
-  const expenseId = await generateExpenseDatedAt(templateId, booking.bookedOn);
-  await assignBookingToExpense(bookingId, expenseId);
-  return expenseId;
+  const generated = await generateExpenseDatedAt(templateId, booking.bookedOn);
+  try {
+    await assignBookingToExpense(bookingId, generated.expenseId);
+  } catch (error) {
+    // Left open, the expense would be paid a second time by the next attempt.
+    await generated.revert();
+    throw error;
+  }
+  return generated.expenseId;
 }
 
 /** Why a Vorgang cannot stand for (part of) the booking, or null when it can. */

@@ -143,7 +143,7 @@
     new Map(
       bookings.data
         .filter((b) => b.state === "open" || b.state === "partial")
-        .map((b) => [b.id, suggestTemplates(b, templates, sources.vendorIbans)] as const),
+        .map((b) => [b.id, suggestTemplates(b, templates, sources)] as const),
     ),
   );
   const sureMatches = $derived(

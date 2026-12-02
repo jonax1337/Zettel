@@ -73,7 +73,9 @@
   let vendorsLoaded = $state(false);
   let id = $state<number | null>(null);
   let loaded = $state(false);
-  const loading = $derived(mode === "edit" && !loaded);
+  // The form waits for the prefill, so it neither overwrites typing nor counts as an unsaved change.
+  let prefilled = $state(fromExpenseId === null);
+  const loading = $derived((mode === "edit" && !loaded) || !prefilled);
 
   let saving = $state(false);
   let error = $state<string | null>(null);
@@ -100,9 +102,20 @@
   const loadFailed = $derived(mode === "edit" && loaded && id === null);
   const pdfZoneHint = $derived(
     pdfPath
-      ? `Aktuell: ${pdfPath}. Eine neue Datei ersetzt sie beim Speichern.`
+      ? `Aktuell: ${fileName(pdfPath)}. Eine neue Datei ersetzt sie beim Speichern.`
       : "Die Dauerrechnung oder der Vertrag dient als Beleg jeder erzeugten Ausgabe.",
   );
+
+  function fileName(path: string): string {
+    return path.split(/[\\/]/).pop() ?? path;
+  }
+
+  /** Generated expenses keep their copy; only the template forgets the file. */
+  function removeBeleg() {
+    pdfPath = null;
+    pendingPdfSource = null;
+    pdfNote = null;
+  }
 
   async function selectCreatedVendor(vendorId: number) {
     try {
@@ -164,7 +177,8 @@
           pdfPath = input.pdfPath;
           Object.assign(form, formFromInput(input));
         })
-        .catch((e) => toast.error("Ausgabe konnte nicht übernommen werden", errorMessage(e)));
+        .catch((e) => toast.error("Ausgabe konnte nicht übernommen werden", errorMessage(e)))
+        .finally(() => (prefilled = true));
     });
   });
 
@@ -303,6 +317,9 @@
       />
       {#if pdfNote}
         <p class="mt-2 text-[13px] text-muted-foreground">{pdfNote}</p>
+      {/if}
+      {#if pdfPath || pendingPdfSource}
+        <Button type="button" variant="ghost" size="sm" class="mt-2" onclick={removeBeleg}>Beleg entfernen</Button>
       {/if}
     </FormSection>
 

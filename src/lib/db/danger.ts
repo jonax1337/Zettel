@@ -16,7 +16,7 @@ export type WipeableTable =
 export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   invoices: "Rechnungen (inkl. Positionen)",
   offers: "Angebote (inkl. Positionen)",
-  expenses: "Eingangsrechnungen (inkl. Positionen und wiederkehrender Ausgaben)",
+  expenses: "Ausgaben (inkl. Positionen und wiederkehrender Ausgaben)",
   reminders: "Mahnungen",
   customers: "Kunden",
   vendors: "Lieferanten",

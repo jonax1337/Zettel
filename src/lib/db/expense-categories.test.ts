@@ -136,6 +136,24 @@ describe("updateCategory and the SKR03 accounts v0.22 stored at the items", () =
     expect([accountOf(leftover), accountOf(typed)]).toEqual([null, "4999"]);
   });
 
+  it("drops the copy a recurring expense took over from an old expense", async () => {
+    const software = (await byName("Software / SaaS"))!;
+    const db = sqlite.current!;
+    db.exec("INSERT OR IGNORE INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Cloud AG')");
+    const recurringId = Number(
+      db.prepare(
+        "INSERT INTO recurring_expenses (name, vendor_id, interval, start_date, next_due_date) VALUES ('Abo', 1, 'monthly', 1000, 1000)",
+      ).run().lastInsertRowid,
+    );
+    db.prepare(
+      "INSERT INTO recurring_expense_items (recurring_id, position, description, category_id, datev_account) VALUES (?, 1, 'Abo', ?, ?)",
+    ).run(recurringId, software.id, software.datevAccountSkr03);
+
+    await updateCategory(software.id, { ...software, datevAccountSkr03: "4964" });
+
+    expect(db.prepare("SELECT datev_account FROM recurring_expense_items").all()).toEqual([{ datev_account: null }]);
+  });
+
   it("leaves the items alone while the SKR03 account stays", async () => {
     const software = (await byName("Software / SaaS"))!;
     const leftover = seedItem(software.id, software.datevAccountSkr03);

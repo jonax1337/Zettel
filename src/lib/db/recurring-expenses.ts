@@ -3,6 +3,7 @@ import { MISSING_NAME } from "./doc-queries";
 import {
   computeTotals,
   createExpense,
+  deleteExpense,
   getExpense,
   type ExpenseItemInput,
 } from "./expenses";
@@ -276,35 +277,59 @@ export async function setRecurringExpenseActive(id: number, active: boolean): Pr
 // ----- Generation -----
 
 /**
+ * What a payment booked on `bookedOn` means for a template's schedule:
+ * - `due`: it pays the open period (booked on or after the due date, or at most DUE_SOON_DAYS
+ *   before it), so the generation claims that period and advances the schedule;
+ * - `generated`: it lies before that and the template has generated already, so its period has an
+ *   expense, which the booking belongs to;
+ * - `before-schedule`: it predates a template that never generated (catching up on past months),
+ *   so the expense is made without touching the schedule.
+ */
+export type BookingCoverage = "due" | "generated" | "before-schedule";
+
+export function bookingCoverage(
+  template: Pick<RecurringExpense, "nextDueDate" | "lastGeneratedAt">,
+  bookedOn: number,
+): BookingCoverage {
+  if (bookedOn >= addDaysUnix(template.nextDueDate, -DUE_SOON_DAYS)) return "due";
+  return template.lastGeneratedAt === null ? "before-schedule" : "generated";
+}
+
+/** A generated expense and how to take it back while nothing else refers to it. */
+export type GeneratedExpense = { expenseId: number; revert: () => Promise<void> };
+
+/**
  * Creates the expense of the template's current due date and advances the due date by one interval.
  *
  * The due period is claimed first by a conditional UPDATE that only succeeds while the template
  * still holds the values read here, so a double click creates one expense, not two. If the expense
  * cannot be created, the claim is released again.
  */
-export function generateExpenseFromRecurring(id: number): Promise<number> {
-  return generateExpense(id, null);
+export async function generateExpenseFromRecurring(id: number): Promise<number> {
+  return (await generateExpense(id, null)).expenseId;
 }
 
 /**
  * Creates the expense of a payment already made, dated on the day it was booked (the bank
- * reconciliation). The template's due date advances by one interval only when it lies on or before
- * that day: the payment then covers the open period, and the template must not generate it again.
- * A payment ahead of the due date leaves the schedule alone.
- *
- * Without an advance nothing is claimed; the caller guards against a second click.
+ * reconciliation); `bookingCoverage` decides whether it claims the open period. A booking in a
+ * period that has its expense already is refused, so the same period is never booked twice.
  */
-export function generateExpenseDatedAt(id: number, issueDate: number): Promise<number> {
+export function generateExpenseDatedAt(id: number, issueDate: number): Promise<GeneratedExpense> {
   return generateExpense(id, issueDate);
 }
 
-async function generateExpense(id: number, issueDateOverride: number | null): Promise<number> {
+async function generateExpense(id: number, issueDateOverride: number | null): Promise<GeneratedExpense> {
   const tmpl = await getRecurringExpense(id);
   if (!tmpl) throw new Error(`Wiederkehrende Ausgabe ${id} nicht gefunden.`);
   const { recurring, items } = tmpl;
+  if (!recurring.active) throw new Error("Die Vorlage ist pausiert. Setze sie erst wieder fort.");
 
   const issueDate = issueDateOverride ?? recurring.nextDueDate;
-  const advances = issueDate >= recurring.nextDueDate;
+  const coverage = issueDateOverride === null ? "due" : bookingCoverage(recurring, issueDateOverride);
+  if (coverage === "generated") {
+    throw new Error("Für diesen Zeitraum gibt es schon eine Ausgabe aus der Vorlage. Ordne die Buchung ihr zu.");
+  }
+  const advances = coverage === "due";
   const startDay = new Date(recurring.startDate * 1000).getDate();
   const nextDue = advances ? addInterval(recurring.nextDueDate, recurring.interval, startDay) : recurring.nextDueDate;
   const now = nowUnix();
@@ -313,8 +338,9 @@ async function generateExpense(id: number, issueDateOverride: number | null): Pr
     throw new Error("Für diesen Zeitraum wurde bereits eine Ausgabe erzeugt.");
   }
 
+  let expenseId: number;
   try {
-    return await createExpense({
+    expenseId = await createExpense({
       number: null,
       vendorId: recurring.vendorId,
       issueDate,
@@ -329,6 +355,13 @@ async function generateExpense(id: number, issueDateOverride: number | null): Pr
     if (advances) await moveSchedule(id, claimed, recurring);
     throw error;
   }
+  return {
+    expenseId,
+    revert: async () => {
+      await deleteExpense(expenseId);
+      if (advances) await moveSchedule(id, claimed, recurring);
+    },
+  };
 }
 
 type Schedule = { nextDueDate: number; lastGeneratedAt: number | null };

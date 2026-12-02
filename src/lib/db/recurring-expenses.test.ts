@@ -263,7 +263,7 @@ describe("generateExpenseDatedAt", () => {
   it("dates the expense on the booking and advances a template that was due by then", async () => {
     const id = await createRecurringExpense(template({ startDate: day(2026, 3, 1) }));
 
-    const expenseId = await generateExpenseDatedAt(id, day(2026, 3, 4));
+    const { expenseId } = await generateExpenseDatedAt(id, day(2026, 3, 4));
 
     expect((await getExpense(expenseId))!.expense).toMatchObject({
       issueDate: day(2026, 3, 4),
@@ -281,13 +281,50 @@ describe("generateExpenseDatedAt", () => {
     expect(schedule(id).next_due_date).toBe(day(2026, 4, 1));
   });
 
-  it("leaves the schedule alone when the booking lies before the due date", async () => {
+  it("claims the period of a booking paid a few days early", async () => {
     const id = await createRecurringExpense(template({ startDate: day(2026, 3, 1) }));
 
     await generateExpenseDatedAt(id, day(2026, 2, 27));
 
+    expect(schedule(id).next_due_date).toBe(day(2026, 4, 1));
+  });
+
+  it("leaves the schedule alone for a booking before a template that never generated", async () => {
+    const id = await createRecurringExpense(template({ startDate: day(2026, 3, 1) }));
+
+    await generateExpenseDatedAt(id, day(2026, 2, 2));
+
     expect(schedule(id)).toEqual({ next_due_date: day(2026, 3, 1), last_generated_at: null });
     expect(expenseRows()).toHaveLength(1);
+  });
+
+  it("refuses a booking in a period the template has generated already", async () => {
+    const id = await createRecurringExpense(template({ startDate: day(2026, 3, 1) }));
+    await generateExpenseFromRecurring(id);
+
+    await expect(generateExpenseDatedAt(id, day(2026, 3, 3))).rejects.toThrow("schon eine Ausgabe");
+
+    expect(expenseRows()).toHaveLength(1);
+    expect(schedule(id).next_due_date).toBe(day(2026, 4, 1));
+  });
+
+  it("takes the expense and the claimed period back on revert", async () => {
+    const id = await createRecurringExpense(template({ startDate: day(2026, 3, 1) }));
+
+    const generated = await generateExpenseDatedAt(id, day(2026, 3, 4));
+    await generated.revert();
+
+    expect(expenseRows()).toEqual([]);
+    expect(schedule(id)).toEqual({ next_due_date: day(2026, 3, 1), last_generated_at: null });
+  });
+
+  it("generates nothing from a paused template", async () => {
+    const id = await createRecurringExpense(template({ startDate: day(2026, 3, 1) }));
+    await setRecurringExpenseActive(id, false);
+
+    await expect(generateExpenseDatedAt(id, day(2026, 3, 4))).rejects.toThrow("pausiert");
+    await expect(generateExpenseFromRecurring(id)).rejects.toThrow("pausiert");
+    expect(expenseRows()).toEqual([]);
   });
 });
 

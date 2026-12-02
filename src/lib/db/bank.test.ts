@@ -345,10 +345,31 @@ describe("createExpenseFromTemplate", () => {
     const bookings = await listBankBookings();
 
     const suggestedFor = (cent: number) =>
-      suggestTemplates(bookings.find((b) => b.amountCent === cent)!, templates, new Map()).map((c) => c.template.id);
+      suggestTemplates(bookings.find((b) => b.amountCent === cent)!, templates, { expenses: [], vendorIbans: new Map() }).map(
+        (c) => c.template.id,
+      );
 
     expect(suggestedFor(-11_900)).toEqual([templateId]);
     expect(suggestedFor(-4_200)).toEqual([]);
+  });
+
+  it("takes the expense back when paying it with the booking fails", async () => {
+    const templateId = await rentTemplate();
+    await rentBooking();
+    const { id: bookingId } = await onlyBooking();
+    sqlite.beforeExecute = (query) => {
+      if (query.includes("INSERT INTO expense_payments")) throw new Error("disk full");
+    };
+
+    try {
+      await expect(createExpenseFromTemplate(bookingId, templateId)).rejects.toThrow("disk full");
+    } finally {
+      sqlite.beforeExecute = null;
+    }
+
+    expect(expenses()).toEqual([]);
+    expect(templateSchedule(templateId).next_due_date).toBe(day(3, 1));
+    expect((await onlyBooking()).state).toBe("open");
   });
 
   it("does not move the schedule of a template that is not due yet", async () => {

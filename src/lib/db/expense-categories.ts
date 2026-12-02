@@ -128,10 +128,13 @@ export async function updateCategory(id: number, input: ExpenseCategoryInput): P
  * the category's own account applies in its place.
  */
 async function dropStaleSkr03Hints(categoryId: number, skr03Account: string): Promise<void> {
-  await execute("UPDATE expense_items SET datev_account = NULL WHERE category_id = ? AND datev_account = ?", [
-    categoryId,
-    skr03Account,
-  ]);
+  // Templates copy items of old expenses, leftover included, into every expense they generate.
+  for (const table of ["expense_items", "recurring_expense_items"]) {
+    await execute(`UPDATE ${table} SET datev_account = NULL WHERE category_id = ? AND datev_account = ?`, [
+      categoryId,
+      skr03Account,
+    ]);
+  }
 }
 
 /** Archived categories leave the picker for new items; expenses that use one keep it. */
