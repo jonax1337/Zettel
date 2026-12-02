@@ -1,27 +1,39 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
+  import { link } from "svelte-spa-router";
   import { Button, DatePicker, Dialog, Field, toast } from "$lib/ui";
   import type { Expense } from "$lib/db/schema";
-  import { addExpenseDiscount, previewExpenseDiscount, type DiscountPreview } from "$lib/db/expense-discounts";
-  import { fromIsoDate, toIsoDate } from "$lib/utils/date";
+  import {
+    addExpenseDiscount,
+    discountDateRejection,
+    previewExpenseDiscount,
+    type DiscountPreview,
+  } from "$lib/db/expense-discounts";
+  import { assetReference } from "$lib/assets/rules";
+  import { fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { centsToEur } from "$lib/utils/money";
+  import { discountDateWarning } from "../../invoice/date-warnings";
 
   type Props = {
     open: boolean;
     expense: Expense;
-    /** The day the dialog suggests: the last payment's. */
-    defaultDate: number;
+    /** The last payment's day, which the dialog suggests; an earlier day gets a warning. */
+    lastPaidAt: number;
     onBooked: () => Promise<void>;
   };
-  let { open = $bindable(), expense, defaultDate, onBooked }: Props = $props();
+  let { open = $bindable(), expense, lastPaidAt, onBooked }: Props = $props();
 
   let discountedAtIso = $state("");
   let preview = $state<DiscountPreview | null>(null);
   let busy = $state(false);
 
+  const discountedAt = $derived(discountedAtIso ? fromIsoDate(discountedAtIso) : null);
+  const dateError = $derived(discountedAt === null ? null : discountDateRejection(discountedAt, expense.issueDate));
+  const dateWarning = $derived(discountedAt === null ? null : discountDateWarning(discountedAt, lastPaidAt, nowUnix()));
+
   $effect(() => {
     if (!open) return;
-    discountedAtIso = toIsoDate(defaultDate);
+    discountedAtIso = toIsoDate(lastPaidAt);
     preview = null;
     previewExpenseDiscount(expense.id)
       .then((loaded) => (preview = loaded))
@@ -32,10 +44,10 @@
   });
 
   async function confirm() {
-    if (busy || !preview || preview.rejection || !discountedAtIso) return;
+    if (busy || !preview || preview.rejection || discountedAt === null || dateError) return;
     busy = true;
     try {
-      await addExpenseDiscount(expense.id, fromIsoDate(discountedAtIso));
+      await addExpenseDiscount(expense.id, discountedAt);
       open = false;
       await onBooked();
       toast.success("Skonto ausgebucht", `${centsToEur(preview.amountCent)}, die Ausgabe ist bezahlt.`);
@@ -56,7 +68,11 @@
     <p class="text-sm" role="alert">{preview.rejection}</p>
   {:else if preview}
     <div class="flex flex-col gap-3">
-      <Field label="Skontodatum" hint="Die Vorsteuer sinkt in der Voranmeldung des Zeitraums, in dem dieser Tag liegt.">
+      <Field
+        label="Skontodatum"
+        error={dateError}
+        hint={dateWarning ?? "Die Vorsteuer sinkt in der Voranmeldung des Zeitraums, in dem dieser Tag liegt."}
+      >
         <DatePicker bind:value={discountedAtIso} />
       </Field>
       <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
@@ -68,10 +84,14 @@
       {#if preview.inputVatCent === 0}
         <p class="text-[13px] text-muted-foreground">Aus dieser Ausgabe wurde keine Vorsteuer abgezogen, also gibt es nichts zu korrigieren.</p>
       {/if}
-      {#if preview.hasAsset}
+      {#if preview.assetIds.length > 0}
         <p class="text-[13px] text-muted-foreground">
-          Zu dieser Ausgabe gehört ein Anlagegut. Der Skonto mindert seine Anschaffungskosten: Zieh ihn ohne Vorsteuer
-          von den Anschaffungskosten des Anlageguts ab.
+          Zu dieser Ausgabe gehört ein Anlagegut
+          ({#each preview.assetIds as assetId, i (assetId)}{i > 0 ? ", " : ""}<a
+              href={`/assets/${assetId}`}
+              use:link
+              class="font-medium text-primary hover:underline">{assetReference(assetId)}</a
+            >{/each}). Der Skonto mindert seine Anschaffungskosten: Zieh ihn dort ohne Vorsteuer ab.
         </p>
       {/if}
     </div>
@@ -81,7 +101,7 @@
   {#snippet footer()}
     <Button variant="outline" onclick={() => (open = false)} disabled={busy}>Abbrechen</Button>
     {#if !preview?.rejection}
-      <Button onclick={confirm} disabled={busy || !preview || !discountedAtIso}>{busy ? "Buche…" : "Ausbuchen"}</Button>
+      <Button onclick={confirm} disabled={busy || !preview || discountedAt === null}>{busy ? "Buche…" : "Ausbuchen"}</Button>
     {/if}
   {/snippet}
 </Dialog>

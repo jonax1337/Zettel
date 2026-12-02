@@ -5,6 +5,7 @@ import { MISSING_NAME } from "./doc-queries";
 import type { ExpenseDiscount, ExpenseStatus, VendorSnapshot } from "./schema";
 import { parseSnapshot } from "./snapshot-json";
 import { discountInputVatCent, splitDiscount, type DiscountedItem, type DiscountShare } from "$lib/tax/expense-discount";
+import { startOfDayUnix } from "$lib/utils/date";
 
 type DiscountRow = {
   id: number;
@@ -36,7 +37,6 @@ type DiscountFacts = {
   paid_cent: number;
   has_discount: number;
   is_kleinunternehmer: number | null;
-  has_asset: number;
 };
 
 /** Why the rest of an expense cannot be booked as a discount, or null when it can. */
@@ -58,8 +58,7 @@ async function loadDiscountFacts(expenseId: number): Promise<DiscountFacts | nul
     `SELECT e.status, e.total, e.reverse_charge_type,
             (SELECT COALESCE(SUM(p.amount_cent), 0) FROM expense_payments p WHERE p.expense_id = e.id) AS paid_cent,
             EXISTS (SELECT 1 FROM expense_discounts d WHERE d.expense_id = e.id) AS has_discount,
-            ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer,
-            EXISTS (SELECT 1 FROM assets a WHERE a.expense_id = e.id) AS has_asset
+            ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer
      FROM expenses e WHERE e.id = ?`,
     [expenseId],
   );
@@ -93,8 +92,8 @@ export type DiscountPreview = {
   inputVatCent: number;
   /** Why it cannot be booked; null when it can. */
   rejection: string | null;
-  /** An asset bought with the expense keeps its acquisition cost; the user lowers it by hand. */
-  hasAsset: boolean;
+  /** Assets bought with the expense keep their acquisition cost; the user lowers it by hand. */
+  assetIds: number[];
 };
 
 /** What booking the rest of the expense as a discount would do, without booking it. */
@@ -102,13 +101,23 @@ export async function previewExpenseDiscount(expenseId: number): Promise<Discoun
   const facts = await loadDiscountFacts(expenseId);
   if (!facts) throw new Error(`Ausgabe ${expenseId} nicht gefunden.`);
   const amountCent = expenseOpenCent(facts.total, facts.paid_cent);
-  const items = (await loadDiscountedItems([expenseId])).get(expenseId) ?? [];
+  const [items, assets] = await Promise.all([
+    loadDiscountedItems([expenseId]),
+    select<{ id: number }>("SELECT id FROM assets WHERE expense_id = ? ORDER BY id", [expenseId]),
+  ]);
   return {
     amountCent,
-    inputVatCent: discountInputVatCent(splitDiscount(items, amountCent, facts.is_kleinunternehmer === 1)),
+    inputVatCent: discountInputVatCent(splitDiscount(items.get(expenseId) ?? [], amountCent, facts.is_kleinunternehmer === 1)),
     rejection: expenseDiscountRejection(facts),
-    hasAsset: facts.has_asset === 1,
+    assetIds: assets.map((a) => a.id),
   };
+}
+
+/** Why the discount cannot fall on `discountedAt` for an expense dated `issueDate`, or null when it can. */
+export function discountDateRejection(discountedAt: number, issueDate: number): string | null {
+  return discountedAt < startOfDayUnix(new Date(issueDate * 1000))
+    ? "Das Skontodatum liegt vor dem Rechnungsdatum der Ausgabe."
+    : null;
 }
 
 /**
@@ -119,6 +128,9 @@ export async function addExpenseDiscount(expenseId: number, discountedAt: number
   if (!Number.isInteger(discountedAt)) throw new Error("Bitte ein gültiges Datum für den Skonto wählen.");
   const preview = await previewExpenseDiscount(expenseId);
   if (preview.rejection) throw new Error(preview.rejection);
+  const [{ issue_date }] = await select<{ issue_date: number }>("SELECT issue_date FROM expenses WHERE id = ?", [expenseId]);
+  const dateRejection = discountDateRejection(discountedAt, issue_date);
+  if (dateRejection) throw new Error(dateRejection);
   const id = await insert("INSERT INTO expense_discounts (expense_id, discounted_at, amount_cent) VALUES (?, ?, ?)", [
     expenseId,
     discountedAt,

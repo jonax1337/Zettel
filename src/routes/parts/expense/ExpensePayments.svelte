@@ -223,7 +223,7 @@
   {/if}
 {/if}
 
-<ExpenseDiscountDialog bind:open={discountOpen} {expense} defaultDate={lastPaidAt} onBooked={onChanged} />
+<ExpenseDiscountDialog bind:open={discountOpen} {expense} {lastPaidAt} onBooked={onChanged} />
 
 <ConfirmDialog
   bind:open={removeDiscountOpen}

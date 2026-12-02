@@ -10,6 +10,7 @@ vi.mock("./client", async (importOriginal) => ({
 import {
   addExpenseDiscount,
   deleteExpenseDiscount,
+  discountDateRejection,
   getExpenseDiscount,
   loadDiscountsBetween,
   previewExpenseDiscount,
@@ -67,7 +68,19 @@ describe("previewExpenseDiscount", () => {
   it("shows the open rest and the Vorsteuer it takes back", async () => {
     const id = await partlyPaidExpense();
 
-    expect(await previewExpenseDiscount(id)).toEqual({ amountCent: 238, inputVatCent: 38, rejection: null, hasAsset: false });
+    expect(await previewExpenseDiscount(id)).toEqual({ amountCent: 238, inputVatCent: 38, rejection: null, assetIds: [] });
+  });
+
+  it("names the assets bought with the expense, whose acquisition cost the user lowers", async () => {
+    const id = await partlyPaidExpense();
+    const insertAsset = db().prepare(
+      `INSERT INTO assets (name, asset_group, method, acquired_on, cost_cent, useful_life_years, expense_id)
+       VALUES ('Drucker', 'office', 'linear', ?, 10000, 3, ?)`,
+    );
+    const first = Number(insertAsset.run(at(3, 10), id).lastInsertRowid);
+    const second = Number(insertAsset.run(at(3, 10), id).lastInsertRowid);
+
+    expect((await previewExpenseDiscount(id)).assetIds).toEqual([first, second]);
   });
 
   it("takes back no Vorsteuer for a position whose category bars it", async () => {
@@ -119,6 +132,15 @@ describe("addExpenseDiscount", () => {
     const discounted = await partlyPaidExpense();
     await addExpenseDiscount(discounted, at(4, 2));
     await expect(addExpenseDiscount(discounted, at(4, 3))).rejects.toThrow("bereits einen Skonto");
+  });
+
+  it("refuses a day before the expense's date, but takes the expense's day itself", async () => {
+    const id = await partlyPaidExpense();
+
+    await expect(addExpenseDiscount(id, at(3, 9))).rejects.toThrow("vor dem Rechnungsdatum");
+    expect(await getExpenseDiscount(id)).toBeNull();
+    await addExpenseDiscount(id, at(3, 10));
+    expect(expenseState(id).status).toBe("paid");
   });
 
   it("refuses a supplier's credit note", async () => {
@@ -198,5 +220,14 @@ describe("wiping the expenses", () => {
     await wipeTables(["expenses"]);
 
     expect(db().prepare("SELECT COUNT(*) AS n FROM expense_discounts").all()).toEqual([{ n: 0 }]);
+  });
+});
+
+describe("discountDateRejection", () => {
+  it("takes the whole day of an expense dated at noon", () => {
+    const noon = at(3, 10) + 12 * 3_600;
+
+    expect(discountDateRejection(at(3, 10), noon)).toBeNull();
+    expect(discountDateRejection(at(3, 9), noon)).toBe("Das Skontodatum liegt vor dem Rechnungsdatum der Ausgabe.");
   });
 });
