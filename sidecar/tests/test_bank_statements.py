@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from bank.camt import detect_format, parse_camt053
-from bank.mt940 import parse_mt940
+from bank.camt import detect_format, parse_camt053, read_camt
+from bank.mt940 import parse_mt940, read_mt940
 
 CAMT_STATEMENT = """<?xml version="1.0" encoding="UTF-8"?>
 <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt>
@@ -120,6 +120,172 @@ class TestMt940:
         (booking,) = parse_mt940(statement)
         assert booking["partyName"] == "Kunde GmbH"
         assert booking["partyIban"] == "DE89370400440532013000"
+
+
+def _camt_balance(code: str, amount: str, indicator: str, date: str, currency: str = "EUR") -> str:
+    return (
+        f"<Bal><Tp><CdOrPrtry><Cd>{code}</Cd></CdOrPrtry></Tp><Amt Ccy=\"{currency}\">{amount}</Amt>"
+        f"<CdtDbtInd>{indicator}</CdtDbtInd><Dt><Dt>{date}</Dt></Dt></Bal>"
+    )
+
+
+def _camt_entry(amount: str, indicator: str, date: str) -> str:
+    return (
+        f"<Ntry><Amt Ccy=\"EUR\">{amount}</Amt><CdtDbtInd>{indicator}</CdtDbtInd>"
+        f"<ValDt><Dt>{date}</Dt></ValDt></Ntry>"
+    )
+
+
+def _camt_statement(container: str, account: str, balances: str, entries: str, head: str = "") -> str:
+    return f"<{container}>{head}<Acct><Id><IBAN>{account}</IBAN></Id></Acct>{balances}{entries}</{container}>"
+
+
+def _camt_file(*statements: str) -> str:
+    return (
+        '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt>'
+        + "".join(statements)
+        + "</BkToCstmrStmt></Document>"
+    )
+
+
+class TestCamtStatements:
+    def test_balances_of_two_statements_with_their_own_bookings_sum(self):
+        march = _camt_statement(
+            "Stmt",
+            "DE02 1203 0000 0000 2020 51",
+            _camt_balance("OPBD", "1000.00", "CRDT", "2025-03-01") + _camt_balance("CLBD", "1119.00", "CRDT", "2025-03-31"),
+            _camt_entry("119.00", "CRDT", "2025-03-02"),
+            head="<Id>STMT-MARCH</Id><ElctrncSeqNb>3</ElctrncSeqNb>",
+        )
+        other = _camt_statement(
+            "Stmt",
+            "0123456789",
+            _camt_balance("OPBD", "50.00", "CRDT", "2025-03-01") + _camt_balance("CLBD", "40.00", "CRDT", "2025-03-31"),
+            _camt_entry("10.00", "DBIT", "2025-03-05"),
+        )
+        bookings, statements = read_camt(_camt_file(march, other))
+
+        assert [b["amountCent"] for b in bookings] == [11900, -1000]
+        assert statements == [
+            {
+                "accountIban": "DE02120300000000202051",
+                "currency": "EUR",
+                "statementRef": "STMT-MARCH",
+                "sequenceNumber": "3",
+                "openingDate": "2025-03-01",
+                "openingCent": 100000,
+                "closingDate": "2025-03-31",
+                "closingCent": 111900,
+                "bookingsSumCent": 11900,
+            },
+            {
+                "accountIban": "0123456789",
+                "currency": "EUR",
+                "statementRef": "",
+                "sequenceNumber": "",
+                "openingDate": "2025-03-01",
+                "openingCent": 5000,
+                "closingDate": "2025-03-31",
+                "closingCent": 4000,
+                "bookingsSumCent": -1000,
+            },
+        ]
+
+    def test_debit_balances_are_negative(self):
+        statement = _camt_statement(
+            "Stmt",
+            "DE02120300000000202051",
+            _camt_balance("OPBD", "100.00", "DBIT", "2025-03-01") + _camt_balance("CLBD", "30.50", "DBIT", "2025-03-02"),
+            _camt_entry("69.50", "CRDT", "2025-03-02"),
+        )
+        (balances,) = read_camt(_camt_file(statement))[1]
+        assert (balances["openingCent"], balances["closingCent"], balances["bookingsSumCent"]) == (-10000, -3050, 6950)
+
+    def test_prcd_stands_in_for_a_missing_opening_balance_but_not_for_opbd(self):
+        only_prcd = _camt_statement(
+            "Stmt", "DE02120300000000202051",
+            _camt_balance("PRCD", "10.00", "CRDT", "2025-03-01") + _camt_balance("CLBD", "20.00", "CRDT", "2025-03-02"), "",
+        )
+        both = _camt_statement(
+            "Stmt", "DE02120300000000202051",
+            _camt_balance("PRCD", "10.00", "CRDT", "2025-02-28")
+            + _camt_balance("OPBD", "11.00", "CRDT", "2025-03-01")
+            + _camt_balance("CLBD", "20.00", "CRDT", "2025-03-02"),
+            "",
+        )
+        assert read_camt(_camt_file(only_prcd))[1][0]["openingCent"] == 1000
+        assert read_camt(_camt_file(both))[1][0]["openingCent"] == 1100
+
+    def test_a_statement_without_opening_or_closing_balance_yields_none(self):
+        no_closing = _camt_statement("Stmt", "DE02120300000000202051", _camt_balance("OPBD", "1.00", "CRDT", "2025-03-01"), "")
+        no_opening = _camt_statement("Stmt", "DE02120300000000202051", _camt_balance("CLBD", "1.00", "CRDT", "2025-03-01"), "")
+        assert read_camt(_camt_file(no_closing, no_opening))[1] == []
+
+    def test_reports_and_notifications_carry_no_statements(self):
+        balances = _camt_balance("OPBD", "1.00", "CRDT", "2025-03-01") + _camt_balance("CLBD", "2.00", "CRDT", "2025-03-01")
+        entries = _camt_entry("1.00", "CRDT", "2025-03-01")
+        for container in ("Rpt", "Ntfctn"):
+            bookings, statements = read_camt(_camt_file(_camt_statement(container, "DE02120300000000202051", balances, entries)))
+            assert len(bookings) == 1
+            assert statements == []
+
+    def test_the_existing_fixture_without_balances_yields_no_statements(self):
+        assert read_camt(CAMT_STATEMENT)[1] == []
+        assert read_camt(CAMT_STATEMENT)[0] == parse_camt053(CAMT_STATEMENT)
+
+
+class TestMt940Statements:
+    def test_balances_of_the_booked_opening_and_closing(self):
+        (booking,), (statement,) = read_mt940(MT940_STATEMENT)
+        assert booking["amountCent"] == 11900
+        assert statement == {
+            "accountIban": "12345678/0123456789",
+            "currency": "EUR",
+            "statementRef": "STARTUMSE",
+            "sequenceNumber": "0/1",
+            "openingDate": "2025-03-01",
+            "openingCent": 100000,
+            "closingDate": "2025-03-02",
+            "closingCent": 111900,
+            "bookingsSumCent": 11900,
+        }
+
+    def test_several_statements_in_one_file_are_kept_apart_with_their_own_accounts(self):
+        second = (
+            ":20:NEXT\n:25:99999999/0000000001\n:28C:1/1\n"
+            ":60M:D250302EUR20,50\n"
+            ":61:2503030303DR5,25NTRFNONREF\n:86:166?00Miete\n"
+            ":61:2503030303CR1,00NTRFNONREF\n:86:166?00Rueckerstattung\n"
+            ":62M:D250303EUR24,75\n"
+        )
+        bookings, statements = read_mt940(MT940_STATEMENT + second)
+
+        assert [(b["accountIban"], b["amountCent"]) for b in bookings] == [
+            ("12345678/0123456789", 11900),
+            ("99999999/0000000001", -525),
+            ("99999999/0000000001", 100),
+        ]
+        assert [(s["accountIban"], s["statementRef"], s["openingCent"], s["closingCent"], s["bookingsSumCent"]) for s in statements] == [
+            ("12345678/0123456789", "STARTUMSE", 100000, 111900, 11900),
+            ("99999999/0000000001", "NEXT", -2050, -2475, -425),
+        ]
+
+    def test_bookings_of_a_single_statement_file_are_the_same_as_before(self):
+        assert read_mt940(MT940_STATEMENT)[0] == parse_mt940(MT940_STATEMENT)
+
+    def test_a_statement_without_balances_yields_none_but_keeps_its_bookings(self):
+        without = (
+            ":20:X\n:25:12345678/0123456789\n:28C:0/1\n"
+            ":61:2503020302CR119,00NTRFNONREF\n:86:166?00GUTSCHRIFT\n"
+        )
+        bookings, statements = read_mt940(without)
+        assert len(bookings) == 1
+        assert statements == []
+
+    def test_text_before_the_first_statement_is_ignored(self):
+        (booking,), (statement,) = read_mt940("{1:F01BANKDEFFAXXX}{2:O9400000}{4:\n" + MT940_STATEMENT)
+        assert booking["amountCent"] == 11900
+        assert statement["statementRef"] == "STARTUMSE"
 
 
 class TestDetectFormat:

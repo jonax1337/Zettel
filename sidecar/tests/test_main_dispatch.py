@@ -93,6 +93,19 @@ def test_bank_statement_parse_failure_is_reported(tmp_path):
     assert response["error"]["details"]
 
 
+def test_bank_statement_response_carries_bookings_and_statement_balances(tmp_path):
+    statement = tmp_path / "statement.sta"
+    statement.write_text(
+        ":20:REF\n:25:12345678/0123456789\n:28C:1/1\n:60F:C250301EUR10,00\n"
+        ":61:2503020302CR5,00NTRFNONREF\n:86:166?00X\n:62F:C250302EUR15,00\n",
+        encoding="utf-8",
+    )
+    response = main.handle({"command": "parse_bank_statement", "payload": {"path": str(statement)}})
+    assert response["format"] == "mt940"
+    assert [b["amountCent"] for b in response["bookings"]] == [500]
+    assert [(s["openingCent"], s["closingCent"], s["bookingsSumCent"]) for s in response["statements"]] == [(1000, 1500, 500)]
+
+
 class TestRespond:
     def test_empty_input(self):
         assert _error_code(main.respond(b"  \n")) == "EMPTY_REQUEST"
