@@ -170,7 +170,7 @@ describe("summarizeUstva on a migrated database", () => {
     const amounts = Object.fromEntries(report.rows.map((row) => [row.kz, row.amount]));
 
     expect([amounts["46"], amounts["47"], amounts["67"]]).toEqual([50_000, 9_500, 0]);
-    expect(summary).toEqual({ kind: "kleinunternehmerReverseCharge", payableCent: 9_500 });
+    expect(summary).toEqual({ kind: "kleinunternehmerOwing", payableCent: 9_500 });
   });
 
   it("deducts the § 13b tax only from purchases after the Kleinunternehmer status ends", async () => {
@@ -204,7 +204,7 @@ describe("summarizeUstva on a migrated database", () => {
     const amounts = Object.fromEntries(report.rows.map((row) => [row.kz, row.amount]));
 
     expect([amounts["89"], amounts["61"], amounts["46"]]).toEqual([50_000, 0, 0]);
-    expect(summary).toEqual({ kind: "kleinunternehmerReverseCharge", payableCent: 9_500 });
+    expect(summary).toEqual({ kind: "kleinunternehmerOwing", payableCent: 9_500 });
   });
 
   it("deducts the tax on an innergemeinschaftlicher Erwerb only after the Kleinunternehmer status ends", async () => {
@@ -274,22 +274,36 @@ describe("summarizeUstva", () => {
     expect(() => summarizeUstva(report([row("81", 10_000), row("86", 0), ...noReverseCharge]), false)).toThrow("66");
   });
 
-  it("has no Zahllast for a Kleinunternehmer without § 13b purchases, whatever the other Kennzahlen hold", () => {
-    expect(summarizeUstva(report([row("81", 10_000), row("66", 1_900), ...noReverseCharge]), true)).toEqual({
+  it("has no Zahllast for a Kleinunternehmer without § 13b purchases or a Vorsteuer correction, whatever his turnover", () => {
+    expect(summarizeUstva(report([row("81", 10_000), row("86", 5_000), row("66", 0), ...noReverseCharge]), true)).toEqual({
       kind: "kleinunternehmer",
     });
   });
 
+  it("leaves a Kleinunternehmer the Vorsteuer a Skonto takes back from an earlier expense as Zahllast", () => {
+    expect(summarizeUstva(report([row("66", -380), ...noReverseCharge]), true)).toEqual({
+      kind: "kleinunternehmerOwing",
+      payableCent: 380,
+    });
+  });
+
+  it("adds a Kleinunternehmer's Vorsteuer correction to his § 13b tax", () => {
+    expect(summarizeUstva(report([row("47", 190), row("85", 0), row("89", 0), row("66", -380)]), true)).toEqual({
+      kind: "kleinunternehmerOwing",
+      payableCent: 570,
+    });
+  });
+
   it("leaves a Kleinunternehmer the § 13b tax of both Kennzahlen as Zahllast", () => {
-    expect(summarizeUstva(report([row("47", 190), row("85", 95), row("67", 0), row("89", 0)]), true)).toEqual({
-      kind: "kleinunternehmerReverseCharge",
+    expect(summarizeUstva(report([row("47", 190), row("85", 95), row("67", 0), row("89", 0), row("66", 0)]), true)).toEqual({
+      kind: "kleinunternehmerOwing",
       payableCent: 285,
     });
   });
 
   it("leaves a Kleinunternehmer the tax on an innergemeinschaftlicher Erwerb as Zahllast", () => {
-    expect(summarizeUstva(report([row("47", 0), row("85", 0), row("89", 10_000)]), true)).toEqual({
-      kind: "kleinunternehmerReverseCharge",
+    expect(summarizeUstva(report([row("47", 0), row("85", 0), row("89", 10_000), row("66", 0)]), true)).toEqual({
+      kind: "kleinunternehmerOwing",
       payableCent: 1_900,
     });
   });

@@ -28,12 +28,15 @@ BOM, Zeilenenden sind CRLF.
 |---|---|---|
 | Rechnungen und Stornorechnungen | Status **Versendet**, **Teilbezahlt** oder **Bezahlt** | Rechnungsdatum |
 | Ausgaben | Status **Offen** oder **Bezahlt**; **Storniert** nur, wenn die Option gesetzt ist | Belegdatum |
+| Skonto auf Ausgaben | mit den Ausgaben | Tag des Skontos |
 | Vorgänge | alle | Zahlungsdatum |
 | Pauschalen und Firmenwagen | alle, höchstens bis zum Jahreshöchstbetrag | Datum des Eintrags |
 | Anlagevermögen | Einlagen, AfA und Abgänge im Zeitraum | Einlagetag, 31.12. bzw. Tag des Abgangs |
 
 Entwürfe und verworfene Rechnungen bleiben draußen. Zahlungen auf Rechnungen
 und Ausgaben werden nicht gebucht, nur Vorgänge laufen über Bank oder Kasse.
+Ein Skonto auf eine Ausgabe dagegen schon: Er schließt den Rest, den die Ausgabe
+auf dem Kreditor offen lässt (siehe „Skonto auf Ausgaben“).
 
 ## Kontenmapping
 
@@ -83,6 +86,26 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
    19 % Umsatzsteuer“: Die Steuer schuldet der Kleinunternehmer, abziehen kann
    er sie nicht. Bis 0.27.0-rc.8 gingen alle § 13b-Bezüge auf 3123/5923, auch die
    aus dem Drittland und die eines Kleinunternehmers.
+
+### Skonto auf Ausgaben
+
+Buchst du den Rest einer teilbezahlten Ausgabe als Skonto aus, kommt er mit einer
+Zeile je USt-Satz der Ausgabe in den Stapel, zum Tag des Skontos und brutto: Soll ist
+der Sammel-Kreditor, Haben „Erhaltene Skonti“. Das Konto mit Vorsteuer korrigiert die
+abgezogene Vorsteuer automatisch (§ 17 UStG), wie es die Voranmeldung in Kennzahl 66 tut.
+Der Skonto verteilt sich nach den Bruttobeträgen der USt-Sätze der Ausgabe. Belegfeld 1
+ist die interne Nummer der Ausgabe, der Buchungstext „Skonto &lt;Lieferant&gt;“.
+
+| Sachverhalt | SKR03 | SKR04 |
+|---|---|---|
+| Erhaltene Skonti 19 % Vorsteuer | 3736 | 5736 |
+| Erhaltene Skonti 7 % Vorsteuer | 3731 | 5731 |
+| Erhaltene Skonti ohne Vorsteuer (Ausgabe aus der Zeit als Kleinunternehmer, Posten ohne Vorsteuerabzug) | 3730 | 5730 |
+
+Gehört zur Ausgabe ein Anlagegut, mindert der Skonto eigentlich dessen
+Anschaffungskosten; Zettel bucht ihn trotzdem auf „Erhaltene Skonti“, deine
+Steuerberatung bucht ihn beim Import um. Skonto auf Reverse-Charge-Ausgaben
+(§ 13b, innergemeinschaftlicher Erwerb) bucht Zettel nicht aus.
 
 **Beschränkt abziehbare Posten:** Ein Posten einer Kategorie auf der Zeile
 Bewirtung geht zu 70 % auf das Konto der Kategorie und zu 30 % auf „Nicht
@@ -200,6 +223,8 @@ Verkaufserlös geht auf das Bankkonto; lief das Geld anders, bucht deine Steuerb
   Reverse-Charge-Rechnungen werden mit Satz 0 gebucht.
 - **Ausgaben:** eine Zeile pro Kombination aus Aufwandskonto und
   USt-Satz. Aufwandskonto ist Konto (Soll), Sammel-Kreditor Gegenkonto (Haben).
+- **Skonto auf Ausgaben:** eine Zeile pro USt-Satz. Sammel-Kreditor ist Konto
+  (Soll), „Erhaltene Skonti“ Gegenkonto (Haben).
 - **Belegfeld 1** = Rechnungsnummer bzw. interne Nummer der Ausgabe
 - **Buchungstext** = „Rechnung &lt;Kundenname&gt;", „Storno &lt;Kundenname&gt;" bzw.
   „Eingangsrechnung &lt;Lieferant&gt; (&lt;Lieferantennummer&gt;)" (auf 60 Zeichen gekürzt)
@@ -221,7 +246,7 @@ Verkaufserlös geht auf das Bankkonto; lief das Geld anders, bucht deine Steuerb
 
 - Einzel-Debitoren- und -Kreditorenkonten pro Kunde bzw. Lieferant — alle Buchungen
   laufen über die Sammelkonten (10000/70000 bei SKR03, 12000/73000 bei SKR04)
-- Zahlungsbuchungen (Bank/Kasse) und Skonto-Buchungen
+- Zahlungsbuchungen (Bank/Kasse) auf Rechnungen und Ausgaben, und Skonto auf Rechnungen
 - BU-Schlüssel (Steuerschlüssel-Override) — die Erlöskonten sind bereits
   steuersatz-codiert; das Feld bleibt leer
 - Kostenstellen (KOST1/KOST2)

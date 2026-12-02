@@ -170,6 +170,20 @@ describe("loadYearArchive", () => {
     expect(archive.texts[0].content).toContain("Die Belege der Vorgänge, die in der Anlage EÜR 2025 zählen");
   });
 
+  it("takes the Beleg of an expense from the year before whose Skonto falls in the year", async () => {
+    expense("paid", at(YEAR - 1, 12, 1), "/docs/Eingangsrechnungen/discounted.pdf", at(YEAR - 1, 12, 20));
+    expense("paid", at(YEAR - 1, 11, 1), "/docs/Eingangsrechnungen/discounted-last-year.pdf", at(YEAR - 1, 11, 20));
+    const discount = db().prepare(
+      "INSERT INTO expense_discounts (expense_id, discounted_at, amount_cent) SELECT id, ?, 2 FROM expenses WHERE internal_number = ?",
+    );
+    discount.run(at(YEAR, 1, 4), `EX-${seq - 1}`);
+    discount.run(at(YEAR - 1, 11, 25), `EX-${seq}`);
+
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+
+    expect(archive.files).toEqual(["/docs/Eingangsrechnungen/discounted.pdf"]);
+  });
+
   it("adds each Zusammenfassende Meldung with lines and the ZM protocols", async () => {
     const { lastInsertRowid } = db()
       .prepare(

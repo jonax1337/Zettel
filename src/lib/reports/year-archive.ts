@@ -34,7 +34,8 @@ async function documentPaths(year: number): Promise<string[]> {
      SELECT pdf_path FROM expenses e
        WHERE status <> 'draft' AND pdf_path IS NOT NULL
          AND ((issue_date >= ? AND issue_date < ?)
-              OR EXISTS (SELECT 1 FROM expense_payments p WHERE p.expense_id = e.id AND p.paid_at >= ? AND p.paid_at < ?))
+              OR EXISTS (SELECT 1 FROM expense_payments p WHERE p.expense_id = e.id AND p.paid_at >= ? AND p.paid_at < ?)
+              OR EXISTS (SELECT 1 FROM expense_discounts d WHERE d.expense_id = e.id AND d.discounted_at >= ? AND d.discounted_at < ?))
      UNION
      SELECT pdf_path FROM transactions
        WHERE pdf_path IS NOT NULL
@@ -46,7 +47,7 @@ async function documentPaths(year: number): Promise<string[]> {
      UNION
      SELECT protocol_path FROM zm_filings WHERE year = ? AND protocol_path IS NOT NULL
      ORDER BY path`,
-    [start, end, start, end, start, end, start, end, year, year, year, year],
+    [start, end, start, end, start, end, start, end, start, end, year, year, year, year],
   );
   return rows.map((r) => r.path);
 }

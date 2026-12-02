@@ -38,6 +38,7 @@ const OFFER_TABLES = ["offer_items", "offers"];
 const EXPENSE_TABLES = [
   "recurring_expense_items",
   "recurring_expenses",
+  "expense_discounts",
   "expense_payments",
   "expense_items",
   "expenses",

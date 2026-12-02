@@ -137,9 +137,9 @@ function supplierProblems(supplier: Supplier): string[] {
 /** Why no XML file can be written for this report; empty when it can. */
 export function ustvaXmlProblems(report: UstvaReport, summary: UstvaSummary, settings: Settings): string[] {
   if (summary.kind === "kleinunternehmer") return ["Als Kleinunternehmer gibst du für diesen Zeitraum keine Voranmeldung ab."];
-  if (summary.kind === "kleinunternehmerReverseCharge") {
+  if (summary.kind === "kleinunternehmerOwing") {
     return [
-      "Für Kleinunternehmer mit Bezügen nach § 13b UStG oder innergemeinschaftlichem Erwerb schreibt Zettel noch keine XML-Datei; trag die Werte in Mein ELSTER ein.",
+      "Für Kleinunternehmer mit Bezügen nach § 13b UStG, innergemeinschaftlichem Erwerb oder einer Vorsteuer-Korrektur aus Skonto schreibt Zettel noch keine XML-Datei; trag die Werte in Mein ELSTER ein.",
     ];
   }
   const problems: string[] = [];

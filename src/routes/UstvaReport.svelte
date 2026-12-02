@@ -234,14 +234,15 @@
             hint={remaining === summary.payableCent ? "KZ 83" : "KZ 83, nach Abzug der Sondervorauszahlung"}
           />
         </StatRow>
-      {:else if summary.kind === "kleinunternehmerReverseCharge"}
+      {:else if summary.kind === "kleinunternehmerOwing"}
         <StatRow>
-          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(summary.payableCent)} hint="aus KZ 47, 85 und 89" />
+          <Stat label={payableLabel(summary.payableCent, running)} value={centsToEur(summary.payableCent)} hint="aus KZ 47, 85, 89 und 66" />
         </StatRow>
         <Notice>
-          Im ganzen {noun} Kleinunternehmer (§ 19 UStG), aber mit Bezügen nach § 13b UStG oder innergemeinschaftlichem
-          Erwerb: Die Umsatzsteuer darauf schuldest du selbst und kannst sie nicht als Vorsteuer abziehen. Für diesen
-          Zeitraum gibst du deshalb eine Voranmeldung ab (§ 18 Abs. 4a UStG).
+          Im ganzen {noun} Kleinunternehmer (§ 19 UStG), aber mit Steuer, die du trotzdem schuldest: Umsatzsteuer auf
+          Bezüge nach § 13b UStG oder innergemeinschaftlichen Erwerb, die du nicht als Vorsteuer abziehen kannst
+          (§ 18 Abs. 4a UStG), oder Vorsteuer, die ein Skonto auf eine Ausgabe aus der Zeit der Regelbesteuerung
+          zurücknimmt (§ 17 UStG, negative KZ 66). Für diesen Zeitraum gibst du deshalb eine Voranmeldung ab.
         </Notice>
       {:else}
         <Notice>

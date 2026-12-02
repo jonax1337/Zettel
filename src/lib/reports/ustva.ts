@@ -16,7 +16,8 @@
  *  - 84/85: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend), dito
  *  - 89: Innergemeinschaftlicher Erwerb zu 19 % (§ 1a, Ware von einem EU-Lieferanten ohne Umsatzsteuer)
  *  - 61: Vorsteuer aus dem innergemeinschaftlichen Erwerb (§ 15 Abs. 1 Satz 1 Nr. 3)
- *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen und sonstigen Ausgaben außerhalb der Zeit als Kleinunternehmer)
+ *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen und sonstigen Ausgaben außerhalb der Zeit als Kleinunternehmer),
+ *        gemindert um die Vorsteuer aus Skonti im Zeitraum des Skontos (§ 17 UStG)
  *  - 67: Vorsteuer aus §13b-Bezügen (§ 15 Abs. 1 Satz 1 Nr. 4), ebenfalls nicht aus der Zeit als Kleinunternehmer
  *
  * Bemessungsgrundlagen (81, 86, 41, 21, 43, 45, 46, 84, 89) sind wie in ELSTER auf volle
@@ -53,6 +54,7 @@ import { loadReportAssets } from "$lib/db/assets";
 import { loadFlatRatesBetween, type ReportFlatRate } from "$lib/db/flat-rates";
 import { disposalVatBase } from "$lib/assets/aveur";
 import { loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
+import { loadDiscountInputVatBetween } from "$lib/db/expense-discounts";
 import { privateUseVatBaseCent } from "$lib/flat-rates/effects";
 import { loadTransactionsPaidBetween, type ReportTransaction } from "$lib/db/transactions";
 import type { Settings } from "$lib/db/schema";
@@ -84,7 +86,7 @@ const REDUCED_VAT_RATE = 7;
 /** Kennzahlen the headline figures are derived from. */
 const KZ_BASE_STANDARD = "81";
 const KZ_BASE_REDUCED = "86";
-const KZ_INPUT_VAT = "66";
+export const KZ_INPUT_VAT = "66";
 const KZ_REVERSE_CHARGE_TAX_EU = "47";
 const KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY = "85";
 const KZ_REVERSE_CHARGE_INPUT_VAT = "67";
@@ -444,9 +446,10 @@ export type VatFigures = {
 };
 
 export async function loadVatFigures(from: number, to: number, vatAccounting: VatAccounting): Promise<VatFigures> {
-  const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
+  const [invoiceGroups, invoiceInputVat, discountInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
     loadInvoiceGroups(from, to),
     loadDeductibleInputVat(from, to),
+    loadDiscountInputVatBetween(from, to),
     loadReverseChargePurchases(from, to),
     loadTransactionsPaidBetween(from, to + 1),
     loadFlatRatesBetween(from, to + 1),
@@ -467,7 +470,7 @@ export async function loadVatFigures(from: number, to: number, vatAccounting: Va
     privateUseBase: sumPrivateUseBase(flatRates),
     outgoing,
     purchases: sumReverseChargePurchases(reverseChargePurchases),
-    inputVat: invoiceInputVat + other.inputVat,
+    inputVat: invoiceInputVat - discountInputVat + other.inputVat,
   };
 }
 
@@ -563,7 +566,7 @@ export async function buildUstvaReport(
       amount: inputVat,
       wholeEuros: false,
       computedFrom:
-        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer.",
+        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer. Ein Skonto mindert sie im Zeitraum des Skontos um seinen Steueranteil (§ 17 UStG).",
     },
     taxRow(
       KZ_REVERSE_CHARGE_INPUT_VAT,
@@ -578,13 +581,17 @@ export async function buildUstvaReport(
 }
 
 export type UstvaSummary =
-  /** Kleinunternehmer for the whole period without § 13b purchases or ig. Erwerb owe no Umsatzsteuer, so there is no Zahllast. */
+  /**
+   * Kleinunternehmer for the whole period without § 13b purchases, ig. Erwerb or a Vorsteuer correction owe no
+   * Umsatzsteuer, so there is no Zahllast.
+   */
   | { kind: "kleinunternehmer" }
   /**
    * Kleinunternehmer still owe the tax on § 13b purchases (KZ 47, 85) and on an innergemeinschaftlicher Erwerb
-   * (from KZ 89) and cannot deduct it (§ 18 Abs. 4a UStG).
+   * (from KZ 89) and cannot deduct it (§ 18 Abs. 4a UStG). They also pay back the Vorsteuer a Skonto takes back
+   * from an expense of the time under Regelbesteuerung (§ 17 Abs. 1 UStG, negative KZ 66).
    */
-  | { kind: "kleinunternehmerReverseCharge"; payableCent: number }
+  | { kind: "kleinunternehmerOwing"; payableCent: number }
   | {
       kind: "computed";
       outputVatCent: number;
@@ -615,9 +622,11 @@ export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean)
     amountOfKz(report, KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY) +
     acquisitionTaxCent(amountOfKz(report, KZ_EU_ACQUISITION));
   if (isKleinunternehmer) {
-    return recipientTaxCent === 0
+    // Wholly under the rule, KZ 66 holds only the Vorsteuer Skonti take back from earlier expenses.
+    const inputVatCorrectionCent = amountOfKz(report, KZ_INPUT_VAT);
+    return recipientTaxCent === 0 && inputVatCorrectionCent === 0
       ? { kind: "kleinunternehmer" }
-      : { kind: "kleinunternehmerReverseCharge", payableCent: recipientTaxCent };
+      : { kind: "kleinunternehmerOwing", payableCent: recipientTaxCent - inputVatCorrectionCent };
   }
   const outputVatCent =
     Math.round(

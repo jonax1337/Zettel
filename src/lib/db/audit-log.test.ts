@@ -158,6 +158,12 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: null,
   },
+  {
+    table: "expense_discounts",
+    insertSql: "INSERT INTO expense_discounts (expense_id, discounted_at, amount_cent) VALUES (1, 100, 238)",
+    parentColumn: "expense_id",
+    changed: { column: "discounted_at", value: 200 },
+  },
 ];
 
 type MutableCase = Case & { changed: NonNullable<Case["changed"]> };

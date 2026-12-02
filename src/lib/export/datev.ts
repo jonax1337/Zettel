@@ -21,6 +21,7 @@ import { FLAT_RATE_TYPE_LABELS, flatRateReference } from "$lib/flat-rates/rules"
 import { allowsInputVat, splitByKz } from "$lib/reports/euer-deduction";
 import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
 import { lineVatCent } from "$lib/utils/totals";
+import type { DiscountShare } from "$lib/tax/expense-discount";
 import { CSV_LINE_BREAK, UTF8_BOM } from "$lib/utils/csv";
 
 export { UTF8_BOM };
@@ -61,6 +62,10 @@ export type DatevAccountMap = {
   expenseEuAcquisitionNoInputVat: number;
   /** Nicht abzugsfähiger Teil der Bewirtung (30 %). */
   entertainmentNondeductible: number;
+  /** Erhaltene Skonti mit 19 % und 7 % Vorsteuer, und ohne Vorsteuer (Kleinunternehmer, § 15 Abs. 1a UStG). */
+  discountReceived19: number;
+  discountReceived7: number;
+  discountReceivedNoInputVat: number;
   /** Geldkonten der Vorgänge. */
   bank: number;
   cash: number;
@@ -109,6 +114,9 @@ export const SKR03: DatevAccountMap = {
   expenseEuAcquisition: 3425,
   expenseEuAcquisitionNoInputVat: 3435,
   entertainmentNondeductible: 4654,
+  discountReceived19: 3736,
+  discountReceived7: 3731,
+  discountReceivedNoInputVat: 3730,
   bank: 1200,
   cash: 1000,
   privateWithdrawal: 1800,
@@ -148,6 +156,9 @@ export const SKR04: DatevAccountMap = {
   expenseEuAcquisition: 5425,
   expenseEuAcquisitionNoInputVat: 5435,
   entertainmentNondeductible: 6644,
+  discountReceived19: 5736,
+  discountReceived7: 5731,
+  discountReceivedNoInputVat: 5730,
   bank: 1800,
   cash: 1600,
   privateWithdrawal: 2100,
@@ -452,6 +463,38 @@ function bookingsForExpense(input: DatevExpenseInput, accounts: DatevAccountMap)
   }));
 }
 
+/** A Skonto on an expense, split over the VAT rates of the expense. */
+export type DatevExpenseDiscountInput = {
+  discountedAt: number;
+  expenseInternalNumber: string;
+  vendorName: string;
+  shares: DiscountShare[];
+};
+
+function discountAccountFor(vatRate: number, accounts: DatevAccountMap): number {
+  if (vatRate === 19) return accounts.discountReceived19;
+  if (vatRate === 7) return accounts.discountReceived7;
+  return accounts.discountReceivedNoInputVat;
+}
+
+/**
+ * Skonto → one booking per VAT rate on the day of the discount: Soll = Sammel-Kreditor, Haben =
+ * Erhaltene Skonti, gross. The account's automatic Vorsteuer takes back the deducted tax; it closes
+ * the rest the expense booked on the Kreditor.
+ */
+function bookingsForExpenseDiscount(input: DatevExpenseDiscountInput, accounts: DatevAccountMap): Booking[] {
+  return input.shares.map((share) => ({
+    amountCents: share.grossCent,
+    debit: accounts.kreditor,
+    credit: discountAccountFor(share.vatRate, accounts),
+    sollHaben: "S",
+    belegdatum: new Date(input.discountedAt * 1000),
+    belegfeld1: input.expenseInternalNumber,
+    buchungstext: truncate(`Skonto ${input.vendorName}`, MAX_BOOKING_TEXT_LENGTH),
+    euVatId: null,
+  }));
+}
+
 export type DatevTransactionInput = {
   transaction: Transaction;
   /** The category's account for the chosen SKR, as resolved for expense items; null for the default account. */
@@ -732,6 +775,8 @@ function rowFor(b: Booking): string {
 export type DatevBatchInput = {
   invoices?: DatevInvoiceInput[];
   expenses?: DatevExpenseInput[];
+  /** Skonti on expenses, by the day of the discount. */
+  expenseDiscounts?: DatevExpenseDiscountInput[];
   transactions?: DatevTransactionInput[];
   flatRates?: DatevFlatRateInput[];
   /** The Anlageverzeichnis; each asset adds what falls into the export range. */
@@ -764,6 +809,7 @@ export function buildDatevCsv(
   const bookings = [
     ...(batch.invoices ?? []).flatMap((input) => bookingsForInvoice(input, opts.accounts)),
     ...(batch.expenses ?? []).flatMap((input) => bookingsForExpense(input, opts.accounts)),
+    ...(batch.expenseDiscounts ?? []).flatMap((input) => bookingsForExpenseDiscount(input, opts.accounts)),
     ...(batch.transactions ?? []).flatMap((input) => bookingsForTransaction(input, opts.accounts)),
     ...(batch.flatRates ?? []).flatMap((entry) => bookingsForFlatRate(entry, opts.accounts)),
     ...(batch.assets ?? []).flatMap((asset) => bookingsForAssetInRange(asset, opts)),

@@ -497,3 +497,42 @@ describe("buildDatevCsv (Pauschalen und Firmenwagen)", () => {
     ]);
   });
 });
+
+describe("buildDatevCsv (Skonto on expenses)", () => {
+  const discountedAt = Math.floor(new Date(2026, 3, 2).getTime() / 1000);
+  const discount = {
+    discountedAt,
+    expenseInternalNumber: "EX-2026-0001",
+    vendorName: "Papierladen",
+    shares: [
+      { vatRate: 19, grossCent: 238, inputVatCent: 38 },
+      { vatRate: 7, grossCent: 214, inputVatCent: 14 },
+      { vatRate: 0, grossCent: 100, inputVatCent: 0 },
+    ],
+  };
+
+  function discountRows(accounts = SKR03): string[][] {
+    return buildDatevCsv({ expenseDiscounts: [discount] }, { ...opts, accounts }, new Date(2026, 4, 17))
+      .replace(UTF8_BOM, "")
+      .split("\r\n")
+      .filter(Boolean)
+      .slice(2)
+      .map((line) => line.split(";"));
+  }
+
+  it("books Kreditor an Erhaltene Skonti per VAT rate, gross, on the day of the discount", () => {
+    expect(discountRows().map((r) => [r[0], r[1], r[6], r[7], r[9], r[10], r[13]])).toEqual([
+      ["2,38", '"S"', "70000", "3736", "0204", '"EX-2026-0001"', '"Skonto Papierladen"'],
+      ["2,14", '"S"', "70000", "3731", "0204", '"EX-2026-0001"', '"Skonto Papierladen"'],
+      ["1,00", '"S"', "70000", "3730", "0204", '"EX-2026-0001"', '"Skonto Papierladen"'],
+    ]);
+  });
+
+  it("uses the SKR04 accounts", () => {
+    expect(discountRows(SKR04).map((r) => [r[6], r[7]])).toEqual([
+      ["73000", "5736"],
+      ["73000", "5731"],
+      ["73000", "5730"],
+    ]);
+  });
+});

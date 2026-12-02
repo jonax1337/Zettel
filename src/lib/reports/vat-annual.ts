@@ -107,14 +107,14 @@ export type VatReturnLine = {
 export type VatReturnSection = { title: string; lines: VatReturnLine[] };
 
 export type VatAnnualReturn =
-  /** A Kleinunternehmer for the whole year without tax on purchases files none. */
+  /** A Kleinunternehmer for the whole year without tax on purchases or a Vorsteuer correction files none. */
   | { kind: "none"; year: number }
   | {
       kind: "return";
       year: number;
       /** False when Zettel has no line numbers for the year; the figures are shown without them. */
       formYear: VatReturnFormYear | null;
-      /** A Kleinunternehmer for the whole year, filing for the tax on purchases only. */
+      /** A Kleinunternehmer for the whole year, filing for the tax on purchases and Vorsteuer corrections only. */
       kleinunternehmerOnly: boolean;
       sections: VatReturnSection[];
       /** Kennzahl 816: Umsatzsteuer less Vorsteuer for the year. */
@@ -155,8 +155,8 @@ type Inputs = {
 /** Builds the return from the year's figures; pure, so the arithmetic is testable without a database. */
 export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kind: "return" }> {
   const { year, vatAccounting } = input;
-  // A Kleinunternehmer for the whole year declares only the tax he owes as recipient, like the Voranmeldung.
-  const figures = input.kleinunternehmerOnly ? recipientFiguresOnly(input.figures) : input.figures;
+  // A Kleinunternehmer for the whole year declares only the tax he still owes, like the Voranmeldung.
+  const figures = input.kleinunternehmerOnly ? owedFiguresOnly(input.figures) : input.figures;
   const formYear = isFormYear(year) ? year : null;
   const lineOf = (key: LineKey) => (formYear ? LINES[formYear][key] : 0);
   const base = (cents: number) => truncateToWholeEuros(cents);
@@ -268,7 +268,12 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
   };
 }
 
-function recipientFiguresOnly(figures: VatFigures): VatFigures {
+/**
+ * What a Kleinunternehmer still declares: the tax on purchases and, in Kennzahl 320, the Vorsteuer Skonti take back
+ * from expenses of the time under Regelbesteuerung (§ 17 UStG). Wholly under the rule, the input VAT of the
+ * figures holds nothing else, because expenses from that time deduct none.
+ */
+function owedFiguresOnly(figures: VatFigures): VatFigures {
   const noOutgoing = { net19: 0, net7: 0, netIntraEuGoods: 0, netIntraEuServices: 0, netExportGoods: 0, netThirdCountryServices: 0 };
   return {
     ...figures,
@@ -277,7 +282,6 @@ function recipientFiguresOnly(figures: VatFigures): VatFigures {
     withdrawalBase: 0,
     privateUseBase: 0,
     outgoing: noOutgoing,
-    inputVat: 0,
   };
 }
 
@@ -292,7 +296,7 @@ export async function loadVatAnnualReturn(year: number): Promise<VatAnnualReturn
   const [settings, periods] = await Promise.all([loadSettings(), listKleinunternehmerPeriods()]);
   const figures = await loadVatFigures(start, end - 1, settings.vatAccounting);
   const kleinunternehmerThroughout = isKleinunternehmerThroughout(periods, start, end - 1);
-  if (kleinunternehmerThroughout && recipientTaxCent(figures) === 0) return { kind: "none", year };
+  if (kleinunternehmerThroughout && recipientTaxCent(figures) === 0 && figures.inputVat === 0) return { kind: "none", year };
   const prepaymentsCent =
     settings.vatFilingPeriod === "none"
       ? 0

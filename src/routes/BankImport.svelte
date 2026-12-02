@@ -28,7 +28,9 @@
     type BookingLink,
   } from "$lib/db/bank";
   import { loadAccountStatements, type AccountStatements } from "$lib/db/bank-statements";
-  import { listExpenses } from "$lib/db/expenses";
+  import { listExpenses, type ExpenseListRow } from "$lib/db/expenses";
+  import { previewExpenseDiscount } from "$lib/db/expense-discounts";
+  import { restLooksLikeDiscount } from "$lib/tax/expense-discount";
   import { listInvoices } from "$lib/db/invoices";
   import { listVendors } from "$lib/db/queries";
   import { listRecurringExpenses, type RecurringExpenseListRow } from "$lib/db/recurring-expenses";
@@ -245,12 +247,13 @@
     }
   }
 
-  async function runChange(action: () => Promise<unknown>, success: string, failure: string) {
+  async function runChange(action: () => Promise<unknown>, success: string | (() => Promise<void>), failure: string) {
     if (busy) return;
     busy = true;
     try {
       await action();
-      toast.success(success);
+      if (typeof success === "string") toast.success(success);
+      else await success();
     } catch (e) {
       toast.error(failure, errorMessage(e));
     } finally {
@@ -262,7 +265,31 @@
 
   function assign(booking: BankBookingRow, target: MatchTarget) {
     assignOpen = false;
+    if (target.kind === "expense") return assignExpense(booking, target.expense);
     return runChange(() => assignTarget(booking, target), "Zugeordnet", "Zuordnen fehlgeschlagen");
+  }
+
+  function assignExpense(booking: BankBookingRow, expense: ExpenseListRow) {
+    return runChange(
+      () => assignBookingToExpense(booking.id, expense.id),
+      () => confirmAssignedExpense(expense),
+      "Zuordnen fehlgeschlagen",
+    );
+  }
+
+  /** A payment that leaves a Skonto-sized rest open offers to book it, on the expense page where the amounts show. */
+  async function confirmAssignedExpense(expense: ExpenseListRow) {
+    // The payment is booked already; without a preview there is just no offer, never a failed assignment.
+    const preview = await previewExpenseDiscount(expense.id).catch(() => null);
+    if (!preview || preview.rejection || !restLooksLikeDiscount(preview.amountCent, expense.total)) {
+      toast.success("Zugeordnet");
+      return;
+    }
+    toast.action(
+      "Zugeordnet",
+      { label: "Rest als Skonto ausbuchen", onClick: () => push(`/expenses/${expense.id}?discount=1`) },
+      { variant: "success", description: `${centsToEur(preview.amountCent)} der Ausgabe bleiben offen.` },
+    );
   }
 
   function createFromTemplate(booking: BankBookingRow, template: RecurringExpenseListRow) {

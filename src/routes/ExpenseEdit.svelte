@@ -18,8 +18,9 @@
     updateExpense,
     type ExpenseFormInput,
   } from "$lib/db/expenses";
-  import type { CatalogItem, Expense, ExpenseCategory, ExpensePayment, Vendor } from "$lib/db/schema";
+  import type { CatalogItem, Expense, ExpenseCategory, ExpenseDiscount, ExpensePayment, Vendor } from "$lib/db/schema";
   import { listExpensePayments } from "$lib/db/expense-payments";
+  import { getExpenseDiscount } from "$lib/db/expense-discounts";
   import { listCategories as listCuratedCategories } from "$lib/db/expense-categories";
   import { importExpensePdf } from "$lib/sidecar/extract";
   import { formatDate, fromIsoDate, toIsoDate } from "$lib/utils/date";
@@ -59,7 +60,7 @@
   import { findDuplicateExpense, type ComparableExpense } from "./parts/expense/duplicate-check";
   import { vendorDraftFromBooking, vendorDraftFromOutcome } from "./parts/expense/vendor-draft";
   import { expenseFormFromBooking } from "./parts/bank/bank-view";
-  import { intQueryParam } from "./invoice/route-query";
+  import { intQueryParam, queryParam } from "./invoice/route-query";
   import {
     applyInvoiceExtract,
     applyTextExtract,
@@ -95,6 +96,8 @@
   /** Set when the expense is created from a bank booking, which it is then paid by. */
   const bookingId = untrack(() => (mode === "new" ? intQueryParam(router.querystring, "booking") : null));
   let sourceBooking = $state<BankBookingRow | null>(null);
+  /** Coming from the bank reconciliation, which offers to book a small rest as a Skonto. */
+  const offerDiscount = untrack(() => mode === "edit" && queryParam(router.querystring, "discount") === "1");
 
   let vendors = $state<Vendor[]>([]);
   let categorySuggestions = $state<string[]>([]);
@@ -102,6 +105,7 @@
   let id = $state<number | null>(null);
   let existing = $state<Expense | null>(null);
   let payments = $state<ExpensePayment[]>([]);
+  let discount = $state<ExpenseDiscount | null>(null);
   let loaded = $state(false);
   const loading = $derived(mode === "edit" && !loaded);
 
@@ -575,7 +579,7 @@
   }
 
   async function loadPayments(expenseId: number) {
-    payments = await listExpensePayments(expenseId);
+    [payments, discount] = await Promise.all([listExpensePayments(expenseId), getExpenseDiscount(expenseId)]);
   }
 
   /** A payment closes the expense for editing, so pending edits are saved before it. */
@@ -762,7 +766,7 @@
 
     {#if existing}
       <FormSection title="Zahlung">
-        <ExpensePayments expense={existing} {payments} beforeAdd={savePendingEdits} onChanged={reloadExpense} />
+        <ExpensePayments expense={existing} {payments} {discount} {offerDiscount} beforeAdd={savePendingEdits} onChanged={reloadExpense} />
         {#if existing.zugferdExtracted}
           <p class="mt-2 text-[13px] text-muted-foreground">Aus einer E-Rechnung gelesen.</p>
         {/if}

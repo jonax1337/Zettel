@@ -1,6 +1,6 @@
 import type { TaxRücklageResult } from "$lib/dashboard/tax";
 import type { EuerReport } from "$lib/reports/euer";
-import { remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
+import { KZ_INPUT_VAT, remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { vatPeriodPhrase } from "$lib/reports/vat-period";
 import { centsToEur } from "$lib/utils/money";
 import type { ReserveView } from "./reserve-summary";
@@ -12,10 +12,11 @@ export function ustvaFigure(report: UstvaReport, summary: UstvaSummary, nowUnix:
   if (summary.kind === "kleinunternehmer") return { value: "entfällt", caption: "Kleinunternehmer (§ 19 UStG)" };
   const since = isUstvaPeriodRunning(report, nowUnix) ? " bisher" : "";
   const period = vatPeriodPhrase(report.period);
-  if (summary.kind === "kleinunternehmerReverseCharge") {
+  if (summary.kind === "kleinunternehmerOwing") {
+    const fromPurchasesOnly = (report.rows.find((row) => row.kz === KZ_INPUT_VAT)?.amount ?? 0) === 0;
     return {
       value: centsToEur(summary.payableCent),
-      caption: `Zahllast aus Auslandsbezügen ${period}${since}`,
+      caption: `${fromPurchasesOnly ? "Zahllast aus Auslandsbezügen" : "Zahllast als Kleinunternehmer"} ${period}${since}`,
     };
   }
   // Kennzahl 83, as the report shows it: in December after the deduction of the Sondervorauszahlung.

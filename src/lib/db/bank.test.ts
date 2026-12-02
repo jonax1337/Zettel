@@ -23,6 +23,8 @@ import {
   setBankBookingIgnored,
   unlinkBankBooking,
 } from "./bank";
+import { addExpenseDiscount } from "./expense-discounts";
+import { DISCOUNT_BLOCKS_PAYMENTS } from "./expense-payments";
 import { createRecurringExpense, listRecurringExpenses, type RecurringExpenseFormInput } from "./recurring-expenses";
 import { bankBookingKey, suggestTemplates, type Booking } from "$lib/bank/match";
 import type { ParsedStatement } from "$lib/bank/statement-check";
@@ -328,6 +330,21 @@ describe("assigning a refund", () => {
 });
 
 describe("unlinkBankBooking", () => {
+  it("removes nothing while one of the paid expenses carries a discount", async () => {
+    const paidInFull = seedExpense(5_000);
+    const discounted = seedExpense(1_100);
+    await importBankBookings([booking({ amountCent: -6_000 })], "camt053");
+    const { id } = await onlyBooking();
+    await assignBookingToExpense(id, paidInFull);
+    await assignBookingToExpense(id, discounted);
+    await addExpenseDiscount(discounted, 200);
+
+    await expect(unlinkBankBooking(id)).rejects.toThrow(DISCOUNT_BLOCKS_PAYMENTS);
+
+    expect((await onlyBooking()).state).toBe("assigned");
+    expect([status("expenses", paidInFull), status("expenses", discounted)]).toEqual(["paid", "paid"]);
+  });
+
   it("removes the payments, keeps the Vorgang and reopens everything", async () => {
     const invoiceId = seedInvoice("RE-2026-0001", 10_000);
     const transactionId = seedTransaction("income", 1_900);

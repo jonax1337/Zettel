@@ -48,9 +48,17 @@ describe("ustvaFigure", () => {
   });
 
   it("shows the tax a Kleinunternehmer owes on purchases from abroad", () => {
-    expect(ustvaFigure(quarter4, { kind: "kleinunternehmerReverseCharge", payableCent: 9_500 }, at(2026, 11, 27))).toEqual({
+    expect(ustvaFigure(quarter4, { kind: "kleinunternehmerOwing", payableCent: 9_500 }, at(2026, 11, 27))).toEqual({
       value: centsToEur(9_500),
       caption: "Zahllast aus Auslandsbezügen im 4. Quartal bisher",
+    });
+  });
+
+  it("names a Kleinunternehmer's Zahllast that holds a Vorsteuer correction from a Skonto", () => {
+    const corrected: UstvaReport = { ...quarter4, rows: [{ kz: "66", label: "", amount: -380, wholeEuros: false, computedFrom: "" }] };
+    expect(ustvaFigure(corrected, { kind: "kleinunternehmerOwing", payableCent: 380 }, at(2026, 11, 27))).toEqual({
+      value: centsToEur(380),
+      caption: "Zahllast als Kleinunternehmer im 4. Quartal bisher",
     });
   });
 
