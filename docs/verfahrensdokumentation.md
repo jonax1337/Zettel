@@ -55,7 +55,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 2.3 Bankimport und Zahlungsabgleich
 
-- Kontoauszüge werden als CAMT.053- oder MT940-Datei aus dem Online-Banking eingelesen (Finanzen → Bank-Abgleich). Zettel speichert jeden Umsatz mit Konto, Datum, Betrag, Gegenpartei, IBAN und Verwendungszweck; ein Umsatz, der schon eingelesen ist, wird an Datum, Betrag, Währung und Bankreferenz erkannt und nicht doppelt gespeichert. [Wie oft du Auszüge einliest, z. B. monatlich, und welche Konten.]
+- Kontoauszüge werden als CAMT.053- oder MT940-Datei aus dem Online-Banking eingelesen (Finanzen → Bank-Abgleich). Zettel speichert jeden Umsatz mit Konto, Datum, Betrag, Gegenpartei, IBAN und Verwendungszweck; ein Umsatz, der schon eingelesen ist, wird an Datum, Betrag, Währung und Bankreferenz erkannt und nicht doppelt gespeichert. Aus CAMT.053- und MT940-Dateien speichert Zettel außerdem Anfangs- und Schlusssaldo je Auszug; die Saldenprüfung meldet im Bank-Abgleich und im Jahresabschluss, wenn der Schlusssaldo eines Auszugs nicht der Anfangssaldo des nächsten ist (ein Auszug fehlt) oder die Salden eines Auszugs nicht zu seinen Umsätzen passen. [Wie oft du Auszüge einliest, z. B. monatlich, und welche Konten.]
 - Jeder Umsatz wird zugeordnet: als Zahlung auf eine Rechnung oder Ausgabe (ein Umsatz kann mehrere Rechnungen oder Ausgaben bezahlen), als Vorgang (sonstige Einnahme oder Ausgabe, Privatbewegung, Steuerzahlung) oder als „kein Betriebsvorgang“, etwa eine Umbuchung zwischen eigenen Konten. Zettel schlägt Zuordnungen vor; zugeordnet wird nur, was du bestätigst. Fehlt der Beleg noch, legst du die Ausgabe oder den Vorgang aus dem Umsatz heraus an.
 - Jede Zuordnung, jedes Lösen und jede Markierung erscheint im Änderungsprotokoll (3.4). Offene Umsätze nennt die Aufgabenliste der Übersicht.
 - Nicht zuordenbare Zahlungen: [Vorgehen, z. B. Rückfrage beim Kunden, Eigenbeleg].
@@ -93,7 +93,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.4 Änderungsprotokoll (Audit-Log)
 
-- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben und ihren Zahlungen, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten und Kontoumsätzen in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
+- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben und ihren Zahlungen, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten, Kontoumsätzen und Kontoauszug-Salden in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
 - Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`cli/zettel.py`) vollständig.
 - Die Tabelle ist **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen von Protokollzeilen (Schutz vor Versehen und Fehlern der App, nicht vor gezielten Eingriffen in die Datenbank, siehe 3.5).
 - Daten löschen („Gefahrenbereich“) entfernt das Protokoll nicht; gelöschte ausgestellte Rechnungen bleiben darin sichtbar.

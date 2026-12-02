@@ -58,6 +58,33 @@ describe("wiping time tracking data with its owners", () => {
   });
 });
 
+describe("wiping the bank data", () => {
+  it("removes statement balances, bookings and accounts, also with the foreign keys on", async () => {
+    database().exec(`
+      INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE02120300000000202051', 'Giro');
+      INSERT INTO bank_transactions (booking_key, account_id, booked_on, amount_cent, source) VALUES ('k', 1, 100, 500, 'camt053');
+      INSERT INTO bank_statements (account_id, source, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent)
+        VALUES (1, 'camt053', 100, 1000, 200, 1500, 500);
+    `);
+
+    await wipeTables(["bank"]);
+
+    expect([count("bank_statements"), count("bank_transactions"), count("bank_accounts")]).toEqual([0, 0, 0]);
+  });
+
+  it("is part of wiping all business data", async () => {
+    database().exec(`
+      INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE02120300000000202051', 'Giro');
+      INSERT INTO bank_statements (account_id, source, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent)
+        VALUES (1, 'mt940', 100, 1000, 200, 1500, 500);
+    `);
+
+    await wipeAllBusinessData();
+
+    expect([count("bank_statements"), count("bank_accounts")]).toEqual([0, 0]);
+  });
+});
+
 describe("wiping recurring expenses with the expenses and vendors that own them", () => {
   beforeEach(() => {
     database().exec(`

@@ -4,6 +4,7 @@ import { openBalanceCent } from "$lib/db/invoice-lifecycle";
 import type { TransactionKind, Vendor } from "$lib/db/schema";
 import { expenseFitsBooking, invoiceFitsBooking, isPayableExpense, isPayableInvoice, type MatchCandidate, type MatchConfidence, type MatchSources, type MatchTarget, type TemplateCandidate } from "$lib/bank/match";
 import type { RecurringExpenseListRow } from "$lib/db/recurring-expenses";
+import type { StatementCheckState } from "$lib/bank/statement-check";
 import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
 import { formatMoney } from "$lib/utils/currency";
 import { formatDate, toIsoDate } from "$lib/utils/date";
@@ -20,6 +21,14 @@ export const BOOKING_STATE: StatusTable<BankBookingState> = {
   partial: { label: "Teilweise zugeordnet", variant: "open" },
   assigned: { label: "Zugeordnet", variant: "paid" },
   ignored: { label: "Kein Betriebsvorgang", variant: "calm" },
+};
+
+/** The Saldenprüfung of an account; "none" when it has no statement balances to check. */
+export const STATEMENT_CHECK_STATE: StatusTable<StatementCheckState | "none"> = {
+  ok: { label: "Lückenlos", variant: "paid" },
+  gap: { label: "Lücke", variant: "open" },
+  unbalanced: { label: "In sich unstimmig", variant: "open" },
+  none: { label: "Keine Salden", variant: "calm" },
 };
 
 export const CONFIDENCE_LABEL: Record<MatchConfidence, string> = {
@@ -102,6 +111,9 @@ export function importMessage(result: BankImportResult): string {
   const parts = [`${result.added} ${pluralize(result.added, "Umsatz", "Umsätze")} neu`];
   if (result.known > 0) parts.push(`${result.known} schon vorhanden`);
   if (result.skipped > 0) parts.push(`${result.skipped} ohne Datum übersprungen`);
+  if (result.statementsAdded > 0) {
+    parts.push(`${result.statementsAdded} ${pluralize(result.statementsAdded, "Auszugssaldo", "Auszugssalden")} gespeichert`);
+  }
   return parts.join(", ");
 }
 

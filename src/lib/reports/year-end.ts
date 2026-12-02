@@ -6,6 +6,7 @@
 import { periodForYear } from "$lib/dashboard/period";
 import { listAnnualFilings, type AnnualFiling } from "$lib/db/annual-filings";
 import { countBankBookingsOfYear } from "$lib/db/bank";
+import { loadAccountStatements, type AccountStatements } from "$lib/db/bank-statements";
 import { select } from "$lib/db/client";
 import type { EuerReport } from "./euer";
 import { euerFiledValues, sameAnnualFiledValues } from "./euer-filing";
@@ -18,6 +19,8 @@ export type YearEndFacts = {
   year: number;
   /** Imported bank bookings of the year and how many still need a decision. */
   bank: { total: number; open: number };
+  /** The Saldenprüfung of the bank statements per account, for accounts with bookings or statements in the year. */
+  bankStatements: AccountStatements[];
   invoiceDrafts: number;
   expenseDrafts: number;
   /** Booked expenses without an attached document. */
@@ -66,8 +69,9 @@ async function countDocuments(start: number, end: number): Promise<DocumentCount
 
 export async function loadYearEndFacts(year: number, now: number): Promise<YearEndFacts> {
   const { start, end } = periodForYear(year);
-  const [bank, counts, vatReturns, vatAnnualReturn, vatAnnualFilings, zm, euer, filings] = await Promise.all([
+  const [bank, bankStatements, counts, vatReturns, vatAnnualReturn, vatAnnualFilings, zm, euer, filings] = await Promise.all([
     countBankBookingsOfYear(year),
+    loadAccountStatements(year),
     countDocuments(start, end),
     loadVatReturnStatusOfYears([year], now),
     loadVatAnnualReturn(year),
@@ -81,6 +85,7 @@ export async function loadYearEndFacts(year: number, now: number): Promise<YearE
   return {
     year,
     bank,
+    bankStatements,
     invoiceDrafts: counts.invoice_drafts,
     expenseDrafts: counts.expense_drafts,
     expensesWithoutDocument: counts.expenses_without_document,

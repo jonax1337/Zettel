@@ -27,6 +27,7 @@
     type BankBookingRow,
     type BookingLink,
   } from "$lib/db/bank";
+  import { loadAccountStatements, type AccountStatements } from "$lib/db/bank-statements";
   import { listExpenses } from "$lib/db/expenses";
   import { listInvoices } from "$lib/db/invoices";
   import { listVendors } from "$lib/db/queries";
@@ -61,6 +62,7 @@
   import AccountsDialog from "./parts/bank/AccountsDialog.svelte";
   import AssignDialog from "./parts/bank/AssignDialog.svelte";
   import StatementDropZone from "./parts/bank/StatementDropZone.svelte";
+  import StatementsPanel from "./parts/bank/StatementsPanel.svelte";
   import {
     assignableTargets,
     BOOKING_STATE,
@@ -117,9 +119,13 @@
     search: f.search,
   });
   const bookings = createQueryState<BankBookingRow[]>([], () => listBankBookings(filter));
+  const statements = createQueryState<AccountStatements[]>([], () => loadAccountStatements(filter.year ?? ALL));
 
   $effect(() => {
     bookings.reload();
+  });
+  $effect(() => {
+    statements.reload();
   });
   let shownCount = $state(PAGE_SIZE);
   $effect(() => {
@@ -154,6 +160,9 @@
   );
   const summary = $derived(bookingListSummary(bookings.data));
   const showAccount = $derived(accounts.length > 1);
+  const shownStatements = $derived(
+    statements.data.filter((entry) => f.account === ALL || String(entry.account.id) === f.account),
+  );
 
   let parsing = $state(false);
   let busy = $state(false);
@@ -188,7 +197,7 @@
   }
 
   async function reloadAll() {
-    await Promise.all([bookings.reload(), reloadContext()]);
+    await Promise.all([bookings.reload(), statements.reload(), reloadContext()]);
   }
 
   async function loadStatement(path: string) {
@@ -204,7 +213,11 @@
         toast.warning("Keine Umsätze gefunden", "Die Datei enthält keine Buchungen. Ist es der Kontoauszug im Format CAMT oder MT940?");
         return;
       }
-      const imported = await importBankBookings(result.bookings, result.format === "mt940" ? "mt940" : "camt053");
+      const imported = await importBankBookings(
+        result.bookings,
+        result.format === "mt940" ? "mt940" : "camt053",
+        result.statements,
+      );
       const message = importMessage(imported);
       loaded = {
         fileName: fileNameOf(path),
@@ -475,6 +488,17 @@
   {/if}
   <ListSummary segments={summary} />
 </QueryBoundary>
+
+{#if shownStatements.length > 0}
+  <section class="mt-8 flex flex-col gap-3" aria-labelledby="statements-heading">
+    <h2 id="statements-heading" class="text-sm font-extrabold">
+      {f.year === ALL ? "Kontoauszüge" : `Kontoauszüge ${f.year}`}
+    </h2>
+    {#each shownStatements as entry (entry.account.id)}
+      <StatementsPanel {entry} />
+    {/each}
+  </section>
+{/if}
 
 <AssignDialog
   bind:open={assignOpen}

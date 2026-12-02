@@ -24,7 +24,7 @@ export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   transactions: "Vorgänge (sonstige Einnahmen und Ausgaben, Privat, Steuerzahlungen)",
   flat_rates: "Pauschalen (Homeoffice, Verpflegung, Fahrten, Firmenwagen)",
   assets: "Anlageverzeichnis (Anlagegüter mit AfA und Abgängen)",
-  bank: "Kontoumsätze und Bankkonten (Zahlungen an Rechnungen und Ausgaben bleiben)",
+  bank: "Kontoumsätze, Kontoauszug-Salden und Bankkonten (Zahlungen an Rechnungen und Ausgaben bleiben)",
 };
 
 // audit_log, invoice_seals and the filing records (vat_filings, annual_filings,
@@ -42,7 +42,7 @@ const EXPENSE_TABLES = [
   "expense_items",
   "expenses",
 ];
-const BANK_TABLES = ["bank_transactions", "bank_accounts"];
+const BANK_TABLES = ["bank_statements", "bank_transactions", "bank_accounts"];
 const RECURRING_TABLES = ["recurring_invoice_items", "recurring_invoices"];
 const TIME_TABLES = ["time_entries", "projects"];
 

@@ -703,6 +703,27 @@ export const bankTransactions = sqliteTable("bank_transactions", {
 
 export type BankTransaction = typeof bankTransactions.$inferSelect;
 
+/** Balances of an imported bank statement; dates are local midnight, balances signed (a debit balance is negative). */
+export const bankStatements = sqliteTable("bank_statements", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  source: text("source", { enum: ["camt053", "mt940"] }).notNull(),
+  currency: text("currency").notNull().default("EUR"),
+  /** The bank's statement id and sequence number, for display; not part of the unique key. */
+  statementRef: text("statement_ref").notNull().default(""),
+  openingDate: integer("opening_date").notNull(),
+  openingCent: integer("opening_cent").notNull(),
+  closingDate: integer("closing_date").notNull(),
+  closingCent: integer("closing_cent").notNull(),
+  /** Sum of the statement's own bookings as parsed from the file. */
+  bookingsSumCent: integer("bookings_sum_cent").notNull(),
+  importedAt: integer("imported_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type BankStatement = typeof bankStatements.$inferSelect;
+
 export type Asset = typeof assets.$inferSelect;
 export type AssetGroup = Asset["assetGroup"];
 export type AssetMethod = Asset["method"];
