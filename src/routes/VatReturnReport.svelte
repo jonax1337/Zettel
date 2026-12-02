@@ -125,15 +125,17 @@
       {@const { ret, filings } = report.data}
       {#if ret.kind === "none"}
         <Notice>
-          Im ganzen Jahr {ret.year} Kleinunternehmer (§ 19 UStG), ohne Bezüge nach § 13b UStG und ohne
-          innergemeinschaftlichen Erwerb: Du gibst keine Umsatzsteuererklärung ab (§ 19 Abs. 1 Satz 2 UStG), außer das
-          Finanzamt fordert dich dazu auf.
+          Im ganzen Jahr {ret.year} Kleinunternehmer (§ 19 UStG), ohne Bezüge nach § 13b UStG, ohne
+          innergemeinschaftlichen Erwerb und ohne Skonto auf Ausgaben aus der Zeit der Regelbesteuerung: Du gibst keine
+          Umsatzsteuererklärung ab (§ 19 Abs. 1 Satz 2 UStG), außer das Finanzamt fordert dich dazu auf.
         </Notice>
       {:else}
         {#if ret.kleinunternehmerOnly}
           <Notice>
             Im ganzen Jahr Kleinunternehmer, aber mit Steuer auf Bezüge nach § 13b UStG oder innergemeinschaftliche
-            Erwerbe: Dafür gibst du eine Umsatzsteuererklärung ab (§ 18 Abs. 4a UStG). Vorsteuer ziehst du nicht ab.
+            Erwerbe (§ 18 Abs. 4a UStG) oder mit Vorsteuer, die ein Skonto auf eine Ausgabe aus der Zeit der
+            Regelbesteuerung zurücknimmt (§ 17 UStG, negative Kennzahl 320): Dafür gibst du eine Umsatzsteuererklärung
+            ab. Vorsteuer ziehst du nicht ab.
           </Notice>
         {/if}
         {#each ret.hints as hint (hint)}

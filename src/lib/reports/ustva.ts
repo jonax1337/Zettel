@@ -86,7 +86,7 @@ const REDUCED_VAT_RATE = 7;
 /** Kennzahlen the headline figures are derived from. */
 const KZ_BASE_STANDARD = "81";
 const KZ_BASE_REDUCED = "86";
-const KZ_INPUT_VAT = "66";
+export const KZ_INPUT_VAT = "66";
 const KZ_REVERSE_CHARGE_TAX_EU = "47";
 const KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY = "85";
 const KZ_REVERSE_CHARGE_INPUT_VAT = "67";
@@ -581,13 +581,17 @@ export async function buildUstvaReport(
 }
 
 export type UstvaSummary =
-  /** Kleinunternehmer for the whole period without § 13b purchases or ig. Erwerb owe no Umsatzsteuer, so there is no Zahllast. */
+  /**
+   * Kleinunternehmer for the whole period without § 13b purchases, ig. Erwerb or a Vorsteuer correction owe no
+   * Umsatzsteuer, so there is no Zahllast.
+   */
   | { kind: "kleinunternehmer" }
   /**
    * Kleinunternehmer still owe the tax on § 13b purchases (KZ 47, 85) and on an innergemeinschaftlicher Erwerb
-   * (from KZ 89) and cannot deduct it (§ 18 Abs. 4a UStG).
+   * (from KZ 89) and cannot deduct it (§ 18 Abs. 4a UStG). They also pay back the Vorsteuer a Skonto takes back
+   * from an expense of the time under Regelbesteuerung (§ 17 Abs. 1 UStG, negative KZ 66).
    */
-  | { kind: "kleinunternehmerReverseCharge"; payableCent: number }
+  | { kind: "kleinunternehmerOwing"; payableCent: number }
   | {
       kind: "computed";
       outputVatCent: number;
@@ -618,9 +622,11 @@ export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean)
     amountOfKz(report, KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY) +
     acquisitionTaxCent(amountOfKz(report, KZ_EU_ACQUISITION));
   if (isKleinunternehmer) {
-    return recipientTaxCent === 0
+    // Wholly under the rule, KZ 66 holds only the Vorsteuer Skonti take back from earlier expenses.
+    const inputVatCorrectionCent = amountOfKz(report, KZ_INPUT_VAT);
+    return recipientTaxCent === 0 && inputVatCorrectionCent === 0
       ? { kind: "kleinunternehmer" }
-      : { kind: "kleinunternehmerReverseCharge", payableCent: recipientTaxCent };
+      : { kind: "kleinunternehmerOwing", payableCent: recipientTaxCent - inputVatCorrectionCent };
   }
   const outputVatCent =
     Math.round(

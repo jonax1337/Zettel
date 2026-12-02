@@ -29,20 +29,27 @@ function db(): SqliteDatabase {
   return sqlite.current!;
 }
 
-/** 119,00 € at 19 % dated 10 March, paid 116,62 € on 20 March: 2 % Skonto left open. */
-async function partlyPaidExpense(): Promise<number> {
+/** 119,00 € at 19 %, by default dated 10 March and paid 116,62 € on 20 March: 2 % Skonto left open. */
+async function partlyPaidExpense(issuedAt = day(3, 10), paidAt = day(3, 20)): Promise<number> {
   const { lastInsertRowid } = db()
     .prepare(
       `INSERT INTO expenses (internal_number, vendor_id, vendor_snapshot, issue_date, status, subtotal, vat_amount, total)
        VALUES ('EX-2026-0001', 1, '{"name":"Papierladen"}', ?, 'open', 10000, 1900, 11900)`,
     )
-    .run(day(3, 10));
+    .run(issuedAt);
   const id = Number(lastInsertRowid);
   db()
     .prepare("INSERT INTO expense_items (expense_id, position, description, vat_rate, line_total) VALUES (?, 0, 'Papier', 19, 10000)")
     .run(id);
-  await addExpensePayment({ expenseId: id, paidAt: day(3, 20), amountCent: 11_662 });
+  await addExpensePayment({ expenseId: id, paidAt, amountCent: 11_662 });
   return id;
+}
+
+/** Regelbesteuerung until 2025, Kleinunternehmer from 1 January 2026; the expense dates from December 2025. */
+async function discountAfterSwitchToKleinunternehmer(): Promise<void> {
+  db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${day(1, 1)}, 1)`);
+  const id = await partlyPaidExpense(toUnix(new Date(YEAR - 1, 11, 10)), toUnix(new Date(YEAR - 1, 11, 20)));
+  await addExpenseDiscount(id, day(1, 15));
 }
 
 async function kz66(period: VatPeriod): Promise<number> {
@@ -99,6 +106,41 @@ describe("a Skonto in the UStVA", () => {
     await addExpenseDiscount(id, day(4, 2));
 
     expect(await kz66(month(4))).toBe(0);
+  });
+});
+
+describe("a Skonto after the switch to the Kleinunternehmer rule", () => {
+  it("still takes the Vorsteuer back in the Voranmeldung, as a Zahllast", async () => {
+    await discountAfterSwitchToKleinunternehmer();
+
+    const january = await loadUstvaPeriod(month(1));
+    expect(january.summary).toEqual({ kind: "kleinunternehmerOwing", payableCent: 38 });
+    expect(ustvaFiledValues(january.report, january.summary)).toEqual({ kennzahlen: { "66": -38 }, payableCent: 38 });
+    expect((await loadUstvaPeriod(month(2))).summary).toEqual({ kind: "kleinunternehmer" });
+  });
+
+  it("makes a Voranmeldung due for the month of the discount only", async () => {
+    await discountAfterSwitchToKleinunternehmer();
+
+    const { unfiled } = await loadVatReturnStatusOfYears([YEAR], NOW);
+    expect(unfiled.map((u) => u.period)).toEqual([month(1)]);
+  });
+
+  it("brings an Umsatzsteuererklärung for the year with the negative Kennzahl 320", async () => {
+    await discountAfterSwitchToKleinunternehmer();
+
+    const annual = await loadVatAnnualReturn(YEAR);
+    if (annual.kind !== "return") throw new Error("expected a return");
+    expect(annual).toMatchObject({ kleinunternehmerOnly: true, remainingCent: 38, prepaymentsCent: 38, balanceCent: 0 });
+    expect(annual.sections.flatMap((s) => s.lines).find((line) => line.kz === "320")!.amountCent).toBe(-38);
+  });
+
+  it("files nothing for the year without the discount", async () => {
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${day(1, 1)}, 1)`);
+    await partlyPaidExpense(toUnix(new Date(YEAR - 1, 11, 10)), toUnix(new Date(YEAR - 1, 11, 20)));
+
+    expect(await loadVatAnnualReturn(YEAR)).toEqual({ kind: "none", year: YEAR });
+    expect((await loadVatReturnStatusOfYears([YEAR], NOW)).unfiled).toEqual([]);
   });
 });
 

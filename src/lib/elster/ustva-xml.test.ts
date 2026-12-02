@@ -166,7 +166,7 @@ describe("ustvaFiledValues", () => {
   it("files a Kleinunternehmer's Erwerb in 89 without a 61", () => {
     const rows = [row("89", 50_000), row("61", 0, false)];
 
-    expect(ustvaFiledValues(report(rows), { kind: "kleinunternehmerReverseCharge", payableCent: 9_500 })).toEqual({
+    expect(ustvaFiledValues(report(rows), { kind: "kleinunternehmerOwing", payableCent: 9_500 })).toEqual({
       kennzahlen: { "89": 50_000 },
       payableCent: 9_500,
     });
@@ -179,7 +179,7 @@ describe("ustvaFiledValues", () => {
   it("takes the § 13b tax as the amount a Kleinunternehmer files", () => {
     const rows = [row("46", 50_000), row("47", 9_500, false)];
 
-    expect(ustvaFiledValues(report(rows), { kind: "kleinunternehmerReverseCharge", payableCent: 9_500 })).toEqual({
+    expect(ustvaFiledValues(report(rows), { kind: "kleinunternehmerOwing", payableCent: 9_500 })).toEqual({
       kennzahlen: { "46": 50_000, "47": 9_500 },
       payableCent: 9_500,
     });
@@ -242,7 +242,7 @@ describe("ustvaXmlProblems", () => {
 
   it("offers no file to a Kleinunternehmer", () => {
     expect(ustvaXmlProblems(report(ROWS), { kind: "kleinunternehmer" }, SETTINGS)).toHaveLength(1);
-    expect(ustvaXmlProblems(report(ROWS), { kind: "kleinunternehmerReverseCharge", payableCent: 1 }, SETTINGS)).toHaveLength(1);
+    expect(ustvaXmlProblems(report(ROWS), { kind: "kleinunternehmerOwing", payableCent: 1 }, SETTINGS)).toHaveLength(1);
   });
 });
 

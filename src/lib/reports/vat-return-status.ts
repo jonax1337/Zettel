@@ -22,7 +22,10 @@ export type VatReturnStatus = {
   changed: VatPeriod[];
 };
 
-/** A Kleinunternehmer files only for periods with § 13b tax (§ 18 Abs. 4a UStG); everyone else always does. */
+/**
+ * A Kleinunternehmer files only for periods with tax he still owes: § 13b tax (§ 18 Abs. 4a UStG) or Vorsteuer a
+ * Skonto takes back (§ 17 UStG). Everyone else always does.
+ */
 function needsReturn({ summary }: LoadedUstva): boolean {
   return summary.kind !== "kleinunternehmer";
 }
