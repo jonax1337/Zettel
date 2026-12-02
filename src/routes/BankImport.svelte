@@ -42,6 +42,7 @@
     ConfirmDialog,
     DropdownItem,
     DropdownMenu,
+    FormSection,
     MoreActionsTrigger,
     PageHeader,
     QueryBoundary,
@@ -490,14 +491,18 @@
 </QueryBoundary>
 
 {#if shownStatements.length > 0}
-  <section class="mt-8 flex flex-col gap-3" aria-labelledby="statements-heading">
-    <h2 id="statements-heading" class="text-sm font-extrabold">
-      {f.year === ALL ? "Kontoauszüge" : `Kontoauszüge ${f.year}`}
-    </h2>
-    {#each shownStatements as entry (entry.account.id)}
-      <StatementsPanel {entry} />
-    {/each}
-  </section>
+  <div class="mt-8">
+    <FormSection
+      title={f.year === ALL ? "Kontoauszüge" : `Kontoauszüge ${f.year}`}
+      description="Der Schlusssaldo eines Auszugs muss der Anfangssaldo des nächsten sein, sonst fehlt ein Auszug."
+    >
+      <div class="flex flex-col gap-3">
+        {#each shownStatements as entry (entry.account.id)}
+          <StatementsPanel {entry} />
+        {/each}
+      </div>
+    </FormSection>
+  </div>
 {/if}
 
 <AssignDialog

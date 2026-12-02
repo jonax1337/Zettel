@@ -56,17 +56,19 @@ function bankCheck({ bank, year }: YearEndFacts): YearEndCheck {
 
 /**
  * The Saldenprüfung: gaps and inconsistencies between the statements of the year are to be settled;
- * an account with bookings but no statement balances cannot be checked, which is only a hint.
+ * an account with bookings but no statement balances cannot be checked, and bookings dated outside
+ * every statement are not covered by a balance. Both are only hints.
  */
 function statementsCheck({ bankStatements, year }: YearEndFacts): YearEndCheck[] {
-  const withBookings = bankStatements.filter((account) => account.bookingCount > 0);
-  if (withBookings.length === 0) return [];
   const link = { label: "Bank-Abgleich", href: "/bank-import" };
   const several = bankStatements.length > 1;
   const issues = bankStatements.flatMap(({ account, issues }) =>
     issues.map((issue) => (several ? `${account.name}: ` : "") + describeStatementIssue(issue)),
   );
-  const unchecked = withBookings.filter((account) => account.statements.length === 0);
+  const unchecked = bankStatements.filter((entry) => entry.bookingCount > 0 && entry.statements.length === 0);
+  const uncovered = bankStatements
+    .filter((entry) => entry.statements.length > 0)
+    .reduce((total, entry) => total + entry.uncoveredBookingCount, 0);
   const checks: YearEndCheck[] = [];
   if (issues.length > 0) {
     const [first, ...rest] = issues;
@@ -87,13 +89,22 @@ function statementsCheck({ bankStatements, year }: YearEndFacts): YearEndCheck[]
       link,
     });
   }
-  if (checks.length === 0) {
-    const statementCount = bankStatements.reduce((total, account) => total + account.statements.length, 0);
+  if (issues.length === 0 && unchecked.length === 0 && bankStatements.some((entry) => entry.statements.length > 0)) {
+    const statementCount = bankStatements.reduce((total, entry) => total + entry.statements.length, 0);
     checks.push({
       id: "statements",
       state: "done",
       title: "Salden der Kontoauszüge stimmig",
       detail: `${count(statementCount, "Auszug", "Auszüge")} geprüft`,
+    });
+  }
+  if (uncovered > 0) {
+    checks.push({
+      id: "statements-uncovered",
+      state: "note",
+      title: `${count(uncovered, "Umsatz", "Umsätze")} ohne Kontoauszug-Saldo`,
+      detail: "Sie liegen außerhalb der eingelesenen Auszüge. Lies den Auszug dazu als CAMT.053- oder MT940-Datei ein.",
+      link,
     });
   }
   return checks;

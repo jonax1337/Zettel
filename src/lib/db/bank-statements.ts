@@ -3,6 +3,13 @@ import { listBankAccounts } from "./bank";
 import type { BankAccount, BankStatement } from "./schema";
 import { checkStatementsByAccount, type CheckPeriod, type StatementIssue } from "$lib/bank/statement-check";
 import { periodForYear } from "$lib/dashboard/period";
+import { SECONDS_PER_DAY } from "$lib/utils/date";
+
+/**
+ * A booking's value date can lie a few days after the date of the statement it is on (booked on
+ * the last day, valued on the next), so a booking this close to a statement still counts as on it.
+ */
+const VALUTA_TOLERANCE_SECONDS = 3 * SECONDS_PER_DAY;
 
 type StatementRow = {
   id: number;
@@ -39,18 +46,27 @@ export type AccountStatements = {
   account: BankAccount;
   /** Bank bookings of the account in the period. */
   bookingCount: number;
+  /** Of those, the bookings dated outside every imported statement of the account: no balance covers them. */
+  uncoveredBookingCount: number;
   /** The statements that touch the period, in the order of their dates. */
   statements: BankStatement[];
   issues: StatementIssue[];
 };
 
-async function countBookingsByAccount(period: CheckPeriod | null): Promise<Map<number, number>> {
-  const rows = await select<{ account_id: number; n: number }>(
-    `SELECT account_id, COUNT(*) AS n FROM bank_transactions
-     WHERE account_id IS NOT NULL${period ? " AND booked_on >= ? AND booked_on < ?" : ""} GROUP BY account_id`,
-    period ? [period.start, period.end] : [],
+type BookingCounts = { bookings: number; uncovered: number };
+
+async function countBookingsByAccount(period: CheckPeriod | null): Promise<Map<number, BookingCounts>> {
+  const rows = await select<{ account_id: number; bookings: number; uncovered: number }>(
+    `SELECT b.account_id, COUNT(*) AS bookings,
+            SUM(NOT EXISTS (SELECT 1 FROM bank_statements s
+                            WHERE s.account_id = b.account_id AND s.currency = b.currency
+                              AND b.booked_on >= s.opening_date - ? AND b.booked_on <= s.closing_date + ?)) AS uncovered
+     FROM bank_transactions b
+     WHERE b.account_id IS NOT NULL${period ? " AND b.booked_on >= ? AND b.booked_on < ?" : ""}
+     GROUP BY b.account_id`,
+    [VALUTA_TOLERANCE_SECONDS, VALUTA_TOLERANCE_SECONDS, ...(period ? [period.start, period.end] : [])],
   );
-  return new Map(rows.map((r) => [r.account_id, r.n]));
+  return new Map(rows.map((r) => [r.account_id, { bookings: r.bookings, uncovered: r.uncovered }]));
 }
 
 /**
@@ -69,9 +85,9 @@ export async function loadAccountStatements(year: number | "all"): Promise<Accou
   return accounts.flatMap((account) => {
     const own = checks.filter((check) => check.accountId === account.id);
     const statements = own.flatMap((check) => check.statements);
-    const bookingCount = bookingCounts.get(account.id) ?? 0;
+    const { bookings: bookingCount, uncovered } = bookingCounts.get(account.id) ?? { bookings: 0, uncovered: 0 };
     return statements.length + bookingCount === 0
       ? []
-      : [{ account, bookingCount, statements, issues: own.flatMap((check) => check.issues) }];
+      : [{ account, bookingCount, uncoveredBookingCount: uncovered, statements, issues: own.flatMap((check) => check.issues) }];
   });
 }

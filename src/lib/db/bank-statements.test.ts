@@ -50,6 +50,31 @@ describe("loadAccountStatements", () => {
     expect(entry).toMatchObject({ account: { iban: IBAN }, bookingCount: 2, statements: [], issues: [] });
   });
 
+  it("counts the bookings of the year that lie outside every statement of the account", async () => {
+    await importBankBookings(
+      [booking("2026-02-10", 100), booking("2026-03-31", 200), booking("2026-04-02", 300), booking("2026-06-15", 400), booking("2026-09-01", 500)],
+      "camt053",
+      [statement("2026-02-01", "2026-03-31", 1_000, 1_300)],
+    );
+
+    const [entry] = await loadAccountStatements(2026);
+
+    // 2.4. is within the tolerance after the closing date, 15.6. and 1.9. are not covered.
+    expect(entry).toMatchObject({ bookingCount: 5, uncoveredBookingCount: 2 });
+  });
+
+  it("does not count a booking that a statement of another account or currency covers", async () => {
+    const other = "DE89370400440532013000";
+    await importBankBookings([booking("2026-02-10", 100)], "camt053", [
+      statement("2026-02-01", "2026-02-28", 0, 100, other),
+      { ...statement("2026-02-01", "2026-02-28", 0, 100), currency: "USD" },
+    ]);
+
+    const entries = await loadAccountStatements(2026);
+
+    expect(entries.find((e) => e.account.iban === IBAN)).toMatchObject({ bookingCount: 1, uncoveredBookingCount: 1 });
+  });
+
   it("finds a gap between two statements of the year, which names both dates", async () => {
     await importBankBookings([], "mt940", [
       statement("2026-01-01", "2026-01-31", 1_000, 2_000),

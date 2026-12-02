@@ -72,6 +72,7 @@ describe("yearEndChecks", () => {
     const account = (name: string, overrides: Partial<AccountStatements> = {}): AccountStatements => ({
       account: { id: 1, name } as BankAccount,
       bookingCount: 10,
+      uncoveredBookingCount: 0,
       statements: [],
       issues: [],
       ...overrides,
@@ -80,6 +81,30 @@ describe("yearEndChecks", () => {
     const march = statement(900, 950, 3);
     const gap = { kind: "gap", before: january, after: march, differenceCent: 700 } as const;
     const wrong = { kind: "unbalanced", statement: march, differenceCent: 5 } as const;
+
+    it("warns about findings of a year even when no account has bookings in it", () => {
+      const result = check("statements", {
+        bankStatements: [account("Giro", { bookingCount: 0, statements: [january, march], issues: [gap] })],
+      });
+
+      expect(result).toMatchObject({ state: "open", title: "1 Auffälligkeit in den Kontoauszügen von 2025" });
+    });
+
+    it("notes bookings outside every statement next to the stable balances", () => {
+      const facts = { bankStatements: [account("Giro", { statements: [january, march], uncoveredBookingCount: 3 })] };
+
+      expect(check("statements", facts)?.state).toBe("done");
+      expect(check("statements-uncovered", facts)).toMatchObject({
+        state: "note",
+        title: "3 Umsätze ohne Kontoauszug-Saldo",
+        link: { href: "/bank-import" },
+      });
+      expect(check("statements-uncovered", { bankStatements: [account("Giro", { statements: [january] })] })).toBeUndefined();
+    });
+
+    it("leaves the bookings of an account without any statement to the hint about missing balances", () => {
+      expect(check("statements-uncovered", { bankStatements: [account("Giro", { uncoveredBookingCount: 10 })] })).toBeUndefined();
+    });
 
     it("has no check when no account has bookings in the year", () => {
       expect(check("statements", { bankStatements: [account("Giro", { bookingCount: 0 })] })).toBeUndefined();
