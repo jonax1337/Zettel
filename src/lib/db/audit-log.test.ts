@@ -17,7 +17,8 @@ type Case = {
   insertSql: string;
   /** Column that holds the id of the invoice or expense the row belongs to. */
   parentColumn: string | null;
-  changed: { column: string; value: string | number };
+  /** A column to update; null for an append-only table, whose rows never change. */
+  changed: { column: string; value: string | number } | null;
 };
 
 // The generator is the single list of audited tables and ignored columns.
@@ -79,7 +80,94 @@ const CASES: Case[] = [
     parentColumn: null,
     changed: { column: "company_name", value: "Zettel Test GmbH" },
   },
+  {
+    table: "kleinunternehmer_periods",
+    // Same status as the default setting, so the sync trigger leaves settings and its audit rows alone.
+    insertSql: "INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (86400, 1)",
+    parentColumn: null,
+    changed: { column: "valid_from", value: 172800 },
+  },
+  {
+    table: "expense_categories",
+    insertSql: "INSERT INTO expense_categories (name, euer_kz) VALUES ('Hosting', '228')",
+    parentColumn: null,
+    changed: { column: "euer_kz", value: "183" },
+  },
+  {
+    table: "transactions",
+    insertSql: "INSERT INTO transactions (kind, paid_at, amount_cent, description) VALUES ('private_withdrawal', 100, 5000, 'Entnahme')",
+    parentColumn: null,
+    changed: { column: "amount_cent", value: 7000 },
+  },
+  {
+    table: "flat_rates",
+    insertSql: "INSERT INTO flat_rates (type, entry_date, quantity, amount_cent) VALUES ('home_office_day', 100, 10, 6000)",
+    parentColumn: null,
+    changed: { column: "quantity", value: 12 },
+  },
+  {
+    table: "assets",
+    insertSql: "INSERT INTO assets (name, asset_group, method, acquired_on, cost_cent, useful_life_years) VALUES ('Laptop', 'other', 'linear', 100, 120000, 3)",
+    parentColumn: null,
+    changed: { column: "useful_life_years", value: 4 },
+  },
+  {
+    table: "expense_payments",
+    insertSql: "INSERT INTO expense_payments (expense_id, paid_at, amount_cent) VALUES (1, 100, 500)",
+    parentColumn: "expense_id",
+    changed: { column: "amount_cent", value: 700 },
+  },
+  {
+    table: "bank_accounts",
+    insertSql: "INSERT INTO bank_accounts (iban, name) VALUES ('DE02120300000000202051', 'Geschäftskonto')",
+    parentColumn: null,
+    changed: { column: "name", value: "Girokonto" },
+  },
+  {
+    table: "bank_transactions",
+    insertSql:
+      "INSERT INTO bank_transactions (booking_key, booked_on, amount_cent, source) VALUES ('2026-03-02|500|EUR|ref:1', 100, 500, 'camt053')",
+    parentColumn: null,
+    changed: { column: "ignored", value: 1 },
+  },
+  {
+    table: "bank_statements",
+    insertSql:
+      "INSERT INTO bank_statements (account_id, source, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent) VALUES (1, 'camt053', 100, 1000, 200, 1500, 500)",
+    parentColumn: null,
+    changed: { column: "closing_cent", value: 1600 },
+  },
+  {
+    table: "vat_filings",
+    insertSql:
+      "INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen) VALUES (2026, '41', 100, 'elster_upload', 1900, '{\"81\":10000}')",
+    parentColumn: null,
+    changed: null,
+  },
+  {
+    table: "annual_filings",
+    insertSql:
+      "INSERT INTO annual_filings (kind, year, filed_at, channel, result_cent, kennzahlen) VALUES ('euer', 2025, 100, 'elster_form', 50000, '{\"112\":50000}')",
+    parentColumn: null,
+    changed: null,
+  },
+  {
+    table: "zm_filings",
+    insertSql:
+      "INSERT INTO zm_filings (year, first_month, last_month, filed_at, channel, lines) VALUES (2026, 1, 3, 100, 'bzst_portal', '[]')",
+    parentColumn: null,
+    changed: null,
+  },
+  {
+    table: "expense_discounts",
+    insertSql: "INSERT INTO expense_discounts (expense_id, discounted_at, amount_cent) VALUES (1, 100, 238)",
+    parentColumn: "expense_id",
+    changed: { column: "discounted_at", value: 200 },
+  },
 ];
+
+type MutableCase = Case & { changed: NonNullable<Case["changed"]> };
+const MUTABLE_CASES = CASES.filter((c): c is MutableCase => c.changed !== null);
 
 let db: SqliteDatabase;
 
@@ -116,6 +204,7 @@ beforeEach(() => {
     INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Papier AG');
     INSERT INTO invoices (id, number, customer_id, issue_date, due_date) VALUES (1, 'RE-0001', 1, 100, 200);
     INSERT INTO expenses (id, internal_number, vendor_id, issue_date) VALUES (1, 'EX-0001', 1, 100);
+    INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE00000000000000000000', 'Konto');
   `);
 });
 
@@ -149,10 +238,11 @@ describe("the audit triggers cover every column", () => {
   });
 });
 
-describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, changed }) => {
-  const parentOf = (id: number) =>
-    parentColumn === null ? null : (rows<Record<string, number>>(`SELECT ${parentColumn} FROM ${table} WHERE id = ?`, id)[0][parentColumn]);
+function parentOf(table: string, parentColumn: string | null, id: number): number | null {
+  return parentColumn === null ? null : rows<Record<string, number>>(`SELECT ${parentColumn} FROM ${table} WHERE id = ?`, id)[0][parentColumn];
+}
 
+describe.each(CASES)("inserts into $table", ({ table, insertSql, parentColumn }) => {
   it("logs an insert with the whole row", () => {
     const before = lastAuditId();
 
@@ -164,7 +254,7 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
         changed_at: expect.any(Number),
         table_name: table,
         row_id: id,
-        parent_id: parentOf(id),
+        parent_id: parentOf(table, parentColumn, id),
         action: "insert",
         old_values: null,
         new_values: expect.any(String),
@@ -172,7 +262,9 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
     ]);
     expect(JSON.parse(auditRowsAfter(before)[0].new_values!)).toEqual(loggedRow(table, id));
   });
+});
 
+describe.each(MUTABLE_CASES)("changes to $table", ({ table, insertSql, parentColumn, changed }) => {
   it("logs an update with only the changed column", () => {
     const id = insertedId(insertSql);
     const oldValue = rows<Record<string, unknown>>(`SELECT ${changed.column} FROM ${table} WHERE id = ?`, id)[0][changed.column];
@@ -182,7 +274,7 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
 
     const [entry, ...rest] = auditRowsAfter(before);
     expect(rest).toEqual([]);
-    expect(entry).toMatchObject({ table_name: table, row_id: id, parent_id: parentOf(id), action: "update" });
+    expect(entry).toMatchObject({ table_name: table, row_id: id, parent_id: parentOf(table, parentColumn, id), action: "update" });
     expect(JSON.parse(entry.old_values!)).toEqual({ [changed.column]: oldValue });
     expect(JSON.parse(entry.new_values!)).toEqual({ [changed.column]: changed.value });
   });
@@ -213,15 +305,20 @@ describe.each(CASES)("changes to $table", ({ table, insertSql, parentColumn, cha
 
 describe("the append-only tables", () => {
   const SEAL = "INSERT INTO invoice_seals (invoice_id, kind, sealed_at, content_hash, prev_hash, hash) VALUES (1, 'issue', 1, 'c', 'p', 'h')";
+  const FILING =
+    "INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen) VALUES (2026, '01', 1, 'elster_form', 0, '{}')";
 
   it.each([
     ["UPDATE audit_log SET action = 'delete'"],
     ["DELETE FROM audit_log"],
     ["UPDATE invoice_seals SET hash = 'forged'"],
     ["DELETE FROM invoice_seals"],
+    ["UPDATE vat_filings SET payable_cent = 0"],
+    ["DELETE FROM vat_filings"],
   ])("rejects %s", (statement) => {
     db.exec("UPDATE customers SET name = 'Acme AG' WHERE id = 1");
     db.exec(SEAL);
+    db.exec(FILING);
 
     expect(() => db.exec(statement)).toThrow("unveränderlich");
   });

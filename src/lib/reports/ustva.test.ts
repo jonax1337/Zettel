@@ -187,27 +187,74 @@ describe("convertGroupsToEur (Soll-Versteuerung)", () => {
 });
 
 describe("sumReverseChargePurchases", () => {
-  it("splits purchases by the supplier's seat", () => {
+  it("splits purchases by the supplier's seat and owes 19 % on each, deductible outside the Kleinunternehmer time", () => {
     expect(
       sumReverseChargePurchases([
-        { reverse_charge_type: "intra_eu", net: 4_000 },
-        { reverse_charge_type: "third_country", net: 1_500 },
+        { reverse_charge_type: "intra_eu", supply_kind: "services", is_kleinunternehmer: 0, net: 4_000 },
+        { reverse_charge_type: "third_country", supply_kind: "services", is_kleinunternehmer: 0, net: 1_500 },
       ]),
-    ).toEqual({ netIntraEu: 4_000, netThirdCountry: 1_500 });
+    ).toEqual({
+      netIntraEu: 4_000,
+      netThirdCountry: 1_500,
+      taxIntraEu: 760,
+      taxThirdCountry: 285,
+      deductibleTax: 1_045,
+      netEuAcquisition: 0,
+      netDeductibleEuAcquisition: 0,
+    });
+  });
+
+  it("keeps goods from the EU out of § 13b as an innergemeinschaftlicher Erwerb, deductible outside the Kleinunternehmer time", () => {
+    expect(
+      sumReverseChargePurchases([
+        { reverse_charge_type: "intra_eu", supply_kind: "goods", is_kleinunternehmer: 1, net: 3_000 },
+        { reverse_charge_type: "intra_eu", supply_kind: "goods", is_kleinunternehmer: 0, net: 7_000 },
+        { reverse_charge_type: "third_country", supply_kind: "goods", is_kleinunternehmer: 0, net: 1_000 },
+      ]),
+    ).toEqual({
+      netIntraEu: 0,
+      netThirdCountry: 1_000,
+      taxIntraEu: 0,
+      taxThirdCountry: 190,
+      deductibleTax: 190,
+      netEuAcquisition: 10_000,
+      netDeductibleEuAcquisition: 7_000,
+    });
+  });
+
+  it("owes the tax on purchases from the time as Kleinunternehmer without deducting it", () => {
+    expect(
+      sumReverseChargePurchases([
+        { reverse_charge_type: "intra_eu", supply_kind: "services", is_kleinunternehmer: 1, net: 10_000 },
+        { reverse_charge_type: "intra_eu", supply_kind: "services", is_kleinunternehmer: 0, net: 2_000 },
+      ]),
+    ).toMatchObject({ netIntraEu: 12_000, taxIntraEu: 1_900 + 380, deductibleTax: 380 });
+  });
+
+  it("rounds the tax to the cent per group", () => {
+    // 19 % of 10,05 EUR = 1,9095 EUR.
+    expect(
+      sumReverseChargePurchases([{ reverse_charge_type: "third_country", supply_kind: "services", is_kleinunternehmer: 0, net: 1_005 }]),
+    ).toMatchObject({ taxThirdCountry: 191, deductibleTax: 191 });
   });
 
   it("ignores rows without a reverse-charge type", () => {
-    expect(sumReverseChargePurchases([{ reverse_charge_type: "none", net: 900 }])).toEqual({
+    expect(sumReverseChargePurchases([{ reverse_charge_type: "none", supply_kind: "services", is_kleinunternehmer: 0, net: 900 }])).toEqual({
       netIntraEu: 0,
       netThirdCountry: 0,
+      taxIntraEu: 0,
+      taxThirdCountry: 0,
+      deductibleTax: 0,
+      netEuAcquisition: 0,
+      netDeductibleEuAcquisition: 0,
     });
   });
 });
 
 describe("buildUstvaReport", () => {
   const purchases: ReverseChargePurchaseRow[] = [
-    { reverse_charge_type: "intra_eu", net: 4_000 },
-    { reverse_charge_type: "third_country", net: 1_500 },
+    { reverse_charge_type: "intra_eu", supply_kind: "services", is_kleinunternehmer: 0, net: 4_000 },
+    { reverse_charge_type: "third_country", supply_kind: "services", is_kleinunternehmer: 0, net: 1_500 },
   ];
   const issuedInQuarter: InvoiceGroupRow[] = [
     invoiceGroup({ invoice_id: 1, vat_rate: 19, net: 10_000 }),
@@ -252,17 +299,30 @@ describe("buildUstvaReport", () => {
       return [] as never;
     });
 
-    const amounts = amountsByKz(await buildUstvaReport(2026, 1, "accrual"));
+    const amounts = amountsByKz(await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual"));
 
     expect(amounts["46"]).toBe(4_000);
     expect(amounts["84"]).toBe(1_500);
     expect(amounts["21"]).toBe(0);
   });
 
+  it("reports the tax on §13b purchases in Kennzahl 47 and 85 and deducts it in Kennzahl 67", async () => {
+    vi.mocked(select).mockImplementation(async (sql: string) => {
+      if (sql.includes("GROUP BY e.reverse_charge_type")) return purchases as never;
+      return [] as never;
+    });
+
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
+    const amounts = amountsByKz(report);
+
+    expect([amounts["47"], amounts["85"], amounts["67"]]).toEqual([760, 285, 1_045]);
+    expect(report.rows.map((r) => r.kz)).toEqual(["81", "86", "41", "21", "43", "45", "46", "47", "84", "85", "89", "61", "66", "67"]);
+  });
+
   it("takes Kennzahl 81 from the issue date under Soll-Versteuerung", async () => {
     mockDb();
 
-    const report = await buildUstvaReport(2026, 1, "accrual");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
 
     expect(report.vatAccounting).toBe("accrual");
     expect(amountsByKz(report)["81"]).toBe(10_000);
@@ -274,7 +334,7 @@ describe("buildUstvaReport", () => {
       invoiceGroup({ invoice_id: 3, currency: "USD", total: 11_900, eur_total_cent: 11_000 }),
     ]);
 
-    const report = await buildUstvaReport(2026, 1, "accrual");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
 
     expect(amountsByKz(report)["81"]).toBe(19_200);
   });
@@ -282,29 +342,30 @@ describe("buildUstvaReport", () => {
   it("truncates every Bemessungsgrundlage to whole euros but keeps cents on the Vorsteuer", async () => {
     vi.mocked(select).mockImplementation(async (sql: string) => {
       if (sql.includes("GROUP BY e.reverse_charge_type"))
-        return [{ reverse_charge_type: "intra_eu", net: 4_099 }] as never;
+        return [{ reverse_charge_type: "intra_eu", supply_kind: "services", is_kleinunternehmer: 0, net: 4_099 }] as never;
       if (sql.includes("GROUP BY i.id, ii.vat_rate"))
         return [invoiceGroup({ invoice_id: 1, vat_rate: 19, net: 10_099 })] as never;
       if (sql.includes("SUM(e.vat_amount)")) return [{ vat: 1_999 }] as never;
       return [] as never;
     });
 
-    const report = await buildUstvaReport(2026, 1, "accrual");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
     const amounts = amountsByKz(report);
 
     expect(amounts["81"]).toBe(10_000);
     expect(amounts["46"]).toBe(4_000);
     expect(amounts["66"]).toBe(1_999);
     expect(report.rows.filter((r) => r.wholeEuros).map((r) => r.kz)).toEqual([
-      "81", "86", "41", "21", "43", "45", "46", "84",
+      "81", "86", "41", "21", "43", "45", "46", "84", "89",
     ]);
     expect(report.rows.find((r) => r.kz === "66")?.wholeEuros).toBe(false);
+    expect(amounts["47"]).toBe(779);
   });
 
   it("takes Kennzahl 66 from the stored expense VAT instead of recomputing it with SQL ROUND", async () => {
     mockDb();
 
-    await buildUstvaReport(2026, 1, "accrual");
+    await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
 
     const vatSql = vi
       .mocked(select)
@@ -317,7 +378,7 @@ describe("buildUstvaReport", () => {
   it("takes Kennzahl 81 from payments under Ist-Versteuerung", async () => {
     mockDb();
 
-    const report = await buildUstvaReport(2026, 1, "cash");
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "cash");
 
     expect(report.vatAccounting).toBe("cash");
     expect(amountsByKz(report)["81"]).toBe(1_000);
@@ -327,7 +388,7 @@ describe("buildUstvaReport", () => {
   it("keeps Kennzahl 21, 46, 84 by invoice date under Ist-Versteuerung", async () => {
     mockDb();
 
-    const amounts = amountsByKz(await buildUstvaReport(2026, 1, "cash"));
+    const amounts = amountsByKz(await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "cash"));
 
     expect(amounts["21"]).toBe(800);
     expect(amounts["46"]).toBe(4_000);
@@ -344,8 +405,7 @@ describe("VAT_ACCOUNTING_LABELS", () => {
 
 describe("ustvaToCsv", () => {
   const report: UstvaReport = {
-    year: 2026,
-    quarter: 1,
+    period: { year: 2026, kind: "quarter", index: 1 },
     dateFrom: 0,
     dateTo: 0,
     vatAccounting: "accrual",

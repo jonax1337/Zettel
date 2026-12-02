@@ -1,11 +1,11 @@
 <script lang="ts">
   import SettingsFormPage from "./SettingsFormPage.svelte";
-  import PrepaymentsEditor from "./PrepaymentsEditor.svelte";
   import PauschalReserveField from "./PauschalReserveField.svelte";
-  import ExpenseCategoryEuerList from "./ExpenseCategoryEuerList.svelte";
+  import KleinunternehmerStatusField from "./KleinunternehmerStatusField.svelte";
   import type { Settings } from "$lib/db/schema";
-  import { Input, Select, Textarea, FormSection, FieldGrid, Field, CheckField } from "$lib/ui";
+  import { CheckField, Input, Select, Textarea, FormSection, FieldGrid, Field } from "$lib/ui";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
+  import { FEDERAL_STATES, toElsterTaxNumber } from "$lib/elster/tax-number";
 
   type Choice<T> = { value: T; label: string }[];
 
@@ -21,11 +21,27 @@
     { value: "accrual", label: "Soll-Versteuerung (nach Rechnungsdatum, Standard)" },
     { value: "cash", label: "Ist-Versteuerung (nach Zahlungseingang, § 20 UStG)" },
   ];
+  const vatFilingPeriodItems: Choice<Settings["vatFilingPeriod"]> = [
+    { value: "quarter", label: "Quartal" },
+    { value: "month", label: "Monat" },
+    { value: "none", label: "keine Voranmeldung (vom Finanzamt befreit)" },
+  ];
+  const federalStateItems: Choice<string> = FEDERAL_STATES.map((state) => ({ value: state.code, label: state.name }));
   const churchRateItems: Choice<string> = [
     { value: "0", label: "keine Kirchensteuer" },
     { value: "0.08", label: "8 % (BY, BW)" },
     { value: "0.09", label: "9 % (übrige Länder)" },
   ];
+
+  // The status is saved on its own, from a date on; the form only follows it.
+  let isKleinunternehmer = $state<boolean | null>(null);
+
+  /** The tax number as ELSTER expects it, or why it cannot be derived yet. */
+  function elsterTaxNumberHint(s: Settings): string {
+    if (!s.taxNumber.trim()) return "Für die Voranmeldung als XML-Datei.";
+    const converted = toElsterTaxNumber(s.taxNumber, s.taxOfficeState);
+    return converted.ok ? `Steuernummer im ELSTER-Format: ${converted.value}` : converted.reason;
+  }
 </script>
 
 <SettingsFormPage
@@ -33,6 +49,7 @@
   description="Grundlage für Rechnungen, die UStVA und die Schätzung der Steuer-Rücklage."
 >
   {#snippet children(s)}
+    {@const kleinunternehmer = isKleinunternehmer ?? s.isKleinunternehmer}
     <FormSection level={3}>
       <FieldGrid>
         <Field label="Steuernummer" required={!s.vatId}>
@@ -45,12 +62,11 @@
           Für E-Rechnungen nach EN 16931 (BR-CO-26) brauchst du mindestens eine der beiden Angaben.
           Kleinunternehmer:innen geben die Steuernummer an. Die USt-IdNr. brauchst du für Reverse-Charge-Rechnungen.
         </p>
-        <CheckField
-          bind:checked={s.isKleinunternehmer}
-          label="Ich bin Kleinunternehmer:in nach § 19 UStG und weise keine Umsatzsteuer aus"
-          wide
-        />
-        {#if s.isKleinunternehmer}
+        <Field label="Bundesland des Finanzamts" hint={elsterTaxNumberHint(s)}>
+          <Select items={federalStateItems} bind:value={s.taxOfficeState} placeholder="Wählen…" />
+        </Field>
+        <KleinunternehmerStatusField onchange={(value) => (isKleinunternehmer = value)} />
+        {#if kleinunternehmer}
           <Field label="Hinweistext nach § 19 UStG" wide>
             <Textarea rows={2} bind:value={s.kleinunternehmerNote} />
           </Field>
@@ -62,6 +78,23 @@
           >
             <Select items={vatAccountingItems} bind:value={s.vatAccounting} />
           </Field>
+          <Field
+            label="Voranmeldungszeitraum"
+            wide
+            hint="Wie im Schreiben des Finanzamts: monatlich bei mehr als 9.000 € Umsatzsteuer im Vorjahr, sonst vierteljährlich."
+          >
+            <Select items={vatFilingPeriodItems} bind:value={s.vatFilingPeriod} />
+          </Field>
+          {#if s.vatFilingPeriod !== "none"}
+            <CheckField
+              wide
+              bind:checked={s.vatDeadlineExtension}
+              label="Dauerfristverlängerung"
+              hint={s.vatFilingPeriod === "month"
+                ? "Jede Voranmeldung ist einen Monat später fällig (§ 46 UStDV). Bei monatlicher Abgabe gehört eine Sondervorauszahlung bis 10. Februar dazu: Zettel schlägt sie in der UStVA vor und zieht sie im Dezember ab."
+                : "Jede Voranmeldung ist einen Monat später fällig (§ 46 UStDV). Bei vierteljährlicher Abgabe ohne Sondervorauszahlung."}
+            />
+          {/if}
         {/if}
       </FieldGrid>
     </FormSection>
@@ -115,33 +148,10 @@
             class="max-w-xs"
           />
         </Field>
-        {#if s.isKleinunternehmer}
-          <CheckField
-            bind:checked={s.taxReserveExpensesGross}
-            label="Ausgaben in der Steuerrücklage brutto abziehen"
-            hint="Aus: netto (konservatives Minimum für dein Rücklagenkonto). An: brutto, steuerlich korrekt ohne Vorsteuerabzug."
-            wide
-          />
-        {/if}
       </FieldGrid>
-    </FormSection>
-
-    <FormSection level={3}
-      title="Geleistete ESt-Vorauszahlungen"
-      description="Beim Verlassen eines Feldes sofort gespeichert, nicht erst mit „Speichern“."
-    >
-      <PrepaymentsEditor />
     </FormSection>
 
     <FormSection level={3} title="Pauschale Rücklage">
       <PauschalReserveField bind:enabled={s.usePauschalTaxReserve} bind:percent={s.pauschalTaxPercent} />
-    </FormSection>
-
-    <FormSection level={3}
-      title="Ausgabenkategorien für die Anlage EÜR"
-      description="Bestimmt, in welcher Zeile der Anlage EÜR die Ausgaben einer Kategorie erscheinen. Ausgaben ohne Kategorie landen in „Übrige unbeschränkt abziehbare Betriebsausgaben“. Änderungen gelten sofort, nicht erst mit „Speichern“."
-    >
-      <ExpenseCategoryEuerList />
-    </FormSection>
-  {/snippet}
+    </FormSection>  {/snippet}
 </SettingsFormPage>

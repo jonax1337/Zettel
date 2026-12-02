@@ -8,7 +8,9 @@ mod backup;
 mod crypto;
 mod exchange;
 mod fs_export;
+mod inbox;
 mod mail;
+mod ocr;
 mod paths;
 mod process;
 mod sandbox;
@@ -18,6 +20,7 @@ mod tenants;
 mod testutil;
 mod updates;
 mod validator;
+mod year_archive;
 
 /// `(version, description, file name without `.sql` in src/lib/db/migrations)`.
 /// Versions are `user_version` of the migration; the highest must equal
@@ -76,6 +79,54 @@ fn build_migrations() -> Vec<Migration> {
         (31, "v0.24_euer_mapping", "0030_v0.24_euer_mapping"),
         (32, "v0.24_time_tracking", "0031_v0.24_time_tracking"),
         (33, "v0.24_pdf_renderer", "0032_v0.24_pdf_renderer"),
+        (
+            34,
+            "v0.27_kleinunternehmer_periods",
+            "0033_v0.27_kleinunternehmer_periods"
+        ),
+        (
+            35,
+            "v0.27_expense_category_audit",
+            "0034_v0.27_expense_category_audit"
+        ),
+        (36, "v0.27_transactions", "0035_v0.27_transactions"),
+        (37, "v0.27_flat_rates", "0036_v0.27_flat_rates"),
+        (
+            38,
+            "v0.27_builtin_category_accounts",
+            "0037_v0.27_builtin_category_accounts"
+        ),
+        (39, "v0.27_assets", "0038_v0.27_assets"),
+        (40, "v0.27_bank", "0039_v0.27_bank"),
+        (41, "v0.27_vat_filings", "0040_v0.27_vat_filings"),
+        (42, "v0.27_annual_filings", "0041_v0.27_annual_filings"),
+        (
+            43,
+            "v0.27_expense_supply_kind",
+            "0042_v0.27_expense_supply_kind"
+        ),
+        (
+            44,
+            "v0.27_vat_deadline_extension",
+            "0043_v0.27_vat_deadline_extension"
+        ),
+        (45, "v0.27_zm_filings", "0044_v0.27_zm_filings"),
+        (
+            46,
+            "v0.27_recurring_expenses",
+            "0045_v0.27_recurring_expenses"
+        ),
+        (
+            47,
+            "v0.27_transaction_documents",
+            "0046_v0.27_transaction_documents"
+        ),
+        (48, "v0.27_bank_statements", "0047_v0.27_bank_statements"),
+        (
+            49,
+            "v0.27_expense_discounts",
+            "0048_v0.27_expense_discounts"
+        ),
     ]
 }
 
@@ -142,6 +193,15 @@ pub fn run() {
             sidecar::generate_offer,
             sidecar::extract_zugferd,
             sidecar::extract_text_pdf,
+            sidecar::extract_einvoice_xml,
+            sidecar::extract_text_fields,
+            ocr::recognize_document_text,
+            inbox::open_inbox_folder,
+            inbox::inbox_contains,
+            inbox::list_inbox,
+            inbox::add_to_inbox,
+            inbox::remove_inbox_file,
+            inbox::set_aside_inbox_file,
             sidecar::generate_reminder,
             sidecar::render_document_html,
             sidecar::generate_pdf_preview,
@@ -149,7 +209,11 @@ pub fn run() {
             sidecar::parse_bank_statement,
             sidecar::cli_path,
             fs_export::save_text_file,
+            fs_export::save_binary_file,
+            fs_export::import_filing_protocol,
+            year_archive::write_year_archive,
             fs_export::import_expense_pdf,
+            fs_export::import_transaction_document,
             fs_export::archive_pdf_version,
             fs_export::restore_pdf_version,
             fs_export::list_pdf_versions,

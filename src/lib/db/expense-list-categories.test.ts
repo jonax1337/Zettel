@@ -7,7 +7,7 @@ vi.mock("./client", async (importOriginal) => ({
   ...(await import("./sqlite-test-db")).sqliteClient(sqlite),
 }));
 
-import { listExpenseListCategories, listExpenses } from "./expenses";
+import { listCategories, listExpenseListCategories, listExpenses } from "./expenses";
 
 type ItemSeed = { category?: string | null; categoryId?: number | null; lineTotal: number };
 
@@ -142,6 +142,19 @@ describe("listExpenses category filter", () => {
     const found = await listExpenses({ category: "Reisekosten", search: "Office", vendorId: 1, year: 2026 });
 
     expect(found.map((e) => e.id)).toEqual([match]);
+  });
+});
+
+describe("listCategories", () => {
+  it("suggests only free text, not the stored copy of a curated category's name", async () => {
+    const curated = curatedCategory();
+    seedExpense([
+      { category: "Hosting", lineTotal: 100 },
+      { category: "alter Kategoriename", categoryId: curated.id, lineTotal: 100 },
+      { category: "", lineTotal: 100 },
+    ]);
+
+    expect(await listCategories()).toEqual(["Hosting"]);
   });
 });
 

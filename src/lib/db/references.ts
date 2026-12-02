@@ -11,6 +11,7 @@ const CUSTOMER_REFERENCES: readonly Reference[] = [
 
 const VENDOR_REFERENCES: readonly Reference[] = [
   { table: "expenses", column: "vendor_id", one: "Ausgabe", many: "Ausgaben" },
+  { table: "recurring_expenses", column: "vendor_id", one: "wiederkehrende Ausgabe", many: "wiederkehrende Ausgaben" },
 ];
 
 export type ReferenceCount = { one: string; many: string; count: number };

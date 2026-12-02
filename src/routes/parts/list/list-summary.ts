@@ -2,6 +2,12 @@ import { openBalanceCent } from "$lib/db/invoice-lifecycle";
 import type { InvoiceListRow } from "$lib/db/invoices";
 import type { OfferListRow } from "$lib/db/offers";
 import type { ExpenseListRow } from "$lib/db/expenses";
+import type { RecurringExpenseListRow } from "$lib/db/recurring-expenses";
+import type { TransactionListRow } from "$lib/db/transactions";
+import type { FlatRate } from "$lib/db/schema";
+import type { AssetRecord } from "$lib/db/assets";
+import { bookValueAt } from "$lib/assets/depreciation";
+import { isIncoming } from "$lib/transactions/rules";
 import { formatMoney } from "$lib/utils/currency";
 import { canRecordPayments, isOverdue } from "../../invoice/invoice-actions";
 import { pluralize } from "../entity/format";
@@ -86,14 +92,64 @@ export function offerSummary(rows: OfferSummaryRow[]): SummarySegment[] {
   ];
 }
 
-export type ExpenseSummaryRow = Pick<ExpenseListRow, "status" | "total">;
+export type ExpenseSummaryRow = Pick<ExpenseListRow, "status" | "total" | "paidCent">;
 
+/** What is still to pay counts as open: the whole of an open expense, the rest of a partly paid one. */
 export function expenseSummary(rows: ExpenseSummaryRow[]): SummarySegment[] {
   const amount = (r: ExpenseSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.total });
+  const openAmount = (r: ExpenseSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.total - r.paidCent });
   return [
     { label: count(rows.length, "Ausgabe", "Ausgaben") },
     { label: "Summe", value: money(rows.map(amount)) },
-    { label: "offen", value: money(rows.filter((r) => r.status === "open").map(amount)) },
+    {
+      label: "offen",
+      value: money(rows.filter((r) => r.status === "open" || r.status === "partial").map(openAmount)),
+    },
+  ];
+}
+
+export type RecurringExpenseSummaryRow = Pick<RecurringExpenseListRow, "active" | "interval" | "totalCent">;
+
+const GENERATIONS_PER_YEAR: Record<RecurringExpenseSummaryRow["interval"], number> = {
+  monthly: 12,
+  quarterly: 4,
+  yearly: 1,
+};
+
+/** What the active templates cost in a year, from the gross amount of one generated expense each. */
+export function recurringExpenseSummary(rows: RecurringExpenseSummaryRow[]): SummarySegment[] {
+  const yearly = (r: RecurringExpenseSummaryRow): MoneyAmount => ({
+    currency: "EUR",
+    cents: r.totalCent * GENERATIONS_PER_YEAR[r.interval],
+  });
+  return [
+    { label: count(rows.length, "Vorlage", "Vorlagen") },
+    { label: "pro Jahr", value: money(rows.filter((r) => r.active).map(yearly)) },
+  ];
+}
+
+export type TransactionSummaryRow = Pick<TransactionListRow, "kind" | "amountCent">;
+
+/** Money in and money out of the shown Vorgänge, each summed on its own. */
+export function transactionSummary(rows: TransactionSummaryRow[]): SummarySegment[] {
+  const amount = (r: TransactionSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.amountCent });
+  return [
+    { label: count(rows.length, "Vorgang", "Vorgänge") },
+    { label: "Eingänge", value: money(rows.filter((r) => isIncoming(r.kind)).map(amount)) },
+    { label: "Ausgänge", value: money(rows.filter((r) => !isIncoming(r.kind)).map(amount)) },
+  ];
+}
+
+export type FlatRateSummaryRow = Pick<FlatRate, "type" | "amountCent">;
+
+/** Pauschalen lower the profit, the private use of the company car raises it; each is summed on its own. */
+export function flatRateSummary(rows: FlatRateSummaryRow[]): SummarySegment[] {
+  const amount = (r: FlatRateSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.amountCent });
+  const isCompanyCar = (r: FlatRateSummaryRow) => r.type === "company_car_private_use" || r.type === "company_car_commute";
+  return [
+    { label: count(rows.length, "Pauschale", "Pauschalen") },
+    { label: "Pauschalen", value: money(rows.filter((r) => !isCompanyCar(r)).map(amount)) },
+    { label: "private Kfz-Nutzung", value: money(rows.filter((r) => r.type === "company_car_private_use").map(amount)) },
   ];
 }
 
@@ -108,4 +164,16 @@ export function reminderSummary(rows: ReminderSummaryRow[]): SummarySegment[] {
 
 export function countSummary(n: number, singular: string, plural: string): SummarySegment[] {
   return [{ label: count(n, singular, plural) }];
+}
+
+/** Count, cost and the book value at the end of `year` of the shown assets. */
+export function assetSummary(rows: AssetRecord[], year: number): SummarySegment[] {
+  if (rows.length === 0) return [];
+  const cost = rows.reduce((total, r) => total + r.costCent, 0);
+  const book = rows.reduce((total, r) => total + bookValueAt(r, year), 0);
+  return [
+    { label: count(rows.length, "Anlagegut", "Anlagegüter") },
+    { label: "Anschaffungskosten", value: formatMoney(cost, "EUR") },
+    { label: `Buchwert Ende ${year}`, value: formatMoney(book, "EUR") },
+  ];
 }

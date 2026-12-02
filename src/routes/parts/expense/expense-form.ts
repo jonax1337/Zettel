@@ -1,3 +1,4 @@
+import { DEFAULT_CURRENCY } from "$lib/db/doc-queries";
 import type { ExpenseItemInput } from "$lib/db/expenses";
 import type { Expense, ExpenseCategory, Vendor } from "$lib/db/schema";
 import type {
@@ -13,6 +14,7 @@ import { centsToPriceText, commitPriceText } from "../entity/format";
 import { STANDARD_VAT_RATE } from "$lib/utils/vat";
 
 type ReverseChargeType = Expense["reverseChargeType"];
+type SupplyKind = Expense["supplyKind"];
 
 export type ExpenseItemRow = ExpenseItemInput & { priceText: string };
 
@@ -23,6 +25,8 @@ export type ExpenseFormState = {
   dueDateIso: string;
   notes: string;
   reverseChargeType: ReverseChargeType;
+  /** Tells an innergemeinschaftlicher Erwerb (goods) from a § 13b purchase (services) under reverse charge from the EU. */
+  supplyKind: SupplyKind;
   items: ExpenseItemRow[];
 };
 
@@ -84,12 +88,54 @@ export function emptyExpenseForm(): ExpenseFormState {
     dueDateIso: "",
     notes: "",
     reverseChargeType: "none",
+    supplyKind: "services",
     items: [emptyItemRow()],
   };
 }
 
 export function isReverseCharge(form: Pick<ExpenseFormState, "reverseChargeType">): boolean {
   return form.reverseChargeType !== "none";
+}
+
+/** How the Umsatzsteuer of an expense works: one choice in the form, two columns in the database. */
+export type ExpenseVatTreatment = "invoiced" | "reverse_charge_eu" | "reverse_charge_third_country" | "eu_acquisition";
+
+const TREATMENT_COLUMNS: Record<ExpenseVatTreatment, { reverseChargeType: ReverseChargeType; supplyKind: SupplyKind }> = {
+  invoiced: { reverseChargeType: "none", supplyKind: "services" },
+  reverse_charge_eu: { reverseChargeType: "intra_eu", supplyKind: "services" },
+  reverse_charge_third_country: { reverseChargeType: "third_country", supplyKind: "services" },
+  eu_acquisition: { reverseChargeType: "intra_eu", supplyKind: "goods" },
+};
+
+export const EXPENSE_VAT_TREATMENT_ITEMS: { value: ExpenseVatTreatment; label: string }[] = [
+  { value: "invoiced", label: "Mit Umsatzsteuer auf der Rechnung" },
+  { value: "reverse_charge_eu", label: "§ 13b: Leistung eines Unternehmers aus der EU" },
+  { value: "reverse_charge_third_country", label: "§ 13b: Leistung eines Unternehmers aus dem Drittland" },
+  { value: "eu_acquisition", label: "Innergemeinschaftlicher Erwerb: Ware aus der EU" },
+];
+
+export const EXPENSE_VAT_TREATMENT_HINTS: Record<ExpenseVatTreatment, string> = {
+  invoiced: "Eine normale Rechnung mit ausgewiesener Umsatzsteuer, oder ohne, etwa von einem Kleinunternehmer.",
+  reverse_charge_eu:
+    "Der Lieferant berechnet keine Umsatzsteuer, du schuldest sie (Voranmeldung Kennzahl 46 und 47).",
+  reverse_charge_third_country:
+    "Der Lieferant sitzt außerhalb der EU und berechnet keine Umsatzsteuer, du schuldest sie (Kennzahl 84 und 85).",
+  eu_acquisition:
+    "Ware von einem EU-Lieferanten ohne Umsatzsteuer: Du schuldest die Erwerbsteuer (Kennzahl 89) und ziehst sie als Vorsteuer ab (61). " +
+    "Als Kleinunternehmer nur mit deiner USt-IdNr. oder über der Erwerbsschwelle von 12.500 €, dann ohne Abzug.",
+};
+
+export function vatTreatmentOf(form: Pick<ExpenseFormState, "reverseChargeType" | "supplyKind">): ExpenseVatTreatment {
+  if (form.reverseChargeType === "third_country") return "reverse_charge_third_country";
+  if (form.reverseChargeType === "intra_eu") return form.supplyKind === "goods" ? "eu_acquisition" : "reverse_charge_eu";
+  return "invoiced";
+}
+
+export function applyVatTreatment(
+  form: Pick<ExpenseFormState, "reverseChargeType" | "supplyKind">,
+  treatment: ExpenseVatTreatment,
+): void {
+  Object.assign(form, TREATMENT_COLUMNS[treatment]);
 }
 
 export function itemInputFromRow(row: ExpenseItemRow): ExpenseItemInput {
@@ -105,6 +151,19 @@ export function itemInputFromRow(row: ExpenseItemRow): ExpenseItemInput {
   };
 }
 
+/**
+ * The categories an item can pick: the active ones, plus the archived one it already carries,
+ * so an older expense still shows its category.
+ */
+export function categoryChoices(
+  categories: ExpenseCategory[],
+  selectedId: number | null,
+): { value: string; label: string }[] {
+  return categories
+    .filter((c) => !c.archived || c.id === selectedId)
+    .map((c) => ({ value: String(c.id), label: c.archived ? `${c.name} (archiviert)` : c.name }));
+}
+
 /** The DATEV account is resolved per category and SKR at export time; only an account typed in is stored. */
 export function applyCategory(item: ExpenseItemRow, category: ExpenseCategory | undefined): void {
   if (!category) {
@@ -115,7 +174,21 @@ export function applyCategory(item: ExpenseItemRow, category: ExpenseCategory | 
   item.category = category.name;
 }
 
-/** Fills the form from the supplier's ZUGFeRD data; fields the invoice does not carry stay untouched. */
+/**
+ * Why the amounts of an e-invoice cannot become the positions of an expense, or null when they can.
+ * Expenses are positive and in euros, so a credit note or a foreign currency would book wrong figures.
+ */
+export function untakenAmountsReason(data: Pick<ExtractedInvoice, "isCreditNote" | "currency">): string | null {
+  if (data.isCreditNote) {
+    return "Das ist eine Gutschrift des Lieferanten. Zettel bucht sie nicht als Ausgabe; trage die Beträge von Hand ein.";
+  }
+  if (data.currency !== DEFAULT_CURRENCY) {
+    return `Die Rechnung lautet auf ${data.currency}. Trage die Beträge in Euro von Hand ein.`;
+  }
+  return null;
+}
+
+/** Fills the form from the supplier's e-invoice; fields the invoice does not carry stay untouched. */
 export function applyInvoiceExtract(
   form: ExpenseFormState,
   data: ExtractedInvoice,
@@ -123,7 +196,9 @@ export function applyInvoiceExtract(
 ): void {
   applyHeaderFields(form, data, vendor);
   form.reverseChargeType = data.reverseChargeType;
-  if (data.lineItems.length === 0) return;
+  // Category K covers intra-EU goods and services alike, so the file cannot tell an Erwerb; the user picks it.
+  form.supplyKind = "services";
+  if (data.lineItems.length === 0 || untakenAmountsReason(data)) return;
   const category = vendor?.defaultCategory ?? null;
   const lines = data.lineItems.map((line) => lineItemRow(line, category));
   form.items = matchesTaxGroups(lines, data.taxGroups)

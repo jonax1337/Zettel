@@ -12,7 +12,16 @@
  * Format-Version 700 problemlos. Wer den klassischen cp1252-Strom braucht,
  * kann das beim Schreiben übersetzen.
  */
-import type { Expense, ExpenseItem, Invoice, InvoiceItem } from "$lib/db/schema";
+import type { Expense, ExpenseItem, FlatRate, FlatRateType, Invoice, InvoiceItem, TaxType, Transaction } from "$lib/db/schema";
+import type { ReportAsset } from "$lib/assets/aveur";
+import { assetReference } from "$lib/assets/rules";
+import { privateUseVatBaseCent, privateUseVatCent, type CountedFlatRate } from "$lib/flat-rates/effects";
+import { bookingsForAsset, SKR03_ASSETS, SKR04_ASSETS, type AssetAccountMap } from "./datev-assets";
+import { FLAT_RATE_TYPE_LABELS, flatRateReference } from "$lib/flat-rates/rules";
+import { allowsInputVat, splitByKz } from "$lib/reports/euer-deduction";
+import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
+import { lineVatCent } from "$lib/utils/totals";
+import type { DiscountShare } from "$lib/tax/expense-discount";
 import { CSV_LINE_BREAK, UTF8_BOM } from "$lib/utils/csv";
 
 export { UTF8_BOM };
@@ -42,9 +51,48 @@ export type DatevAccountMap = {
   expense7: number;
   /** Aufwand ohne Vorsteuerabzug (z. B. Kleinunternehmer-Lieferant). */
   expenseExempt: number;
-  /** Aufwand Reverse-Charge-Bezug (§ 13b UStG). */
-  expenseReverseCharge: number;
+  /** § 13b: sonstige Leistung eines im anderen EU-Land ansässigen Unternehmers, mit und ohne Vorsteuerabzug. */
+  expenseReverseChargeEu: number;
+  expenseReverseChargeEuNoInputVat: number;
+  /** § 13b: Leistung eines im Ausland (Drittland) ansässigen Unternehmers, mit und ohne Vorsteuerabzug. */
+  expenseReverseChargeThirdCountry: number;
+  expenseReverseChargeThirdCountryNoInputVat: number;
+  /** Innergemeinschaftlicher Erwerb zu 19 %, mit und ohne Vorsteuerabzug. */
+  expenseEuAcquisition: number;
+  expenseEuAcquisitionNoInputVat: number;
+  /** Nicht abzugsfähiger Teil der Bewirtung (30 %). */
+  entertainmentNondeductible: number;
+  /** Erhaltene Skonti mit 19 % und 7 % Vorsteuer, und ohne Vorsteuer (Kleinunternehmer, § 15 Abs. 1a UStG). */
+  discountReceived19: number;
+  discountReceived7: number;
+  discountReceivedNoInputVat: number;
+  /** Geldkonten der Vorgänge. */
+  bank: number;
+  cash: number;
+  privateWithdrawal: number;
+  privateDeposit: number;
+  /** Einkommensteuer, Soli und Kirchensteuer des Einzelunternehmers. */
+  privateTaxes: number;
+  vatPrepayment: number;
+  tradeTax: number;
+  /** Pauschalen, booked against Privateinlagen: the costs were borne privately. */
+  homeOfficeDay: number;
+  study: number;
+  meals: number;
+  privateCarTrips: number;
+  commuteAllowance: number;
+  /** Firmenwagen: 0,03-%-Kürzung (nicht abziehbar) gegen das Habenkonto der Fahrten. */
+  commuteNondeductible: number;
+  commuteCredit: number;
+  /** Private Kfz-Nutzung: 80 % mit 19 % USt, 20 % ohne. */
+  privateCarUse19: number;
+  privateCarUseNoVat: number;
+  /** Anlagevermögen: Bestandskonten, AfA und Abgänge. */
+  assets: AssetAccountMap;
 };
+
+/** Zettel exports four-digit Sachkonten; accounts entered at a category must have this length. */
+export const DATEV_ACCOUNT_LENGTH = 4;
 
 export const SKR03: DatevAccountMap = {
   debitor: 10000,
@@ -59,7 +107,33 @@ export const SKR03: DatevAccountMap = {
   expense19: 3400,
   expense7: 3300,
   expenseExempt: 3200,
-  expenseReverseCharge: 3123,
+  expenseReverseChargeEu: 3123,
+  expenseReverseChargeEuNoInputVat: 3143,
+  expenseReverseChargeThirdCountry: 3125,
+  expenseReverseChargeThirdCountryNoInputVat: 3145,
+  expenseEuAcquisition: 3425,
+  expenseEuAcquisitionNoInputVat: 3435,
+  entertainmentNondeductible: 4654,
+  discountReceived19: 3736,
+  discountReceived7: 3731,
+  discountReceivedNoInputVat: 3730,
+  bank: 1200,
+  cash: 1000,
+  privateWithdrawal: 1800,
+  privateDeposit: 1890,
+  privateTaxes: 1810,
+  vatPrepayment: 1780,
+  tradeTax: 4320,
+  homeOfficeDay: 4287,
+  study: 4288,
+  meals: 4674,
+  privateCarTrips: 4590,
+  commuteAllowance: 4678,
+  commuteNondeductible: 4679,
+  commuteCredit: 4680,
+  privateCarUse19: 8921,
+  privateCarUseNoVat: 8924,
+  assets: SKR03_ASSETS,
 };
 
 export const SKR04: DatevAccountMap = {
@@ -75,7 +149,33 @@ export const SKR04: DatevAccountMap = {
   expense19: 5400,
   expense7: 5300,
   expenseExempt: 5200,
-  expenseReverseCharge: 5923,
+  expenseReverseChargeEu: 5923,
+  expenseReverseChargeEuNoInputVat: 5943,
+  expenseReverseChargeThirdCountry: 5925,
+  expenseReverseChargeThirdCountryNoInputVat: 5945,
+  expenseEuAcquisition: 5425,
+  expenseEuAcquisitionNoInputVat: 5435,
+  entertainmentNondeductible: 6644,
+  discountReceived19: 5736,
+  discountReceived7: 5731,
+  discountReceivedNoInputVat: 5730,
+  bank: 1800,
+  cash: 1600,
+  privateWithdrawal: 2100,
+  privateDeposit: 2180,
+  privateTaxes: 2150,
+  vatPrepayment: 3820,
+  tradeTax: 7610,
+  homeOfficeDay: 6347,
+  study: 6348,
+  meals: 6674,
+  privateCarTrips: 6590,
+  commuteAllowance: 6688,
+  commuteNondeductible: 6689,
+  commuteCredit: 6690,
+  privateCarUse19: 4645,
+  privateCarUseNoVat: 4639,
+  assets: SKR04_ASSETS,
 };
 
 export type Skr = "SKR03" | "SKR04";
@@ -111,11 +211,16 @@ export type DatevInvoiceInput = {
   customerVatId: string | null;
 };
 
+/** A position with the Kennzahl of its category, which decides about splits and input VAT. */
+type DatevExpenseItem = ExpenseItem & { euerKz?: string | null };
+
 type DatevExpenseInput = {
   expense: Expense;
-  items: ExpenseItem[];
+  items: DatevExpenseItem[];
   vendorName: string;
   vendorVatId: string | null;
+  /** Status at the expense's date: without input VAT deduction its positions go to the account without Vorsteuer. */
+  isKleinunternehmer: boolean;
 };
 
 // ----- Helpers -----
@@ -160,7 +265,7 @@ function truncate(s: string, max: number): string {
 
 /** Line VAT, rounded per line like the invoice totals. */
 function lineVat(item: { lineTotal: number; vatRate: number }): number {
-  return Math.round((item.lineTotal * item.vatRate) / 100);
+  return lineVatCent(item.lineTotal, item.vatRate);
 }
 
 function sum(values: number[]): number {
@@ -276,12 +381,23 @@ function bookingsForInvoice(input: DatevInvoiceInput, accounts: DatevAccountMap)
   }));
 }
 
-function expenseAccountFor(
-  vatRate: number,
-  isReverseCharge: boolean,
-  accounts: DatevAccountMap,
-): number {
-  if (isReverseCharge) return accounts.expenseReverseCharge;
+/**
+ * The account of a reverse-charge purchase: by the kind of purchase, and without Vorsteuer when its date falls in
+ * the time as Kleinunternehmer, who owes the tax but cannot deduct it.
+ */
+function reverseChargeExpenseAccount(input: DatevExpenseInput, accounts: DatevAccountMap): number {
+  const { reverseChargeType, supplyKind } = input.expense;
+  const noInputVat = input.isKleinunternehmer;
+  if (reverseChargeType === "third_country") {
+    return noInputVat ? accounts.expenseReverseChargeThirdCountryNoInputVat : accounts.expenseReverseChargeThirdCountry;
+  }
+  if (supplyKind === "goods") return noInputVat ? accounts.expenseEuAcquisitionNoInputVat : accounts.expenseEuAcquisition;
+  return noInputVat ? accounts.expenseReverseChargeEuNoInputVat : accounts.expenseReverseChargeEu;
+}
+
+function expenseAccountFor(vatRate: number, input: DatevExpenseInput, accounts: DatevAccountMap): number {
+  if (input.expense.isReverseCharge) return reverseChargeExpenseAccount(input, accounts);
+  if (input.isKleinunternehmer) return accounts.expenseExempt;
   if (vatRate === 19) return accounts.expense19;
   if (vatRate === 7) return accounts.expense7;
   return accounts.expenseExempt;
@@ -290,25 +406,35 @@ function expenseAccountFor(
 type ExpenseGroup = { key: string; account: number; gross: number };
 
 /**
+ * The account a position books on without an explicit one: a position that loses its input VAT
+ * (§ 15 Abs. 1a UStG) must not land on an account with automatic Vorsteuer.
+ */
+function defaultExpenseAccount(item: DatevExpenseItem, input: DatevExpenseInput, accounts: DatevAccountMap): number {
+  if (item.euerKz && !allowsInputVat(item.euerKz) && !input.expense.isReverseCharge) return accounts.expenseExempt;
+  return expenseAccountFor(item.vatRate, input, accounts);
+}
+
+/**
  * Gross amount per (account, effective rate). An explicit
  * `expense_items.datev_account` overrides the default account of the position.
+ * Bewirtung splits: the non-deductible 30 % go to their own account.
  */
-function grossByAccountAndRate(
-  items: ExpenseItem[],
-  isReverseCharge: boolean,
-  accounts: DatevAccountMap,
-): ExpenseGroup[] {
+function grossByAccountAndRate(input: DatevExpenseInput, accounts: DatevAccountMap): ExpenseGroup[] {
+  const isReverseCharge = input.expense.isReverseCharge;
   const groups = new Map<string, ExpenseGroup>();
-  for (const item of items) {
-    const account =
-      Number.parseInt(item.datevAccount ?? "", 10) ||
-      expenseAccountFor(item.vatRate, isReverseCharge, accounts);
-    const rate = isReverseCharge ? 0 : item.vatRate;
-    const vat = isReverseCharge ? 0 : lineVat(item);
+  const addTo = (account: number, rate: number, gross: number) => {
     const key = `${account}|${rate}`;
     const group = groups.get(key) ?? { key, account, gross: 0 };
-    group.gross += item.lineTotal + vat;
+    group.gross += gross;
     groups.set(key, group);
+  };
+  for (const item of input.items) {
+    const account = Number.parseInt(item.datevAccount ?? "", 10) || defaultExpenseAccount(item, input, accounts);
+    const rate = isReverseCharge ? 0 : item.vatRate;
+    const gross = item.lineTotal + (isReverseCharge ? 0 : lineVat(item));
+    const [deductible, nondeductible] = item.euerKz ? splitByKz(item.euerKz, gross) : [{ cents: gross }];
+    addTo(account, rate, deductible.cents);
+    if (nondeductible) addTo(accounts.entertainmentNondeductible, rate, nondeductible.cents);
   }
   return [...groups.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
@@ -318,14 +444,14 @@ function grossByAccountAndRate(
  * Haben = Sammel-Kreditor. Stornierte Eingangsrechnungen drehen Soll/Haben.
  */
 function bookingsForExpense(input: DatevExpenseInput, accounts: DatevAccountMap): Booking[] {
-  const { expense, items, vendorName, vendorVatId } = input;
+  const { expense, vendorName, vendorVatId } = input;
   const isRc = expense.isReverseCharge;
   const isCancelled = expense.status === "cancelled";
 
   const belegdatum = new Date(expense.issueDate * 1000);
   const label = isCancelled ? "Storno" : "Eingangsrechnung";
   const vendorReference = expense.number ? ` (${expense.number})` : "";
-  return grossByAccountAndRate(items, isRc, accounts).map(({ account, gross }) => ({
+  return grossByAccountAndRate(input, accounts).map(({ account, gross }) => ({
     amountCents: gross,
     debit: account,
     credit: accounts.kreditor,
@@ -334,6 +460,186 @@ function bookingsForExpense(input: DatevExpenseInput, accounts: DatevAccountMap)
     belegfeld1: expense.internalNumber,
     buchungstext: truncate(`${label} ${vendorName}${vendorReference}`, MAX_BOOKING_TEXT_LENGTH),
     euVatId: isRc ? vendorVatId : null,
+  }));
+}
+
+/** A Skonto on an expense, split over the VAT rates of the expense. */
+export type DatevExpenseDiscountInput = {
+  discountedAt: number;
+  expenseInternalNumber: string;
+  vendorName: string;
+  shares: DiscountShare[];
+};
+
+function discountAccountFor(vatRate: number, accounts: DatevAccountMap): number {
+  if (vatRate === 19) return accounts.discountReceived19;
+  if (vatRate === 7) return accounts.discountReceived7;
+  return accounts.discountReceivedNoInputVat;
+}
+
+/**
+ * Skonto → one booking per VAT rate on the day of the discount: Soll = Sammel-Kreditor, Haben =
+ * Erhaltene Skonti, gross. The account's automatic Vorsteuer takes back the deducted tax; it closes
+ * the rest the expense booked on the Kreditor.
+ */
+function bookingsForExpenseDiscount(input: DatevExpenseDiscountInput, accounts: DatevAccountMap): Booking[] {
+  return input.shares.map((share) => ({
+    amountCents: share.grossCent,
+    debit: accounts.kreditor,
+    credit: discountAccountFor(share.vatRate, accounts),
+    sollHaben: "S",
+    belegdatum: new Date(input.discountedAt * 1000),
+    belegfeld1: input.expenseInternalNumber,
+    buchungstext: truncate(`Skonto ${input.vendorName}`, MAX_BOOKING_TEXT_LENGTH),
+    euVatId: null,
+  }));
+}
+
+export type DatevTransactionInput = {
+  transaction: Transaction;
+  /** The category's account for the chosen SKR, as resolved for expense items; null for the default account. */
+  categoryAccount: string | null;
+  /** The Kennzahl of the expense's category; Bewirtung splits, gifts above the limit lose the input VAT. */
+  categoryKz?: string | null;
+  /** Status on the payment day: income carries no VAT, an expense goes to the account without input VAT. */
+  isKleinunternehmer: boolean;
+};
+
+function taxAccountFor(taxType: TaxType, accounts: DatevAccountMap): number {
+  if (taxType === "vat") return accounts.vatPrepayment;
+  if (taxType === "income_tax") return accounts.privateTaxes;
+  return accounts.tradeTax;
+}
+
+/** The account the Vorgang books against the bank or cash account, and whether money comes in. */
+function counterAccountFor(input: DatevTransactionInput, accounts: DatevAccountMap): number {
+  const { transaction: t, isKleinunternehmer } = input;
+  switch (t.kind) {
+    case "income":
+      if (isKleinunternehmer) return accounts.revenueExempt;
+      if (t.vatRate === 19) return accounts.revenue19;
+      if (t.vatRate === 7) return accounts.revenue7;
+      return accounts.revenueExempt;
+    case "expense": {
+      const explicit = Number.parseInt(input.categoryAccount ?? "", 10);
+      if (explicit) return explicit;
+      if (isKleinunternehmer || (input.categoryKz && !allowsInputVat(input.categoryKz))) return accounts.expenseExempt;
+      if (t.vatRate === 19) return accounts.expense19;
+      if (t.vatRate === 7) return accounts.expense7;
+      return accounts.expenseExempt;
+    }
+    case "private_withdrawal":
+      return accounts.privateWithdrawal;
+    case "private_deposit":
+      return accounts.privateDeposit;
+    case "tax_payment":
+    case "tax_refund":
+      return taxAccountFor(t.taxType ?? "vat", accounts);
+  }
+}
+
+/**
+ * Vorgang → one booking on the bank or cash account, two for Bewirtung (the non-deductible
+ * 30 % on their own account). Money going out: Soll = counter account, Haben = Bank/Kasse;
+ * money coming in the other way round. Amounts are gross, like the invoices.
+ */
+function bookingsForTransaction(input: DatevTransactionInput, accounts: DatevAccountMap): Booking[] {
+  const t = input.transaction;
+  const money = t.paymentMethod === "cash" ? accounts.cash : accounts.bank;
+  const counter = counterAccountFor(input, accounts);
+  const incoming = isIncoming(t.kind);
+  const booking = (amountCents: number, account: number): Booking => ({
+    amountCents,
+    debit: incoming ? money : account,
+    credit: incoming ? account : money,
+    sollHaben: "S",
+    belegdatum: new Date(t.paidAt * 1000),
+    belegfeld1: transactionReference(t.id),
+    buchungstext: truncate(`${TRANSACTION_KIND_LABELS[t.kind]} ${t.description}`, MAX_BOOKING_TEXT_LENGTH),
+    euVatId: null,
+  });
+  if (t.kind !== "expense" || !input.categoryKz) return [booking(t.amountCent, counter)];
+  const [deductible, nondeductible] = splitByKz(input.categoryKz, t.amountCent);
+  return [
+    booking(deductible.cents, counter),
+    ...(nondeductible ? [booking(nondeductible.cents, accounts.entertainmentNondeductible)] : []),
+  ];
+}
+
+/** A Pauschale or company car entry within the year's Höchstbeträge, with its description. */
+export type DatevFlatRateInput = CountedFlatRate & Pick<FlatRate, "description">;
+
+type ExpenseFlatRateType = Exclude<FlatRateType, "company_car_private_use" | "company_car_commute">;
+
+function flatRateExpenseAccount(type: ExpenseFlatRateType, accounts: DatevAccountMap): number {
+  switch (type) {
+    case "home_office_day":
+      return accounts.homeOfficeDay;
+    case "study_annual":
+      return accounts.study;
+    case "meals_partial":
+    case "meals_full":
+      return accounts.meals;
+    case "private_car_trips":
+      return accounts.privateCarTrips;
+    case "commute":
+      return accounts.commuteAllowance;
+  }
+}
+
+/**
+ * Pauschale → expense account an Privateinlagen. Private use of the company car →
+ * Privatentnahmen an the revenue accounts (80 % with VAT, 20 % without, all without VAT for a
+ * Kleinunternehmer). Trips with the company car → the 0,03 % reduction minus the
+ * Entfernungspauschale on the non-deductible account, against the credit account of the trips.
+ */
+function bookingsForFlatRate(entry: DatevFlatRateInput, accounts: DatevAccountMap): Booking[] {
+  const booking = (amountCents: number, debit: number, credit: number): Booking => ({
+    amountCents,
+    debit,
+    credit,
+    sollHaben: "S",
+    belegdatum: new Date(entry.entryDate * 1000),
+    belegfeld1: flatRateReference(entry.id),
+    buchungstext: truncate(
+      [FLAT_RATE_TYPE_LABELS[entry.type], entry.description].filter(Boolean).join(" "),
+      MAX_BOOKING_TEXT_LENGTH,
+    ),
+    euVatId: null,
+  });
+  if (entry.type === "company_car_private_use") {
+    const base = privateUseVatBaseCent(entry);
+    const bookings = [booking(entry.amountCent - base, accounts.privateWithdrawal, accounts.privateCarUseNoVat)];
+    if (base > 0) bookings.unshift(booking(base + privateUseVatCent(entry), accounts.privateWithdrawal, accounts.privateCarUse19));
+    return bookings;
+  }
+  if (entry.type === "company_car_commute") {
+    const nondeductible = entry.amountCent - (entry.allowanceCent ?? 0);
+    return nondeductible === 0 ? [] : [booking(nondeductible, accounts.commuteNondeductible, accounts.commuteCredit)];
+  }
+  if (entry.countedCent === 0) return [];
+  return [booking(entry.countedCent, flatRateExpenseAccount(entry.type, accounts), accounts.privateDeposit)];
+}
+
+/** Contributions, AfA and disposals of an asset within the export range. */
+function bookingsForAssetInRange(asset: ReportAsset, opts: DatevExportOpts): Booking[] {
+  const from = Math.floor(opts.dateFrom.getTime() / 1000);
+  const to = Math.floor(opts.dateTo.getTime() / 1000);
+  const { accounts } = opts;
+  return bookingsForAsset(asset, from, to, {
+    assets: accounts.assets,
+    bank: accounts.bank,
+    privateWithdrawal: accounts.privateWithdrawal,
+    privateDeposit: accounts.privateDeposit,
+  }).map((b) => ({
+    amountCents: b.amountCents,
+    debit: b.debit,
+    credit: b.credit,
+    sollHaben: "S",
+    belegdatum: new Date(b.date * 1000),
+    belegfeld1: assetReference(asset.id),
+    buchungstext: truncate(b.text, MAX_BOOKING_TEXT_LENGTH),
+    euVatId: null,
   }));
 }
 
@@ -469,6 +775,12 @@ function rowFor(b: Booking): string {
 export type DatevBatchInput = {
   invoices?: DatevInvoiceInput[];
   expenses?: DatevExpenseInput[];
+  /** Skonti on expenses, by the day of the discount. */
+  expenseDiscounts?: DatevExpenseDiscountInput[];
+  transactions?: DatevTransactionInput[];
+  flatRates?: DatevFlatRateInput[];
+  /** The Anlageverzeichnis; each asset adds what falls into the export range. */
+  assets?: ReportAsset[];
 };
 
 /**
@@ -497,6 +809,10 @@ export function buildDatevCsv(
   const bookings = [
     ...(batch.invoices ?? []).flatMap((input) => bookingsForInvoice(input, opts.accounts)),
     ...(batch.expenses ?? []).flatMap((input) => bookingsForExpense(input, opts.accounts)),
+    ...(batch.expenseDiscounts ?? []).flatMap((input) => bookingsForExpenseDiscount(input, opts.accounts)),
+    ...(batch.transactions ?? []).flatMap((input) => bookingsForTransaction(input, opts.accounts)),
+    ...(batch.flatRates ?? []).flatMap((entry) => bookingsForFlatRate(entry, opts.accounts)),
+    ...(batch.assets ?? []).flatMap((asset) => bookingsForAssetInRange(asset, opts)),
   ];
   const lines = [headerLine, columnLine, ...bookings.map(rowFor)];
   // DATEV erwartet CRLF.

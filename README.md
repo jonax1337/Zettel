@@ -52,7 +52,7 @@ ZUGFeRD- / Factur-X-konforme PDF/A-3 mit eingebettetem EN-16931-XML und XRechnun
   </tr>
   <tr>
     <td align="center"><a href="./docs/screenshots/expenses.png"><img src="./docs/screenshots/expenses.png" alt="Ausgaben mit Lieferanten und Status" /></a><br /><sub>Ausgaben</sub></td>
-    <td align="center"><a href="./docs/screenshots/ustva.png"><img src="./docs/screenshots/ustva.png" alt="UStVA-Vorbereitung mit Kennzahlen pro Quartal" /></a><br /><sub>UStVA-Vorbereitung</sub></td>
+    <td align="center"><a href="./docs/screenshots/ustva.png"><img src="./docs/screenshots/ustva.png" alt="UStVA-Vorbereitung mit Kennzahlen pro Monat oder Quartal" /></a><br /><sub>UStVA-Vorbereitung</sub></td>
   </tr>
 </table>
 
@@ -94,14 +94,23 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **PDF-Vorschau für Entwürfe:** Entwurfs-Rechnungen, Stornorechnungs- und Angebotsentwürfe lassen sich als PDF mit „ENTWURF“ auf jeder Seite ansehen, ohne dass etwas ausgestellt, nummeriert, versiegelt oder archiviert wird (kein XML, kein Zahlungs-QR-Code; die Datei liegt nur im Cache-Ordner der App)
 
 ### Buchhaltungs-Light
-- **Ausgaben** (Eingangsrechnungen) mit Drop-Zone für ZUGFeRD-PDFs (automatisches Parsing) und OCR-Light-Fallback (Text-Layer-Extraktion, kein Tesseract)
+- **Ausgaben** (Eingangsrechnungen) aus ZUGFeRD-PDFs, reinen XML-E-Rechnungen (XRechnung/CII und UBL), PDFs mit Text sowie Fotos und Scans (Texterkennung des Betriebssystems unter Windows und macOS, kein Tesseract); Zahlungen je Ausgabe mit Teilzahlungen, Bank oder bar, und Skonto mit Vorsteuerkorrektur
+- **Eingangsordner** `Eingang/` im Dokumente-Ordner: Belege, etwa vom Handy über einen synchronisierten Ordner, erscheinen in der Ausgabenliste als „zu erfassen“
+- **Wiederkehrende Ausgaben** für Miete und Abos als Vorlagen, per Klick erzeugt oder aus dem passenden Kontoumsatz
 - **Lieferanten-Verwaltung** mit USt-IdNr.-Matching beim Drop
-- **Kuratierte Ausgaben-Kategorien** mit SKR03- und SKR04-Konten-Mapping (Software, Hardware, Reise, …)
+- **Ausgabenkategorien** mit SKR03- und SKR04-Konto und Zeile der Anlage EÜR: mitgelieferte (Software, Hardware, Reise, Bewirtung, Geschenke, Kfz, …), eigene anlegen, umbenennen und archivieren; Bewirtung zählt zu 70 %, Geschenke über 50 € ohne Vorsteuer
+- **Bank-Abgleich**: Kontoauszüge (CAMT.053, MT940) einlesen, jeden Umsatz einer Rechnung, Ausgabe oder einem Vorgang zuordnen (mit Vorschlägen, Sammelüberweisungen auf mehrere Belege) oder als „kein Betriebsvorgang“ markieren; offene Umsätze stehen in der Aufgabenliste; die Saldenprüfung meldet fehlende Auszüge
+- **Vorgänge** für Geld ohne Rechnung: sonstige Einnahmen und Ausgaben, Privatentnahmen und -einlagen, Steuerzahlungen und -erstattungen, bar oder per Bank, mit Beleg (Kassenbon, Steuerbescheid); sie zählen in Anlage EÜR (auch Kz 141/186/122/123, Gewerbesteuer in Kz 168), UStVA, Steuer-Rücklage und DATEV-Export
+- **Pauschalen** ohne Beleg: Homeoffice-Tagespauschale, Arbeitszimmer, Verpflegung, Fahrten mit dem Privatwagen, Entfernungspauschale und der Firmenwagen (1-%-Regel mit Umsatzsteuer und Kostendeckelung, 0,03 % für die Wege), mit den Sätzen und Höchstbeträgen des Jahres
+- **Anlagen**: Anlageverzeichnis mit AfA (linear, degressiv, E-Auto, Gebäude, GWG, Sammelposten, § 7g), Abgängen und der Anlage AVEÜR; aus einer Ausgabe heraus anlegbar
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
 - **Bank-Import** für CAMT.053 (XML) und MT940 (Text) mit Auto-Match auf Rechnungsnummer / Betrag / Kunde
-- **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände und Stornos in einem Buchungsstapel
-- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/84/66 pro Quartal, zum Abtippen)
-- **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026), zum Abtippen in ELSTER; Export als CSV
+- **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände, Stornos und Vorgänge gegen Bank oder Kasse in einem Buchungsstapel
+- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/47/84/85/89/61/66/67 je Monat oder Quartal, mit Dauerfristverlängerung und Sondervorauszahlung in Kennzahl 39) als XML-Datei für den Import in Mein ELSTER, mit Abgabevermerk samt Übermittlungsprotokoll
+- **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026) von der Einkunftsart bis zum steuerpflichtigen Gewinn (Kz 219), zum Abtippen in ELSTER, mit Abgabevermerk; Export als CSV
+- **Umsatzsteuererklärung** in der Ordnung des Vordrucks USt 2 A (2025/2026) zum Abtippen in ELSTER, mit Abschlusszahlung und Abgabevermerk
+- **Zusammenfassende Meldung** je Quartal oder Monat aus den EU-Reverse-Charge-Rechnungen (USt-IdNr., Summe, Lieferung oder sonstige Leistung) zum Abtippen in ELSTER oder im BZSt-Online-Portal, mit Termin, Abgabevermerk und den Zeilen einer Berichtigung
+- **Jahresabschluss**: Prüfliste vor der Anlage EÜR (offene Kontoumsätze, Salden der Kontoauszüge, Entwürfe, Ausgaben ohne Beleg, Voranmeldungen, ZM, Hinweise der EÜR, Abgaben) und Jahresarchiv als ZIP mit Anlage EÜR, Voranmeldungen, Umsatzsteuererklärung, ZM, Belegen, Übermittlungsprotokollen und SHA-256-Prüfsummen
 - **Zeiterfassung** mit Projekten je Kunde, Timer oder Handeingabe und Abrechnung der Zeiten als Rechnungsentwurf; „Offene Zeiten abrechnen“ rechnet alle noch nicht abgerechneten Einträge der aktuellen Ansicht in einem Schritt ab
 - **Mahnungen** als eigene Dokumentenklasse mit Nummernkreis `MA-…`, Eskalations-Strip pro Rechnung; Mahnungen und wiederkehrende Rechnungen sind Reiter im Bereich Rechnungen
 - **Bulk-Aktionen** in Rechnungen-, Angebote- und Ausgaben-Listen
@@ -109,12 +118,13 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 ### Steuer-Rücklage
 - § 32a EStG-Tarif für **VZ 2024, 2025 und 2026** hartcodiert aus amtlicher BMF-Bekanntmachung, 38 Testfälle
 - Splittingtarif für Verheiratete, Soli mit Milderungszone, KiSt 8/9 %, GewSt mit § 35-Anrechnung
-- Pauschal-Modus (% × Umsatz) als zusätzliche Sanity-Check-Anzeige
-- YTD-Modus vs. Hochrechnung; Quartals-Vorauszahlungen werden gegengerechnet
+- Gewinn aus der Anlage EÜR bis heute (nach Zahlungsdatum), Umsatzsteuer aus den Voranmeldungen
+- Pauschal-Modus (% × Einnahmen) als zusätzliche Sanity-Check-Anzeige
+- YTD-Modus vs. Hochrechnung; Steuerzahlungen aus den Vorgängen werden gegengerechnet (ESt und GewSt als Vorauszahlung, gezahlte Umsatzsteuer mindert die offene)
 - Nebenberuf: marginale ESt-Berechnung wenn `other_income_annual_cent` gesetzt ist
 
 ### Übersicht & Workflow
-- **Übersicht** mit Aufgabenliste (überfällige Rechnungen, fällige wiederkehrende Rechnungen, ablaufende Angebote, Wiedervorlagen, nicht abgerechnete Zeiten, Entwürfe) und dem Gewinn des Zeitraums mit Vorjahresvergleich
+- **Übersicht** mit Aufgabenliste (überfällige Rechnungen, fällige und geänderte Umsatzsteuer-Voranmeldungen, fällige wiederkehrende Rechnungen, ablaufende Angebote, Wiedervorlagen, nicht abgerechnete Zeiten, Entwürfe) und dem Gewinn des Zeitraums mit Vorjahresvergleich
 - Zeitraum-Switcher (Jahr / Quartal / Monat / Custom) mit YoY-Kontext
 - **Globale Suche** (`Cmd/Ctrl+K`) über alle Entities inkl. Item-Beschreibungen
 - **Erwartete Eingänge** der nächsten 30 Tage, pro Woche dargestellt (offene Posten + überfällige + wiederkehrend)
@@ -160,7 +170,7 @@ Auto-Update ist ab v0.4.3 aktiv. Ältere Installationen einmal manuell auf die a
 Beim ersten Start führt der **Onboarding-Wizard** durch Firma, Steuer, Bank. Schließt du ihn einfach, erscheint er beim nächsten Start wieder, solange kein Firmenname gespeichert ist; „Nicht mehr anzeigen“ blendet ihn dauerhaft aus. Wer manuell loslegen will:
 
 1. **Einstellungen → Unternehmen** öffnen, Firmendaten eintragen; die Steuernummer (bzw. USt-IdNr.) steht unter **Einstellungen → Steuern**
-2. **Einstellungen → Steuern** ausfüllen (Rechtsform, Kirchensteuer, Vorauszahlungen), damit die Steuer-Rücklage berechnet werden kann
+2. **Einstellungen → Steuern** ausfüllen (Rechtsform, Kirchensteuer), damit die Steuer-Rücklage berechnet werden kann; Vorauszahlungen erfasst du als Vorgang „Steuerzahlung“
 3. **Kunde** anlegen (`/customers/new`)
 4. **Neue Rechnung** → Kunde wählen → Positionen → speichern
 5. **PDF erzeugen** → `<Dokumente>/Zettel/Rechnungen/RE-2026-0001.pdf` (`<Dokumente>` ist der Ordner „Dokumente“ deines Betriebssystems; Sandbox und eigene Mandanten haben eigene Unterordner, siehe [`PRIVACY.md`](./PRIVACY.md))
@@ -175,10 +185,10 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 - **Keine Online-Banking-Anbindung** — der Bank-Import liest CAMT.053-/MT940-Dateien lokal ein, keine Live-Verbindung zur Bank
 - **Keine Cloud, kein Sync, keine Mobile-App** — bewusst nicht in Scope
 - **Kein SMTP** — Zettel übergibt die Rechnung samt PDF an dein Mail-Programm, versendet wird dort
-- **Kein Tesseract-OCR** — gescannte Belege funktionieren bisher nicht; geplant ist die Texterkennung des Betriebssystems, kein mitgeliefertes OCR
+- **Kein mitgeliefertes OCR** — Fotos und Scans liest die Texterkennung des Betriebssystems (Windows, macOS); unter Linux trägst du die Werte von Hand ein
 - **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
 
-Noch nicht drin, aber das Ziel für 1.0: die Abgabe an ELSTER. Bis dahin bereitet Zettel UStVA und Anlage EÜR vor, du tippst ab oder gibst die Werte dem Steuerberater (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).
+Noch nicht drin, aber das Ziel für 1.0: die Abgabe an ELSTER direkt aus Zettel. Bis dahin lädst du die UStVA als XML-Datei in Mein ELSTER hoch, tippst die Anlage EÜR ab oder gibst die Werte dem Steuerberater (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).
 
 ## Architektur
 
@@ -248,8 +258,6 @@ Vollständige Plattform-Voraussetzungen (GTK3-Runtime auf Windows, Tauri-System-
 Ziel für 1.0: Zettel schließt die Steuer ab, vom Beleg bis zur abgegebenen Meldung. Was dafür fehlt und in welcher Reihenfolge es kommt, steht in [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md). Einzelne Vorhaben: [Issues](https://github.com/jonax1337/zettel/issues) und [Discussions](https://github.com/jonax1337/zettel/discussions). Größere Themen daraus:
 
 - Englische UI (PDF auf Englisch existiert seit v0.16, die App-UI ist noch nur Deutsch)
-- AfA / Anlageverzeichnis (die Anlage EÜR enthält AfA und Anlagevermögen bislang nicht)
-- Eigene Ausgaben-Kategorien in den Settings anlegen und verwalten (Schema steht; unter Einstellungen → Steuern lässt sich bisher nur die Anlage-EÜR-Zeile je Kategorie wählen)
 
 Was bereits drin ist: [`CHANGELOG.md`](./CHANGELOG.md).
 
@@ -267,7 +275,7 @@ Gute Einstiegspunkte: Issues mit Label [`good first issue`](https://github.com/j
 
 ## Disclaimer
 
-Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — Quartals-Vorauszahlungen, individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA und Anlage EÜR bereiten Werte zum Abtippen in ELSTER vor (ohne AfA, Anlagevermögen und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
+Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA und Anlage EÜR bereiten Werte für ELSTER vor (die UStVA auch als XML-Datei für Mein ELSTER) (ohne Finanzanlagen, Investitionsabzugsbeträge und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
 
 ## Lizenz
 

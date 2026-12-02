@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  assetSummary,
   expenseSummary,
+  flatRateSummary,
   formatTotals,
   invoiceSummary,
   offerSummary,
   openInvoiceSummary,
+  recurringExpenseSummary,
   reminderSummary,
   sumByCurrency,
   type InvoiceSummaryRow,
@@ -125,12 +128,17 @@ describe("offerSummary", () => {
 describe("expenseSummary", () => {
   it("treats open expenses as open", () => {
     const segments = expenseSummary([
-      { status: "open", total: 46_41 },
-      { status: "paid", total: 45_00 },
+      { status: "open", total: 46_41, paidCent: 0 },
+      { status: "paid", total: 45_00, paidCent: 45_00 },
     ]);
     expect(segments[0].label).toBe("2 Ausgaben");
     expect(plain(segments[1].value)).toBe("91,41 €");
     expect(plain(segments[2].value)).toBe("46,41 €");
+  });
+
+  it("counts only the unpaid rest of a partly paid expense as open", () => {
+    const segments = expenseSummary([{ status: "partial", total: 100_00, paidCent: 30_00 }]);
+    expect(plain(segments[2].value)).toBe("70,00 €");
   });
 });
 
@@ -143,5 +151,75 @@ describe("reminderSummary", () => {
     ]);
     expect(segments[0].label).toBe("3 Mahnungen");
     expect(plain(segments[1].value)).toBe("1.394,75 € + 10,00 $");
+  });
+});
+
+describe("flatRateSummary", () => {
+  it("sums the Pauschalen and the private use of the company car on their own", () => {
+    const summary = flatRateSummary([
+      { type: "home_office_day", amountCent: 6_000 },
+      { type: "commute", amountCent: 4_000 },
+      { type: "company_car_private_use", amountCent: 48_000 },
+      { type: "company_car_commute", amountCent: 21_600 },
+    ]);
+
+    expect(summary.map((s) => [s.label, plain(s.value)])).toEqual([
+      ["4 Pauschalen", undefined],
+      ["Pauschalen", "100,00 €"],
+      ["private Kfz-Nutzung", "480,00 €"],
+    ]);
+  });
+});
+
+describe("assetSummary", () => {
+  const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
+  const laptop = {
+    id: 1,
+    name: "Laptop",
+    group: "other" as const,
+    method: "linear" as const,
+    acquiredOn: day(2025, 3, 15),
+    contributed: false,
+    costCent: 120_000,
+    includedVatCent: 0,
+    usefulLifeYears: 3,
+    buildingRateBp: null,
+    drive: null,
+    specialDepreciation: [],
+    expenseId: null,
+    disposedOn: null,
+    disposalKind: null,
+    disposalProceedsCent: null,
+    disposalVatRate: null,
+    notes: null,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+
+  it("counts the assets and sums cost and book value at the end of the year", () => {
+    const segments = assetSummary([laptop, { ...laptop, id: 2, disposedOn: day(2026, 2, 1), disposalKind: "scrapped" as const }], 2026);
+    expect(segments.map((s) => s.label)).toEqual(["2 Anlagegüter", "Anschaffungskosten", "Buchwert Ende 2026"]);
+    expect(segments.map((s) => s.value?.replace(/\u00a0/g, " "))).toEqual([undefined, "2.400,00 €", "466,67 €"]);
+  });
+
+  it("is empty without assets", () => {
+    expect(assetSummary([], 2026)).toEqual([]);
+  });
+});
+
+describe("recurringExpenseSummary", () => {
+  it("counts all templates and prices only the active ones per year", () => {
+    const segments = recurringExpenseSummary([
+      { active: true, interval: "monthly", totalCent: 850_00 },
+      { active: true, interval: "quarterly", totalCent: 100_00 },
+      { active: true, interval: "yearly", totalCent: 59_00 },
+      { active: false, interval: "monthly", totalCent: 999_00 },
+    ]);
+    expect(segments[0].label).toBe("4 Vorlagen");
+    expect(plain(segments[1].value)).toBe("10.659,00 €");
+  });
+
+  it("speaks of one template in the singular", () => {
+    expect(recurringExpenseSummary([{ active: true, interval: "yearly", totalCent: 1_00 }])[0].label).toBe("1 Vorlage");
   });
 });

@@ -2,6 +2,21 @@ import type { FollowUpGroup } from "$lib/dashboard/follow-up";
 import type { FollowUpItem } from "$lib/dashboard/queries";
 import type { DraftSummary } from "$lib/dashboard/overview-queries";
 import type { RecurringListRow } from "$lib/db/recurring";
+import type { RecurringExpenseListRow } from "$lib/db/recurring-expenses";
+import {
+  CURRENT_YEAR_LIMIT_CENT,
+  CURRENT_YEAR_LIMIT_LABEL,
+  limitState,
+  percentOfLimit,
+  PRIOR_YEAR_LIMIT_CENT,
+  PRIOR_YEAR_LIMIT_LABEL,
+  type KleinunternehmerTurnover,
+} from "$lib/tax/kleinunternehmer-limits";
+import type { VatReturnStatus } from "$lib/reports/vat-return-status";
+import type { DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
+import { vatPeriodLabel, type VatPeriod } from "$lib/reports/vat-period";
+import { zmPeriodLabel, type ZmPeriod } from "$lib/reports/zm";
+import type { ZmStatus } from "$lib/reports/zm-status";
 import { formatDuration } from "$lib/time/duration";
 import { formatDate, SECONDS_PER_DAY, startOfDayUnix } from "$lib/utils/date";
 import { centsToEur } from "$lib/utils/money";
@@ -11,7 +26,8 @@ export type TodoUrgency = "late" | "due" | "calm";
 
 export type TodoAction =
   | { kind: "link"; label: string; href: string }
-  | { kind: "generate"; label: string; recurringId: number };
+  | { kind: "generate"; label: string; recurringId: number }
+  | { kind: "generate-expense"; label: string; recurringExpenseId: number };
 
 export type TodoItem = {
   id: string;
@@ -29,10 +45,25 @@ export type TodoSources = {
   /** Days since the oldest open invoice fell due; null without open invoices. */
   oldestDaysOverdue: number | null;
   dueTemplates: Pick<RecurringListRow, "id" | "name" | "customerName" | "nextDueDate">[];
+  dueExpenseTemplates: Pick<RecurringExpenseListRow, "id" | "name" | "vendorName" | "totalCent" | "nextDueDate">[];
   expiringOffersCount: number;
   followUps: FollowUpItem[];
   drafts: DraftSummary;
   unbilled: UnbilledTime;
+  /** Null when the Kleinunternehmer status does not apply now. */
+  kleinunternehmer: KleinunternehmerTurnover | null;
+  /** Imported bank bookings that are neither assigned nor marked as kein Betriebsvorgang. */
+  openBankBookings: number;
+  /** Receipts in the Eingang folder that no expense was captured from yet. */
+  inboxReceipts: number;
+  vatReturns: VatReturnStatus;
+  /** Years whose Anlage EÜR changed after its last filing. */
+  changedEuerYears: number[];
+  /** Years whose Umsatzsteuererklärung changed after its last filing. */
+  changedVatReturnYears: number[];
+  /** This year's Sondervorauszahlung while it is owed and not recorded. */
+  specialPrepayment: DueSpecialPrepayment | null;
+  zm: ZmStatus;
 };
 
 const URGENCY_RANK: Record<TodoUrgency, number> = { late: 0, due: 1, calm: 2 };
@@ -60,26 +91,38 @@ function overdueInvoices({ overdue, oldestDaysOverdue }: TodoSources): TodoItem[
   ];
 }
 
-function dueTemplateTitle(template: TodoSources["dueTemplates"][number], daysUntil: number): string {
-  const when =
-    daysUntil < 0
-      ? `seit ${count(-daysUntil, "Tag", "Tagen")} fällig`
-      : daysUntil === 0
-        ? "heute fällig"
-        : `am ${formatDate(template.nextDueDate)} fällig`;
-  return `Serie „${template.name}“ ist ${when}`;
+/** Days from today to the due date, negative once it has passed. */
+function daysUntilDue(nextDueDate: number, now: number): number {
+  return Math.round((nextDueDate - startOfDayUnix(new Date(now * 1000))) / SECONDS_PER_DAY);
+}
+
+function dueWhen(nextDueDate: number, daysUntil: number): string {
+  if (daysUntil < 0) return `seit ${count(-daysUntil, "Tag", "Tagen")} fällig`;
+  return daysUntil === 0 ? "heute fällig" : `am ${formatDate(nextDueDate)} fällig`;
 }
 
 function dueTemplates({ dueTemplates: templates, now }: TodoSources): TodoItem[] {
-  const today = startOfDayUnix(new Date(now * 1000));
   return templates.map((template) => {
-    const daysUntil = Math.round((template.nextDueDate - today) / SECONDS_PER_DAY);
+    const daysUntil = daysUntilDue(template.nextDueDate, now);
     return {
       id: `recurring-${template.id}`,
       urgency: daysUntil < 0 ? "late" : "due",
-      title: dueTemplateTitle(template, daysUntil),
+      title: `Serie „${template.name}“ ist ${dueWhen(template.nextDueDate, daysUntil)}`,
       detail: template.customerName,
       action: { kind: "generate", label: "Jetzt erzeugen", recurringId: template.id },
+    };
+  });
+}
+
+function dueExpenseTemplates({ dueExpenseTemplates: templates, now }: TodoSources): TodoItem[] {
+  return templates.map((template) => {
+    const daysUntil = daysUntilDue(template.nextDueDate, now);
+    return {
+      id: `recurring-expense-${template.id}`,
+      urgency: daysUntil < 0 ? "late" : "due",
+      title: `Wiederkehrende Ausgabe „${template.name}“ ist ${dueWhen(template.nextDueDate, daysUntil)}`,
+      detail: `${template.vendorName} · ${centsToEur(template.totalCent)}`,
+      action: { kind: "generate-expense", label: "Jetzt erzeugen", recurringExpenseId: template.id },
     };
   });
 }
@@ -142,14 +185,264 @@ function invoiceDrafts({ drafts }: TodoSources): TodoItem[] {
   ];
 }
 
+function openBankBookings({ openBankBookings: open }: TodoSources): TodoItem[] {
+  if (open === 0) return [];
+  return [
+    {
+      id: "open-bank-bookings",
+      urgency: "calm",
+      title: `${count(open, "Kontoumsatz ist", "Kontoumsätze sind")} noch nicht zugeordnet`,
+      detail: "Erst wenn jeder Umsatz zugeordnet ist, sind Einnahmen und Ausgaben vollständig.",
+      action: { kind: "link", label: "Zuordnen", href: "/bank-import" },
+    },
+  ];
+}
+
+function inboxReceipts({ inboxReceipts: waiting }: TodoSources): TodoItem[] {
+  if (waiting === 0) return [];
+  return [
+    {
+      id: "inbox-receipts",
+      urgency: "calm",
+      title: `${count(waiting, "Beleg wartet", "Belege warten")} im Eingangsordner`,
+      detail: "Erfasse sie als Ausgabe oder sortiere sie aus.",
+      action: { kind: "link", label: "Erfassen", href: "/expenses" },
+    },
+  ];
+}
+
+function ustvaLink(label: string, period: VatPeriod): TodoAction {
+  return { kind: "link", label, href: `/reports/ustva?year=${period.year}&period=${period.index}` };
+}
+
+const RECORD_FILING_HINT = "Schon abgegeben? Dann vermerke die Abgabe in der UStVA.";
+
+/** Voranmeldungen without a filing record: each one coming due, the late ones together when there are several. */
+function unfiledVatReturns({ vatReturns, now }: TodoSources): TodoItem[] {
+  const today = startOfDayUnix(new Date(now * 1000));
+  const late = vatReturns.unfiled.filter((r) => r.dueDate < today);
+  const coming = vatReturns.unfiled.filter((r) => r.dueDate >= today);
+  const items: TodoItem[] = coming.map(({ period, dueDate }) => ({
+    id: `vat-return-${period.year}-${period.index}`,
+    urgency: "due",
+    title: `UStVA ${vatPeriodLabel(period)} bis ${formatDate(dueDate)} abgeben`,
+    detail: RECORD_FILING_HINT,
+    action: ustvaLink("Öffnen", period),
+  }));
+  if (late.length === 1) {
+    const [{ period, dueDate }] = late;
+    items.push({
+      id: `vat-return-${period.year}-${period.index}`,
+      urgency: "late",
+      title: `UStVA ${vatPeriodLabel(period)} war am ${formatDate(dueDate)} fällig`,
+      detail: RECORD_FILING_HINT,
+      action: ustvaLink("Öffnen", period),
+    });
+  } else if (late.length > 1) {
+    items.push({
+      id: "vat-returns-late",
+      urgency: "late",
+      title: `${late.length} Voranmeldungen ohne Abgabevermerk`,
+      detail: late.map((r) => vatPeriodLabel(r.period)).join(", "),
+      action: ustvaLink("Ansehen", late[0].period),
+    });
+  }
+  return items;
+}
+
+const CORRECTION_HINT = "Die Werte weichen vom letzten Abgabevermerk ab; eine berichtigte Voranmeldung ist fällig.";
+
+/** Filed Voranmeldungen whose figures changed afterwards: a corrected one is due (§ 153 AO). */
+function changedVatReturns({ vatReturns: { changed } }: TodoSources): TodoItem[] {
+  if (changed.length === 0) return [];
+  if (changed.length === 1) {
+    const [period] = changed;
+    return [{
+      id: `vat-return-changed-${period.year}-${period.index}`,
+      urgency: "late",
+      title: `UStVA ${vatPeriodLabel(period)} hat sich seit der Abgabe geändert`,
+      detail: CORRECTION_HINT,
+      action: ustvaLink("Prüfen", period),
+    }];
+  }
+  return [{
+    id: "vat-returns-changed",
+    urgency: "late",
+    title: `${changed.length} abgegebene Voranmeldungen haben sich geändert`,
+    detail: `${changed.map(vatPeriodLabel).join(", ")}. ${CORRECTION_HINT}`,
+    action: ustvaLink("Prüfen", changed[0]),
+  }];
+}
+
+/** A filed Anlage EÜR whose figures changed afterwards: the return may need correcting (§ 153 AO). */
+function changedEuerFilings({ changedEuerYears }: TodoSources): TodoItem[] {
+  return changedEuerYears.map((year) => ({
+    id: `euer-changed-${year}`,
+    urgency: "late",
+    title: `Anlage EÜR ${year} hat sich seit der Abgabe geändert`,
+    detail: "Die Werte weichen vom letzten Abgabevermerk ab; prüfe, ob du die Erklärung berichtigen musst.",
+    action: { kind: "link", label: "Prüfen", href: `/reports/euer?year=${year}` },
+  }));
+}
+
+/** The Sondervorauszahlung of a monthly filer with Dauerfristverlängerung, until its Anmeldung is recorded. */
+function dueSpecialPrepayment({ specialPrepayment, now }: TodoSources): TodoItem[] {
+  if (!specialPrepayment) return [];
+  const { year, dueDate } = specialPrepayment;
+  const late = dueDate < startOfDayUnix(new Date(now * 1000));
+  return [{
+    id: `special-prepayment-${year}`,
+    urgency: late ? "late" : "due",
+    title: late
+      ? `Sondervorauszahlung ${year} war am ${formatDate(dueDate)} fällig`
+      : `Sondervorauszahlung ${year} bis ${formatDate(dueDate)} anmelden`,
+    detail: `Ein Elftel der Vorauszahlungen ${year - 1}, Auflage der Dauerfristverlängerung. Schon angemeldet, auch mit 0 €? Dann vermerke es in der UStVA.`,
+    action: { kind: "link", label: "Öffnen", href: `/reports/ustva?year=${year}&period=1` },
+  }];
+}
+
+/** A filed Umsatzsteuererklärung whose figures changed afterwards: a corrected one is due (§ 153 AO). */
+function changedVatReturnFilings({ changedVatReturnYears }: TodoSources): TodoItem[] {
+  return changedVatReturnYears.map((year) => ({
+    id: `vat-return-annual-changed-${year}`,
+    urgency: "late",
+    title: `Umsatzsteuererklärung ${year} hat sich seit der Abgabe geändert`,
+    detail: "Die Werte weichen vom letzten Abgabevermerk ab; eine berichtigte Erklärung ist fällig.",
+    action: { kind: "link", label: "Prüfen", href: `/reports/vat-return?year=${year}` },
+  }));
+}
+
+function zmLink(label: string, period: ZmPeriod): TodoAction {
+  return { kind: "link", label, href: `/reports/zm?year=${period.year}&month=${period.lastMonth}` };
+}
+
+const RECORD_ZM_HINT = "Schon abgegeben? Dann vermerke die Abgabe auf der Seite der ZM.";
+
+/** Zusammenfassende Meldungen without a filing record: each one coming due, the late ones together. */
+function unfiledZm({ zm, now }: TodoSources): TodoItem[] {
+  const today = startOfDayUnix(new Date(now * 1000));
+  const late = zm.unfiled.filter((r) => r.dueDate < today);
+  const coming = zm.unfiled.filter((r) => r.dueDate >= today);
+  const items: TodoItem[] = coming.map(({ period, dueDate }) => ({
+    id: `zm-${period.year}-${period.lastMonth}`,
+    urgency: "due",
+    title: `ZM ${zmPeriodLabel(period)} bis ${formatDate(dueDate)} abgeben`,
+    detail: RECORD_ZM_HINT,
+    action: zmLink("Öffnen", period),
+  }));
+  if (late.length === 1) {
+    const [{ period, dueDate }] = late;
+    items.push({
+      id: `zm-${period.year}-${period.lastMonth}`,
+      urgency: "late",
+      title: `ZM ${zmPeriodLabel(period)} war am ${formatDate(dueDate)} fällig`,
+      detail: RECORD_ZM_HINT,
+      action: zmLink("Öffnen", period),
+    });
+  } else if (late.length > 1) {
+    items.push({
+      id: "zm-late",
+      urgency: "late",
+      title: `${late.length} Zusammenfassende Meldungen ohne Abgabevermerk`,
+      detail: late.map((r) => zmPeriodLabel(r.period)).join(", "),
+      action: zmLink("Ansehen", late[0].period),
+    });
+  }
+  return items;
+}
+
+/** Filed Zusammenfassende Meldungen whose lines changed afterwards: a correction is due within a month (§ 18a Abs. 10 UStG). */
+function changedZm({ zm: { changed } }: TodoSources): TodoItem[] {
+  if (changed.length === 0) return [];
+  const detail = "Die Meldezeilen weichen vom letzten Abgabevermerk ab; berichtige die ZM innerhalb eines Monats.";
+  if (changed.length === 1) {
+    const [period] = changed;
+    return [{
+      id: `zm-changed-${period.year}-${period.lastMonth}`,
+      urgency: "late",
+      title: `ZM ${zmPeriodLabel(period)} hat sich seit der Abgabe geändert`,
+      detail,
+      action: zmLink("Prüfen", period),
+    }];
+  }
+  return [{
+    id: "zm-changed",
+    urgency: "late",
+    title: `${changed.length} abgegebene Zusammenfassende Meldungen haben sich geändert`,
+    detail: `${changed.map(zmPeriodLabel).join(", ")}. ${detail}`,
+    action: zmLink("Prüfen", changed[0]),
+  }];
+}
+
+const TAX_SETTINGS_HREF = "/settings/tax";
+
+/** The one limit that matters most right now; a switch is recorded in the tax settings. */
+function kleinunternehmerLimit({ kleinunternehmer: turnover }: TodoSources): TodoItem[] {
+  if (!turnover) return [];
+  const { year, currentYearCent, priorYearCent } = turnover;
+  const received = `${centsToEur(currentYearCent)} netto eingenommen`;
+  const recordSwitch: TodoAction = { kind: "link", label: "Wechsel erfassen", href: TAX_SETTINGS_HREF };
+  const show: TodoAction = { kind: "link", label: "Ansehen", href: TAX_SETTINGS_HREF };
+
+  if (limitState(priorYearCent, PRIOR_YEAR_LIMIT_CENT) === "exceeded") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "late",
+      title: `Umsatz ${year - 1} über ${PRIOR_YEAR_LIMIT_LABEL}: seit 1. Januar gilt die Regelbesteuerung`,
+      detail: `${centsToEur(priorYearCent)} im Vorjahr. Rechnungen ab dem 1.1.${year} weisen Umsatzsteuer aus.`,
+      action: recordSwitch,
+    }];
+  }
+  const current = limitState(currentYearCent, CURRENT_YEAR_LIMIT_CENT);
+  if (current === "exceeded") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "late",
+      title: `Umsatz ${year} über ${CURRENT_YEAR_LIMIT_LABEL}: die Kleinunternehmerregelung ist beendet`,
+      detail: `${received}. Ab dem Umsatz, mit dem die Grenze überschritten wurde, gilt die Regelbesteuerung.`,
+      action: recordSwitch,
+    }];
+  }
+  if (current === "near") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "due",
+      title: `Umsatz ${year} bei ${percentOfLimit(currentYearCent, CURRENT_YEAR_LIMIT_CENT)} % der Grenze von ${CURRENT_YEAR_LIMIT_LABEL}`,
+      detail: `${received}. Mit dem Umsatz, der die Grenze überschreitet, endet die Regelung sofort.`,
+      action: show,
+    }];
+  }
+  if (limitState(currentYearCent, PRIOR_YEAR_LIMIT_CENT) === "exceeded") {
+    return [{
+      id: "kleinunternehmer-limit",
+      urgency: "calm",
+      title: `Umsatz ${year} über ${PRIOR_YEAR_LIMIT_LABEL}: ab 1.1.${year + 1} gilt die Regelbesteuerung`,
+      detail: `${received}. Im Gründungsjahr gilt die Grenze von ${PRIOR_YEAR_LIMIT_LABEL} schon für das laufende Jahr.`,
+      action: show,
+    }];
+  }
+  return [];
+}
+
 /** What needs doing, most urgent first; only what exists, so an empty list means nothing to do. */
 export function buildTodoItems(sources: TodoSources): TodoItem[] {
   return [
     ...overdueInvoices(sources),
+    ...changedVatReturns(sources),
+    ...changedEuerFilings(sources),
+    ...changedVatReturnFilings(sources),
+    ...changedZm(sources),
+    ...unfiledVatReturns(sources),
+    ...unfiledZm(sources),
+    ...dueSpecialPrepayment(sources),
+    ...kleinunternehmerLimit(sources),
     ...dueTemplates(sources),
+    ...dueExpenseTemplates(sources),
     ...expiringOffers(sources),
     ...followUpItems(sources),
     ...unbilledTime(sources),
     ...invoiceDrafts(sources),
+    ...openBankBookings(sources),
+    ...inboxReceipts(sources),
   ].sort((a, b) => URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency]);
 }

@@ -69,7 +69,9 @@ type SettingsRow = {
   last_auto_backup_at: number | null;
   default_pdf_language: string | null;
   vat_accounting: string | null;
-  tax_reserve_expenses_gross: number | null;
+  vat_filing_period: string | null;
+  vat_deadline_extension: number | null;
+  tax_office_state: string | null;
   mail_invoice_subject: string | null;
   mail_invoice_body: string | null;
   mail_offer_subject: string | null;
@@ -106,6 +108,7 @@ export const SETTINGS_DEFAULTS = {
   defaultSkontoDays: 7,
   defaultPdfLanguage: "de",
   vatAccounting: "accrual",
+  vatFilingPeriod: "quarter",
 } as const;
 
 function mapSettings(r: SettingsRow): Settings {
@@ -174,7 +177,9 @@ function mapSettings(r: SettingsRow): Settings {
     lastAutoBackupAt: r.last_auto_backup_at,
     defaultPdfLanguage: (r.default_pdf_language ?? d.defaultPdfLanguage) as Settings["defaultPdfLanguage"],
     vatAccounting: (r.vat_accounting ?? d.vatAccounting) as Settings["vatAccounting"],
-    taxReserveExpensesGross: r.tax_reserve_expenses_gross === 1,
+    vatFilingPeriod: (r.vat_filing_period ?? d.vatFilingPeriod) as Settings["vatFilingPeriod"],
+    vatDeadlineExtension: r.vat_deadline_extension === 1,
+    taxOfficeState: r.tax_office_state ?? "",
     mailInvoiceSubject: r.mail_invoice_subject,
     mailInvoiceBody: r.mail_invoice_body,
     mailOfferSubject: r.mail_offer_subject,
@@ -227,7 +232,6 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
     ["bank_name", s.bankName ?? ""],
     ["bank_iban", normalizeIban(s.bankIban ?? "")],
     ["bank_bic", s.bankBic ?? ""],
-    ["is_kleinunternehmer", toSqlBool(s.isKleinunternehmer)],
     ["kleinunternehmer_note", s.kleinunternehmerNote ?? ""],
     ["invoice_number_format", s.invoiceNumberFormat ?? d.invoiceNumberFormat],
     ["offer_number_format", s.offerNumberFormat ?? d.offerNumberFormat],
@@ -266,7 +270,9 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
     ["auto_backup_interval_days", s.autoBackupIntervalDays ?? 0],
     ["default_pdf_language", s.defaultPdfLanguage ?? d.defaultPdfLanguage],
     ["vat_accounting", s.vatAccounting ?? d.vatAccounting],
-    ["tax_reserve_expenses_gross", toSqlBool(s.taxReserveExpensesGross)],
+    ["vat_filing_period", s.vatFilingPeriod ?? d.vatFilingPeriod],
+    ["vat_deadline_extension", toSqlBool(s.vatDeadlineExtension)],
+    ["tax_office_state", s.taxOfficeState ?? ""],
     ["mail_invoice_subject", blankToNull(s.mailInvoiceSubject)],
     ["mail_invoice_body", blankToNull(s.mailInvoiceBody)],
     ["mail_offer_subject", blankToNull(s.mailOfferSubject)],
@@ -280,7 +286,8 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
  * Saves the editable settings. Number counters and the auto-backup stamp are
  * left out on purpose: they change in the background (issuing a document,
  * auto-backup), and a form loaded earlier would write stale values back.
- * They have their own targeted updates below.
+ * They have their own targeted updates below. The Kleinunternehmer status is
+ * left out as well: it changes from a date on (`kleinunternehmer.ts`).
  *
  * Every other column is written, so this takes the whole record: a field left
  * out would be stored empty or as its default.

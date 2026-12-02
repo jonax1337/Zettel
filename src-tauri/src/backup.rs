@@ -30,7 +30,9 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::crypto;
-use crate::fs_export::{pdf_versions, INCOMING_INVOICES_DIR};
+use crate::fs_export::{
+    pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR, TRANSACTION_DOCUMENTS_DIR,
+};
 use crate::paths::{
     app_config_dir, app_config_dir_static, app_data_dir, app_data_dir_static, documents_dir,
 };
@@ -40,18 +42,24 @@ use crate::tenants::{self, active_documents_root_for};
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
 /// highest migration version in `lib.rs` (a test in `lib.rs` checks the
 /// latter).
-pub(crate) const CURRENT_SCHEMA: u32 = 33;
+pub(crate) const CURRENT_SCHEMA: u32 = 49;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
 /// Tables whose `pdf_path` points at a PDF, and the folder of the documents
 /// root that holds such PDFs (the same names serve as ZIP folders).
-const PDF_SOURCES: [(&str, &str); 4] = [
+const PDF_SOURCES: [(&str, &str); 6] = [
     ("invoices", "Rechnungen"),
     ("offers", "Angebote"),
     ("reminders", "Mahnungen"),
     ("expenses", INCOMING_INVOICES_DIR),
+    ("recurring_expenses", INCOMING_INVOICES_DIR),
+    ("transactions", TRANSACTION_DOCUMENTS_DIR),
 ];
+/// Folders of the documents root that a backup carries although no row holds
+/// an absolute path into them: vat_filings, annual_filings and zm_filings store their
+/// protocols relative to the root, so they need no repointing after a restore.
+const DOCUMENT_ONLY_DIRS: [&str; 1] = [TAX_FILINGS_DIR];
 const BACKUPS_DIR: &str = "Backups";
 const PENDING_DIR: &str = "pending_restore";
 const PENDING_MARKER: &str = "RESTORE_PENDING";
@@ -86,15 +94,20 @@ const INVOICE_TABLES: [&str; 11] = [
     "recurring_invoice_items",
     "recurring_invoices",
 ];
-const SETTINGS_TABLES: [&str; 1] = ["settings"];
+/// The Kleinunternehmer periods travel with the settings, whose
+/// `is_kleinunternehmer` flag mirrors the latest of them.
+const SETTINGS_TABLES: [&str; 2] = ["kleinunternehmer_periods", "settings"];
 /// Restorable tables created after `MIN_PARTIAL_RESTORE_SCHEMA`: a backup
-/// without them simply had no rows yet.
-const TABLES_NEWER_THAN_MIN_PARTIAL_SCHEMA: [&str; 4] = [
+/// without them simply had no rows yet, except for the Kleinunternehmer
+/// periods, which are derived from the restored settings instead.
+const TABLES_NEWER_THAN_MIN_PARTIAL_SCHEMA: [&str; 5] = [
     "invoice_payments",
     "invoice_seals",
+    "kleinunternehmer_periods",
     "projects",
     "time_entries",
 ];
+const KLEINUNTERNEHMER_PERIODS_TABLE: &str = "kleinunternehmer_periods";
 /// Of those, the tables holding work that is entered independently of the
 /// invoices: a backup that predates them says nothing about it, so the live
 /// rows stay (payments and seals, in contrast, belong to the replaced invoices
@@ -378,8 +391,19 @@ fn write_backup_zip(
     Ok(())
 }
 
-fn pdf_dirs() -> impl Iterator<Item = &'static str> {
-    PDF_SOURCES.into_iter().map(|(_, dir)| dir)
+/// Each folder once: expenses and their templates share one.
+fn pdf_dirs() -> Vec<&'static str> {
+    let mut dirs = Vec::new();
+    for dir in PDF_SOURCES
+        .map(|(_, dir)| dir)
+        .into_iter()
+        .chain(DOCUMENT_ONLY_DIRS)
+    {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
 }
 
 /// Every PDF the backup carries, as (ZIP entry, file): the PDF folders of
@@ -1034,6 +1058,9 @@ fn restore_sections(
         ))
         .map_err(|e| format!("{table}: {e}"))?;
     }
+    if missing_in_backup.contains(&KLEINUNTERNEHMER_PERIODS_TABLE) {
+        start_kleinunternehmer_periods_from_settings(&tx)?;
+    }
     let unlinked_time_entries = if kept_live.contains(&TIME_ENTRIES_TABLE) {
         unlink_time_entries_from_invoices(&tx)?
     } else {
@@ -1061,6 +1088,16 @@ fn restore_sections(
     recreate_triggers(&tx, &triggers)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(outcome)
+}
+
+/// A backup from before schema 34 knows the Kleinunternehmer status only as
+/// the flag in its settings; like migration 0033, it applies from the beginning.
+fn start_kleinunternehmer_periods_from_settings(conn: &rusqlite::Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "INSERT INTO main.kleinunternehmer_periods (valid_from, is_kleinunternehmer)
+         SELECT 0, is_kleinunternehmer FROM main.settings WHERE id = 1;",
+    )
+    .map_err(|e| format!("{KLEINUNTERNEHMER_PERIODS_TABLE}: {e}"))
 }
 
 /// Live projects belong to the live customers. A backup that predates time
@@ -1639,6 +1676,75 @@ mod tests {
                 sections: sections(true, false, true)
             }
         );
+    }
+
+    fn kleinunternehmer_state(path: &Path) -> (Vec<(i64, i64)>, i64) {
+        let conn = Connection::open(path).unwrap();
+        let periods = conn
+            .prepare("SELECT valid_from, is_kleinunternehmer FROM kleinunternehmer_periods ORDER BY valid_from")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let flag = conn
+            .query_row("SELECT is_kleinunternehmer FROM settings", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        (periods, flag)
+    }
+
+    /// The migrations before the one that adds `kleinunternehmer_periods` (schema 34).
+    const MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS: usize = 33;
+
+    #[test]
+    fn the_kleinunternehmer_migration_starts_the_periods_from_the_current_flag() {
+        let dir = TempDir::new("migrate-ku-periods");
+        let path = dir.path().join("zettel.db");
+        let migrations = crate::build_migrations();
+        let conn = migrated_db(&path, MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS);
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO settings (id) VALUES (1);
+             UPDATE settings SET is_kleinunternehmer = 0;",
+        )
+        .unwrap();
+        conn.execute_batch(migrations[MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS].sql)
+            .unwrap();
+        drop(conn);
+
+        assert_eq!(kleinunternehmer_state(&path), (vec![(0, 0)], 0));
+    }
+
+    #[test]
+    fn restoring_settings_from_a_backup_without_periods_starts_them_from_its_flag() {
+        let dir = TempDir::new("restore-ku-periods");
+        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
+        let all_migrations = crate::build_migrations().len();
+        let live_db = migrated_db(&live, all_migrations);
+        live_db
+            .execute_batch(
+                "INSERT OR IGNORE INTO settings (id) VALUES (1);
+                 UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0;
+                 INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (1735686000, 1);",
+            )
+            .unwrap();
+        let staged_db = migrated_db(&staged, MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS);
+        staged_db
+            .execute_batch(
+                "INSERT OR IGNORE INTO settings (id) VALUES (1);
+                 UPDATE settings SET is_kleinunternehmer = 0;",
+            )
+            .unwrap();
+        drop((live_db, staged_db));
+        assert_eq!(
+            kleinunternehmer_state(&live),
+            (vec![(0, 0), (1735686000, 1)], 1)
+        );
+
+        restore_sections(&live, &staged, sections(false, false, true)).unwrap();
+
+        assert_eq!(kleinunternehmer_state(&live), (vec![(0, 0)], 0));
     }
 
     #[test]
@@ -2394,7 +2500,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_and_restore_cover_reminder_and_incoming_invoice_pdfs() {
+    fn backup_and_restore_cover_every_document_folder() {
         let dir = TempDir::new("all-pdf-folders");
         let documents = dir.path().join("documents");
         for (folder, file) in [
@@ -2402,6 +2508,8 @@ mod tests {
             ("Angebote", "AN-1.pdf"),
             ("Mahnungen", "MA-1.pdf"),
             ("Eingangsrechnungen", "Acme/ER-1.pdf"),
+            ("Vorgaenge", "2026/Kassenbon.jpg"),
+            ("Steuer", "UStVA/2026/protokoll.pdf"),
         ] {
             write_file(&documents.join(folder).join(file), folder.as_bytes());
         }
@@ -2423,6 +2531,14 @@ mod tests {
         assert_eq!(
             fs::read(restored.join("Eingangsrechnungen/Acme/ER-1.pdf")).unwrap(),
             b"Eingangsrechnungen"
+        );
+        assert_eq!(
+            fs::read(restored.join("Vorgaenge/2026/Kassenbon.jpg")).unwrap(),
+            b"Vorgaenge"
+        );
+        assert_eq!(
+            fs::read(restored.join("Steuer/UStVA/2026/protokoll.pdf")).unwrap(),
+            b"Steuer"
         );
     }
 
@@ -2554,6 +2670,84 @@ mod tests {
         assert_eq!(pdf_path_of(&live, "invoices"), restored_invoice);
         assert_eq!(fs::read(&restored_invoice).unwrap(), b"invoice");
         assert_eq!(pdf_path_of(&live, "offers"), still_there);
+    }
+
+    #[test]
+    fn full_restore_points_a_recurring_expense_at_its_restored_beleg() {
+        let dirs = AppDirs::new("full-restore-recurring-expense");
+        let elsewhere = dirs
+            .root
+            .path()
+            .join("old-machine/Zettel/Eingangsrechnungen/l-0001-vermieter/mietvertrag.pdf");
+        let pending = dirs.stage(RestoreMode::Full, Some(dirs.config.join("zettel.db")));
+        create_snapshot(
+            &pending.join(DB_ENTRY),
+            &[("recurring_expenses", &elsewhere)],
+        );
+        write_file(
+            &pending.join("Eingangsrechnungen/l-0001-vermieter/mietvertrag.pdf"),
+            b"contract",
+        );
+
+        apply_pending_full_restore(&dirs.data, &dirs.config, Some(&dirs.documents));
+
+        let restored = dirs
+            .documents
+            .join("Zettel/Eingangsrechnungen/l-0001-vermieter/mietvertrag.pdf");
+        assert_eq!(
+            pdf_path_of(&dirs.config.join("zettel.db"), "recurring_expenses"),
+            restored
+        );
+        assert_eq!(fs::read(&restored).unwrap(), b"contract");
+    }
+
+    #[test]
+    fn full_restore_points_a_transaction_at_its_restored_beleg() {
+        let dirs = AppDirs::new("full-restore-transaction");
+        let elsewhere = dirs
+            .root
+            .path()
+            .join("old-machine/Zettel/Vorgaenge/2026/Kassenbon.jpg");
+        let pending = dirs.stage(RestoreMode::Full, Some(dirs.config.join("zettel.db")));
+        create_snapshot(&pending.join(DB_ENTRY), &[("transactions", &elsewhere)]);
+        write_file(&pending.join("Vorgaenge/2026/Kassenbon.jpg"), b"receipt");
+
+        apply_pending_full_restore(&dirs.data, &dirs.config, Some(&dirs.documents));
+
+        let restored = dirs.documents.join("Zettel/Vorgaenge/2026/Kassenbon.jpg");
+        assert_eq!(
+            pdf_path_of(&dirs.config.join("zettel.db"), "transactions"),
+            restored
+        );
+        assert_eq!(fs::read(&restored).unwrap(), b"receipt");
+    }
+
+    #[test]
+    fn a_backup_from_before_transactions_had_a_beleg_lists_no_stored_pdf_for_them() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions (id INTEGER PRIMARY KEY, description TEXT);
+             INSERT INTO transactions (description) VALUES ('Porto');",
+        )
+        .unwrap();
+
+        assert!(stored_pdfs(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn each_document_folder_is_listed_once_although_expenses_and_templates_share_one() {
+        let dirs = pdf_dirs();
+
+        assert_eq!(
+            dirs.iter()
+                .filter(|dir| **dir == INCOMING_INVOICES_DIR)
+                .count(),
+            1
+        );
+        assert!(PDF_SOURCES
+            .iter()
+            .any(|(table, _)| *table == "recurring_expenses"));
+        assert!(dirs.contains(&TRANSACTION_DOCUMENTS_DIR));
     }
 
     #[test]

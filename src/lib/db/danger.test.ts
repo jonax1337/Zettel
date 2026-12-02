@@ -57,3 +57,68 @@ describe("wiping time tracking data with its owners", () => {
     expect([count("projects"), count("time_entries")]).toEqual([1, 2]);
   });
 });
+
+describe("wiping the bank data", () => {
+  it("removes statement balances, bookings and accounts, also with the foreign keys on", async () => {
+    database().exec(`
+      INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE02120300000000202051', 'Giro');
+      INSERT INTO bank_transactions (booking_key, account_id, booked_on, amount_cent, source) VALUES ('k', 1, 100, 500, 'camt053');
+      INSERT INTO bank_statements (account_id, source, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent)
+        VALUES (1, 'camt053', 100, 1000, 200, 1500, 500);
+    `);
+
+    await wipeTables(["bank"]);
+
+    expect([count("bank_statements"), count("bank_transactions"), count("bank_accounts")]).toEqual([0, 0, 0]);
+  });
+
+  it("is part of wiping all business data", async () => {
+    database().exec(`
+      INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE02120300000000202051', 'Giro');
+      INSERT INTO bank_statements (account_id, source, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent)
+        VALUES (1, 'mt940', 100, 1000, 200, 1500, 500);
+    `);
+
+    await wipeAllBusinessData();
+
+    expect([count("bank_statements"), count("bank_accounts")]).toEqual([0, 0]);
+  });
+});
+
+describe("wiping recurring expenses with the expenses and vendors that own them", () => {
+  beforeEach(() => {
+    database().exec(`
+      INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Vermieter');
+      INSERT INTO expenses (id, internal_number, vendor_id, issue_date) VALUES (1, 'EX-1', 1, 1);
+      INSERT INTO recurring_expenses (id, name, vendor_id, interval, start_date, next_due_date) VALUES (1, 'Miete', 1, 'monthly', 1, 1);
+      INSERT INTO recurring_expense_items (recurring_id, position, description) VALUES (1, 1, 'Miete');
+    `);
+  });
+
+  const counts = () => [count("expenses"), count("recurring_expenses"), count("recurring_expense_items")];
+
+  it("wiping the expenses removes the templates and their items", async () => {
+    await wipeTables(["expenses"]);
+
+    expect(counts()).toEqual([0, 0, 0]);
+    expect(count("vendors")).toBe(1);
+  });
+
+  it("wiping the vendors removes their templates first, also with the foreign keys on", async () => {
+    await wipeTables(["vendors"]);
+
+    expect([...counts(), count("vendors")]).toEqual([0, 0, 0, 0]);
+  });
+
+  it("wiping everything removes them", async () => {
+    await wipeAllBusinessData();
+
+    expect(counts()).toEqual([0, 0, 0]);
+  });
+
+  it("does not touch them when only invoices are wiped", async () => {
+    await wipeTables(["invoices"]);
+
+    expect(counts()).toEqual([1, 1, 1]);
+  });
+});

@@ -90,10 +90,19 @@
           overdue: overdueOf(overviewData.ageBuckets),
           oldestDaysOverdue: overviewData.receivables.daysOverdue,
           dueTemplates: overviewData.dueTemplates,
+          dueExpenseTemplates: overviewData.dueExpenseTemplates,
           expiringOffersCount: overviewData.offerStats.expiringSoonCount,
           followUps: overviewData.followUps,
           drafts: overviewData.drafts,
           unbilled: overviewData.unbilled,
+          kleinunternehmer: overviewData.kleinunternehmer,
+          openBankBookings: overviewData.openBankBookings,
+          inboxReceipts: overviewData.inboxReceipts,
+          vatReturns: overviewData.vatReturns,
+          changedEuerYears: overviewData.changedEuerYears,
+          changedVatReturnYears: overviewData.changedVatReturnYears,
+          specialPrepayment: overviewData.specialPrepayment,
+          zm: overviewData.zm,
         })
       : [],
   );
@@ -187,5 +196,9 @@
 </div>
 
 {#if overviewData}
-  <OverviewFacts customerCount={overviewData.customerCount} offerStats={overviewData.offerStats} />
+  <OverviewFacts
+    customerCount={overviewData.customerCount}
+    offerStats={overviewData.offerStats}
+    kleinunternehmer={overviewData.kleinunternehmer}
+  />
 {/if}

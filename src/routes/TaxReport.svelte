@@ -74,7 +74,7 @@
     <p class="mb-4 max-w-[78ch] text-[13px] text-muted-foreground">{RESERVE_VIEW_DESCRIPTIONS[view]}</p>
 
     <StatRow>
-      <Stat label="Gewinn bis heute" value={centsToEur(result.profitYtdCent)} hint="Tag {result.daysElapsed} von {result.daysInYear}" />
+      <Stat label="Gewinn laut EÜR bis heute" value={centsToEur(result.profitYtdCent)} hint="Tag {result.daysElapsed} von {result.daysInYear}" />
       <Stat
         label="Noch erwartet"
         value={centsToEur(result.projectedAnnualProfitCent - result.profitYtdCent)}
@@ -82,13 +82,6 @@
       />
       <Stat label="Jahres-Prognose" value={centsToEur(result.projectedAnnualProfitCent)} hint="Basis der Hochrechnung" />
     </StatRow>
-    {#if result.flags.isKleinunternehmer}
-      <p class="-mt-3 mb-5 text-[13px] text-muted-foreground">
-        Ausgaben werden {result.flags.expensesDeductedGross
-          ? "brutto abgezogen (steuerlich korrekt ohne Vorsteuerabzug)"
-          : "netto abgezogen (konservatives Minimum)"}.
-      </p>
-    {/if}
 
     <div class="mb-8 grid grid-cols-1 items-start gap-6 @3xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
       <ReserveHero {result} scenario={activeScenario} />
@@ -110,9 +103,13 @@
         dein Steuerprofil in den Einstellungen.
       </p>
       <p>
-        Die Umsatzsteuer-Schuld ist angenähert als Umsatzsteuer aus Rechnungen minus Vorsteuer aus Ausgaben.
-        Reverse-Charge-Bezüge mit Selbstschuldung sind hier vereinfacht; für die echte Voranmeldung siehe
-        <a href="/reports/ustva" use:link class="underline underline-offset-2 hover:text-foreground">UStVA</a>.
+        Der Gewinn ist der Überschuss der
+        <a href="/reports/euer" use:link class="underline underline-offset-2 hover:text-foreground">Anlage EÜR</a>
+        bis heute: Einnahmen und Ausgaben zählen am Tag der Zahlung, Anlagen mit ihrer AfA bis zum laufenden Monat.
+        Hochgerechnet wird nur das Erwirtschaftete; die Umsatzsteuer im Überschuss bleibt, wie sie ist, weil sie mit
+        der nächsten Voranmeldung ans Finanzamt geht. Die Umsatzsteuer ist die Summe der
+        <a href="/reports/ustva" use:link class="underline underline-offset-2 hover:text-foreground">Voranmeldungen</a>
+        der begonnenen Zeiträume. Steuerzahlungen unter Vorgänge zählen für das Jahr, für das sie geleistet sind.
       </p>
       <p>Für eine verbindliche Steuererklärung wende dich an deine Steuerberatung. Zettel hat keine ELSTER-Anbindung.</p>
     </div>

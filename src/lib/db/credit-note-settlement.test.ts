@@ -26,7 +26,7 @@ vi.mock("./client", async (importOriginal) => {
   };
 });
 
-import { matchBookings } from "$lib/bank/match";
+import { suggestMatches, type MatchBooking } from "$lib/bank/match";
 import { addPayment, deletePayment, listPayments } from "./invoice-payments";
 import { createInvoice, getInvoice, issueInvoice, listInvoices, markPaid, reopenDraft, updateInvoice } from "./invoices";
 import type { InvoiceFormInput } from "./invoices";
@@ -85,8 +85,12 @@ async function listed(invoiceId: number) {
   return (await listInvoices()).find((invoice) => invoice.id === invoiceId)!;
 }
 
-function bookingOver(amountCent: number) {
-  return { valutaDate: "2026-05-17", amountCent, currency: "EUR", partyName: "", purpose: "", transactionId: "tx-1" };
+function bookingOver(amountCent: number): MatchBooking {
+  return { bookedOn: PAID_AT, openCent: amountCent, currency: "EUR", partyName: "", partyIban: null, purpose: "" };
+}
+
+async function candidatesFor(booking: MatchBooking) {
+  return suggestMatches(booking, { invoices: await listInvoices(), expenses: [], vendorIbans: new Map(), transactions: [] });
 }
 
 beforeEach(() => {
@@ -112,9 +116,9 @@ describe("a partial credit note (119,00 € invoice, 30,00 € credited)", () =>
   it("matches a bank booking over the remainder", async () => {
     const invoiceId = invoiceWithCreditNote(-3_000);
 
-    const [match] = matchBookings([bookingOver(8_900)], await listInvoices());
+    const candidates = await candidatesFor(bookingOver(8_900));
 
-    expect(match.candidates.map((c) => c.invoice.id)).toEqual([invoiceId]);
+    expect(candidates.map((c) => (c.target.kind === "invoice" ? c.target.invoice.id : null))).toEqual([invoiceId]);
   });
 
   it("rejects a payment above what payments and credit note leave open, then accepts the exact rest as paid", async () => {
@@ -144,7 +148,7 @@ describe("a full credit note", () => {
 
     expect((await listed(invoiceId)).settledByCreditNote).toBe(true);
     expect(await listOverdueInvoices()).toEqual([]);
-    expect(matchBookings([bookingOver(TOTAL)], await listInvoices())[0].candidates).toEqual([]);
+    expect(await candidatesFor(bookingOver(TOTAL))).toEqual([]);
     await expect(addPayment({ invoiceId, paidAt: PAID_AT, amountCent: 100 })).rejects.toThrow("Stornorechnung");
     await expect(markPaid(invoiceId, PAID_AT)).rejects.toThrow("Stornorechnung");
   });

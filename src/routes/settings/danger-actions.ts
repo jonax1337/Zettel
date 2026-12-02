@@ -32,7 +32,7 @@ export function dangerActionDescription(
 ): string {
   switch (action.kind) {
     case "wipeAll":
-      return "Rechnungen, Angebote, Mahnungen, Ausgaben, Kunden, Lieferanten, wiederkehrende Rechnungen und Steuer-Vorauszahlungen werden gelöscht. Einstellungen (Firma, Steuerprofil, Logo, Zählerstand) bleiben.";
+      return "Rechnungen, Angebote, Mahnungen, Ausgaben, Kunden, Lieferanten, wiederkehrende Rechnungen, Vorgänge (auch Steuerzahlungen) und Pauschalen werden gelöscht. Einstellungen (Firma, Steuerprofil, Logo, Zählerstand) bleiben.";
     case "resetCounters":
       return "Zähler für Rechnungs-/Angebots-/Ausgaben-/Mahnungs-/Lieferanten-Nummern springen auf 0. Bestehende Datensätze bleiben unangetastet — passt nur zum Stand wenn du vorher die Tabellen geleert hast.";
     case "wipeTables":

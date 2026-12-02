@@ -6,7 +6,7 @@ import { centsToEur } from "$lib/utils/money";
 import { DEFAULT_RESERVE_VIEW } from "./reserve-summary";
 import { euerFigure, reserveFigure, ustvaFigure } from "./hub-figures";
 
-const quarter4: UstvaReport = { year: 2026, quarter: 4, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
+const quarter4: UstvaReport = { period: { year: 2026, kind: "quarter", index: 4 }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
 const at = (year: number, month: number, day: number) => Math.floor(new Date(year, month - 1, day, 12).getTime() / 1000);
 const computed = (payableCent: number): UstvaSummary => ({ kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent });
 
@@ -22,10 +22,43 @@ describe("ustvaFigure", () => {
     expect(ustvaFigure(quarter4, computed(71_725), at(2027, 1, 20)).caption).toBe("Zahllast im 4. Quartal");
   });
 
+  it("names the month for a monthly Voranmeldung", () => {
+    const november: UstvaReport = { ...quarter4, period: { year: 2026, kind: "month", index: 11 } };
+    expect(ustvaFigure(november, computed(71_725), at(2026, 11, 27)).caption).toBe("Zahllast im November bisher");
+    expect(ustvaFigure(november, computed(71_725), at(2026, 12, 1)).caption).toBe("Zahllast im November");
+  });
+
+  it("shows Kennzahl 83 of December after the deduction of the Sondervorauszahlung", () => {
+    const december: UstvaReport = {
+      ...quarter4,
+      period: { year: 2026, kind: "month", index: 12 },
+      rows: [{ kz: "39", label: "", amount: 34_500, wholeEuros: false, computedFrom: "" }],
+    };
+    expect(ustvaFigure(december, computed(20_000), at(2027, 1, 5))).toEqual({
+      value: centsToEur(14_500),
+      caption: "Erstattung im Dezember",
+    });
+  });
+
   it("shows a refund as a positive amount named Erstattung", () => {
     expect(ustvaFigure(quarter4, computed(-5_000), at(2026, 11, 27))).toEqual({
       value: centsToEur(5_000),
       caption: "Erstattung im 4. Quartal bisher",
+    });
+  });
+
+  it("shows the tax a Kleinunternehmer owes on purchases from abroad", () => {
+    expect(ustvaFigure(quarter4, { kind: "kleinunternehmerOwing", payableCent: 9_500 }, at(2026, 11, 27))).toEqual({
+      value: centsToEur(9_500),
+      caption: "Zahllast aus Auslandsbezügen im 4. Quartal bisher",
+    });
+  });
+
+  it("names a Kleinunternehmer's Zahllast that holds a Vorsteuer correction from a Skonto", () => {
+    const corrected: UstvaReport = { ...quarter4, rows: [{ kz: "66", label: "", amount: -380, wholeEuros: false, computedFrom: "" }] };
+    expect(ustvaFigure(corrected, { kind: "kleinunternehmerOwing", payableCent: 380 }, at(2026, 11, 27))).toEqual({
+      value: centsToEur(380),
+      caption: "Zahllast als Kleinunternehmer im 4. Quartal bisher",
     });
   });
 

@@ -38,11 +38,22 @@
   import { createListSort } from "./parts/entity/list-sort.svelte";
   import { createQueryState } from "./parts/entity/query-state.svelte";
   import SortableHeaderRow, { type SortColumn } from "./parts/entity/SortableHeaderRow.svelte";
+  import ExpenseTabs from "./parts/list/ExpenseTabs.svelte";
   import ListSummary from "./parts/list/ListSummary.svelte";
   import { expenseSummary } from "./parts/list/list-summary";
   import { EXPENSE_STATUS, EXPENSE_STATUS_FILTER_ORDER } from "./parts/expense/expense-status";
-  import PdfDropZone from "./parts/expense/PdfDropZone.svelte";
+  import ReceiptDropZone from "./parts/expense/ReceiptDropZone.svelte";
+  import InboxReceipts from "./parts/expense/InboxReceipts.svelte";
   import { setPendingImport } from "./parts/expense/pending-import";
+  import {
+    addToInbox,
+    inboxContains,
+    listInbox,
+    openInboxFolder,
+    setAsideInboxFile,
+    type InboxFile,
+  } from "$lib/inbox";
+  import { onMount } from "svelte";
 
   const VENDOR_COUNTERPARTY = { label: "Lieferant", allLabel: "Alle Lieferanten" };
 
@@ -95,6 +106,69 @@
 
   const statusItems = statusFilterItems(EXPENSE_STATUS, EXPENSE_STATUS_FILTER_ORDER);
 
+  let inboxFiles = $state<InboxFile[]>([]);
+
+  let inboxUnreadable = false;
+
+  async function reloadInbox() {
+    try {
+      inboxFiles = await listInbox();
+      inboxUnreadable = false;
+    } catch (e) {
+      // Read again on every focus: one message per outage, not one per window switch.
+      if (!inboxUnreadable) toast.error("Eingangsordner konnte nicht gelesen werden", errorMessage(e));
+      inboxUnreadable = true;
+    }
+  }
+
+  // Receipts arrive in the folder from outside (a synced phone folder), so it is read again on return to the window.
+  onMount(() => {
+    void reloadInbox();
+    const onFocus = () => void reloadInbox();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  });
+
+  function captureReceipt(path: string, fromInbox: boolean) {
+    setPendingImport({ path, fromInbox });
+    push("/expenses/new");
+  }
+
+  async function onReceiptFiles(paths: string[]) {
+    if (paths.length === 1) {
+      // A file of unknown origin stays in the Eingang folder; nothing is deleted on a guess.
+      captureReceipt(paths[0], await inboxContains(paths[0]).catch(() => false));
+      return;
+    }
+    try {
+      const parked = await addToInbox(paths);
+      if (parked.length > 0) {
+        toast.success(`${parked.length} ${pluralize(parked.length, "Beleg wartet", "Belege warten")} unter „Zu erfassen“`);
+      }
+    } catch (e) {
+      toast.error("Belege nicht übernommen", errorMessage(e));
+    }
+    await reloadInbox();
+  }
+
+  async function setAside(file: InboxFile) {
+    try {
+      await setAsideInboxFile(file.path);
+      toast.success("Aussortiert", `„${file.name}" liegt jetzt im Ordner Eingang/Aussortiert.`);
+    } catch (e) {
+      toast.error("Aussortieren fehlgeschlagen", errorMessage(e));
+    }
+    await reloadInbox();
+  }
+
+  async function openFolder() {
+    try {
+      await openInboxFolder();
+    } catch (e) {
+      toast.error("Eingangsordner konnte nicht geöffnet werden", errorMessage(e));
+    }
+  }
+
   type SortKey = "internalNumber" | "number" | "issueDate" | "vendor" | "category" | "total" | "status" | "dueDate";
   const sort = createListSort<SortKey>("expenses", { key: "issueDate", dir: "desc" });
   const columns: SortColumn<SortKey>[] = [
@@ -128,7 +202,7 @@
   let paidDate = $state(toIsoDate(nowUnix()));
 
   const canBulkMarkPaid = $derived(
-    selection.selected.length > 0 && selection.selected.every((e) => e.status === "open"),
+    selection.selected.length > 0 && selection.selected.every((e) => e.status === "open" || e.status === "partial"),
   );
   const canBulkDelete = $derived(
     selection.selected.length > 0 &&
@@ -162,6 +236,7 @@
 
 <PageHeader title="Ausgaben">
   {#snippet actions()}
+    <Button variant="outline" onclick={openFolder}>Eingangsordner</Button>
     <Button onclick={() => push("/expenses/new")}>
       <Plus />
       Ausgabe erfassen
@@ -169,13 +244,19 @@
   {/snippet}
 </PageHeader>
 
-<PdfDropZone
+<ExpenseTabs active="all" />
+
+<ReceiptDropZone
   importing={false}
   class="mb-5"
-  onFile={(path) => {
-    setPendingImport(path);
-    push("/expenses/new");
-  }}
+  onFiles={onReceiptFiles}
+  hint="PDF, E-Rechnung (XML) oder Foto. Mehrere Dateien und alles aus dem Eingangsordner warten unter „Zu erfassen“."
+/>
+
+<InboxReceipts
+  files={inboxFiles}
+  onCapture={(file) => captureReceipt(file.path, true)}
+  onSetAside={setAside}
 />
 
 <DocumentListFilters
@@ -265,7 +346,7 @@
   bind:open={paidDialogOpen}
   bind:date={paidDate}
   title="Als bezahlt markieren"
-  description="{selection.selected.length} {selectionLabel} werden mit diesem Zahldatum als bezahlt markiert."
+  description="{selection.selected.length} {selectionLabel} werden mit diesem Zahldatum als bezahlt markiert; was offen ist, wird als eine Zahlung erfasst."
   dateInputId="expense-paid-date"
   dateLabel="Zahldatum"
   hint="Standard ist heute. Bei Nacherfassung das echte Zahldatum eintragen."

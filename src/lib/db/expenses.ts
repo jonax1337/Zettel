@@ -1,5 +1,7 @@
 import { execute, insert, select } from "./client";
 import { buildDocumentFilter, listYears, MISSING_NAME, writeLineItems } from "./doc-queries";
+import { payExpenseInFull } from "./expense-payments";
+import { kleinunternehmerAtSql } from "./kleinunternehmer";
 import { drawNextNumber } from "./numbering";
 import type {
   Expense,
@@ -36,6 +38,7 @@ type ExpenseRow = {
   last_validation_status: string | null;
   last_validated_at: number | null;
   last_validation_findings_count: number | null;
+  supply_kind: string;
 };
 
 type ExpenseItemRow = {
@@ -78,6 +81,7 @@ function mapExpense(r: ExpenseRow): Expense {
     lastValidationStatus: r.last_validation_status as Expense["lastValidationStatus"],
     lastValidatedAt: r.last_validated_at,
     lastValidationFindingsCount: r.last_validation_findings_count,
+    supplyKind: r.supply_kind as Expense["supplyKind"],
   };
 }
 
@@ -98,6 +102,11 @@ function mapItem(r: ExpenseItemRow): ExpenseItem {
   };
 }
 
+/** Partly or fully paid expenses carry payments and are no longer edited in place. */
+export function hasPayments(status: ExpenseStatus): boolean {
+  return status === "partial" || status === "paid";
+}
+
 export type ExpenseItemInput = {
   description: string;
   category: string | null;
@@ -116,9 +125,16 @@ export type ExpenseFormInput = {
   dueDate: number | null;
   notes: string | null;
   reverseChargeType: Expense["reverseChargeType"];
+  /** Only an expense with reverse charge from the EU tells goods (ig. Erwerb) from services. */
+  supplyKind: Expense["supplyKind"];
   pdfPath: string | null;
   items: ExpenseItemInput[];
 };
+
+/** Goods only count as an innergemeinschaftlicher Erwerb; every other expense stores services. */
+function storedSupplyKind(input: Pick<ExpenseFormInput, "reverseChargeType" | "supplyKind">): Expense["supplyKind"] {
+  return input.reverseChargeType === "intra_eu" ? input.supplyKind : "services";
+}
 
 export function computeTotals(
   items: ExpenseItemInput[],
@@ -141,6 +157,8 @@ export type ExpenseFilter = {
 
 export type ExpenseListRow = Expense & {
   vendorName: string;
+  /** Sum of the payments, signed like `total`. */
+  paidCent: number;
   /** Category of the largest line item (by amount); null while no item has one. */
   mainCategory: string | null;
   /** How many further distinct categories the other line items carry. */
@@ -177,9 +195,10 @@ export async function listExpenses(
 ): Promise<ExpenseListRow[]> {
   const { where, binds } = buildExpenseFilter(filter);
   const rows = await select<
-    ExpenseRow & { vendor_name: string | null; main_category: string | null; category_count: number }
+    ExpenseRow & { vendor_name: string | null; main_category: string | null; category_count: number; paid_cent: number }
   >(
     `SELECT e.*, v.name AS vendor_name,
+            (SELECT COALESCE(SUM(p.amount_cent), 0) FROM expense_payments p WHERE p.expense_id = e.id) AS paid_cent,
             ${categories ? CATEGORY_COLUMNS_SQL : "NULL AS main_category, 0 AS category_count"}
      FROM expenses e
      LEFT JOIN vendors v ON v.id = e.vendor_id
@@ -190,6 +209,7 @@ export async function listExpenses(
   return rows.map((r) => ({
     ...mapExpense(r),
     vendorName: r.vendor_name ?? MISSING_NAME,
+    paidCent: r.paid_cent,
     mainCategory: r.main_category,
     extraCategoryCount: Math.max(r.category_count - 1, 0),
   }));
@@ -220,9 +240,10 @@ export async function listExpenseListCategories(): Promise<string[]> {
   return rows.map((r) => r.category);
 }
 
+/** Free-text categories typed in so far; a curated category's name is offered by its own picker, under its current name. */
 export async function listCategories(): Promise<string[]> {
   const rows = await select<{ category: string }>(
-    "SELECT DISTINCT category FROM expense_items WHERE category IS NOT NULL AND category != '' ORDER BY category COLLATE NOCASE ASC",
+    "SELECT DISTINCT category FROM expense_items WHERE category_id IS NULL AND category IS NOT NULL AND category != '' ORDER BY category COLLATE NOCASE ASC",
   );
   return rows.map((r) => r.category);
 }
@@ -237,7 +258,6 @@ function writeItems(expenseId: number, items: ExpenseItemInput[]): Promise<void>
 
 export type CreateExpenseOptions = {
   zugferdExtracted?: boolean;
-  initialStatus?: ExpenseStatus;
 };
 
 export async function createExpense(
@@ -254,8 +274,8 @@ export async function createExpense(
     `INSERT INTO expenses
       (number, internal_number, vendor_id, vendor_snapshot, issue_date, due_date,
        status, subtotal, vat_amount, total, currency,
-       is_reverse_charge, reverse_charge_type, zugferd_extracted, pdf_path, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?)`,
+       is_reverse_charge, reverse_charge_type, supply_kind, zugferd_extracted, pdf_path, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', ?, ?, ?, ?, ?, ?)`,
     [
       input.number,
       internalNumber,
@@ -263,12 +283,13 @@ export async function createExpense(
       JSON.stringify(snapshot),
       input.issueDate,
       input.dueDate,
-      opts.initialStatus ?? "open",
+      "open",
       totals.subtotal,
       totals.vatAmount,
       totals.total,
       isReverseCharge ? 1 : 0,
       input.reverseChargeType,
+      storedSupplyKind(input),
       opts.zugferdExtracted ? 1 : 0,
       input.pdfPath,
       input.notes,
@@ -282,8 +303,8 @@ export async function updateExpense(id: number, input: ExpenseFormInput): Promis
   assertQuantities(input.items);
   const existing = await getExpense(id);
   if (!existing) throw new Error(`Ausgabe ${id} nicht gefunden.`);
-  if (existing.expense.status === "paid" || existing.expense.status === "cancelled") {
-    throw new Error("Bezahlte oder stornierte Ausgaben sind unveränderlich.");
+  if (hasPayments(existing.expense.status) || existing.expense.status === "cancelled") {
+    throw new Error("Bezahlte oder stornierte Ausgaben sind unveränderlich. Entferne erst die Zahlungen.");
   }
   const isReverseCharge = input.reverseChargeType !== "none";
   const totals = computeTotals(input.items, { isReverseCharge });
@@ -298,7 +319,7 @@ export async function updateExpense(id: number, input: ExpenseFormInput): Promis
       number = ?, vendor_id = ?, vendor_snapshot = ?,
       issue_date = ?, due_date = ?,
       subtotal = ?, vat_amount = ?, total = ?,
-      is_reverse_charge = ?, reverse_charge_type = ?,
+      is_reverse_charge = ?, reverse_charge_type = ?, supply_kind = ?,
       pdf_path = ?, notes = ?, updated_at = unixepoch()
      WHERE id = ?`,
     [
@@ -312,6 +333,7 @@ export async function updateExpense(id: number, input: ExpenseFormInput): Promis
       totals.total,
       isReverseCharge ? 1 : 0,
       input.reverseChargeType,
+      storedSupplyKind(input),
       input.pdfPath,
       input.notes,
       id,
@@ -323,21 +345,17 @@ export async function updateExpense(id: number, input: ExpenseFormInput): Promis
 export async function deleteExpense(id: number): Promise<void> {
   const existing = await getExpense(id);
   if (!existing) return;
-  if (existing.expense.status === "paid") {
-    throw new Error("Bezahlte Ausgaben können nicht gelöscht werden — bitte stornieren.");
+  if (hasPayments(existing.expense.status)) {
+    throw new Error("Bezahlte Ausgaben können nicht gelöscht werden. Entferne erst die Zahlungen.");
   }
   // expense_items has no FK cascade to expenses.
   await execute("DELETE FROM expense_items WHERE expense_id = ?", [id]);
   await execute("DELETE FROM expenses WHERE id = ?", [id]);
 }
 
+/** Records one payment of what is still open, on `paidDate` (today by default). */
 export async function markExpensePaid(id: number, paidDate?: number): Promise<void> {
-  const ts = paidDate ?? nowUnix();
-  await execute(
-    `UPDATE expenses SET status = 'paid', paid_date = ?, updated_at = unixepoch()
-     WHERE id = ? AND status IN ('open','draft')`,
-    [ts, id],
-  );
+  await payExpenseInFull(id, paidDate ?? nowUnix());
 }
 
 export async function recordExpenseValidation(
@@ -351,11 +369,14 @@ export async function recordExpenseValidation(
   );
 }
 
+/** Only an expense without payments can be cancelled; a paid one keeps its payments in the EÜR. */
 export async function cancelExpense(id: number): Promise<void> {
-  await execute(
-    "UPDATE expenses SET status = 'cancelled', updated_at = unixepoch() WHERE id = ?",
-    [id],
-  );
+  const existing = await getExpense(id);
+  if (!existing) throw new Error(`Ausgabe ${id} nicht gefunden.`);
+  if (hasPayments(existing.expense.status)) {
+    throw new Error("Bezahlte Ausgaben lassen sich nicht stornieren. Entferne erst die Zahlungen.");
+  }
+  await execute("UPDATE expenses SET status = 'cancelled', updated_at = unixepoch() WHERE id = ?", [id]);
 }
 
 // --- Export helpers ---
@@ -365,6 +386,8 @@ export type ExpenseForExport = {
   items: ExpenseItem[];
   vendorName: string;
   vendorVatId: string | null;
+  /** Status at the expense's date; a Kleinunternehmer could not deduct its input VAT. */
+  isKleinunternehmer: boolean;
 };
 
 async function loadItemsByExpense(expenseIds: number[]): Promise<Map<number, ExpenseItem[]>> {
@@ -388,10 +411,10 @@ export async function loadExpensesForExport(
   opts: { includeCancelled?: boolean } = {},
 ): Promise<ExpenseForExport[]> {
   const statusFilter = opts.includeCancelled
-    ? "status IN ('open','paid','cancelled')"
-    : "status IN ('open','paid')";
-  const rows = await select<ExpenseRow>(
-    `SELECT * FROM expenses
+    ? "status IN ('open','partial','paid','cancelled')"
+    : "status IN ('open','partial','paid')";
+  const rows = await select<ExpenseRow & { kleinunternehmer_at_issue: number }>(
+    `SELECT *, ${kleinunternehmerAtSql("expenses.issue_date")} AS kleinunternehmer_at_issue FROM expenses
      WHERE ${statusFilter}
        AND issue_date >= ? AND issue_date <= ?
      ORDER BY issue_date ASC, id ASC`,
@@ -407,6 +430,7 @@ export async function loadExpensesForExport(
       items: itemsByExpense.get(r.id) ?? [],
       vendorName: vendor.name ?? MISSING_NAME,
       vendorVatId: vendor.vatId ?? null,
+      isKleinunternehmer: r.kleinunternehmer_at_issue === 1,
     };
   });
 }

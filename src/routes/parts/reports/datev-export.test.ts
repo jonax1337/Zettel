@@ -82,7 +82,7 @@ describe("resolveItemAccounts", () => {
       { categoryId: null, datevAccount: null },
       { categoryId: 99, datevAccount: null },
     ];
-    expect(resolveItemAccounts(items, categories, "SKR03")).toEqual(items);
+    expect(resolveItemAccounts(items, categories, "SKR03")).toEqual(items.map((item) => ({ ...item, euerKz: null })));
   });
 
   it("keeps the account empty when the category has none for this SKR", () => {
@@ -106,5 +106,42 @@ describe("describeExportCounts", () => {
   it("omits a kind without documents", () => {
     expect(describeExportCounts(2, 0)).toBe("2 Rechnungen");
     expect(describeExportCounts(0, 1)).toBe("1 Ausgabe");
+  });
+
+  it("names Vorgänge as a third kind", () => {
+    expect(describeExportCounts(1, 0, 3)).toBe("1 Rechnung + 3 Vorgänge");
+    expect(describeExportCounts(0, 0, 1)).toBe("1 Vorgang");
+  });
+});
+describe("withAssetAccount", () => {
+  const items = [
+    { datevAccount: "0490", euerKz: "AV" },
+    { datevAccount: "4930", euerKz: "229" },
+  ];
+
+  it("books the asset positions of an expense with one asset on its account", async () => {
+    const { withAssetAccount } = await import("./datev-export");
+    const { SKR03, SKR04 } = await import("$lib/export/datev");
+    const car = [{ group: "vehicle" as const, method: "linear" as const }];
+    expect(withAssetAccount(items, car, SKR03).map((i) => i.datevAccount)).toEqual(["0320", "4930"]);
+    expect(withAssetAccount(items, car, SKR04).map((i) => i.datevAccount)).toEqual(["0520", "4930"]);
+  });
+
+  it("keeps the category account with several assets", async () => {
+    const { withAssetAccount } = await import("./datev-export");
+    const { SKR03 } = await import("$lib/export/datev");
+    const two = [
+      { group: "vehicle" as const, method: "linear" as const },
+      { group: "office" as const, method: "linear" as const },
+    ];
+    expect(withAssetAccount(items, two, SKR03)).toEqual(items);
+  });
+});
+
+describe("describeExportCounts with assets", () => {
+  it("names the assets last", async () => {
+    const { describeExportCounts } = await import("./datev-export");
+    expect(describeExportCounts(1, 0, 0, 0, 2)).toBe("1 Rechnung + 2 Anlagegüter");
+    expect(describeExportCounts(0, 1, 0, 0, 0, 2)).toBe("1 Ausgabe + 2 Skonti");
   });
 });

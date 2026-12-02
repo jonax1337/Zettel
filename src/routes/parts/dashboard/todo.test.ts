@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FollowUpItem } from "$lib/dashboard/queries";
+import type { VatPeriod } from "$lib/reports/vat-period";
+import type { ZmPeriod } from "$lib/reports/zm";
 import { toUnix } from "$lib/utils/date";
 import { buildTodoItems, type TodoSources } from "./todo";
 
@@ -11,10 +13,19 @@ const NOTHING: TodoSources = {
   overdue: { count: 0, total: 0 },
   oldestDaysOverdue: null,
   dueTemplates: [],
+  dueExpenseTemplates: [],
   expiringOffersCount: 0,
   followUps: [],
   drafts: { count: 0, total: 0, unconvertedCount: 0 },
   unbilled: { minutes: 0, amountCent: 0, projectCount: 0 },
+  kleinunternehmer: null,
+  openBankBookings: 0,
+  inboxReceipts: 0,
+  vatReturns: { unfiled: [], changed: [] },
+  changedEuerYears: [],
+  changedVatReturnYears: [],
+  specialPrepayment: null,
+  zm: { unfiled: [], changed: [], filed: [] },
 };
 
 const todo = (overrides: Partial<TodoSources>) => buildTodoItems({ ...NOTHING, ...overrides });
@@ -32,6 +43,53 @@ const followUp = (overrides: Partial<FollowUpItem>): FollowUpItem => ({
 describe("buildTodoItems", () => {
   it("has nothing to list when there is nothing to do", () => {
     expect(todo({})).toEqual([]);
+  });
+
+  describe("Kleinunternehmer limits", () => {
+    const turnover = (currentYearCent: number, priorYearCent = 0) => ({ year: 2026, currentYearCent, priorYearCent });
+    const limitItem = (currentYearCent: number, priorYearCent = 0) =>
+      todo({ kleinunternehmer: turnover(currentYearCent, priorYearCent) });
+
+    it("stays quiet up to 25.000 € and below 80 % of 100.000 €", () => {
+      expect(limitItem(2_500_000)).toEqual([]);
+      expect(limitItem(1_000_000, 2_500_000)).toEqual([]);
+    });
+
+    it("announces the Regelbesteuerung for next year above 25.000 €, with the founding-year rule", () => {
+      const [item] = limitItem(2_500_001);
+      expect(item).toMatchObject({ urgency: "calm", title: "Umsatz 2026 über 25.000 €: ab 1.1.2027 gilt die Regelbesteuerung" });
+      expect(item.detail).toContain("Gründungsjahr");
+    });
+
+    it("warns from 80 % of 100.000 € and leads to the tax settings", () => {
+      const [item] = limitItem(8_000_000);
+      expect(item).toMatchObject({
+        urgency: "due",
+        title: "Umsatz 2026 bei 80 % der Grenze von 100.000 €",
+        action: { kind: "link", label: "Ansehen", href: "/settings/tax" },
+      });
+    });
+
+    it("still counts exactly 100.000 € as within the limit", () => {
+      expect(limitItem(10_000_000)[0]).toMatchObject({ urgency: "due", title: "Umsatz 2026 bei 100 % der Grenze von 100.000 €" });
+    });
+
+    it("asks to record the switch once 100.000 € are exceeded", () => {
+      expect(limitItem(10_000_001)[0]).toMatchObject({
+        urgency: "late",
+        title: "Umsatz 2026 über 100.000 €: die Kleinunternehmerregelung ist beendet",
+        action: { kind: "link", label: "Wechsel erfassen", href: "/settings/tax" },
+      });
+    });
+
+    it("puts a previous year above 25.000 € first: the status already ended on 1 January", () => {
+      const items = limitItem(9_000_000, 2_500_001);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        urgency: "late",
+        title: "Umsatz 2025 über 25.000 €: seit 1. Januar gilt die Regelbesteuerung",
+      });
+    });
   });
 
   it("words overdue invoices with sum and age of the oldest, and leads to the reminders", () => {
@@ -69,6 +127,24 @@ describe("buildTodoItems", () => {
     expect(items[0].action).toEqual({ kind: "generate", label: "Jetzt erzeugen", recurringId: 7 });
   });
 
+  it("offers to generate each due recurring expense, apart from the series and with its own id", () => {
+    const items = todo({
+      dueTemplates: [{ id: 7, name: "Support", customerName: "Nordlicht", nextDueDate: midnight(11, 27) }],
+      dueExpenseTemplates: [
+        { id: 7, name: "Büromiete", vendorName: "Vermieter GmbH", totalCent: 85_000, nextDueDate: midnight(11, 24) },
+        { id: 8, name: "Hosting", vendorName: "Host AG", totalCent: 1_190, nextDueDate: midnight(12, 4) },
+      ],
+    });
+
+    expect(items.map((i) => [i.id, i.urgency, i.title])).toEqual([
+      ["recurring-expense-7", "late", "Wiederkehrende Ausgabe „Büromiete“ ist seit 3 Tagen fällig"],
+      ["recurring-7", "due", "Serie „Support“ ist heute fällig"],
+      ["recurring-expense-8", "due", "Wiederkehrende Ausgabe „Hosting“ ist am 4.12.2026 fällig"],
+    ]);
+    expect(items[0].detail).toMatch(/^Vermieter GmbH · 850,00\s€$/);
+    expect(items[0].action).toEqual({ kind: "generate-expense", label: "Jetzt erzeugen", recurringExpenseId: 7 });
+  });
+
   it("words expiring offers in singular and plural", () => {
     expect(todo({ expiringOffersCount: 1 })[0].title).toBe("1 Angebot läuft bald ab");
     expect(todo({ expiringOffersCount: 2 })[0].title).toBe("2 Angebote laufen bald ab");
@@ -102,6 +178,27 @@ describe("buildTodoItems", () => {
     expect(item.detail).toMatch(/^zusammen 1\.186,03\s€, 1 ohne Wechselkurs nicht in der Summe$/);
   });
 
+  it("asks to assign open bank bookings and leads to the bank page", () => {
+    const [item] = todo({ openBankBookings: 3 });
+
+    expect(item).toMatchObject({
+      title: "3 Kontoumsätze sind noch nicht zugeordnet",
+      action: { kind: "link", href: "/bank-import" },
+    });
+    expect(todo({ openBankBookings: 1 })[0].title).toBe("1 Kontoumsatz ist noch nicht zugeordnet");
+  });
+
+  it("asks to capture receipts waiting in the Eingang folder", () => {
+    const [item] = todo({ inboxReceipts: 2 });
+
+    expect(item).toMatchObject({
+      title: "2 Belege warten im Eingangsordner",
+      urgency: "calm",
+      action: { kind: "link", href: "/expenses" },
+    });
+    expect(todo({ inboxReceipts: 1 })[0].title).toBe("1 Beleg wartet im Eingangsordner");
+  });
+
   it("orders by urgency and keeps the order within one urgency", () => {
     const items = todo({
       drafts: { count: 1, total: 100, unconvertedCount: 0 },
@@ -117,5 +214,135 @@ describe("buildTodoItems", () => {
       "follow-up-customer-1",
       "invoice-drafts",
     ]);
+  });
+
+  describe("Voranmeldungen", () => {
+    const quarter = (index: number, year = 2026): VatPeriod => ({ year, kind: "quarter", index });
+    const october: VatPeriod = { year: 2026, kind: "month", index: 10 };
+    const unfiled = (...returns: { period: VatPeriod; dueDate: number }[]) => todo({ vatReturns: { unfiled: returns, changed: [] } });
+
+    it("lists one coming due with its date and opens its period", () => {
+      const [item] = unfiled({ period: october, dueDate: midnight(11, 27) });
+      expect(item).toMatchObject({
+        urgency: "due",
+        title: "UStVA Oktober 2026 bis 27.11.2026 abgeben",
+        action: { kind: "link", label: "Öffnen", href: "/reports/ustva?year=2026&period=10" },
+      });
+    });
+
+    it("calls a single missed one late", () => {
+      const [item] = unfiled({ period: october, dueDate: midnight(11, 10) });
+      expect(item).toMatchObject({ urgency: "late", title: "UStVA Oktober 2026 war am 10.11.2026 fällig" });
+      expect(item.detail).toContain("vermerke die Abgabe");
+    });
+
+    it("puts several missed ones into one item that starts at the oldest", () => {
+      const items = unfiled(
+        { period: quarter(1), dueDate: midnight(4, 10) },
+        { period: quarter(2), dueDate: midnight(7, 10) },
+        { period: quarter(3), dueDate: midnight(10, 12) },
+      );
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        urgency: "late",
+        title: "3 Voranmeldungen ohne Abgabevermerk",
+        detail: "Q1 2026, Q2 2026, Q3 2026",
+        action: { href: "/reports/ustva?year=2026&period=1" },
+      });
+    });
+
+    it("asks for a corrected Voranmeldung when filed figures changed", () => {
+      const [item] = todo({ vatReturns: { unfiled: [], changed: [quarter(2)] } });
+      expect(item).toMatchObject({
+        urgency: "late",
+        title: "UStVA Q2 2026 hat sich seit der Abgabe geändert",
+        action: { label: "Prüfen", href: "/reports/ustva?year=2026&period=2" },
+      });
+      expect(item.detail).toContain("berichtigte Voranmeldung");
+    });
+
+    it("puts several changed ones into one item", () => {
+      const items = todo({ vatReturns: { unfiled: [], changed: [quarter(1), quarter(2)] } });
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ urgency: "late", title: "2 abgegebene Voranmeldungen haben sich geändert" });
+      expect(items[0].detail).toMatch(/^Q1 2026, Q2 2026\./);
+    });
+  });
+
+  describe("filed Umsatzsteuererklärung", () => {
+    it("names each year whose figures changed after the filing and opens it", () => {
+      const [item] = todo({ changedVatReturnYears: [2025] });
+      expect(item).toMatchObject({
+        urgency: "late",
+        title: "Umsatzsteuererklärung 2025 hat sich seit der Abgabe geändert",
+        action: { kind: "link", label: "Prüfen", href: "/reports/vat-return?year=2025" },
+      });
+    });
+  });
+
+  describe("Sondervorauszahlung", () => {
+    it("asks for the Anmeldung until its date and opens the UStVA of the year", () => {
+      const [item] = todo({ specialPrepayment: { year: 2026, dueDate: midnight(12, 10) } });
+      expect(item).toMatchObject({
+        urgency: "due",
+        title: "Sondervorauszahlung 2026 bis 10.12.2026 anmelden",
+        action: { kind: "link", label: "Öffnen", href: "/reports/ustva?year=2026&period=1" },
+      });
+      expect(item.detail).toContain("Ein Elftel der Vorauszahlungen 2025");
+    });
+
+    it("calls it late after its date", () => {
+      const [item] = todo({ specialPrepayment: { year: 2026, dueDate: midnight(2, 10) } });
+      expect(item).toMatchObject({ urgency: "late", title: "Sondervorauszahlung 2026 war am 10.2.2026 fällig" });
+    });
+  });
+
+  describe("filed Anlage EÜR", () => {
+    it("names each year whose figures changed after the filing and opens it", () => {
+      const items = todo({ changedEuerYears: [2024, 2025] });
+      expect(items.map((item) => [item.urgency, item.title, item.action])).toEqual([
+        ["late", "Anlage EÜR 2024 hat sich seit der Abgabe geändert", { kind: "link", label: "Prüfen", href: "/reports/euer?year=2024" }],
+        ["late", "Anlage EÜR 2025 hat sich seit der Abgabe geändert", { kind: "link", label: "Prüfen", href: "/reports/euer?year=2025" }],
+      ]);
+    });
+  });
+});
+
+describe("Zusammenfassende Meldungen", () => {
+  const q3: ZmPeriod = { year: 2026, firstMonth: 7, lastMonth: 9 };
+  const zmTodo = (zm: Partial<TodoSources["zm"]>) => todo({ zm: { unfiled: [], changed: [], filed: [], ...zm } });
+
+  it("lists one coming due and opens its period by its last month", () => {
+    const [item] = zmTodo({ unfiled: [{ period: q3, dueDate: midnight(11, 27) }] });
+    expect(item).toMatchObject({
+      urgency: "due",
+      title: "ZM Q3 2026 bis 27.11.2026 abgeben",
+      action: { kind: "link", label: "Öffnen", href: "/reports/zm?year=2026&month=9" },
+    });
+  });
+
+  it("calls a missed one late and gathers several", () => {
+    const [single] = zmTodo({ unfiled: [{ period: q3, dueDate: midnight(10, 26) }] });
+    expect(single).toMatchObject({ urgency: "late", title: "ZM Q3 2026 war am 26.10.2026 fällig" });
+
+    const months = [7, 8].map((m): ZmPeriod => ({ year: 2026, firstMonth: m, lastMonth: m }));
+    const items = zmTodo({ unfiled: months.map((period, i) => ({ period, dueDate: midnight(8 + i, 25) })) });
+    expect(items).toEqual([
+      expect.objectContaining({
+        urgency: "late",
+        title: "2 Zusammenfassende Meldungen ohne Abgabevermerk",
+        detail: "Juli 2026, August 2026",
+      }),
+    ]);
+  });
+
+  it("asks for a correction when the filed lines changed", () => {
+    const [item] = zmTodo({ changed: [q3] });
+    expect(item).toMatchObject({
+      urgency: "late",
+      title: "ZM Q3 2026 hat sich seit der Abgabe geändert",
+      action: { label: "Prüfen", href: "/reports/zm?year=2026&month=9" },
+    });
+    expect(item.detail).toContain("innerhalb eines Monats");
   });
 });

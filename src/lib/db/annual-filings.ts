@@ -1,0 +1,127 @@
+import type { VatFilingChannel } from "./vat-filings";
+import { insert, select } from "./client";
+
+/**
+ * The annual returns Zettel records filings for: the Anlage EÜR, the Umsatzsteuererklärung and the
+ * Anmeldung of the Sondervorauszahlung under a Dauerfristverlängerung.
+ */
+export type AnnualReturnKind = "euer" | "vat_return" | "vat_special_prepayment";
+
+/** How the return reached the Finanzamt; Mein ELSTER takes no file upload for annual returns. */
+export type AnnualFilingChannel = Exclude<VatFilingChannel, "elster_upload">;
+
+export const ANNUAL_FILING_CHANNEL_LABELS: Record<AnnualFilingChannel, string> = {
+  elster_form: "Mein ELSTER, Formular ausgefüllt",
+  tax_advisor: "über die Steuerberatung",
+  other: "anders",
+};
+
+/** The figures a filing records: what the return showed when it was filed. */
+export type AnnualFiledValues = {
+  /**
+   * The figure the return ends with: the taxable profit (Kz 219) for the EÜR, the remaining Umsatzsteuer (Kz 816)
+   * for the Umsatzsteuererklärung, the amount (Kz 38) for a Sondervorauszahlung.
+   */
+  resultCent: number;
+  /** Cents per Kennzahl. */
+  kennzahlen: Record<string, number>;
+};
+
+/** A filed annual return, as recorded; rows never change (`annual_filings` is append-only). */
+export type AnnualFiling = AnnualFiledValues & {
+  id: number;
+  kind: AnnualReturnKind;
+  year: number;
+  filedAt: number;
+  channel: AnnualFilingChannel;
+  isCorrection: boolean;
+  transferTicket: string | null;
+  /** Below the documents root, with forward slashes. */
+  protocolPath: string | null;
+  note: string | null;
+  createdAt: number;
+};
+
+export type NewAnnualFiling = AnnualFiledValues & {
+  kind: AnnualReturnKind;
+  year: number;
+  filedAt: number;
+  channel: AnnualFilingChannel;
+  transferTicket: string | null;
+  protocolPath: string | null;
+  note: string | null;
+};
+
+type AnnualFilingRow = {
+  id: number;
+  kind: AnnualReturnKind;
+  year: number;
+  filed_at: number;
+  channel: AnnualFilingChannel;
+  is_correction: number;
+  result_cent: number;
+  kennzahlen: string;
+  transfer_ticket: string | null;
+  protocol_path: string | null;
+  note: string | null;
+  created_at: number;
+};
+
+function mapFiling(r: AnnualFilingRow): AnnualFiling {
+  return {
+    id: r.id,
+    kind: r.kind,
+    year: r.year,
+    filedAt: r.filed_at,
+    channel: r.channel,
+    isCorrection: r.is_correction === 1,
+    resultCent: r.result_cent,
+    kennzahlen: JSON.parse(r.kennzahlen) as Record<string, number>,
+    transferTicket: r.transfer_ticket,
+    protocolPath: r.protocol_path,
+    note: r.note,
+    createdAt: r.created_at,
+  };
+}
+
+/** The filings of a return in the order they were recorded; the last one is what the Finanzamt has now. */
+export async function listAnnualFilings(kind: AnnualReturnKind, year: number): Promise<AnnualFiling[]> {
+  const rows = await select<AnnualFilingRow>(
+    "SELECT * FROM annual_filings WHERE kind = ? AND year = ? ORDER BY id ASC",
+    [kind, year],
+  );
+  return rows.map(mapFiling);
+}
+
+/** The filing the Finanzamt has now for each year with one, by year. */
+export async function latestAnnualFilings(kind: AnnualReturnKind): Promise<Map<number, AnnualFiling>> {
+  const rows = await select<AnnualFilingRow>("SELECT * FROM annual_filings WHERE kind = ? ORDER BY id ASC", [kind]);
+  // Recording order decides, as in listAnnualFilings: a later row replaces an earlier one.
+  return new Map(rows.map((r) => [r.year, mapFiling(r)]));
+}
+
+function blankToNull(text: string | null): string | null {
+  return text?.trim() ? text.trim() : null;
+}
+
+/** Records a filing; every one after the first for its year is a correction. */
+export async function recordAnnualFiling(filing: NewAnnualFiling): Promise<number> {
+  const earlier = await listAnnualFilings(filing.kind, filing.year);
+  return await insert(
+    `INSERT INTO annual_filings
+       (kind, year, filed_at, channel, is_correction, result_cent, kennzahlen, transfer_ticket, protocol_path, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      filing.kind,
+      filing.year,
+      filing.filedAt,
+      filing.channel,
+      earlier.length > 0 ? 1 : 0,
+      filing.resultCent,
+      JSON.stringify(filing.kennzahlen),
+      blankToNull(filing.transferTicket),
+      filing.protocolPath,
+      blankToNull(filing.note),
+    ],
+  );
+}

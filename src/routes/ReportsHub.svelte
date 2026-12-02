@@ -2,12 +2,11 @@
   import { link } from "svelte-spa-router";
   import { ChevronRight } from "$lib/brand-icons";
   import { REPORT_PAGES } from "$lib/navigation";
-  import { loadSettings } from "$lib/db/queries";
   import { computeTaxRücklage, type TaxRücklageResult } from "$lib/dashboard/tax";
   import { loadDefaultPeriod } from "$lib/dashboard/period";
   import { buildEuerReport } from "$lib/reports/euer-load";
   import type { EuerReport } from "$lib/reports/euer";
-  import { buildUstvaReport, summarizeUstva, type Quarter, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
+  import { loadUstvaContaining, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
   import { nowUnix } from "$lib/utils/date";
   import { createQueryState } from "./parts/entity/query-state.svelte";
   import { euerFigure, reserveFigure, ustvaFigure, type ReportFigure } from "./parts/reports/hub-figures";
@@ -22,13 +21,8 @@
 
   const now = new Date();
   const year = now.getFullYear();
-  const quarter = (Math.floor(now.getMonth() / 3) + 1) as Quarter;
 
-  const ustva = createQueryState<{ report: UstvaReport; summary: UstvaSummary } | null>(null, async () => {
-    const { vatAccounting, isKleinunternehmer } = await loadSettings();
-    const report = await buildUstvaReport(year, quarter, vatAccounting);
-    return { report, summary: summarizeUstva(report, isKleinunternehmer) };
-  });
+  const ustva = createQueryState<{ report: UstvaReport; summary: UstvaSummary } | null>(null, () => loadUstvaContaining(now));
   const euer = createQueryState<EuerReport | null>(null, () => buildEuerReport(year));
   const reserve = createQueryState<TaxRücklageResult | null>(null, () =>
     computeTaxRücklage(taxYearOfPeriod(loadDefaultPeriod())),
@@ -62,8 +56,8 @@
 
 <ReportsShell active="/reports">
   <Notice>
-    Zettel rechnet aus deinen erfassten Belegen und ersetzt keine Steuerberatung. Die Werte sind zum Abtippen in ELSTER
-    gedacht, einen Upload gibt es nicht.
+    Zettel rechnet aus deinen erfassten Belegen und ersetzt keine Steuerberatung. Abgeben musst du selbst: die UStVA als
+    XML-Datei in Mein ELSTER, die Anlage EÜR, die Umsatzsteuererklärung und die Zusammenfassende Meldung zum Abtippen.
   </Notice>
 
   <ul class="border-t border-line-strong">

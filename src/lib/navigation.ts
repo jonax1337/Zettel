@@ -1,11 +1,15 @@
 import {
+  Archive,
+  ArrowUpDown,
   BarChart3,
+  Building2,
   Clock,
   Download,
   FileInput,
   FileSpreadsheet,
   FileSignature,
   FileText,
+  FileUp,
   FileWarning,
   Landmark,
   LayoutDashboard,
@@ -55,7 +59,13 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Einkauf",
     items: [
-      { href: "/expenses", label: "Ausgaben", icon: FileInput, keywords: "eingangsrechnungen belege" },
+      {
+        href: "/expenses",
+        label: "Ausgaben",
+        icon: FileInput,
+        match: ["/recurring-expenses"],
+        keywords: "eingangsrechnungen belege",
+      },
     ],
   },
   {
@@ -73,6 +83,20 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Auswertungen",
         icon: BarChart3,
         match: ["/export", "/validate"],
+      },
+      {
+        href: "/transactions",
+        label: "Vorgänge",
+        icon: ArrowUpDown,
+        match: ["/flat-rates"],
+        keywords:
+          "sonstige einnahmen ausgaben ohne rechnung privatentnahme privateinlage steuerzahlung vorauszahlung erstattung finanzamt bar kasse",
+      },
+      {
+        href: "/assets",
+        label: "Anlagen",
+        icon: Building2,
+        keywords: "anlagevermögen anlageverzeichnis afa abschreibung aveür gwg sammelposten firmenwagen",
       },
       { href: "/bank-import", label: "Bank-Abgleich", icon: Landmark, keywords: "bank-import kontoauszug" },
     ],
@@ -103,6 +127,27 @@ export const REPORT_PAGES: ReportPage[] = [
     icon: FileSpreadsheet,
   },
   {
+    href: "/reports/vat-return",
+    label: "Umsatzsteuererklärung",
+    description: "Umsatzsteuer des Jahres in der Ordnung des Vordrucks, mit Abschlusszahlung.",
+    icon: FileSignature,
+    keywords: "ust jahreserklärung umsatzsteuer jahr ust 2 a",
+  },
+  {
+    href: "/reports/zm",
+    label: "Zusammenfassende Meldung",
+    description: "Innergemeinschaftliche Lieferungen und Leistungen je USt-IdNr. für das BZSt.",
+    icon: FileUp,
+    keywords: "zm bzst eu reverse charge ust-idnr innergemeinschaftlich",
+  },
+  {
+    href: "/reports/year-end",
+    label: "Jahresabschluss",
+    description: "Prüfliste vor der Anlage EÜR, Ergebnis des Jahres und Jahresarchiv mit Prüfsummen.",
+    icon: Archive,
+    keywords: "jahr abschließen jahresarchiv archiv prüfsummen gobd",
+  },
+  {
     href: "/reports/taxes",
     label: "Steuer-Rücklage",
     description: "Wie viel du für Steuern zurücklegen solltest.",
@@ -129,10 +174,33 @@ const INVOICE_SUBPAGES: NavItem[] = [
   { href: "/recurring", label: "Wiederkehrende Rechnungen", icon: Repeat, keywords: "serien abo" },
 ];
 
+/** The tab next to "Ausgaben". */
+const EXPENSE_SUBPAGES: NavItem[] = [
+  {
+    href: "/recurring-expenses",
+    label: "Wiederkehrende Ausgaben",
+    icon: Repeat,
+    keywords: "miete abo abonnement serien vorlagen dauerrechnung",
+  },
+];
+
+/** The tab next to "Vorgänge". */
+const TRANSACTION_SUBPAGES: NavItem[] = [
+  {
+    href: "/flat-rates",
+    label: "Pauschalen",
+    icon: ArrowUpDown,
+    keywords:
+      "homeoffice tagespauschale arbeitszimmer verpflegungsmehraufwand kilometer fahrtkosten entfernungspauschale pendlerpauschale firmenwagen dienstwagen 1-%-regel",
+  },
+];
+
 /** Every page the command palette's "Gehe zu" reaches: the sidebar plus the pages behind its entries. */
 export const PALETTE_DESTINATIONS: NavItem[] = [
   ...NAV_GROUPS.flatMap((group) => group.items),
   ...INVOICE_SUBPAGES,
+  ...EXPENSE_SUBPAGES,
+  ...TRANSACTION_SUBPAGES,
   ...REPORT_PAGES,
   SETTINGS_NAV_ITEM,
 ];
@@ -168,7 +236,13 @@ export const SETTINGS_PAGES = [
     label: "Steuern",
     group: "business",
     keywords:
-      "steuernummer ust-idnr umsatzsteuer kleinunternehmer kleinunternehmerregelung versteuerung rücklage vorauszahlung kirchensteuer anlage eür ausgabenkategorien",
+      "steuernummer ust-idnr umsatzsteuer kleinunternehmer kleinunternehmerregelung versteuerung rücklage kirchensteuer",
+  },
+  {
+    href: "/settings/categories",
+    label: "Ausgabenkategorien",
+    group: "business",
+    keywords: "kategorien ausgaben anlage eür zeile kennzahl datev konto skr03 skr04 archivieren",
   },
   {
     href: "/settings/documents",
@@ -214,4 +288,19 @@ export const CREATE_ACTIONS = [
   { href: "/customers/new", label: "Neuer Kunde", keywords: "kunde anlegen erstellen" },
   { href: "/expenses/new", label: "Neue Ausgabe", keywords: "eingangsrechnung beleg ausgabe erfassen" },
   { href: "/vendors/new", label: "Neuer Lieferant", keywords: "lieferant anlegen erstellen" },
+  {
+    href: "/transactions/new",
+    label: "Neuer Vorgang",
+    keywords: "vorgang erfassen privatentnahme einlage steuerzahlung bar einnahme ohne rechnung",
+  },
+  {
+    href: "/assets/new",
+    label: "Neues Anlagegut",
+    keywords: "anlagegut erfassen anlagevermögen afa abschreibung gwg sammelposten",
+  },
+  {
+    href: "/flat-rates/new",
+    label: "Neue Pauschale",
+    keywords: "pauschale erfassen homeoffice verpflegung kilometer fahrten entfernungspauschale firmenwagen",
+  },
 ] as const;

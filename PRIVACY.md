@@ -18,7 +18,9 @@ Die **generierten PDFs und Backups** liegen unter einem Dokumente-Root im Ordner
 - Sandbox: `<Dokumente>/Zettel-Sandbox`
 - Eigener Mandant: `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>`
 
-Darunter liegen `Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/` (eingelesene Lieferanten-PDFs, der Ordnername ist unverändert) und `Backups/`.
+Darunter liegen `Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/` (eingelesene Belege von Lieferanten: PDF, E-Rechnung als XML oder Foto; der Ordnername ist unverändert), `Vorgaenge/<Jahr>/` (Belege von Vorgängen, nach dem Zahlungsjahr), `Eingang/` (der Eingangsordner: Belege, die noch nicht erfasst sind, aussortierte unter `Eingang/Aussortiert/`) und `Backups/`.
+
+**Texterkennung:** Fotos und gescannte PDFs liest Zettel mit der Texterkennung des Betriebssystems (Windows: `Windows.Media.Ocr`, macOS: Apple Vision). Sie läuft auf deinem Gerät; Zettel schickt kein Bild und keinen erkannten Text an einen Dienst. Den erkannten Text speichert Zettel nicht, nur die Werte, die du in der Ausgabe bestätigst.
 
 Die **PDF-Vorschau** von Entwürfen („PDF-Vorschau“ bei Rechnungs-, Stornorechnungs- und Angebotsentwürfen) schreibt ihre Dateien nicht dorthin, sondern in den Cache-Ordner der App unter `pdf-preview/`:
 
@@ -32,7 +34,7 @@ Die Vorschau ist kein Beleg: sie trägt auf jeder Seite „ENTWURF“, enthält 
 
 Im App-Daten-Verzeichnis liegen:
 
-- `zettel.db` — die SQLite-Datenbank mit Kunden, Lieferanten, Rechnungen, Angeboten, Ausgaben, Projekten und Zeiteinträgen, Einstellungen (inkl. Bankverbindung und Mail-Vorlagen), Änderungsprotokoll und Rechnungssiegeln
+- `zettel.db` — die SQLite-Datenbank mit Kunden, Lieferanten, Rechnungen, Angeboten, Ausgaben, Vorgängen, Pauschalen, Anlagen, Projekten und Zeiteinträgen, eingelesenen Kontoumsätzen, Kontoauszug-Salden und Bankkonten, Einstellungen (inkl. Bankverbindung und Mail-Vorlagen), Änderungsprotokoll und Rechnungssiegeln
 - `zettel-sandbox.db` — separate DB für den Sandbox-Modus (nur wenn aktiviert)
 - `sandbox.flag` — Marker-Datei für den aktiven Modus
 - `tenants.json` — Liste deiner Mandanten (Name und Pfad der jeweiligen Datenbank) und der aktive Mandant
@@ -47,7 +49,8 @@ Eigene Mandanten-Datenbanken können an einem von dir gewählten Ort liegen (z. 
 
 Für die GoBD-Nachvollziehbarkeit protokolliert Zettel Änderungen in der Datenbank:
 
-- **Änderungsprotokoll (`audit_log`):** Jede Änderung an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben, Kunden, Lieferanten und Einstellungen wird mit Zeitpunkt sowie **alten und neuen Werten** gespeichert. Dazu gehören auch personenbezogene Daten deiner Kunden und Lieferanten (z. B. Name, Anschrift, E-Mail) und deine Bankverbindung.
+- **Änderungsprotokoll (`audit_log`):** Jede Änderung an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben und ihren Zahlungen, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten, Kontoumsätzen und Kontoauszug-Salden wird mit Zeitpunkt sowie **alten und neuen Werten** gespeichert. Dazu gehören auch personenbezogene Daten deiner Kunden und Lieferanten (z. B. Name, Anschrift, E-Mail) und deine Bankverbindung.
+- **Kontoumsätze:** Ein eingelesener Kontoauszug wird vollständig gespeichert, mit Name, IBAN und Verwendungszweck der Gegenpartei, auch private Umsätze eines gemischt genutzten Kontos, die du als „kein Betriebsvorgang“ markierst. Sie stehen damit auch im Änderungsprotokoll. Von Auszügen im Format CAMT.053 oder MT940 speichert Zettel zusätzlich Anfangs- und Schlusssaldo je Auszug, damit die Saldenprüfung eine Lücke zwischen den Auszügen findet. Lies nur Auszüge der Konten ein, die du für das Geschäft brauchst.
 - **Rechnungssiegel (`invoice_seals`):** SHA-256-Hashes und Zeitpunkte zu ausgestellten Rechnungen.
 - Beide Tabellen sind **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen einzelner Zeilen. Das schützt vor Versehen und macht Änderungen sichtbar, die an der Hash-Kette vorbei erfolgen, ist aber kein kryptografischer Schutz (kein geheimer Schlüssel, kein externer Anker): Wer die Datenbank mit einem SQLite-Werkzeug bearbeitet, kann die Trigger entfernen und die Kette neu berechnen. Dagegen helfen Zugriffsschutz auf deinen Rechner und Backups an getrennten Orten.
 - **Ausnahme:** Eine Teil-Wiederherstellung des Bereichs Rechnungen entfernt die Trigger kurzzeitig, ersetzt `invoice_seals` durch die Siegel des Backups (Siegel, die nach dem Backup entstanden sind, gehen verloren) und stellt die Trigger wieder her. Das Änderungsprotokoll bleibt erhalten und erhält dafür einen Eintrag `restore`.
@@ -58,7 +61,7 @@ Das Änderungsprotokoll überlebt die Funktion „Daten löschen“ (Einstellung
 
 „Daten löschen“ entfernt außerdem nur Datensätze in der Datenbank. Nicht berührt werden:
 
-- die erzeugten PDFs (`Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/`) und alle Backups in `Backups/`
+- die erzeugten PDFs (`Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/`, `Vorgaenge/`) und alle Backups in `Backups/`
 - das **unverschlüsselte** Sicherheits-Backup `pre-wipe-…zip`, das Zettel vor dem Löschen in den Backup-Ordner schreibt; es enthält die Daten von vor dem Löschen im Klartext
 - die vorherige Datenbank `zettel.db.bak` nach einer Vollwiederherstellung
 
@@ -130,7 +133,7 @@ Zettel unterstützt dich dabei durch:
 - **Lokale Speicherung** — keine Auftragsverarbeitungsvereinbarung mit einem Cloud-Anbieter nötig
 - **Verschlüsselte Backups** (AES-256-GCM + Argon2id) — siehe `src-tauri/src/crypto.rs`
 - **Granulares Restore** und **Sandbox-Modus** zum Testen ohne Risiko für die Echtdaten
-- **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, das Änderungsprotokoll als CSV und die XRechnung-XML
+- **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, die UStVA als XML-Datei für Mein ELSTER (Zettel schickt sie nicht selbst ab), das Änderungsprotokoll als CSV und die XRechnung-XML
 
 ## Cookies, Tracking, Werbung
 

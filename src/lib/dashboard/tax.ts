@@ -1,11 +1,13 @@
-import { select } from "$lib/db/client";
+import { isKleinunternehmerAt, listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
-import { sumPrepaymentsForYear } from "$lib/db/tax-prepayments";
+import { sumTaxPaidForPeriodYear } from "$lib/db/transactions";
+import type { EuerReport } from "$lib/reports/euer";
+import { EUER_KZ } from "$lib/reports/euer-form";
+import { buildEuerReport } from "$lib/reports/euer-load";
+import { sumUstvaPayableOfYear } from "$lib/reports/ustva";
 import { marginalIncomeTax, type FilingStatus, type IncomeTaxResult } from "$lib/tax/income";
 import { estimateTradeTax, type TradeTaxResult } from "$lib/tax/trade";
 import { nowUnix } from "$lib/utils/date";
-import { REVENUE_AMOUNT_SQL, REVENUE_NET_SQL, REVENUE_VAT_SQL } from "./queries";
-import { deductibleExpenseCent, deductsExpensesGross } from "./reserve-expenses";
 import { resolveTaxYearWindow } from "./tax-year";
 
 export interface TaxScenario {
@@ -29,28 +31,32 @@ export interface TaxRücklageResult {
   year: number;
   daysElapsed: number;
   daysInYear: number;
+  /** Überschuss der Anlage EÜR bis heute (Zufluss und Abfluss, § 11 EStG). */
   profitYtdCent: number;
   projectedAnnualProfitCent: number;
-  /** Umsatz YTD brutto (Cent) — Basis für den Pauschal-Modus. */
-  revenueYtdGrossCent: number;
-  /** USt-Schuld YTD (Cent). 0 bei Kleinunternehmer. */
+  /** Betriebseinnahmen der EÜR bis heute (mit Umsatzsteuer, ohne deren Erstattungen) — Basis für den Pauschal-Modus. */
+  receiptsYtdCent: number;
+  /** Umsatzsteuer des Jahres laut den Voranmeldungen der begonnenen Zeiträume, vor Zahlungen. */
+  ustOwedYtdCent: number;
+  /** Für das Jahr schon ans Finanzamt gezahlte Umsatzsteuer, abzüglich Erstattungen (Vorgänge). */
+  ustPaidCent: number;
+  /** Noch offene Umsatzsteuer: ustOwedYtdCent − ustPaidCent, nicht unter 0. */
   ustSchuldYtdCent: number;
   /** Sonstige Einkünfte/Jahr (z. B. Brutto-Lohn aus Anstellung), zvE in Cent. */
   otherIncomeAnnualCent: number;
+  /** ESt- und GewSt-Zahlungen für das Jahr, abzüglich Erstattungen (Vorgänge). */
   prepaymentsCent: number;
   /** „Was wurde bisher ausgelöst?" — gerechnet aus YTD-Gewinn. */
   ytd: TaxScenario;
   /** „Was kommt aufs Jahr zu?" — gerechnet aus linearer Hochrechnung. */
   projected: TaxScenario;
-  /** Pauschal-Wert: `revenueYtdGrossCent × pauschal_tax_percent / 100`. */
+  /** Pauschal-Wert: `receiptsYtdCent × pauschal_tax_percent / 100`. */
   pauschalReserveCent: number;
   /** Differenz (Projected − Pauschal). Positiv = Detail höher. */
   pauschalDeltaCent: number;
   flags: {
     isFreelancer: boolean;
     isKleinunternehmer: boolean;
-    /** Ausgaben fließen brutto statt netto in den Gewinn (nur Kleinunternehmer). */
-    expensesDeductedGross: boolean;
     usePauschal: boolean;
     pauschalPercent: number;
   };
@@ -58,53 +64,33 @@ export interface TaxRücklageResult {
 
 const MAX_PAUSCHAL_PERCENT = 50;
 
-interface YearAggRow {
-  revenueNet: number;
-  revenueGross: number;
-  expenseNet: number;
-  expenseGross: number;
-  invoiceVat: number;
-  expenseVat: number;
+function amountOf(report: EuerReport, kz: string): number {
+  return report.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
 }
 
-async function loadYearAgg(yearStart: number, cutoff: number): Promise<YearAggRow> {
-  // Storno-Rechnungen sind in `invoices` mit negativem subtotal/vat/total
-  // gespeichert (siehe invoices.ts: `sign = isCreditNote ? -1 : 1`), daher
-  // nettet ein simples SUM(...) sie korrekt heraus. Fremdwährungsrechnungen
-  // fließen über ihren eingefrorenen EUR-Gegenwert ein (wie die Dashboard-KPIs).
-  // RC-Eingangsrechnungen (is_reverse_charge=1) ziehen keine Vorsteuer.
-  const inv = await select<{
-    revenue_net: number;
-    revenue_gross: number;
-    invoice_vat: number;
-  }>(
-    `SELECT
-       COALESCE(SUM(${REVENUE_NET_SQL}), 0) AS revenue_net,
-       COALESCE(SUM(${REVENUE_AMOUNT_SQL}), 0) AS revenue_gross,
-       COALESCE(SUM(${REVENUE_VAT_SQL}), 0) AS invoice_vat
-     FROM invoices
-     WHERE status IN ('sent','partial','paid')
-       AND issue_date >= ? AND issue_date <= ?`,
-    [yearStart, cutoff],
+/** What the Umsatzsteuer adds to the EÜR surplus: collected and refunded tax minus input tax and payments. */
+export function vatInSurplusCent(report: EuerReport): number {
+  return (
+    amountOf(report, EUER_KZ.incomeVat) +
+    amountOf(report, EUER_KZ.vatRefunded) -
+    amountOf(report, EUER_KZ.expenseInputVat) -
+    amountOf(report, EUER_KZ.vatPaid)
   );
-  const exp = await select<{ expense_net: number; expense_gross: number; expense_vat: number }>(
-    `SELECT
-       COALESCE(SUM(subtotal), 0) AS expense_net,
-       COALESCE(SUM(total), 0) AS expense_gross,
-       COALESCE(SUM(CASE WHEN is_reverse_charge = 1 THEN 0 ELSE vat_amount END), 0) AS expense_vat
-     FROM expenses
-     WHERE status IN ('open','paid')
-       AND issue_date >= ? AND issue_date <= ?`,
-    [yearStart, cutoff],
-  );
-  return {
-    revenueNet: Math.round(inv[0]?.revenue_net ?? 0),
-    revenueGross: Math.round(inv[0]?.revenue_gross ?? 0),
-    expenseNet: exp[0]?.expense_net ?? 0,
-    expenseGross: exp[0]?.expense_gross ?? 0,
-    invoiceVat: Math.round(inv[0]?.invoice_vat ?? 0),
-    expenseVat: exp[0]?.expense_vat ?? 0,
-  };
+}
+
+/**
+ * The year's profit, projected linearly from the days so far. The Umsatzsteuer in the surplus is
+ * not earned over the year: what was collected and not yet paid on goes out with the next
+ * Voranmeldung, so it is carried over as it is instead of being projected.
+ */
+export function projectAnnualProfitCent(
+  profitYtdCent: number,
+  vatInProfitCent: number,
+  daysElapsed: number,
+  daysInYear: number,
+): number {
+  const earnedCent = profitYtdCent - vatInProfitCent;
+  return Math.floor((earnedCent / daysElapsed) * daysInYear) + vatInProfitCent;
 }
 
 interface ScenarioInput {
@@ -147,32 +133,31 @@ function computeScenario(i: ScenarioInput): TaxScenario {
 }
 
 /**
- * @param year Steuerjahr (Default = aktuelles Kalenderjahr). Aggregiert wird
- *   Jan 1 → 31. Dez des Jahres, capped bei „jetzt" für laufende Jahre.
- *   Vergangene Jahre nehmen das volle Jahr, zukünftige Jahre fallen auf das
- *   aktuelle Datum zurück (zeigt dann nichts).
+ * @param year Steuerjahr (Default = aktuelles Kalenderjahr). Gerechnet wird die
+ *   Anlage EÜR vom 1. Januar bis heute bzw. bis zum Jahresende für vergangene
+ *   Jahre; zukünftige Jahre zeigen nichts.
  */
 export async function computeTaxRücklage(year?: number): Promise<TaxRücklageResult> {
-  const settings = await loadSettings();
-  const targetYear = year ?? new Date().getFullYear();
-  const { yearStart, cutoff, daysElapsed, daysInYear } = resolveTaxYearWindow(
-    targetYear,
-    nowUnix(),
-  );
+  const now = nowUnix();
+  const targetYear = year ?? new Date(now * 1000).getFullYear();
+  const { cutoff, daysElapsed, daysInYear } = resolveTaxYearWindow(targetYear, now);
+  // Payments count for the year they are for, not the year they were made in: a Q4 payment in
+  // January or a later Nachzahlung belongs to the past year, so the window is "until now", not the year.
+  const [settings, periods, euer, ustOwedCent, taxPaid] = await Promise.all([
+    loadSettings(),
+    listKleinunternehmerPeriods(),
+    buildEuerReport(targetYear, cutoff),
+    sumUstvaPayableOfYear(targetYear, cutoff),
+    sumTaxPaidForPeriodYear(targetYear, now),
+  ]);
 
-  const agg = await loadYearAgg(yearStart, cutoff);
-  const deductibleExpense = deductibleExpenseCent(
-    { netCent: agg.expenseNet, grossCent: agg.expenseGross },
-    settings,
-  );
-  const profitYtdCent = agg.revenueNet - deductibleExpense;
-  const projectedAnnualProfitCent = Math.floor((profitYtdCent / daysElapsed) * daysInYear);
+  const profitYtdCent = euer.surplusCent;
+  const projectedAnnualProfitCent = projectAnnualProfitCent(profitYtdCent, vatInSurplusCent(euer), daysElapsed, daysInYear);
 
-  const ustSchuldYtdCent = settings.isKleinunternehmer
-    ? 0
-    : Math.max(0, agg.invoiceVat - agg.expenseVat);
-
-  const prepaymentsCent = await sumPrepaymentsForYear(targetYear);
+  const ustPaidCent = taxPaid.vat;
+  // A received refund (negative payment) settles a credit balance; it must not turn into a debt.
+  const ustSchuldYtdCent = Math.max(0, ustOwedCent - ustPaidCent);
+  const prepaymentsCent = taxPaid.income_tax + taxPaid.trade_tax;
   const otherIncomeCent = Math.max(0, settings.otherIncomeAnnualCent);
   const isFreelancer = settings.legalForm === "freelancer";
 
@@ -190,11 +175,9 @@ export async function computeTaxRücklage(year?: number): Promise<TaxRücklageRe
   const ytd = computeScenario({ ...baseInput, profitCent: profitYtdCent });
   const projected = computeScenario({ ...baseInput, profitCent: projectedAnnualProfitCent });
 
+  const receiptsYtdCent = amountOf(euer, EUER_KZ.incomeSum) - amountOf(euer, EUER_KZ.vatRefunded);
   const pauschalPercent = Math.max(0, Math.min(MAX_PAUSCHAL_PERCENT, settings.pauschalTaxPercent));
-  const pauschalReserveCent = Math.max(
-    0,
-    Math.round((agg.revenueGross * pauschalPercent) / 100),
-  );
+  const pauschalReserveCent = Math.max(0, Math.round((receiptsYtdCent * pauschalPercent) / 100));
 
   return {
     year: targetYear,
@@ -202,7 +185,9 @@ export async function computeTaxRücklage(year?: number): Promise<TaxRücklageRe
     daysInYear,
     profitYtdCent,
     projectedAnnualProfitCent,
-    revenueYtdGrossCent: agg.revenueGross,
+    receiptsYtdCent,
+    ustOwedYtdCent: Math.max(0, ustOwedCent),
+    ustPaidCent,
     ustSchuldYtdCent,
     otherIncomeAnnualCent: otherIncomeCent,
     prepaymentsCent,
@@ -212,8 +197,7 @@ export async function computeTaxRücklage(year?: number): Promise<TaxRücklageRe
     pauschalDeltaCent: projected.recommendedReserveCent - pauschalReserveCent,
     flags: {
       isFreelancer,
-      isKleinunternehmer: settings.isKleinunternehmer,
-      expensesDeductedGross: deductsExpensesGross(settings),
+      isKleinunternehmer: isKleinunternehmerAt(periods, cutoff),
       usePauschal: settings.usePauschalTaxReserve,
       pauschalPercent,
     },

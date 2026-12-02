@@ -16,7 +16,7 @@ import type {
 import { addDaysUnix, nowUnix } from "$lib/utils/date";
 import { assertQuantities, roundQuantity } from "$lib/utils/totals";
 
-const DUE_SOON_DAYS = 7;
+export const DUE_SOON_DAYS = 7;
 const TEMPLATE_CURRENCY = DEFAULT_CURRENCY;
 
 const MONTHS_PER_INTERVAL: Record<RecurringInterval, number> = {

@@ -10,7 +10,7 @@ import type { OpenInvoiceRow } from "./age-buckets";
 import type { RecurringEstimate } from "./weeks";
 
 export const REVENUE_STATUSES = `('sent','partial','paid')`;
-export const EXPENSE_STATUSES = `('open','paid')`;
+export const EXPENSE_STATUSES = `('open','partial','paid')`;
 // Credit notes never get payments and stay 'sent', and an invoice they fully
 // offset is no longer due, so neither counts as an open receivable. A partially
 // credited invoice stays open with its remainder (see OPEN_BALANCE_SQL).
@@ -20,16 +20,11 @@ export const OPEN_RECEIVABLE_SQL = `status IN ('sent','partial')
 
 // Non-EUR invoices prefer the frozen eur_total_cent, otherwise total as-is.
 export const REVENUE_AMOUNT_SQL = `COALESCE(eur_total_cent, total)`;
-// Net and VAT are the invoice's share of its frozen EUR total.
+// Net is the invoice's share of its frozen EUR total.
 export const REVENUE_NET_SQL = `(CASE
   WHEN eur_total_cent IS NOT NULL AND total <> 0 THEN
     CAST(eur_total_cent * subtotal AS REAL) / total
   ELSE subtotal
-END)`;
-export const REVENUE_VAT_SQL = `(CASE
-  WHEN eur_total_cent IS NOT NULL AND total <> 0 THEN
-    CAST(eur_total_cent * vat_amount AS REAL) / total
-  ELSE vat_amount
 END)`;
 // Bezahlter und per ausgestellter Stornorechnung gutgeschriebener Anteil, in der Rechnungswährung.
 const COVERED_SQL = `(COALESCE(amount_paid_cent, 0) + ${creditedCentSql("invoices")})`;
@@ -54,6 +49,35 @@ export type Kpis = {
   expenseNet: number;
   balance: number;
 };
+
+type TransactionSumKind = "income" | "expense";
+
+/** Other income and expenses (Vorgänge) count like invoices and supplier invoices, on their payment day. */
+async function loadTransactionSums(kind: TransactionSumKind, p: Period): Promise<{ net: number; gross: number }> {
+  const [row] = await select<{ net: number; gross: number }>(
+    `SELECT COALESCE(SUM(amount_cent - vat_cent), 0) AS net, COALESCE(SUM(amount_cent), 0) AS gross
+     FROM transactions
+     WHERE kind = ? AND paid_at >= ? AND paid_at < ?`,
+    [kind, p.start, p.end],
+  );
+  return { net: row?.net ?? 0, gross: row?.gross ?? 0 };
+}
+
+/** Net and gross of other income or expenses per local month (`YYYY-MM`). */
+export async function monthlyTransactionSums(
+  kind: TransactionSumKind,
+  p: Period,
+): Promise<Map<string, { net: number; gross: number }>> {
+  const rows = await select<{ ym: string; net: number; gross: number }>(
+    `SELECT strftime('%Y-%m', paid_at, 'unixepoch', 'localtime') AS ym,
+            SUM(amount_cent - vat_cent) AS net, SUM(amount_cent) AS gross
+     FROM transactions
+     WHERE kind = ? AND paid_at >= ? AND paid_at < ?
+     GROUP BY ym`,
+    [kind, p.start, p.end],
+  );
+  return new Map(rows.map((r) => [r.ym, { net: r.net, gross: r.gross }]));
+}
 
 async function loadRevenue(p: Period): Promise<{ net: number; gross: number }> {
   const [row] = await select<{ net: number; gross: number }>(
@@ -80,12 +104,19 @@ async function loadExpenseNet(p: Period): Promise<number> {
 }
 
 export async function loadKpis(p: Period): Promise<Kpis> {
-  const [revenue, expenseNet] = await Promise.all([loadRevenue(p), loadExpenseNet(p)]);
+  const [revenue, expenseNet, otherIncome, otherExpense] = await Promise.all([
+    loadRevenue(p),
+    loadExpenseNet(p),
+    loadTransactionSums("income", p),
+    loadTransactionSums("expense", p),
+  ]);
+  const revenueNet = revenue.net + otherIncome.net;
+  const allExpenseNet = expenseNet + otherExpense.net;
   return {
-    revenueNet: revenue.net,
-    revenueGross: revenue.gross,
-    expenseNet,
-    balance: revenue.net - expenseNet,
+    revenueNet,
+    revenueGross: revenue.gross + otherIncome.gross,
+    expenseNet: allExpenseNet,
+    balance: revenueNet - allExpenseNet,
   };
 }
 
@@ -102,6 +133,7 @@ export type MonthPoint = {
 };
 
 export async function monthlyRevenueInPeriod(p: Period): Promise<MonthPoint[]> {
+  const otherIncome = await monthlyTransactionSums("income", p);
   const rows = await select<{ ym: string; t: number; n: number }>(
     `SELECT strftime('%Y-%m', issue_date, 'unixepoch', 'localtime') AS ym,
             COALESCE(SUM(${REVENUE_AMOUNT_SQL}), 0) AS t,
@@ -115,12 +147,13 @@ export async function monthlyRevenueInPeriod(p: Period): Promise<MonthPoint[]> {
   const amountsByMonthKey = new Map(rows.map((r) => [r.ym, r]));
   return monthsIn(p).map((m) => {
     const amounts = amountsByMonthKey.get(monthKey(m));
+    const other = otherIncome.get(monthKey(m));
     return {
       year: m.year,
       month: m.month,
       label: m.label,
-      total: Math.round(amounts?.t ?? 0),
-      net: Math.round(amounts?.n ?? 0),
+      total: Math.round(amounts?.t ?? 0) + (other?.gross ?? 0),
+      net: Math.round(amounts?.n ?? 0) + (other?.net ?? 0),
     };
   });
 }

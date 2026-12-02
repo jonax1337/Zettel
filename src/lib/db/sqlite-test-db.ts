@@ -23,11 +23,24 @@ export type SqliteState = {
 
 const MIGRATIONS = import.meta.glob<string>("./migrations/*.sql", { query: "?raw", import: "default", eager: true });
 
-export function migratedDatabase(): SqliteDatabase {
+const migrationName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** All migrations, or with `before` (a file name prefix such as "0035") only those sorting before it. */
+export function migratedDatabase(before?: string): SqliteDatabase {
   // Some migrations rebuild tables through sqlite_master, which node:sqlite's defensive mode forbids.
   const db = new DatabaseSync(":memory:", { defensive: false }) as SqliteDatabase;
-  for (const path of Object.keys(MIGRATIONS).sort()) db.exec(MIGRATIONS[path]);
+  for (const path of Object.keys(MIGRATIONS).sort()) {
+    if (before !== undefined && migrationName(path) >= before) break;
+    db.exec(MIGRATIONS[path]);
+  }
   return db;
+}
+
+/** Runs the one migration whose file name starts with `prefix`, for tests of what it does to existing data. */
+export function applyMigration(db: SqliteDatabase, prefix: string): void {
+  const path = Object.keys(MIGRATIONS).find((p) => migrationName(p).startsWith(prefix));
+  if (!path) throw new Error(`No migration starts with ${prefix}`);
+  db.exec(MIGRATIONS[path]);
 }
 
 export function sqliteClient(state: SqliteState) {

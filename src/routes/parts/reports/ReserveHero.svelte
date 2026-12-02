@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { link } from "svelte-spa-router";
   import { Card } from "$lib/ui";
   import { centsToEur } from "$lib/utils/money";
   import type { TaxRücklageResult, TaxScenario } from "$lib/dashboard/tax";
@@ -36,6 +37,9 @@
       {centsToEur(result.prepaymentsCent)} wären zu viel gezahlt.
     </p>
   {:else}
-    <p class="mt-3 text-[13px] text-muted-foreground">Es sind keine Vorauszahlungen für {result.year} erfasst.</p>
+    <p class="mt-3 text-[13px] text-muted-foreground">
+      Es sind keine Vorauszahlungen für {result.year} erfasst. Steuerzahlungen erfasst du unter
+      <a href="/transactions/new" use:link class="font-semibold underline">Vorgänge</a>.
+    </p>
   {/if}
 </Card>

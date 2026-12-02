@@ -1,19 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { UstvaReport, UstvaRow } from "$lib/reports/ustva";
-import { isEmptyUstvaRow, isUstvaQuarterRunning, payableLabel } from "./ustva-view";
+import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./ustva-view";
 
-const quarter4: UstvaReport = { year: 2026, quarter: 4, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
+const quarter4: UstvaReport = { period: { year: 2026, kind: "quarter", index: 4 }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
 const at = (year: number, month: number, day: number) => Math.floor(new Date(year, month - 1, day, 12).getTime() / 1000);
 
-describe("isUstvaQuarterRunning", () => {
+describe("isUstvaPeriodRunning", () => {
   it("is true inside the quarter, also on its last day", () => {
-    expect(isUstvaQuarterRunning(quarter4, at(2026, 11, 27))).toBe(true);
-    expect(isUstvaQuarterRunning(quarter4, at(2026, 12, 31))).toBe(true);
+    expect(isUstvaPeriodRunning(quarter4, at(2026, 11, 27))).toBe(true);
+    expect(isUstvaPeriodRunning(quarter4, at(2026, 12, 31))).toBe(true);
+  });
+
+  it("ends a month on its last day", () => {
+    const november: UstvaReport = { ...quarter4, period: { year: 2026, kind: "month", index: 11 } };
+    expect(isUstvaPeriodRunning(november, at(2026, 11, 30))).toBe(true);
+    expect(isUstvaPeriodRunning(november, at(2026, 12, 1))).toBe(false);
   });
 
   it("is false once the quarter is over or before it starts", () => {
-    expect(isUstvaQuarterRunning(quarter4, at(2027, 1, 5))).toBe(false);
-    expect(isUstvaQuarterRunning(quarter4, at(2026, 9, 30))).toBe(false);
+    expect(isUstvaPeriodRunning(quarter4, at(2027, 1, 5))).toBe(false);
+    expect(isUstvaPeriodRunning(quarter4, at(2026, 9, 30))).toBe(false);
   });
 });
 

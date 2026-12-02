@@ -1,9 +1,9 @@
 /**
  * UStVA-Vorbereitungs-Aggregation.
  *
- * Liefert die ELSTER-Kennzahlen für die Umsatzsteuer-Voranmeldung als reine
- * Vorbereitungshilfe zum Abtippen. **Kein** ELSTER-Upload, **keine**
- * Steuerberatung — Werte muss der Anwender prüfen.
+ * Liefert die ELSTER-Kennzahlen für die Umsatzsteuer-Voranmeldung eines Monats oder Quartals,
+ * zum Eintragen in Mein ELSTER oder als XML-Datei für dessen Import (`$lib/elster/ustva-xml`).
+ * Zettel sendet nichts selbst und ersetzt keine Steuerberatung — Werte muss der Anwender prüfen.
  *
  * Berücksichtigte Kennzahlen:
  *  - 81: Lieferungen und Leistungen zu 19 % (Netto-Erlöse)
@@ -12,25 +12,57 @@
  *  - 21: Nicht steuerbare sonstige Leistungen im EU-Ausland (§ 18b S. 1 Nr. 2, intra_eu + Leistung)
  *  - 43: Steuerfreie Ausfuhrlieferungen (§ 4 Nr. 1a, third_country + Lieferung)
  *  - 45: Übrige nicht steuerbare Umsätze (Leistungsort im Drittland, third_country + Leistung)
- *  - 46: §13b-Bezug von Leistungen eines EU-Unternehmers (§ 13b Abs. 1, eingehend)
- *  - 84: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend)
- *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen)
+ *  - 46/47: §13b-Bezug von Leistungen eines EU-Unternehmers (§ 13b Abs. 1, eingehend), Bemessungsgrundlage und Steuer
+ *  - 84/85: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend), dito
+ *  - 89: Innergemeinschaftlicher Erwerb zu 19 % (§ 1a, Ware von einem EU-Lieferanten ohne Umsatzsteuer)
+ *  - 61: Vorsteuer aus dem innergemeinschaftlichen Erwerb (§ 15 Abs. 1 Satz 1 Nr. 3)
+ *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen und sonstigen Ausgaben außerhalb der Zeit als Kleinunternehmer),
+ *        gemindert um die Vorsteuer aus Skonti im Zeitraum des Skontos (§ 17 UStG)
+ *  - 67: Vorsteuer aus §13b-Bezügen (§ 15 Abs. 1 Satz 1 Nr. 4), ebenfalls nicht aus der Zeit als Kleinunternehmer
  *
- * Bemessungsgrundlagen (81, 86, 41, 21, 43, 45, 46, 84) sind wie in ELSTER auf volle
- * Euro abgeschnitten, Steuerbeträge (66) behalten die Cent.
+ * Bemessungsgrundlagen (81, 86, 41, 21, 43, 45, 46, 84, 89) sind wie in ELSTER auf volle
+ * Euro abgeschnitten, Steuerbeträge (47, 85, 61, 66, 67) behalten die Cent.
  *
- * Für 46/84 wird nur die Bemessungsgrundlage geliefert; die geschuldete Steuer
- * (47/85) und die gleich hohe Vorsteuer (67) ergänzt der Anwender selbst.
+ * Die Steuer auf §13b-Bezüge (47/85) und auf den innergemeinschaftlichen Erwerb (aus 89)
+ * schuldet auch ein Kleinunternehmer (§ 13b Abs. 5, § 1a; Voranmeldung nach § 18 Abs. 4a),
+ * abziehen (67, 61) kann er sie nicht. Beide werden zum Regelsatz gerechnet
+ * (`REVERSE_CHARGE_VAT_RATE`), weil Reverse-Charge-Posten keinen eigenen Satz tragen; ein
+ * Erwerb zu 7 % (Kennzahl 93) lässt sich deshalb nicht abbilden.
  *
- * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41, 21
- * (§ 18b S. 2), 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
- * Vorsteuer (66) beim Rechnungseingang.
+ * Sonstige Einnahmen und Ausgaben (Vorgänge) zählen in 81/86 und 66 zu ihrem Zahlungsdatum,
+ * bei Soll- wie Ist-Versteuerung; Rechnung und Zahlung fallen bei ihnen zusammen. Die private
+ * Nutzung des Firmenwagens ist eine unentgeltliche Wertabgabe (§ 3 Abs. 9a UStG): 80 % des
+ * Werts nach der 1-%-Regel zählen in 81, zum Datum des Eintrags. Verkauf und Entnahme eines
+ * Anlageguts zählen mit 19 % in 81, zum Datum des Abgangs.
+ *
+ * Bei Ist-Versteuerung (§ 20 UStG) folgen nur 81/86 dem Zahlungseingang. 41
+ * (§ 18b Satz 2), 21, 43, 45 und die §13b-Bezüge bleiben beim Rechnungsdatum, die
+ * Vorsteuer (66) beim Rechnungseingang. Für 21 verlangt § 18b Satz 3 eigentlich den
+ * Zeitraum der Ausführung; Zettel bleibt wie die ZM beim Rechnungsdatum (Arbeitsannahme,
+ * docs/roadmap-1.0.md, „Entscheidungen“).
  */
-import { periodForQuarter, type Quarter } from "$lib/dashboard/period";
+import { latestAnnualFilings, type AnnualFiling } from "$lib/db/annual-filings";
 import { select } from "$lib/db/client";
+import {
+  isKleinunternehmerThroughout,
+  kleinunternehmerAtSql,
+  listKleinunternehmerPeriods,
+  type KleinunternehmerPeriod,
+} from "$lib/db/kleinunternehmer";
+import { loadSettings } from "$lib/db/queries";
+import { loadReportAssets } from "$lib/db/assets";
+import { loadFlatRatesBetween, type ReportFlatRate } from "$lib/db/flat-rates";
+import { disposalVatBase } from "$lib/assets/aveur";
+import { loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
+import { loadDiscountInputVatBetween } from "$lib/db/expense-discounts";
+import { privateUseVatBaseCent } from "$lib/flat-rates/effects";
+import { loadTransactionsPaidBetween, type ReportTransaction } from "$lib/db/transactions";
 import type { Settings } from "$lib/db/schema";
+import { REVERSE_CHARGE_VAT_RATE, reverseChargeTaxCent } from "$lib/tax/reverse-charge";
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
+import { allowsInputVat, barredInputVatCent } from "./euer-deduction";
 import { centsToEur } from "$lib/utils/money";
+import { formatDate } from "$lib/utils/date";
 import {
   apportion,
   cashBasisNetByRate,
@@ -39,8 +71,7 @@ import {
   loadCashBasisRows,
   type RateNet,
 } from "./ustva-cash";
-
-export type { Quarter };
+import { vatPeriodContaining, vatPeriodKind, vatPeriodsOfYear, vatPeriodSpan, type VatPeriod } from "./vat-period";
 
 export type VatAccounting = Settings["vatAccounting"];
 
@@ -55,7 +86,13 @@ const REDUCED_VAT_RATE = 7;
 /** Kennzahlen the headline figures are derived from. */
 const KZ_BASE_STANDARD = "81";
 const KZ_BASE_REDUCED = "86";
-const KZ_INPUT_VAT = "66";
+export const KZ_INPUT_VAT = "66";
+const KZ_REVERSE_CHARGE_TAX_EU = "47";
+const KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY = "85";
+const KZ_REVERSE_CHARGE_INPUT_VAT = "67";
+const KZ_EU_ACQUISITION = "89";
+const KZ_EU_ACQUISITION_INPUT_VAT = "61";
+const KZ_SPECIAL_PREPAYMENT = "39";
 
 export type UstvaRow = {
   kz: string;
@@ -77,6 +114,10 @@ function baseRow(kz: string, label: string, cents: number, computedFrom: string)
   return { kz, label, amount: truncateToWholeEuros(cents), wholeEuros: true, computedFrom };
 }
 
+function taxRow(kz: string, label: string, cents: number, computedFrom: string): UstvaRow {
+  return { kz, label, amount: cents, wholeEuros: false, computedFrom };
+}
+
 export function formatUstvaAmount(row: UstvaRow): string {
   if (!row.wholeEuros) return centsToEur(row.amount);
   return (row.amount / CENTS_PER_EURO).toLocaleString("de-DE", {
@@ -87,17 +128,16 @@ export function formatUstvaAmount(row: UstvaRow): string {
 }
 
 export type UstvaReport = {
-  year: number;
-  quarter: Quarter;
+  period: VatPeriod;
   dateFrom: number;
   dateTo: number;
   vatAccounting: VatAccounting;
   rows: UstvaRow[];
 };
 
-/** Inclusive unix-second range of the quarter. */
-function quarterRange(year: number, quarter: Quarter): { from: number; to: number } {
-  const { start, end } = periodForQuarter(year, quarter);
+/** Inclusive unix-second range of the period. */
+function periodRange(period: VatPeriod): { from: number; to: number } {
+  const { start, end } = vatPeriodSpan(period);
   return { from: start, to: end - 1 };
 }
 
@@ -147,15 +187,15 @@ async function loadInvoiceGroups(from: number, to: number): Promise<InvoiceGroup
  * Ist-Versteuerung and the DATEV export. The invoice's EUR net is split across
  * its VAT-rate groups so they add up to it exactly. EUR invoices pass unchanged.
  */
-export function convertGroupsToEur(rows: InvoiceGroupRow[]): VatGroupRow[] {
-  const byInvoice = new Map<number, InvoiceGroupRow[]>();
+export function convertGroupsToEur<T extends InvoiceGroupRow>(rows: T[]): T[] {
+  const byInvoice = new Map<number, T[]>();
   for (const row of rows) {
     byInvoice.set(row.invoice_id, [...(byInvoice.get(row.invoice_id) ?? []), row]);
   }
   return [...byInvoice.values()].flatMap(eurGroupsOfInvoice);
 }
 
-function eurGroupsOfInvoice(groups: InvoiceGroupRow[]): VatGroupRow[] {
+function eurGroupsOfInvoice<T extends InvoiceGroupRow>(groups: T[]): T[] {
   const [first] = groups;
   const grossTotal = Math.abs(first.total);
   if (!isForeignCurrency(first) || grossTotal === 0) return groups;
@@ -166,29 +206,37 @@ function eurGroupsOfInvoice(groups: InvoiceGroupRow[]): VatGroupRow[] {
 }
 
 /**
- * Vorsteuer aus Eingangsrechnungen ohne Reverse-Charge. Stornierte
- * Eingangsrechnungen fehlen absichtlich (Status-Filter open/paid). Nutzt die beim
+ * Vorsteuer aus Eingangsrechnungen ohne Reverse-Charge, deren Datum nicht in
+ * die Zeit als Kleinunternehmer fällt (§ 19 UStG schließt den Vorsteuerabzug
+ * aus), ohne die nach § 15 Abs. 1a UStG gesperrte Vorsteuer (Geschenke über 50 €, nicht
+ * abziehbare Betriebsausgaben). Stornierte Eingangsrechnungen fehlen absichtlich (Status-Filter offen, teilbezahlt, bezahlt). Nutzt die beim
  * Speichern berechnete `vat_amount` (Rundung je Position wie in der App); eine
  * SQL-ROUND-Neuberechnung rundet negative Halbcent-Werte von Null weg.
  */
 async function loadDeductibleInputVat(from: number, to: number): Promise<number> {
+  const barred = barredInputVatCent(await loadRestrictedExpenseItems(from, to));
   const rows = await select<{ vat: number | null }>(
     `SELECT SUM(e.vat_amount) AS vat
      FROM expenses e
-     WHERE e.status IN ('open','paid')
+     WHERE e.status IN ('open','partial','paid')
        AND e.is_reverse_charge = 0
+       AND ${kleinunternehmerAtSql("e.issue_date")} = 0
        AND e.issue_date >= ? AND e.issue_date <= ?`,
     [from, to],
   );
-  return rows[0]?.vat ?? 0;
+  return (rows[0]?.vat ?? 0) - barred;
 }
 
 export type ReverseChargePurchaseRow = {
   reverse_charge_type: string;
+  /** With intra_eu: goods are an innergemeinschaftlicher Erwerb, services a § 13b purchase. */
+  supply_kind: string;
+  /** Status at the expense date: 1 when it falls in the time as Kleinunternehmer. */
+  is_kleinunternehmer: number;
   net: number;
 };
 
-/** Net purchases from reverse-charge supplier invoices, per reverse_charge_type. */
+/** Net purchases from reverse-charge supplier invoices, per reverse_charge_type, supply_kind and Kleinunternehmer status. */
 async function loadReverseChargePurchases(
   from: number,
   to: number,
@@ -196,30 +244,65 @@ async function loadReverseChargePurchases(
   return await select<ReverseChargePurchaseRow>(
     `SELECT
        e.reverse_charge_type AS reverse_charge_type,
+       e.supply_kind AS supply_kind,
+       ${kleinunternehmerAtSql("e.issue_date")} AS is_kleinunternehmer,
        SUM(ii.line_total) AS net
      FROM expenses e
      JOIN expense_items ii ON ii.expense_id = e.id
-     WHERE e.status IN ('open','paid')
+     WHERE e.status IN ('open','partial','paid')
        AND e.is_reverse_charge = 1
        AND e.issue_date >= ? AND e.issue_date <= ?
-     GROUP BY e.reverse_charge_type`,
+     GROUP BY e.reverse_charge_type, e.supply_kind, is_kleinunternehmer`,
     [from, to],
   );
 }
 
-type ReverseChargePurchaseNet = { netIntraEu: number; netThirdCountry: number };
+type ReverseChargePurchases = {
+  netIntraEu: number;
+  netThirdCountry: number;
+  taxIntraEu: number;
+  taxThirdCountry: number;
+  /** Tax on the purchases outside the time as Kleinunternehmer, deductible as Vorsteuer. */
+  deductibleTax: number;
+  /** Innergemeinschaftlicher Erwerb: all of it, and the part outside the time as Kleinunternehmer. */
+  netEuAcquisition: number;
+  netDeductibleEuAcquisition: number;
+};
 
-/** Splits §13b purchases by the supplier's seat: EU → Kennzahl 46, third country → Kennzahl 84. */
-export function sumReverseChargePurchases(
-  rows: ReverseChargePurchaseRow[],
-): ReverseChargePurchaseNet {
-  const sums: ReverseChargePurchaseNet = { netIntraEu: 0, netThirdCountry: 0 };
+/**
+ * Splits reverse-charge purchases: goods from the EU are an innergemeinschaftlicher Erwerb (Kennzahl 89),
+ * services go by the supplier's seat (EU → Kennzahl 46/47, third country → 84/85). Goods from a third
+ * country are no § 13b case (their import VAT goes through customs); an expense marked like that counts
+ * with the third-country services, as before supply_kind existed. The tax is rounded per group, so
+ * Kennzahl 67 equals 47 + 85 exactly when no purchase falls in the time as Kleinunternehmer.
+ */
+export function sumReverseChargePurchases(rows: ReverseChargePurchaseRow[]): ReverseChargePurchases {
+  const sums: ReverseChargePurchases = {
+    netIntraEu: 0,
+    netThirdCountry: 0,
+    taxIntraEu: 0,
+    taxThirdCountry: 0,
+    deductibleTax: 0,
+    netEuAcquisition: 0,
+    netDeductibleEuAcquisition: 0,
+  };
   for (const r of rows) {
+    if (r.reverse_charge_type === "intra_eu" && r.supply_kind === "goods") {
+      sums.netEuAcquisition += r.net;
+      if (r.is_kleinunternehmer !== 1) sums.netDeductibleEuAcquisition += r.net;
+      continue;
+    }
+    const tax = reverseChargeTaxCent(r.net);
     if (r.reverse_charge_type === "intra_eu") {
       sums.netIntraEu += r.net;
+      sums.taxIntraEu += tax;
     } else if (r.reverse_charge_type === "third_country") {
       sums.netThirdCountry += r.net;
+      sums.taxThirdCountry += tax;
+    } else {
+      continue;
     }
+    if (r.is_kleinunternehmer !== 1) sums.deductibleTax += tax;
   }
   return sums;
 }
@@ -262,6 +345,39 @@ export function sumOutgoingNet(groups: VatGroupRow[]): OutgoingNet {
   return sums;
 }
 
+type TransactionVat = { net19: number; net7: number; inputVat: number };
+
+/**
+ * Other income at 19 % or 7 % and the input VAT of other expenses, outside the time as
+ * Kleinunternehmer and without the input VAT § 15 Abs. 1a UStG bars. Income without VAT is no
+ * turnover these Kennzahlen show.
+ */
+export function sumTransactionVat(transactions: ReportTransaction[]): TransactionVat {
+  const sums: TransactionVat = { net19: 0, net7: 0, inputVat: 0 };
+  for (const t of transactions) {
+    if (t.isKleinunternehmer) continue;
+    const net = t.amountCent - t.vatCent;
+    if (t.kind === "income" && t.vatRate === STANDARD_VAT_RATE) sums.net19 += net;
+    else if (t.kind === "income" && t.vatRate === REDUCED_VAT_RATE) sums.net7 += net;
+    else if (t.kind === "expense" && (t.euerKz === null || allowsInputVat(t.euerKz))) sums.inputVat += t.vatCent;
+  }
+  return sums;
+}
+
+/** Bemessungsgrundlage of the private use of the company car, outside the time as Kleinunternehmer. */
+export function sumPrivateUseBase(entries: ReportFlatRate[]): number {
+  return entries
+    .filter((entry) => entry.type === "company_car_private_use")
+    .reduce((total, entry) => total + privateUseVatBaseCent(entry), 0);
+}
+
+function otherIncomeOf(rate: number): string {
+  const income = `sonstige Einnahmen zu ${rate} %`;
+  return rate === STANDARD_VAT_RATE
+    ? `${income}, 80 % der privaten Nutzung des Firmenwagens und Verkäufe oder Entnahmen von Anlagegütern`
+    : income;
+}
+
 type DomesticNet = { net19: number; net7: number; computedFrom: (rate: number) => string };
 
 async function loadDomesticNet(
@@ -275,7 +391,7 @@ async function loadDomesticNet(
       net19: outgoing.net19,
       net7: outgoing.net7,
       computedFrom: (rate) =>
-        `Rechnungen mit USt-Satz ${rate} % (Status versendet/bezahlt), Stornos negativ.`,
+        `Rechnungen mit USt-Satz ${rate} % (Status versendet/bezahlt), Stornos negativ, dazu ${otherIncomeOf(rate)}.`,
     };
   }
   const netByRate = cashBasisNetByRate(await loadCashBasisRows(from, to));
@@ -283,25 +399,93 @@ async function loadDomesticNet(
     net19: netByRate.get(STANDARD_VAT_RATE) ?? 0,
     net7: netByRate.get(REDUCED_VAT_RATE) ?? 0,
     computedFrom: (rate) =>
-      `Ist-Versteuerung: im Quartal vereinnahmte Zahlungen auf Rechnungen mit USt-Satz ${rate} %, ` +
-      `bei Teilzahlung anteilig. Erstattungen zu Stornorechnungen mindern im Quartal der Rückzahlung.`,
+      `Ist-Versteuerung: im Zeitraum vereinnahmte Zahlungen auf Rechnungen mit USt-Satz ${rate} %, ` +
+      `bei Teilzahlung anteilig. Erstattungen zu Stornorechnungen mindern im Zeitraum der Rückzahlung. ` +
+      `Dazu ${otherIncomeOf(rate)}.`,
+  };
+}
+
+/** Monthly filers with a Dauerfristverlängerung owe a Sondervorauszahlung each year (§ 47 UStDV). */
+export function owesSpecialPrepayment(settings: Pick<Settings, "vatFilingPeriod" | "vatDeadlineExtension">): boolean {
+  return settings.vatFilingPeriod === "month" && settings.vatDeadlineExtension;
+}
+
+/**
+ * The Sondervorauszahlung the last Voranmeldung of `year` deducts (Kennzahl 39). Only a recorded Anmeldung counts,
+ * because the Kennzahl takes the festgesetzte amount; without one the row shows 0 and says so.
+ */
+export type SpecialPrepaymentDeduction = { year: number; filing: AnnualFiling | null };
+
+function specialPrepaymentRow({ year, filing }: SpecialPrepaymentDeduction): UstvaRow {
+  return taxRow(
+    KZ_SPECIAL_PREPAYMENT,
+    "Abzug der Sondervorauszahlung (Dauerfristverlängerung)",
+    filing?.resultCent ?? 0,
+    filing
+      ? `Sondervorauszahlung ${year}, angemeldet am ${formatDate(filing.filedAt)}; die letzte Voranmeldung des Jahres zieht sie ab.`
+      : `Für ${year} ist keine Anmeldung der Sondervorauszahlung vermerkt. Vermerke sie unten, dann zieht Zettel sie hier ab.`,
+  );
+}
+
+/**
+ * The amounts behind the Kennzahlen of an inclusive unix-second span, in EUR cents and not yet truncated: the
+ * Voranmeldung truncates them per period, the Umsatzsteuererklärung once for the year.
+ */
+export type VatFigures = {
+  /** Invoices and other income at 19 % and 7 %, without unentgeltliche Wertabgaben and sales of fixed assets. */
+  domestic: DomesticNet;
+  /** Sales of fixed assets at 19 %. */
+  assetSaleBase: number;
+  /** Withdrawals of fixed assets, Lieferungen nach § 3 Abs. 1b UStG at 19 %. */
+  withdrawalBase: number;
+  /** 80 % of the private use of the company car, sonstige Leistungen nach § 3 Abs. 9a UStG at 19 %. */
+  privateUseBase: number;
+  outgoing: OutgoingNet;
+  purchases: ReverseChargePurchases;
+  inputVat: number;
+};
+
+export async function loadVatFigures(from: number, to: number, vatAccounting: VatAccounting): Promise<VatFigures> {
+  const [invoiceGroups, invoiceInputVat, discountInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
+    loadInvoiceGroups(from, to),
+    loadDeductibleInputVat(from, to),
+    loadDiscountInputVatBetween(from, to),
+    loadReverseChargePurchases(from, to),
+    loadTransactionsPaidBetween(from, to + 1),
+    loadFlatRatesBetween(from, to + 1),
+    loadReportAssets(),
+  ]);
+  const outgoing = sumOutgoingNet(convertGroupsToEur(invoiceGroups));
+  const invoiceDomestic = await loadDomesticNet(vatAccounting, from, to, outgoing);
+  const other = sumTransactionVat(transactions);
+  const isWithdrawal = (asset: (typeof assets)[number]) => asset.disposalKind === "withdrawal";
+  return {
+    domestic: {
+      ...invoiceDomestic,
+      net19: invoiceDomestic.net19 + other.net19,
+      net7: invoiceDomestic.net7 + other.net7,
+    },
+    assetSaleBase: disposalVatBase(assets.filter((a) => !isWithdrawal(a)), from, to).baseCent,
+    withdrawalBase: disposalVatBase(assets.filter(isWithdrawal), from, to).baseCent,
+    privateUseBase: sumPrivateUseBase(flatRates),
+    outgoing,
+    purchases: sumReverseChargePurchases(reverseChargePurchases),
+    inputVat: invoiceInputVat - discountInputVat + other.inputVat,
   };
 }
 
 export async function buildUstvaReport(
-  year: number,
-  quarter: Quarter,
+  period: VatPeriod,
   vatAccounting: VatAccounting,
+  specialPrepayment: SpecialPrepaymentDeduction | null = null,
 ): Promise<UstvaReport> {
-  const { from, to } = quarterRange(year, quarter);
-  const [invoiceGroups, inputVat, reverseChargePurchases] = await Promise.all([
-    loadInvoiceGroups(from, to),
-    loadDeductibleInputVat(from, to),
-    loadReverseChargePurchases(from, to),
-  ]);
-  const outgoing = sumOutgoingNet(convertGroupsToEur(invoiceGroups));
-  const domestic = await loadDomesticNet(vatAccounting, from, to, outgoing);
-  const purchases = sumReverseChargePurchases(reverseChargePurchases);
+  const { from, to } = periodRange(period);
+  const figures = await loadVatFigures(from, to, vatAccounting);
+  const { outgoing, purchases, inputVat } = figures;
+  const domestic = {
+    ...figures.domestic,
+    net19: figures.domestic.net19 + figures.assetSaleBase + figures.withdrawalBase + figures.privateUseBase,
+  };
 
   const rows: UstvaRow[] = [
     baseRow(
@@ -344,29 +528,70 @@ export async function buildUstvaReport(
       "46",
       "§13b-Leistungen eines EU-Unternehmers (Bemessungsgrundlage)",
       purchases.netIntraEu,
-      "Eingangsrechnungen mit Reverse-Charge intra_eu (Netto). Steuer in KZ 47 und Vorsteuer in KZ 67 selbst ergänzen.",
+      "Eingangsrechnungen mit Reverse-Charge intra_eu (Netto, Rechnungsdatum).",
+    ),
+    taxRow(
+      KZ_REVERSE_CHARGE_TAX_EU,
+      "Steuer auf §13b-Leistungen eines EU-Unternehmers",
+      purchases.taxIntraEu,
+      `${REVERSE_CHARGE_VAT_RATE} % auf die Eingangsrechnungen aus KZ 46; die Positionen tragen keinen eigenen Satz.`,
     ),
     baseRow(
       "84",
       "§13b-Leistungen eines Drittland-Unternehmers (Bemessungsgrundlage)",
       purchases.netThirdCountry,
-      "Eingangsrechnungen mit Reverse-Charge Drittland (Netto). Steuer in KZ 85 und Vorsteuer in KZ 67 selbst ergänzen.",
+      "Eingangsrechnungen mit Reverse-Charge Drittland (Netto, Rechnungsdatum).",
+    ),
+    taxRow(
+      KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY,
+      "Steuer auf §13b-Leistungen eines Drittland-Unternehmers",
+      purchases.taxThirdCountry,
+      `${REVERSE_CHARGE_VAT_RATE} % auf die Eingangsrechnungen aus KZ 84; die Positionen tragen keinen eigenen Satz.`,
+    ),
+    baseRow(
+      KZ_EU_ACQUISITION,
+      "Innergemeinschaftliche Erwerbe zu 19 %",
+      purchases.netEuAcquisition,
+      `Eingangsrechnungen über Ware von EU-Lieferanten ohne Umsatzsteuer (Netto, Rechnungsdatum). Die Steuer darauf rechnet ELSTER mit ${REVERSE_CHARGE_VAT_RATE} %; Erwerbe zu 7 % (KZ 93) kennt Zettel nicht.`,
+    ),
+    taxRow(
+      KZ_EU_ACQUISITION_INPUT_VAT,
+      "Vorsteuer aus dem innergemeinschaftlichen Erwerb",
+      acquisitionTaxCent(purchases.netDeductibleEuAcquisition),
+      "Steuer auf KZ 89, ohne Erwerbe aus der Zeit als Kleinunternehmer (kein Vorsteuerabzug).",
     ),
     {
       kz: KZ_INPUT_VAT,
       label: "Abziehbare Vorsteuer (aus Eingangsrechnungen)",
       amount: inputVat,
       wholeEuros: false,
-      computedFrom: "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt).",
+      computedFrom:
+        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer. Ein Skonto mindert sie im Zeitraum des Skontos um seinen Steueranteil (§ 17 UStG).",
     },
+    taxRow(
+      KZ_REVERSE_CHARGE_INPUT_VAT,
+      "Vorsteuer aus §13b-Leistungen",
+      purchases.deductibleTax,
+      "Steuer aus KZ 47 und 85, ohne Eingangsrechnungen aus der Zeit als Kleinunternehmer (kein Vorsteuerabzug).",
+    ),
+    ...(specialPrepayment ? [specialPrepaymentRow(specialPrepayment)] : []),
   ];
 
-  return { year, quarter, dateFrom: from, dateTo: to, vatAccounting, rows };
+  return { period, dateFrom: from, dateTo: to, vatAccounting, rows };
 }
 
 export type UstvaSummary =
-  /** Kleinunternehmer owe no Umsatzsteuer and cannot deduct input VAT, so there is no Zahllast. */
+  /**
+   * Kleinunternehmer for the whole period without § 13b purchases, ig. Erwerb or a Vorsteuer correction owe no
+   * Umsatzsteuer, so there is no Zahllast.
+   */
   | { kind: "kleinunternehmer" }
+  /**
+   * Kleinunternehmer still owe the tax on § 13b purchases (KZ 47, 85) and on an innergemeinschaftlicher Erwerb
+   * (from KZ 89) and cannot deduct it (§ 18 Abs. 4a UStG). They also pay back the Vorsteuer a Skonto takes back
+   * from an expense of the time under Regelbesteuerung (§ 17 Abs. 1 UStG, negative KZ 66).
+   */
+  | { kind: "kleinunternehmerOwing"; payableCent: number }
   | {
       kind: "computed";
       outputVatCent: number;
@@ -381,20 +606,110 @@ function amountOfKz(report: UstvaReport, kz: string): number {
   return row.amount;
 }
 
+/** Tax on a whole-euro Bemessungsgrundlage of an innergemeinschaftlicher Erwerb, as ELSTER computes it. */
+function acquisitionTaxCent(netCent: number): number {
+  return Math.round((truncateToWholeEuros(netCent) * REVERSE_CHARGE_VAT_RATE) / CENTS_PER_EURO);
+}
+
 /**
- * Umsatzsteuer, Vorsteuer and their difference, the way ELSTER derives them from the entered Kennzahlen.
- * The § 13b cases are not part of it: their tax and offsetting input VAT (KZ 47, 85, 67) are entered by hand,
- * as is a Sondervorauszahlung (KZ 39).
+ * Umsatzsteuer, Vorsteuer and their difference, the way ELSTER derives them from the entered Kennzahlen,
+ * § 13b (tax in KZ 47 and 85, Vorsteuer in KZ 67) and the innergemeinschaftlicher Erwerb (tax from KZ 89,
+ * Vorsteuer in KZ 61) included. A Sondervorauszahlung (KZ 39) is not part of it.
  */
 export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean): UstvaSummary {
-  if (isKleinunternehmer) return { kind: "kleinunternehmer" };
-  const outputVatCent = Math.round(
-    (amountOfKz(report, KZ_BASE_STANDARD) * STANDARD_VAT_RATE +
-      amountOfKz(report, KZ_BASE_REDUCED) * REDUCED_VAT_RATE) /
-      CENTS_PER_EURO,
-  );
-  const inputVatCent = amountOfKz(report, KZ_INPUT_VAT);
+  const recipientTaxCent =
+    amountOfKz(report, KZ_REVERSE_CHARGE_TAX_EU) +
+    amountOfKz(report, KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY) +
+    acquisitionTaxCent(amountOfKz(report, KZ_EU_ACQUISITION));
+  if (isKleinunternehmer) {
+    // Wholly under the rule, KZ 66 holds only the Vorsteuer Skonti take back from earlier expenses.
+    const inputVatCorrectionCent = amountOfKz(report, KZ_INPUT_VAT);
+    return recipientTaxCent === 0 && inputVatCorrectionCent === 0
+      ? { kind: "kleinunternehmer" }
+      : { kind: "kleinunternehmerOwing", payableCent: recipientTaxCent - inputVatCorrectionCent };
+  }
+  const outputVatCent =
+    Math.round(
+      (amountOfKz(report, KZ_BASE_STANDARD) * STANDARD_VAT_RATE +
+        amountOfKz(report, KZ_BASE_REDUCED) * REDUCED_VAT_RATE) /
+        CENTS_PER_EURO,
+    ) + recipientTaxCent;
+  const inputVatCent =
+    amountOfKz(report, KZ_INPUT_VAT) +
+    amountOfKz(report, KZ_REVERSE_CHARGE_INPUT_VAT) +
+    amountOfKz(report, KZ_EU_ACQUISITION_INPUT_VAT);
   return { kind: "computed", outputVatCent, inputVatCent, payableCent: outputVatCent - inputVatCent };
+}
+
+export type LoadedUstva = { report: UstvaReport; summary: UstvaSummary };
+
+async function loadUstvaUnder(
+  period: VatPeriod,
+  vatAccounting: VatAccounting,
+  kleinunternehmerPeriods: KleinunternehmerPeriod[],
+  specialPrepayment: SpecialPrepaymentDeduction | null,
+): Promise<LoadedUstva> {
+  const report = await buildUstvaReport(period, vatAccounting, specialPrepayment);
+  const kleinunternehmer = isKleinunternehmerThroughout(kleinunternehmerPeriods, report.dateFrom, report.dateTo);
+  return { report, summary: summarizeUstva(report, kleinunternehmer) };
+}
+
+/** The period's report with its summary, under the status that applied in the period. */
+export async function loadUstvaPeriod(period: VatPeriod): Promise<LoadedUstva> {
+  const [loaded] = await loadUstvaPeriods([period]);
+  return loaded;
+}
+
+function isLastPeriodOfYear(period: VatPeriod): boolean {
+  return period.index === vatPeriodsOfYear(period.year, period.kind).length;
+}
+
+/** Like `loadUstvaPeriod` for several periods, reading settings, status history and Sondervorauszahlungen once. */
+export async function loadUstvaPeriods(periods: VatPeriod[]): Promise<LoadedUstva[]> {
+  const [settings, kleinunternehmerPeriods, specialPrepayments] = await Promise.all([
+    loadSettings(),
+    listKleinunternehmerPeriods(),
+    latestAnnualFilings("vat_special_prepayment"),
+  ]);
+  const deductionIn = (period: VatPeriod): SpecialPrepaymentDeduction | null => {
+    if (!isLastPeriodOfYear(period)) return null;
+    const filing = specialPrepayments.get(period.year) ?? null;
+    return filing || owesSpecialPrepayment(settings) ? { year: period.year, filing } : null;
+  };
+  return await Promise.all(
+    periods.map((p) => loadUstvaUnder(p, settings.vatAccounting, kleinunternehmerPeriods, deductionIn(p))),
+  );
+}
+
+/**
+ * What a period's Voranmeldung comes to: Zahllast positive, Erstattung negative, nothing for a Kleinunternehmer.
+ * A deducted Sondervorauszahlung is not taken off: it is tax of the year, paid in February.
+ */
+export function payableOf(summary: UstvaSummary): number {
+  return summary.kind === "kleinunternehmer" ? 0 : summary.payableCent;
+}
+
+/** Kennzahl 83: what the Voranmeldung comes to, less the Sondervorauszahlung it deducts (Kennzahl 39). */
+export function remainingPayableCent(report: UstvaReport, summary: UstvaSummary): number {
+  const deducted = report.rows.find((row) => row.kz === KZ_SPECIAL_PREPAYMENT)?.amount ?? 0;
+  return payableOf(summary) - deducted;
+}
+
+/**
+ * The Umsatzsteuer of `year` as the Voranmeldungen add up: every month or quarter (as the settings
+ * say) that has begun by `until`. The running period counts with everything dated in it so far.
+ */
+export async function sumUstvaPayableOfYear(year: number, until: number): Promise<number> {
+  const { vatFilingPeriod } = await loadSettings();
+  const begun = vatPeriodsOfYear(year, vatPeriodKind(vatFilingPeriod)).filter((p) => vatPeriodSpan(p).start <= until);
+  const loaded = await loadUstvaPeriods(begun);
+  return loaded.reduce((total, { summary }) => total + payableOf(summary), 0);
+}
+
+/** The month or quarter the day falls in, as the Voranmeldungszeitraum in the settings says. */
+export async function loadUstvaContaining(day: Date): Promise<LoadedUstva> {
+  const { vatFilingPeriod } = await loadSettings();
+  return await loadUstvaPeriod(vatPeriodContaining(day, vatPeriodKind(vatFilingPeriod)));
 }
 
 export function ustvaToCsv(report: UstvaReport): string {

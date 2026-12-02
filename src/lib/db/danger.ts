@@ -8,27 +8,42 @@ export type WipeableTable =
   | "customers"
   | "vendors"
   | "recurring_invoices"
-  | "tax_prepayments";
+  | "transactions"
+  | "flat_rates"
+  | "assets"
+  | "bank";
 
 export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   invoices: "Rechnungen (inkl. Positionen)",
   offers: "Angebote (inkl. Positionen)",
-  expenses: "Eingangsrechnungen (inkl. Positionen)",
+  expenses: "Ausgaben (inkl. Positionen und wiederkehrender Ausgaben)",
   reminders: "Mahnungen",
   customers: "Kunden",
   vendors: "Lieferanten",
   recurring_invoices: "Wiederkehrende Rechnungen (Vorlagen)",
-  tax_prepayments: "Steuer-Vorauszahlungen",
+  transactions: "Vorgänge (sonstige Einnahmen und Ausgaben, Privat, Steuerzahlungen)",
+  flat_rates: "Pauschalen (Homeoffice, Verpflegung, Fahrten, Firmenwagen)",
+  assets: "Anlageverzeichnis (Anlagegüter mit AfA und Abgängen)",
+  bank: "Kontoumsätze, Kontoauszug-Salden und Bankkonten (Zahlungen an Rechnungen und Ausgaben bleiben)",
 };
 
-// audit_log and invoice_seals are deliberately absent: both are append-only
-// (lock triggers abort deletes), and a deleted issued invoice is exactly what
-// the integrity check must still report.
+// audit_log, invoice_seals and the filing records (vat_filings, annual_filings,
+// zm_filings) are deliberately absent:
+// all are append-only (lock triggers abort deletes); a deleted issued invoice is
+// exactly what the integrity check must still report, and a filed return stays filed.
 // Each list is ordered children before parent, otherwise FK constraints fail.
 // invoice_payments has no FK to invoices, so it must be cleared explicitly.
 const INVOICE_TABLES = ["reminders", "invoice_payments", "invoice_items", "invoices"];
 const OFFER_TABLES = ["offer_items", "offers"];
-const EXPENSE_TABLES = ["expense_items", "expenses"];
+const EXPENSE_TABLES = [
+  "recurring_expense_items",
+  "recurring_expenses",
+  "expense_discounts",
+  "expense_payments",
+  "expense_items",
+  "expenses",
+];
+const BANK_TABLES = ["bank_statements", "bank_transactions", "bank_accounts"];
 const RECURRING_TABLES = ["recurring_invoice_items", "recurring_invoices"];
 const TIME_TABLES = ["time_entries", "projects"];
 
@@ -41,16 +56,22 @@ const TABLES_TO_CLEAR: Record<WipeableTable, string[]> = {
   customers: [...INVOICE_TABLES, ...OFFER_TABLES, ...RECURRING_TABLES, ...TIME_TABLES, "customers"],
   vendors: [...EXPENSE_TABLES, "vendors"],
   recurring_invoices: RECURRING_TABLES,
-  tax_prepayments: ["tax_prepayments"],
+  transactions: ["transactions"],
+  flat_rates: ["flat_rates"],
+  assets: ["assets"],
+  bank: BANK_TABLES,
 };
 
 const ALL_BUSINESS_TABLES = [
+  "assets",
   ...INVOICE_TABLES,
   ...OFFER_TABLES,
   ...EXPENSE_TABLES,
   ...RECURRING_TABLES,
   ...TIME_TABLES,
-  "tax_prepayments",
+  "transactions",
+  "flat_rates",
+  ...BANK_TABLES,
   "customers",
   "vendors",
 ];

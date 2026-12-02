@@ -1,7 +1,8 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { guardUnsavedChanges } from "$lib/utils/unsaved-guard.svelte";
-  import { push } from "svelte-spa-router";
+  import { push, router } from "svelte-spa-router";
+  import { assignBookingToExpense, getBankBooking, type BankBookingRow } from "$lib/db/bank";
   import { onDestroy, tick, untrack } from "svelte";
   import { listVendors, type VendorInput } from "$lib/db/queries";
   import {
@@ -11,21 +12,22 @@
     deleteExpense,
     getExpense,
     listCategories,
+    hasPayments,
     listExpenses,
-    markExpensePaid,
     recordExpenseValidation,
     updateExpense,
     type ExpenseFormInput,
   } from "$lib/db/expenses";
-  import type { CatalogItem, Expense, ExpenseCategory, Vendor } from "$lib/db/schema";
+  import type { CatalogItem, Expense, ExpenseCategory, ExpenseDiscount, ExpensePayment, Vendor } from "$lib/db/schema";
+  import { listExpensePayments } from "$lib/db/expense-payments";
+  import { getExpenseDiscount } from "$lib/db/expense-discounts";
   import { listCategories as listCuratedCategories } from "$lib/db/expense-categories";
   import { importExpensePdf } from "$lib/sidecar/extract";
-  import { formatDate, fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
+  import { formatDate, fromIsoDate, toIsoDate } from "$lib/utils/date";
   import ValidationBadge from "$lib/components/ValidationBadge.svelte";
   import {
     Button,
     CatalogPicker,
-    Checkbox,
     ConfirmDialog,
     DatePicker,
     DropdownItem,
@@ -37,42 +39,50 @@
     PageHeader,
     SaveBar,
     Select,
-    StatusBadge,
     Textarea,
     focusFirstInvalid,
     toast,
   } from "$lib/ui";
-  import { Check, Package, Plus, Trash2, X } from "$lib/brand-icons";
+  import { Package, Plus, Repeat, Trash2, X } from "$lib/brand-icons";
   import { fetchEditTarget, parseId } from "./parts/entity/edit-target";
   import { centsToPriceText } from "./parts/entity/format";
   import { vatRateForNewItem } from "$lib/utils/vat";
-  import DateConfirmDialog from "./invoice/DateConfirmDialog.svelte";
-  import { paidDateWarning } from "./invoice/date-warnings";
   import ExpenseItemsTable from "./parts/expense/ExpenseItemsTable.svelte";
-  import PdfDropZone from "./parts/expense/PdfDropZone.svelte";
+  import ExpenseAssets from "./parts/expense/ExpenseAssets.svelte";
+  import ExpensePayments from "./parts/expense/ExpensePayments.svelte";
+  import { FIXED_ASSET_KZ } from "$lib/reports/euer-form";
+  import ReceiptDropZone from "./parts/expense/ReceiptDropZone.svelte";
   import { hasErrors, validateExpenseForm } from "./parts/expense/form-validation";
   import { importWhenReady, takePendingImport } from "./parts/expense/pending-import";
+  import { addToInbox, inboxContains, removeInboxFile } from "$lib/inbox";
+  import { pluralize } from "./parts/entity/format";
   import VendorQuickCreateDialog from "./parts/expense/VendorQuickCreateDialog.svelte";
   import { findDuplicateExpense, type ComparableExpense } from "./parts/expense/duplicate-check";
-  import { vendorDraftFromOutcome } from "./parts/expense/vendor-draft";
+  import { vendorDraftFromBooking, vendorDraftFromOutcome } from "./parts/expense/vendor-draft";
+  import { expenseFormFromBooking } from "./parts/bank/bank-view";
+  import { intQueryParam, queryParam } from "./invoice/route-query";
   import {
     applyInvoiceExtract,
     applyTextExtract,
+    untakenAmountsReason,
     commitPendingPrices,
     emptyExpenseForm,
     emptyItemRow,
+    applyVatTreatment,
+    EXPENSE_VAT_TREATMENT_HINTS,
+    EXPENSE_VAT_TREATMENT_ITEMS,
     isReverseCharge,
     itemInputFromRow,
     itemRowFromStored,
+    vatTreatmentOf,
     type ExpenseFormState,
   } from "./parts/expense/expense-form";
-  import { EXPENSE_STATUS } from "./parts/expense/expense-status";
   import {
-    readExpensePdf,
-    validateImportedPdf,
+    readExpenseDocument,
+    validateImportedDocument,
+    type DocumentReadOutcome,
     type ImportValidation,
-    type PdfReadOutcome,
-  } from "./parts/expense/pdf-import";
+  } from "./parts/expense/document-import";
   import { vendorFileSlug } from "./parts/expense/vendor-match";
   import { centsToEur } from "$lib/utils/money";
 
@@ -82,11 +92,20 @@
   };
   let { mode, params }: Props = $props();
 
+  const BANK_ROUTE = "/bank-import";
+  /** Set when the expense is created from a bank booking, which it is then paid by. */
+  const bookingId = untrack(() => (mode === "new" ? intQueryParam(router.querystring, "booking") : null));
+  let sourceBooking = $state<BankBookingRow | null>(null);
+  /** Coming from the bank reconciliation, which offers to book a small rest as a Skonto. */
+  const offerDiscount = untrack(() => mode === "edit" && queryParam(router.querystring, "discount") === "1");
+
   let vendors = $state<Vendor[]>([]);
   let categorySuggestions = $state<string[]>([]);
   let curatedCategories = $state<ExpenseCategory[]>([]);
   let id = $state<number | null>(null);
   let existing = $state<Expense | null>(null);
+  let payments = $state<ExpensePayment[]>([]);
+  let discount = $state<ExpenseDiscount | null>(null);
   let loaded = $state(false);
   const loading = $derived(mode === "edit" && !loaded);
 
@@ -99,7 +118,11 @@
   let destroyed = false;
   onDestroy(() => (destroyed = true));
   // Taken when the editor is created, so a failed or abandoned load cannot leak it into a later editor.
-  let queuedPdf = $state<string | null>(untrack(() => (mode === "new" ? takePendingImport() : null)));
+  const pendingImport = untrack(() => (mode === "new" ? takePendingImport() : null));
+  let queuedPdf = $state<string | null>(pendingImport?.path ?? null);
+  // The Eingang file this expense is captured from; it leaves the folder once the expense holds a copy of it.
+  let inboxSource = $state<string | null>(pendingImport?.fromInbox ? pendingImport.path : null);
+  let storedReceiptSource: string | null = null;
 
   type AfterSave = "leave" | "again";
 
@@ -113,8 +136,6 @@
   let catalogPickerOpen = $state(false);
   let vendorDialogOpen = $state(false);
   let vendorDraft = $state<VendorInput | null>(null);
-  let paidDialogOpen = $state(false);
-  let paidDate = $state(toIsoDate(nowUnix()));
   let confirmDuplicateOpen = $state(false);
   let duplicateOf = $state<ComparableExpense | null>(null);
   let afterDuplicateConfirm = $state<AfterSave>("leave");
@@ -122,17 +143,20 @@
   let submitMode: AfterSave = "leave";
 
   let importing = $state(false);
+  // Saving while a receipt is still read would store the expense without it.
+  const readingReceipt = $derived(importing || queuedPdf !== null);
   let importedNote = $state<string | null>(null);
   let zugferdExtracted = $state(false);
   let validation = $state<ImportValidation | null>(null);
 
   const fieldErrors = $derived(attempted ? validateExpenseForm(form) : {});
   const reverseCharge = $derived(isReverseCharge(form));
+  const vatTreatment = $derived(vatTreatmentOf(form));
   const selectedVendor = $derived(vendors.find((v) => String(v.id) === form.vendorId) ?? null);
   const totals = $derived(computeTotals(form.items, { isReverseCharge: reverseCharge }));
   const editable = $derived(
     mode === "new" ||
-      (existing !== null && existing.status !== "paid" && existing.status !== "cancelled"),
+      (existing !== null && !hasPayments(existing.status) && existing.status !== "cancelled"),
   );
   const vendorItems = $derived(
     vendors.map((v) => ({ value: String(v.id), label: `${v.vendorNumber} — ${v.name}` })),
@@ -143,16 +167,11 @@
     mode === "new"
       ? undefined
       : pdfPath
-        ? `Aktuell: ${pdfPath}. Eine neue PDF ersetzt sie beim Speichern.`
-        : "Noch keine PDF hinterlegt.",
+        ? `Aktuell: ${pdfPath}. Ein neuer Beleg ersetzt ihn beim Speichern.`
+        : "Noch kein Beleg hinterlegt.",
   );
   const canCancel = $derived(existing?.status === "open");
-  const canDelete = $derived(existing !== null && existing.status !== "paid");
-  const paidWarning = $derived(
-    paidDate && existing
-      ? paidDateWarning(fromIsoDate(paidDate), { sentAt: null, issueDate: existing.issueDate }, nowUnix())
-      : null,
-  );
+  const canDelete = $derived(existing !== null && !hasPayments(existing.status));
   const duplicateDescription = $derived(
     duplicateOf
       ? `Für diesen Lieferanten gibt es bereits ${duplicateOf.internalNumber}${duplicateOf.number ? ` (Beleg-Nr. ${duplicateOf.number})` : ""} über ${centsToEur(duplicateOf.total)}. Trotzdem speichern?`
@@ -169,7 +188,7 @@
   }
 
   $effect(() => {
-    const lookups = Promise.all([listVendors(), listCategories(), listCuratedCategories()])
+    const lookups = Promise.all([listVendors(), listCategories(), listCuratedCategories({ includeArchived: true })])
       .then(([loadedVendors, suggestions, curated]) => {
         vendors = loadedVendors;
         categorySuggestions = suggestions;
@@ -187,12 +206,47 @@
     }
   });
 
-  function onPdfFile(path: string) {
-    if (queuedPdf) {
-      toast.warning("Die abgelegte PDF wird noch gelesen", "Lege weitere Dateien danach ab.");
+  $effect(() => {
+    if (bookingId === null || !vendorsLoaded) return;
+    untrack(() => {
+      getBankBooking(bookingId)
+        .then((booking) => {
+          if (!booking) throw new Error("Der Kontoumsatz wurde nicht gefunden.");
+          sourceBooking = booking;
+          Object.assign(form, expenseFormFromBooking(booking, vendors, vatRateForNewItem(false), form));
+          if (!form.vendorId) vendorDraft = vendorDraftFromBooking(booking);
+        })
+        .catch((e) => toast.error("Kontoumsatz konnte nicht geladen werden", errorMessage(e)));
+    });
+  });
+
+  async function onReceiptFiles([first, ...more]: string[]) {
+    if (readingReceipt) {
+      toast.warning("Der abgelegte Beleg wird noch gelesen", "Lege weitere Dateien danach ab.");
       return;
     }
-    return handleImport(path);
+    if (more.length > 0) void parkInInbox(more);
+    // A file of unknown origin stays in the Eingang folder; nothing is deleted on a guess.
+    inboxSource = (await inboxContains(first).catch(() => false)) ? first : null;
+    return handleImport(first);
+  }
+
+  /** One expense takes one receipt; the others wait under „Zu erfassen“. */
+  async function parkInInbox(paths: string[]) {
+    try {
+      const parked = await addToInbox(paths);
+      toast.success(
+        `${parked.length} weitere ${pluralize(parked.length, "Beleg wartet", "Belege warten")} unter „Zu erfassen“`,
+        "Du findest sie in der Liste der Ausgaben.",
+      );
+    } catch (e) {
+      toast.error("Weitere Belege nicht übernommen", errorMessage(e));
+    }
+  }
+
+  function onReplacementFiles([first, ...more]: string[]) {
+    if (more.length > 0) toast.warning("Nur ein Beleg pro Ausgabe", "Die erste Datei wird verwendet.");
+    attachPdf(first);
   }
 
   // Only when the vendor changes: a user who clears a category must not get it refilled.
@@ -219,6 +273,7 @@
         }
         id = target.id;
         applyStoredExpense(target.value);
+        return loadPayments(target.id);
       })
       .catch((e) => (error = errorMessage(e)))
       .finally(() => (loaded = true));
@@ -233,6 +288,7 @@
     form.dueDateIso = expense.dueDate ? toIsoDate(expense.dueDate) : "";
     form.notes = expense.notes ?? "";
     form.reverseChargeType = expense.reverseChargeType;
+    form.supplyKind = expense.supplyKind;
     form.items = items.map(itemRowFromStored);
   }
 
@@ -259,52 +315,57 @@
     );
   }
 
-  function applyReadOutcome(outcome: PdfReadOutcome) {
-    zugferdExtracted = outcome.kind === "zugferd";
-    if (outcome.kind === "zugferd") {
+  function applyReadOutcome(outcome: DocumentReadOutcome) {
+    zugferdExtracted = outcome.kind === "einvoice";
+    if (outcome.kind === "einvoice") {
       applyInvoiceExtract(form, outcome.data, outcome.vendor);
     } else if (outcome.kind === "text") {
       applyTextExtract(form, outcome.data, outcome.vendor);
     }
   }
 
-  function announceImport(outcome: PdfReadOutcome) {
-    const storedNote = "Die PDF wird beim Speichern abgelegt";
+  function announceImport(outcome: DocumentReadOutcome) {
+    const storedNote = "Der Beleg wird beim Speichern abgelegt";
     switch (outcome.kind) {
-      case "zugferd":
-        announceZugferdImport(outcome.vendor, storedNote);
+      case "einvoice": {
+        announceEinvoiceImport(outcome.vendor, storedNote);
+        const notTaken = untakenAmountsReason(outcome.data);
+        if (notTaken) toast.warning("Beträge nicht übernommen", notTaken);
         break;
+      }
       case "text":
         toast.warning(
-          "Keine ZUGFeRD-XML — Text-Heuristik genutzt",
+          outcome.recognized ? "Text des Belegs erkannt" : "Keine E-Rechnung, Werte aus dem Text gelesen",
           outcome.vendor
-            ? `Lieferant „${outcome.vendor.name}" via Text-Match zugeordnet. Bitte alle Felder prüfen.`
-            : "Felder bestmöglich vorbefüllt — bitte alle Werte prüfen.",
+            ? `Lieferant „${outcome.vendor.name}" über den Text zugeordnet. Bitte alle Felder prüfen.`
+            : "Felder bestmöglich vorbefüllt, bitte alle Werte prüfen.",
         );
-        importedNote = `${storedNote}. Heuristisch vorbefüllt — Werte prüfen!`;
+        importedNote = `${storedNote}. Aus dem Text vorbefüllt, Werte prüfen.`;
         break;
       case "extract-failed":
-        toast.error("ZUGFeRD-Extract fehlgeschlagen", outcome.message);
+        toast.error("Beleg konnte nicht gelesen werden", outcome.message);
         importedNote = storedNote;
         break;
       case "empty":
         toast.warning(
-          "Kein extrahierbarer Inhalt in der PDF",
-          "Weder ZUGFeRD-XML noch Text-Layer gefunden — bitte manuell erfassen.",
+          "Nichts zum Übernehmen gefunden",
+          outcome.noRecognition
+            ? "Dieses System hat keine Texterkennung. Bitte die Angaben von Hand eintragen."
+            : "Weder E-Rechnung noch lesbarer Text gefunden. Bitte die Angaben von Hand eintragen.",
         );
         importedNote = storedNote;
         break;
     }
   }
 
-  function announceZugferdImport(vendor: Vendor | null, storedNote: string) {
+  function announceEinvoiceImport(vendor: Vendor | null, storedNote: string) {
     if (vendor) {
-      toast.success("ZUGFeRD übernommen", `Lieferant „${vendor.name}" automatisch zugeordnet.`);
+      toast.success("E-Rechnung übernommen", `Lieferant „${vendor.name}" automatisch zugeordnet.`);
       importedNote = storedNote;
       return;
     }
     toast.action(
-      "ZUGFeRD übernommen",
+      "E-Rechnung übernommen",
       {
         label: "Lieferant anlegen",
         onClick: () => {
@@ -320,16 +381,17 @@
     if (importing) return;
     importing = true;
     importedNote = null;
+    // Attached before reading: a receipt that cannot be read is still the Beleg of the expense.
+    pendingPdfSource = srcPath;
     try {
-      const outcome = await readExpensePdf(srcPath, vendors);
+      const outcome = await readExpenseDocument(srcPath, vendors);
       applyReadOutcome(outcome);
-      const matchedVendor = outcome.kind === "zugferd" || outcome.kind === "text" ? outcome.vendor : null;
-      pendingPdfSource = srcPath;
+      const matchedVendor = outcome.kind === "einvoice" || outcome.kind === "text" ? outcome.vendor : null;
       vendorDraft = matchedVendor ? null : vendorDraftFromOutcome(outcome);
-      validation = outcome.kind === "zugferd" ? await validateImportedPdf(srcPath) : null;
+      validation = outcome.kind === "einvoice" ? await validateImportedDocument(srcPath) : null;
       announceImport(outcome);
     } catch (e) {
-      toast.error("Import fehlgeschlagen", errorMessage(e));
+      toast.error("Beleg konnte nicht gelesen werden", `${errorMessage(e)} Er wird trotzdem beim Speichern abgelegt.`);
     } finally {
       importing = false;
     }
@@ -337,13 +399,14 @@
 
   function attachPdf(srcPath: string) {
     pendingPdfSource = srcPath;
-    importedNote = "Die neue PDF wird beim Speichern abgelegt.";
+    importedNote = "Der neue Beleg wird beim Speichern abgelegt.";
   }
 
   async function storePendingPdf(vendorId: number) {
     if (!pendingPdfSource) return;
     const vendor = vendors.find((v) => v.id === vendorId) ?? null;
     pdfPath = await importExpensePdf(pendingPdfSource, vendorFileSlug(vendor));
+    storedReceiptSource = pendingPdfSource;
     // A failed save below must not copy the PDF a second time on retry.
     pendingPdfSource = null;
   }
@@ -356,6 +419,7 @@
       dueDate: form.dueDateIso ? fromIsoDate(form.dueDateIso) : null,
       notes: form.notes.trim() || null,
       reverseChargeType: form.reverseChargeType,
+      supplyKind: form.supplyKind,
       pdfPath,
       items: form.items.map(itemInputFromRow),
     };
@@ -402,6 +466,7 @@
       await storePendingPdf(vendorId);
       const savedId = await persist(buildInput(vendorId));
       if (savedId !== null && validation) await recordValidation(savedId, validation);
+      if (savedId !== null) await clearInboxSource();
       return savedId;
     } catch (err) {
       error = errorMessage(err);
@@ -409,6 +474,17 @@
       return null;
     } finally {
       saving = false;
+    }
+  }
+
+  /** The expense keeps its own copy now; a receipt left behind only shows up again as „zu erfassen“. */
+  async function clearInboxSource() {
+    if (!inboxSource || storedReceiptSource !== inboxSource) return;
+    try {
+      await removeInboxFile(inboxSource);
+      inboxSource = null;
+    } catch (e) {
+      toast.warning("Beleg blieb im Eingangsordner", errorMessage(e));
     }
   }
 
@@ -427,9 +503,25 @@
   async function saveAndContinue(next: AfterSave) {
     const savedId = await saveExpense();
     if (savedId === null) return;
+    if (sourceBooking) {
+      await payFromBooking(sourceBooking, savedId);
+      return;
+    }
     if (next === "again") resetForNextExpense();
     unsaved.markClean();
     if (next === "leave") push("/expenses");
+  }
+
+  /** The new expense is paid by the booking it was created from; a failure leaves it open, not lost. */
+  async function payFromBooking(booking: BankBookingRow, expenseId: number) {
+    unsaved.markClean();
+    try {
+      await assignBookingToExpense(booking.id, expenseId);
+      push(BANK_ROUTE);
+    } catch (e) {
+      toast.error("Ausgabe gespeichert, aber nicht dem Umsatz zugeordnet", errorMessage(e));
+      push(`/expenses/${expenseId}`);
+    }
   }
 
   /** A lookup failure must not block saving, so it counts as "no duplicate". */
@@ -466,6 +558,7 @@
 
   function onSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (readingReceipt) return;
     return requestSave(submitMode);
   }
 
@@ -485,21 +578,29 @@
     }
   }
 
-  function openPaidDialog() {
-    paidDate = toIsoDate(nowUnix());
-    paidDialogOpen = true;
+  async function loadPayments(expenseId: number) {
+    [payments, discount] = await Promise.all([listExpensePayments(expenseId), getExpenseDiscount(expenseId)]);
   }
 
-  /** Pending edits are saved first; otherwise leaving the page would silently drop them. */
-  async function confirmPaid() {
-    paidDialogOpen = false;
-    if ((await saveExpense()) === null) return;
-    const paidAt = fromIsoDate(paidDate);
-    await updateStatusAndLeave(
-      (expenseId) => markExpensePaid(expenseId, paidAt),
-      "Als bezahlt markiert",
-      "Fehler",
-    );
+  /** A payment closes the expense for editing, so pending edits are saved before it. */
+  async function savePendingEdits(): Promise<boolean> {
+    if (!editable) return true;
+    if ((await saveExpense()) === null) return false;
+    // Saving recomputes the total from the items, so the open amount is read again.
+    await reloadExpense();
+    return true;
+  }
+
+  async function reloadExpense() {
+    if (id === null) return;
+    try {
+      const stored = await getExpense(id);
+      if (stored) applyStoredExpense(stored);
+      await loadPayments(id);
+      unsaved.markClean();
+    } catch (e) {
+      toast.error("Ausgabe konnte nicht neu geladen werden", errorMessage(e));
+    }
   }
   const onCancel = () => updateStatusAndLeave(cancelExpense, "Storniert", "Fehler");
   const onDelete = () => updateStatusAndLeave(deleteExpense, "Gelöscht", "Löschen fehlgeschlagen");
@@ -513,15 +614,23 @@
 <div class="max-w-4xl">
   <PageHeader
     title={mode === "new" ? "Ausgabe erfassen" : existing ? `Ausgabe ${existing.internalNumber}` : "Ausgabe"}
-    subtitle={mode === "new" ? "Lade den Beleg hoch oder trage die Angaben von Hand ein." : selectedVendor?.name}
-    back={{ href: "/expenses", label: "Ausgaben" }}
+    subtitle={mode === "new"
+      ? sourceBooking
+        ? `Aus dem Kontoumsatz vom ${formatDate(sourceBooking.bookedOn)} über ${centsToEur(Math.abs(sourceBooking.openCent))}. Beim Speichern wird die Ausgabe mit ihm bezahlt.`
+        : "Lade den Beleg hoch oder trage die Angaben von Hand ein."
+      : selectedVendor?.name}
+    back={bookingId !== null ? { href: BANK_ROUTE, label: "Bank-Abgleich" } : { href: "/expenses", label: "Ausgaben" }}
   >
     {#snippet actions()}
-      {#if canCancel || canDelete}
+      {#if id !== null}
         <DropdownMenu>
           {#snippet trigger()}
             <MoreActionsTrigger />
           {/snippet}
+          <DropdownItem onSelect={() => push(`/recurring-expenses/new?fromExpense=${id}`)}>
+            <Repeat />
+            Als wiederkehrende Ausgabe anlegen
+          </DropdownItem>
           {#if canCancel}
             <DropdownItem destructive onSelect={() => (confirmCancelOpen = true)}>
               <X />
@@ -549,14 +658,15 @@
     <FormSection title="Beleg">
       {#if canAttachPdf}
         {#if mode === "new"}
-          <PdfDropZone importing={importing || queuedPdf !== null} onFile={onPdfFile} />
+          <ReceiptDropZone importing={importing || queuedPdf !== null} onFiles={onReceiptFiles} />
         {:else}
-          <PdfDropZone
+          <ReceiptDropZone
             {importing}
-            onFile={attachPdf}
-            title="PDF hierher ziehen."
+            onFiles={onReplacementFiles}
+            multiple={false}
+            title="Beleg hierher ziehen."
             hint={pdfZoneHint}
-            busyLabel="PDF wird vorbereitet…"
+            busyLabel="Beleg wird vorbereitet…"
           />
         {/if}
         {#if importedNote}
@@ -566,14 +676,14 @@
           <div class="mt-2 flex items-center gap-2">
             <ValidationBadge status={validation.status} findingsCount={validation.findingsCount} />
             {#if validation.status === "invalid"}
-              <span class="text-[13px] text-destructive">Die XML des Lieferanten entspricht nicht der EN16931-Norm.</span>
+              <span class="text-[13px] text-destructive">Die E-Rechnung des Lieferanten entspricht nicht der Norm EN 16931.</span>
             {/if}
           </div>
         {/if}
       {:else if pdfPath}
         <p class="text-sm text-muted-foreground">Beleg: {pdfPath}</p>
       {:else}
-        <p class="text-sm text-muted-foreground">Für diese Ausgabe ist keine PDF hinterlegt.</p>
+        <p class="text-sm text-muted-foreground">Für diese Ausgabe ist kein Beleg hinterlegt.</p>
       {/if}
     </FormSection>
 
@@ -625,18 +735,13 @@
           Position
         </Button>
       {/snippet}
-      <div class="mb-4 flex items-center gap-2">
-        <Checkbox
-          id="rc"
+      <Field label="Umsatzsteuer" hint={EXPENSE_VAT_TREATMENT_HINTS[vatTreatment]} class="mb-4 max-w-2xl">
+        <Select
+          items={EXPENSE_VAT_TREATMENT_ITEMS}
+          bind:value={() => vatTreatment, (treatment) => applyVatTreatment(form, treatment)}
           disabled={!editable}
-          bind:checked={
-            () => reverseCharge, (checked) => (form.reverseChargeType = checked ? "intra_eu" : "none")
-          }
         />
-        <label for="rc" class="cursor-pointer select-none text-sm">
-          Reverse-Charge (Steuerschuldnerschaft des Leistungsempfängers)
-        </label>
-      </div>
+      </Field>
       <ExpenseItemsTable
         bind:items={form.items}
         {editable}
@@ -650,25 +755,21 @@
       />
     </FormSection>
 
+    {#if existing && id !== null}
+      <ExpenseAssets
+        expenseId={id}
+        hasAssetItems={form.items.some(
+          (item) => curatedCategories.find((c) => c.id === item.categoryId)?.euerKz === FIXED_ASSET_KZ,
+        )}
+      />
+    {/if}
+
     {#if existing}
       <FormSection title="Zahlung">
-        <div class="flex flex-wrap items-center gap-3 text-sm">
-          <StatusBadge status={existing.status} table={EXPENSE_STATUS} />
-          {#if existing.status === "paid" && existing.paidDate}
-            <span class="text-muted-foreground">Bezahlt am {formatDate(existing.paidDate)}</span>
-          {:else if existing.dueDate}
-            <span class="text-muted-foreground">Fällig am {formatDate(existing.dueDate)}</span>
-          {/if}
-          {#if existing.zugferdExtracted}
-            <span class="text-muted-foreground">Aus einer ZUGFeRD-Datei gelesen</span>
-          {/if}
-          {#if existing.status === "open"}
-            <Button type="button" variant="outline" class="ml-auto" onclick={openPaidDialog} disabled={saving}>
-              <Check />
-              Als bezahlt markieren
-            </Button>
-          {/if}
-        </div>
+        <ExpensePayments expense={existing} {payments} {discount} {offerDiscount} beforeAdd={savePendingEdits} onChanged={reloadExpense} />
+        {#if existing.zugferdExtracted}
+          <p class="mt-2 text-[13px] text-muted-foreground">Aus einer E-Rechnung gelesen.</p>
+        {/if}
       </FormSection>
     {/if}
 
@@ -680,16 +781,21 @@
 
     <SaveBar>
       {#if editable}
-        <Button type="submit" disabled={saving} onclick={() => (submitMode = "leave")}>
+        <Button type="submit" disabled={saving || readingReceipt} onclick={() => (submitMode = "leave")}>
           {saving ? "Speichere…" : "Speichern"}
         </Button>
-        {#if mode === "new"}
-          <Button type="submit" variant="outline" disabled={saving} onclick={() => (submitMode = "again")}>
+        {#if mode === "new" && !sourceBooking}
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={saving || readingReceipt}
+            onclick={() => (submitMode = "again")}
+          >
             Speichern und weitere erfassen
           </Button>
         {/if}
       {/if}
-      <Button type="button" variant="outline" onclick={() => push("/expenses")}>
+      <Button type="button" variant="outline" onclick={() => push(bookingId !== null ? BANK_ROUTE : "/expenses")}>
         {editable ? "Abbrechen" : "Zurück"}
       </Button>
       {#if error}
@@ -724,19 +830,6 @@
 <CatalogPicker bind:open={catalogPickerOpen} onPick={addFromCatalog} />
 
 <VendorQuickCreateDialog bind:open={vendorDialogOpen} prefill={vendorDraft} onCreated={selectCreatedVendor} />
-
-<DateConfirmDialog
-  bind:open={paidDialogOpen}
-  bind:date={paidDate}
-  title="Als bezahlt markieren"
-  description="Zahldatum für Statistik und DATEV-Export. Offene Änderungen werden vorher gespeichert."
-  dateInputId="expense-paid-date"
-  dateLabel="Zahldatum"
-  hint="Standard ist heute. Bei Nacherfassung das echte Zahldatum eintragen."
-  confirmLabel="Bestätigen"
-  warning={paidWarning}
-  onConfirm={confirmPaid}
-/>
 
 <ConfirmDialog
   bind:open={confirmDuplicateOpen}

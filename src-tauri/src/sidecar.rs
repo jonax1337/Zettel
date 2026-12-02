@@ -249,6 +249,23 @@ pub async fn extract_text_pdf(app: AppHandle, pdf_path: String) -> Result<Value,
     call_off_runtime(app, "extract_text_pdf", pdf_payload(&pdf_path)).await
 }
 
+/// A standalone e-invoice XML file (CII or UBL) mapped like an embedded one.
+#[tauri::command]
+pub async fn extract_einvoice_xml(app: AppHandle, xml_path: String) -> Result<Value, String> {
+    call_off_runtime(
+        app,
+        "extract_einvoice_xml",
+        Some(json!({ "xmlPath": xml_path })),
+    )
+    .await
+}
+
+/// Invoice fields read from text the operating system recognized in a photo or scan.
+#[tauri::command]
+pub async fn extract_text_fields(app: AppHandle, text: String) -> Result<Value, String> {
+    call_off_runtime(app, "extract_text_fields", Some(json!({ "text": text }))).await
+}
+
 /// Returns the raw Factur-X XML for a given PDF path, or `{found: false}`.
 /// Used by `validator::validate_einvoice_pdf` to feed the KoSIT validator.
 /// Blocks: call it from a blocking thread.

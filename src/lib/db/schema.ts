@@ -105,9 +105,11 @@ export const settings = sqliteTable("settings", {
   lastAutoBackupAt: integer("last_auto_backup_at"),
   defaultPdfLanguage: text("default_pdf_language", { enum: ["de", "en"] }).notNull().default("de"),
   vatAccounting: text("vat_accounting", { enum: ["accrual", "cash"] }).notNull().default("accrual"),
-  taxReserveExpensesGross: integer("tax_reserve_expenses_gross", { mode: "boolean" })
-    .notNull()
-    .default(false),
+  vatFilingPeriod: text("vat_filing_period", { enum: ["month", "quarter", "none"] }).notNull().default("quarter"),
+  /** The Finanzamt extended every Voranmeldung deadline by a month (Dauerfristverlängerung, § 46 UStDV). */
+  vatDeadlineExtension: integer("vat_deadline_extension", { mode: "boolean" }).notNull().default(false),
+  /** Land of the Finanzamt (two-letter code), for the tax number in ELSTER format. Empty until chosen. */
+  taxOfficeState: text("tax_office_state").notNull().default(""),
   mailInvoiceSubject: text("mail_invoice_subject"),
   mailInvoiceBody: text("mail_invoice_body"),
   mailOfferSubject: text("mail_offer_subject"),
@@ -305,6 +307,43 @@ export type RecurringInvoice = typeof recurringInvoices.$inferSelect;
 export type RecurringInvoiceItem = typeof recurringInvoiceItems.$inferSelect;
 export type RecurringInterval = RecurringInvoice["interval"];
 
+export const recurringExpenses = sqliteTable("recurring_expenses", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  vendorId: integer("vendor_id").notNull(),
+  interval: text("interval", { enum: ["monthly", "quarterly", "yearly"] }).notNull(),
+  startDate: integer("start_date").notNull(),
+  nextDueDate: integer("next_due_date").notNull(),
+  lastGeneratedAt: integer("last_generated_at"),
+  paymentTermsDays: integer("payment_terms_days"),
+  reverseChargeType: text("reverse_charge_type", { enum: ["none", "intra_eu", "third_country"] })
+    .notNull()
+    .default("none"),
+  supplyKind: text("supply_kind", { enum: ["goods", "services"] }).notNull().default("services"),
+  notes: text("notes"),
+  pdfPath: text("pdf_path"),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at").notNull().default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at").notNull().default(sql`(unixepoch())`),
+});
+
+export const recurringExpenseItems = sqliteTable("recurring_expense_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  recurringId: integer("recurring_id").notNull(),
+  position: integer("position").notNull(),
+  description: text("description").notNull().default(""),
+  category: text("category"),
+  categoryId: integer("category_id"),
+  datevAccount: text("datev_account"),
+  quantity: real("quantity").notNull().default(1),
+  unit: text("unit").notNull().default("Stk"),
+  unitPrice: integer("unit_price").notNull().default(0),
+  vatRate: integer("vat_rate").notNull().default(19),
+});
+
+export type RecurringExpense = typeof recurringExpenses.$inferSelect;
+export type RecurringExpenseItem = typeof recurringExpenseItems.$inferSelect;
+
 export const offers = sqliteTable("offers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   number: text("number").notNull().unique(),
@@ -398,7 +437,7 @@ export const expenses = sqliteTable("expenses", {
   dueDate: integer("due_date"),
   paidDate: integer("paid_date"),
   status: text("status", {
-    enum: ["draft", "open", "paid", "cancelled"],
+    enum: ["draft", "open", "partial", "paid", "cancelled"],
   })
     .notNull()
     .default("open"),
@@ -426,6 +465,8 @@ export const expenses = sqliteTable("expenses", {
   }),
   lastValidatedAt: integer("last_validated_at"),
   lastValidationFindingsCount: integer("last_validation_findings_count"),
+  /** With reverse charge from the EU: goods are an innergemeinschaftlicher Erwerb, services a § 13b purchase. */
+  supplyKind: text("supply_kind", { enum: ["goods", "services"] }).notNull().default("services"),
 });
 
 export const expenseItems = sqliteTable("expense_items", {
@@ -501,11 +542,28 @@ export type VendorSnapshot = {
   vatId: string | null;
 };
 
-export const taxPrepayments = sqliteTable("tax_prepayments", {
+/** Money moved without an invoice (Vorgänge): gross, positive amounts; the kind gives the direction. */
+export const transactions = sqliteTable("transactions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  year: integer("year").notNull(),
-  quarter: integer("quarter").notNull(),
-  amountCent: integer("amount_cent").notNull().default(0),
+  kind: text("kind", {
+    enum: ["income", "expense", "private_withdrawal", "private_deposit", "tax_payment", "tax_refund"],
+  }).notNull(),
+  paidAt: integer("paid_at").notNull(),
+  amountCent: integer("amount_cent").notNull(),
+  vatRate: integer("vat_rate").notNull().default(0),
+  vatCent: integer("vat_cent").notNull().default(0),
+  categoryId: integer("category_id"),
+  taxType: text("tax_type", { enum: ["vat", "income_tax", "trade_tax"] }),
+  periodYear: integer("period_year"),
+  periodQuarter: integer("period_quarter"),
+  booksInPriorYear: integer("books_in_prior_year", { mode: "boolean" }).notNull().default(false),
+  paymentMethod: text("payment_method", { enum: ["bank", "cash"] }).notNull().default("bank"),
+  counterparty: text("counterparty"),
+  description: text("description").notNull(),
+  notes: text("notes"),
+  bankTransactionId: text("bank_transaction_id").unique(),
+  /** The Beleg, copied below Vorgaenge/<year of payment>/; absolute like expenses.pdf_path (migration 0046). */
+  pdfPath: text("pdf_path"),
   createdAt: integer("created_at")
     .notNull()
     .default(sql`(unixepoch())`),
@@ -514,7 +572,190 @@ export const taxPrepayments = sqliteTable("tax_prepayments", {
     .default(sql`(unixepoch())`),
 });
 
-export type TaxPrepayment = typeof taxPrepayments.$inferSelect;
+export type Transaction = typeof transactions.$inferSelect;
+export type TransactionKind = Transaction["kind"];
+export type TaxType = NonNullable<Transaction["taxType"]>;
+export type PaymentMethod = Transaction["paymentMethod"];
+
+/** Amounts without receipt or business payment (Pauschalen, company car), see migration 0036. */
+export const flatRates = sqliteTable("flat_rates", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  type: text("type", {
+    enum: [
+      "home_office_day",
+      "study_annual",
+      "meals_partial",
+      "meals_full",
+      "private_car_trips",
+      "commute",
+      "company_car_private_use",
+      "company_car_commute",
+    ],
+  }).notNull(),
+  entryDate: integer("entry_date").notNull(),
+  quantity: integer("quantity").notNull(),
+  distanceKm: integer("distance_km"),
+  listPriceCent: integer("list_price_cent"),
+  listPricePercent: integer("list_price_percent"),
+  amountCent: integer("amount_cent").notNull(),
+  workDays: integer("work_days"),
+  allowanceCent: integer("allowance_cent"),
+  description: text("description"),
+  notes: text("notes"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type FlatRate = typeof flatRates.$inferSelect;
+export type FlatRateType = FlatRate["type"];
+
+/** Anlageverzeichnis (§ 4 Abs. 3 Satz 5 EStG); amounts in cents, dates at local midnight. */
+export const assets = sqliteTable("assets", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  assetGroup: text("asset_group", {
+    enum: ["land", "building", "office_land", "office_building", "intangible", "vehicle", "office", "other"],
+  }).notNull(),
+  method: text("method", {
+    enum: ["none", "building", "linear", "degressive", "electric", "immediate", "gwg", "pool"],
+  }).notNull(),
+  acquiredOn: integer("acquired_on").notNull(),
+  contributed: integer("contributed", { mode: "boolean" }).notNull().default(false),
+  costCent: integer("cost_cent").notNull(),
+  includedVatCent: integer("included_vat_cent").notNull().default(0),
+  usefulLifeYears: integer("useful_life_years"),
+  buildingRateBp: integer("building_rate_bp"),
+  drive: text("drive", { enum: ["combustion", "hybrid", "electric"] }),
+  /** JSON array of {year, amountCent}: § 7g special depreciation per year. */
+  specialDepreciation: text("special_depreciation").notNull().default("[]"),
+  expenseId: integer("expense_id"),
+  disposedOn: integer("disposed_on"),
+  disposalKind: text("disposal_kind", { enum: ["sale", "withdrawal", "scrapped"] }),
+  disposalProceedsCent: integer("disposal_proceeds_cent"),
+  disposalVatRate: integer("disposal_vat_rate"),
+  notes: text("notes"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+/** Payments on an expense (migration 0039); amounts carry the sign of the expense total. */
+export const expensePayments = sqliteTable("expense_payments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  expenseId: integer("expense_id").notNull(),
+  paidAt: integer("paid_at").notNull(),
+  amountCent: integer("amount_cent").notNull(),
+  paymentMethod: text("payment_method", { enum: ["bank", "cash"] }).notNull().default("bank"),
+  notes: text("notes"),
+  bankTransactionId: text("bank_transaction_id"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type ExpensePayment = typeof expensePayments.$inferSelect;
+
+/** A supplier's cash discount that closes the rest of a partly paid expense; no payment. */
+export const expenseDiscounts = sqliteTable("expense_discounts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  expenseId: integer("expense_id").notNull().unique(),
+  /** Local midnight of the day the discount is booked. */
+  discountedAt: integer("discounted_at").notNull(),
+  /** Gross, positive: the open amount when the discount was booked. */
+  amountCent: integer("amount_cent").notNull(),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type ExpenseDiscount = typeof expenseDiscounts.$inferSelect;
+
+export const bankAccounts = sqliteTable("bank_accounts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  iban: text("iban").notNull().unique(),
+  name: text("name").notNull(),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type BankAccount = typeof bankAccounts.$inferSelect;
+
+/** Imported bank bookings; `bookingKey` is what payments and Vorgänge store as `bank_transaction_id`. */
+export const bankTransactions = sqliteTable("bank_transactions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  bookingKey: text("booking_key").notNull().unique(),
+  accountId: integer("account_id"),
+  /** Local midnight of the value date. */
+  bookedOn: integer("booked_on").notNull(),
+  /** Signed: positive is money received. */
+  amountCent: integer("amount_cent").notNull(),
+  currency: text("currency").notNull().default("EUR"),
+  partyName: text("party_name").notNull().default(""),
+  partyIban: text("party_iban"),
+  purpose: text("purpose").notNull().default(""),
+  bankReference: text("bank_reference").notNull().default(""),
+  source: text("source", { enum: ["camt053", "mt940"] }).notNull(),
+  ignored: integer("ignored", { mode: "boolean" }).notNull().default(false),
+  note: text("note"),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+  updatedAt: integer("updated_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type BankTransaction = typeof bankTransactions.$inferSelect;
+
+/** Balances of an imported bank statement; dates are local midnight, balances signed (a debit balance is negative). */
+export const bankStatements = sqliteTable("bank_statements", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountId: integer("account_id").notNull(),
+  source: text("source", { enum: ["camt053", "mt940"] }).notNull(),
+  currency: text("currency").notNull().default("EUR"),
+  /** The bank's statement id and sequence number, for display; not part of the unique key. */
+  statementRef: text("statement_ref").notNull().default(""),
+  openingDate: integer("opening_date").notNull(),
+  openingCent: integer("opening_cent").notNull(),
+  closingDate: integer("closing_date").notNull(),
+  closingCent: integer("closing_cent").notNull(),
+  /** Sum of the statement's own bookings as parsed from the file. */
+  bookingsSumCent: integer("bookings_sum_cent").notNull(),
+  importedAt: integer("imported_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type BankStatement = typeof bankStatements.$inferSelect;
+
+export type Asset = typeof assets.$inferSelect;
+export type AssetGroup = Asset["assetGroup"];
+export type AssetMethod = Asset["method"];
+export type DisposalKind = NonNullable<Asset["disposalKind"]>;
+export type VehicleDrive = NonNullable<Asset["drive"]>;
+
+/** Kleinunternehmer status (§ 19 UStG) from `validFrom` (local midnight) until the next row; 0 = from the beginning. */
+export const kleinunternehmerPeriods = sqliteTable("kleinunternehmer_periods", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  validFrom: integer("valid_from").notNull().unique(),
+  isKleinunternehmer: integer("is_kleinunternehmer", { mode: "boolean" }).notNull(),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type KleinunternehmerPeriod = typeof kleinunternehmerPeriods.$inferSelect;
 
 export type CustomerSnapshot = {
   customerNumber: string;

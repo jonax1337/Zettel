@@ -27,7 +27,7 @@ function seedExpense(vatAmount: number, status = "open"): void {
 }
 
 async function kz66(): Promise<number> {
-  const report = await buildUstvaReport(2026, 1, "accrual");
+  const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
   return report.rows.find((r) => r.kz === "66")!.amount;
 }
 
@@ -35,7 +35,9 @@ beforeEach(() => {
   sqlite.current = new DatabaseSync(":memory:") as SqliteDatabase;
   sqlite.current.exec(
     `CREATE TABLE expenses (
-       id INTEGER PRIMARY KEY, status TEXT, is_reverse_charge INTEGER, issue_date INTEGER, vat_amount INTEGER)`,
+       id INTEGER PRIMARY KEY, status TEXT, is_reverse_charge INTEGER, issue_date INTEGER, vat_amount INTEGER);
+     CREATE TABLE kleinunternehmer_periods (valid_from INTEGER, is_kleinunternehmer INTEGER);
+     INSERT INTO kleinunternehmer_periods VALUES (0, 0);`,
   );
 });
 

@@ -1,8 +1,9 @@
-//! Schmaler File-Write-Befehl für CSV-Exporte (DATEV u. a.) sowie die
-//! Dateiverwaltung rund um erzeugte PDFs.
+//! Schmale File-Write-Befehle für Exporte (CSV als UTF-8, die UStVA-XML für
+//! Mein ELSTER als ISO-8859-15-Bytes) sowie die Dateiverwaltung rund um
+//! erzeugte PDFs und die Protokolle abgegebener Voranmeldungen.
 //!
 //! Der vom Save-Dialog gewählte Pfad wird hier in einem Tauri-Command
-//! validiert und die Datei mit UTF-8-Inhalt geschrieben — wir vermeiden so
+//! validiert und die Datei geschrieben — wir vermeiden so
 //! `@tauri-apps/plugin-fs` plus zusätzliche Permission-Allowlist im
 //! `capabilities/default.json`.
 
@@ -18,16 +19,36 @@ use tauri_plugin_opener::OpenerExt;
 use crate::tenants::active_documents_root_for;
 
 pub(crate) const INCOMING_INVOICES_DIR: &str = "Eingangsrechnungen";
+/// Receipts of Vorgänge (other income and expenses, private movements, tax payments), one folder per year of payment.
+pub(crate) const TRANSACTION_DOCUMENTS_DIR: &str = "Vorgaenge";
+/// Protocols of filed tax returns, below the documents root.
+pub(crate) const TAX_FILINGS_DIR: &str = "Steuer";
+const VAT_RETURNS_DIR: &str = "UStVA";
+const EUER_RETURNS_DIR: &str = "EUER";
+const ANNUAL_VAT_RETURNS_DIR: &str = "USt";
+const RECAPITULATIVE_STATEMENTS_DIR: &str = "ZM";
+const DEFAULT_PROTOCOL_STEM: &str = "protokoll";
 const VERSIONS_DIR: &str = "Versionen";
 /// Separates the PDF's own name from the mtime in archived file names.
 const VERSION_SEPARATOR: &str = "__";
 const DEFAULT_IMPORT_STEM: &str = "eingangsrechnung";
+const DEFAULT_TRANSACTION_DOCUMENT_STEM: &str = "beleg";
 const DEFAULT_ARCHIVE_STEM: &str = "rechnung";
 const DEFAULT_EXTENSION: &str = "pdf";
 
 #[tauri::command]
 pub async fn save_text_file(path: String, content: String) -> Result<String, String> {
-    let target = PathBuf::from(&path);
+    write_creating_parent(&path, content.as_bytes())
+}
+
+/// Writes bytes as they are, for files that must not be UTF-8 (the UStVA XML).
+#[tauri::command]
+pub async fn save_binary_file(path: String, content: Vec<u8>) -> Result<String, String> {
+    write_creating_parent(&path, &content)
+}
+
+fn write_creating_parent(path: &str, content: &[u8]) -> Result<String, String> {
+    let target = PathBuf::from(path);
     let parent = target
         .parent()
         .ok_or_else(|| format!("Invalid path (no parent): {path}"))?;
@@ -36,7 +57,74 @@ pub async fn save_text_file(path: String, content: String) -> Result<String, Str
     Ok(path_string(&target))
 }
 
-/// Copy an incoming PDF into the active DB's Eingangsrechnungen/ folder.
+/// The return a filing protocol belongs to; each has its folder below `Steuer/`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FilingForm {
+    Ustva,
+    Euer,
+    /// The Umsatzsteuererklärung for a year.
+    Ust,
+    /// A Zusammenfassende Meldung; its protocols go by the year of the period.
+    Zm,
+}
+
+impl FilingForm {
+    fn dir(self) -> &'static str {
+        match self {
+            FilingForm::Ustva => VAT_RETURNS_DIR,
+            FilingForm::Euer => EUER_RETURNS_DIR,
+            FilingForm::Ust => ANNUAL_VAT_RETURNS_DIR,
+            FilingForm::Zm => RECAPITULATIVE_STATEMENTS_DIR,
+        }
+    }
+}
+
+/// Copies the protocol of a filed return to `Steuer/<form>/<year>/` below the
+/// documents root and returns its path relative to that root, with forward
+/// slashes: the filing row keeps it relative, so a moved root or a restore
+/// does not break it, and the append-only row never needs repointing.
+#[tauri::command]
+pub async fn import_filing_protocol(
+    app: AppHandle,
+    src_path: String,
+    form: FilingForm,
+    year: i32,
+) -> Result<String, String> {
+    let documents_root = active_documents_root_for(&app)?;
+    import_protocol(Path::new(&src_path), &documents_root, form, year)
+}
+
+fn import_protocol(
+    src: &Path,
+    documents_root: &Path,
+    form: FilingForm,
+    year: i32,
+) -> Result<String, String> {
+    if !src.is_file() {
+        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
+    }
+    let dest_dir = documents_root
+        .join(TAX_FILINGS_DIR)
+        .join(form.dir())
+        .join(year.to_string());
+    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(sanitize_segment)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_PROTOCOL_STEM.to_string());
+    let destination = first_free_path(&dest_dir, &stem, extension_of(src));
+    fs::copy(src, &destination).map_err(|e| e.to_string())?;
+    let relative = destination
+        .strip_prefix(documents_root)
+        .map_err(|e| e.to_string())?;
+    Ok(relative.to_string_lossy().replace('\\', "/"))
+}
+
+/// Copy an incoming receipt (PDF, e-invoice XML or image) into the active DB's
+/// Eingangsrechnungen/ folder, keeping its extension.
 /// Returns the final destination path. On filename collisions, appends `-2`,
 /// `-3`, etc. — never overwrites an existing file. `vendor_slug` is an
 /// optional sub-folder for organization.
@@ -56,25 +144,75 @@ fn import_pdf(
     incoming_root: &Path,
     vendor_slug: Option<&str>,
 ) -> Result<PathBuf, String> {
-    if !src.is_file() {
-        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
-    }
     let vendor_dir = vendor_slug.map(sanitize_segment).filter(|s| !s.is_empty());
     let dest_dir = match vendor_dir {
         Some(vendor) => incoming_root.join(vendor),
         None => incoming_root.to_path_buf(),
     };
-    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    copy_receipt(src, &dest_dir, DEFAULT_IMPORT_STEM)
+}
 
+/// Copy the receipt of a Vorgang (PDF, e-invoice XML or image) into
+/// `Vorgaenge/<year>/`, `year` being the year of its payment, keeping its
+/// extension. Returns the final destination path; never overwrites.
+#[tauri::command]
+pub async fn import_transaction_document(
+    app: AppHandle,
+    src_path: String,
+    year: i32,
+) -> Result<String, String> {
+    let documents_root = active_documents_root_for(&app)?;
+    let destination = import_transaction_receipt(Path::new(&src_path), &documents_root, year)?;
+    Ok(path_string(&destination))
+}
+
+fn import_transaction_receipt(
+    src: &Path,
+    documents_root: &Path,
+    year: i32,
+) -> Result<PathBuf, String> {
+    let dest_dir = documents_root
+        .join(TRANSACTION_DOCUMENTS_DIR)
+        .join(year.to_string());
+    copy_receipt(src, &dest_dir, DEFAULT_TRANSACTION_DOCUMENT_STEM)
+}
+
+/// Copies `src` into `dest_dir` under a name that is still free there.
+fn copy_receipt(src: &Path, dest_dir: &Path, default_stem: &str) -> Result<PathBuf, String> {
+    if !src.is_file() {
+        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
+    }
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let stem = src
         .file_stem()
         .and_then(|s| s.to_str())
         .map(sanitize_segment)
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_IMPORT_STEM.to_string());
-    let destination = first_free_path(&dest_dir, &stem, extension_of(src));
+        .unwrap_or_else(|| default_stem.to_string());
+    let destination = first_free_receipt_path(dest_dir, &stem, extension_of(src));
     fs::copy(src, &destination).map_err(|e| e.to_string())?;
     Ok(destination)
+}
+
+/// Like `first_free_path`, but a PDF and an XML of the same stem count as one
+/// name: an XML next to a PDF reads as that PDF's XRechnung (year archive), so
+/// two receipts must never pair up by accident.
+fn first_free_receipt_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
+    let partner = match ext.to_ascii_lowercase().as_str() {
+        "pdf" => Some("xml"),
+        "xml" => Some("pdf"),
+        _ => None,
+    };
+    let taken = |candidate: &Path| {
+        candidate.exists() || partner.is_some_and(|other| candidate.with_extension(other).exists())
+    };
+    let mut candidate = dir.join(format!("{base}.{ext}"));
+    let mut n = 2u32;
+    while taken(&candidate) {
+        candidate = dir.join(format!("{base}-{n}.{ext}"));
+        n += 1;
+    }
+    candidate
 }
 
 #[derive(Serialize)]
@@ -179,7 +317,7 @@ fn is_same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// Renames, or copies and deletes when `destination` is on another volume.
-fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
     if fs::rename(source, destination).is_ok() {
         return Ok(());
     }
@@ -238,7 +376,7 @@ fn pdf_version(path: &Path, current: bool) -> PdfVersion {
     }
 }
 
-fn file_mtime(path: &Path) -> u64 {
+pub(crate) fn file_mtime(path: &Path) -> u64 {
     path.metadata()
         .and_then(|m| m.modified())
         .ok()
@@ -248,7 +386,7 @@ fn file_mtime(path: &Path) -> u64 {
 }
 
 /// `<dir>/<base>.<ext>`, or `<dir>/<base>-<n>.<ext>` for the first free `n >= 2`.
-fn first_free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
+pub(crate) fn first_free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
     let mut candidate = dir.join(format!("{base}.{ext}"));
     let mut n = 2u32;
     while candidate.exists() {
@@ -332,7 +470,7 @@ fn preview_dir(cache_dir: &Path, documents_root: &Path) -> Result<PathBuf, Strin
 }
 
 /// `path` with symlinks and `..` resolved as far as it exists; the rest is kept as written.
-fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut existing = path;
     let base = loop {
@@ -478,6 +616,44 @@ mod tests {
     }
 
     #[test]
+    fn import_protocol_copies_below_the_tax_folder_and_returns_a_relative_path() {
+        let dir = TempDir::new("vat-protocol");
+        let source = dir
+            .path()
+            .join("Download")
+            .join("Übermittlungsprotokoll.pdf");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"%PDF").unwrap();
+        let root = dir.path().join("Zettel");
+
+        let first = import_protocol(&source, &root, FilingForm::Ustva, 2026).unwrap();
+        let second = import_protocol(&source, &root, FilingForm::Ustva, 2026).unwrap();
+        let euer = import_protocol(&source, &root, FilingForm::Euer, 2025).unwrap();
+        let ust = import_protocol(&source, &root, FilingForm::Ust, 2025).unwrap();
+        let zm = import_protocol(&source, &root, FilingForm::Zm, 2026).unwrap();
+
+        assert_eq!(first, "Steuer/UStVA/2026/Übermittlungsprotokoll.pdf");
+        assert_eq!(second, "Steuer/UStVA/2026/Übermittlungsprotokoll-2.pdf");
+        assert_eq!(euer, "Steuer/EUER/2025/Übermittlungsprotokoll.pdf");
+        assert_eq!(ust, "Steuer/USt/2025/Übermittlungsprotokoll.pdf");
+        assert_eq!(zm, "Steuer/ZM/2026/Übermittlungsprotokoll.pdf");
+        assert_eq!(fs::read(root.join(&first)).unwrap(), b"%PDF");
+    }
+
+    #[test]
+    fn import_protocol_rejects_a_missing_source() {
+        let dir = TempDir::new("vat-protocol-missing");
+        let err = import_protocol(
+            &dir.path().join("fehlt.pdf"),
+            dir.path(),
+            FilingForm::Ustva,
+            2026,
+        )
+        .unwrap_err();
+        assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
+    }
+
+    #[test]
     fn first_free_path_counts_up_from_two() {
         let dir = TempDir::new("free-path");
         assert_eq!(
@@ -505,6 +681,77 @@ mod tests {
         assert_eq!(first, root.join("Acme_GmbH").join("Rechnung 1.pdf"));
         assert_eq!(second, root.join("Acme_GmbH").join("Rechnung 1-2.pdf"));
         assert_eq!(fs::read(first).unwrap(), b"first");
+    }
+
+    #[test]
+    fn a_transaction_receipt_goes_to_the_folder_of_its_year_and_never_overwrites() {
+        let dir = TempDir::new("import-transaction");
+        let src = dir.path().join("Kassenbon.JPG");
+        fs::write(&src, b"first").unwrap();
+        let root = dir.path().join("Zettel");
+
+        let first = import_transaction_receipt(&src, &root, 2025).unwrap();
+        fs::write(&src, b"second").unwrap();
+        let second = import_transaction_receipt(&src, &root, 2025).unwrap();
+        let other_year = import_transaction_receipt(&src, &root, 2026).unwrap();
+
+        let folder = root.join(TRANSACTION_DOCUMENTS_DIR);
+        assert_eq!(first, folder.join("2025").join("Kassenbon.JPG"));
+        assert_eq!(second, folder.join("2025").join("Kassenbon-2.JPG"));
+        assert_eq!(other_year, folder.join("2026").join("Kassenbon.JPG"));
+        assert_eq!(fs::read(first).unwrap(), b"first");
+        assert_eq!(fs::read(second).unwrap(), b"second");
+    }
+
+    #[test]
+    fn a_transaction_receipt_keeps_a_safe_name_and_its_xml_never_pairs_with_a_pdf() {
+        let dir = TempDir::new("import-transaction-names");
+        let pdf = dir.path().join("Bescheid.pdf");
+        let xml = dir.path().join("Bescheid.xml");
+        let unnamed = dir.path().join("...pdf");
+        for file in [&pdf, &xml, &unnamed] {
+            fs::write(file, b"x").unwrap();
+        }
+        let root = dir.path().join("Zettel");
+        let folder = root.join(TRANSACTION_DOCUMENTS_DIR).join("2025");
+
+        assert_eq!(
+            import_transaction_receipt(&pdf, &root, 2025).unwrap(),
+            folder.join("Bescheid.pdf")
+        );
+        assert_eq!(
+            import_transaction_receipt(&xml, &root, 2025).unwrap(),
+            folder.join("Bescheid-2.xml")
+        );
+        assert_eq!(
+            import_transaction_receipt(&unnamed, &root, 2025).unwrap(),
+            folder.join("beleg.pdf")
+        );
+    }
+
+    #[test]
+    fn a_transaction_receipt_needs_an_existing_source() {
+        let dir = TempDir::new("import-transaction-missing");
+        let err = import_transaction_receipt(&dir.path().join("fehlt.pdf"), dir.path(), 2025)
+            .unwrap_err();
+        assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
+        assert!(!dir.path().join(TRANSACTION_DOCUMENTS_DIR).exists());
+    }
+
+    #[test]
+    fn an_xml_receipt_never_takes_the_stem_of_a_pdf_receipt() {
+        let dir = TempDir::new("import-pair");
+        let pdf = dir.path().join("Rechnung.pdf");
+        let xml = dir.path().join("Rechnung.xml");
+        fs::write(&pdf, b"pdf").unwrap();
+        fs::write(&xml, b"xml").unwrap();
+        let root = dir.path().join("incoming");
+
+        let stored_pdf = import_pdf(&pdf, &root, None).unwrap();
+        let stored_xml = import_pdf(&xml, &root, None).unwrap();
+
+        assert_eq!(stored_pdf, root.join("Rechnung.pdf"));
+        assert_eq!(stored_xml, root.join("Rechnung-2.xml"));
     }
 
     #[test]

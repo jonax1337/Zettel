@@ -8,12 +8,17 @@ import {
   applyCategory,
   applyInvoiceExtract,
   applyTextExtract,
+  untakenAmountsReason,
+  categoryChoices,
   commitPendingPrices,
   emptyExpenseForm,
   emptyItemRow,
+  applyVatTreatment,
+  EXPENSE_VAT_TREATMENT_ITEMS,
   isReverseCharge,
   itemInputFromRow,
   itemRowFromStored,
+  vatTreatmentOf,
 } from "./expense-form";
 
 const vendor = { id: 7, defaultCategory: "Hosting" } as Vendor;
@@ -61,7 +66,28 @@ function text(overrides: Partial<ExtractedText> = {}): ExtractedText {
   };
 }
 
+describe("untakenAmountsReason", () => {
+  it("takes the amounts of a euro invoice", () => {
+    expect(untakenAmountsReason(invoice())).toBeNull();
+  });
+
+  it("refuses the amounts of a credit note and of a foreign currency", () => {
+    expect(untakenAmountsReason(invoice({ isCreditNote: true }))).toMatch(/Gutschrift/);
+    expect(untakenAmountsReason(invoice({ currency: "USD" }))).toMatch(/lautet auf USD/);
+  });
+});
+
 describe("applyInvoiceExtract", () => {
+  it("keeps the header of a credit note but leaves its amounts to the user", () => {
+    const form = emptyExpenseForm();
+    const before = form.items;
+
+    applyInvoiceExtract(form, invoice({ isCreditNote: true }), vendor);
+
+    expect(form.vendorNumber).toBe("R-1");
+    expect(form.items).toBe(before);
+  });
+
   it("copies header fields, vendor and line items into the form", () => {
     const form = emptyExpenseForm();
     applyInvoiceExtract(form, invoice(), vendor);
@@ -191,6 +217,13 @@ describe("applyInvoiceExtract", () => {
     }
   });
 
+  it("reads an intra-EU invoice as a § 13b service until the user picks an Erwerb", () => {
+    const form = emptyExpenseForm();
+    applyVatTreatment(form, "eu_acquisition");
+    applyInvoiceExtract(form, invoice({ reverseChargeType: "intra_eu" }), null);
+    expect(vatTreatmentOf(form)).toBe("reverse_charge_eu");
+  });
+
   it("keeps the manual line item when the invoice carries none", () => {
     const form = emptyExpenseForm();
     applyInvoiceExtract(form, invoice({ lineItems: [] }), null);
@@ -280,6 +313,27 @@ describe("applyCategory", () => {
   });
 });
 
+describe("categoryChoices", () => {
+  const category = (id: number, name: string, archived: boolean) => ({ id, name, archived }) as ExpenseCategory;
+  const categories = [category(1, "Software", false), category(2, "Altes Abo", true), category(3, "Reisekosten", false)];
+
+  it("offers only the active categories to an item without an archived one", () => {
+    expect(categoryChoices(categories, null)).toEqual([
+      { value: "1", label: "Software" },
+      { value: "3", label: "Reisekosten" },
+    ]);
+    expect(categoryChoices(categories, 1).map((c) => c.value)).toEqual(["1", "3"]);
+  });
+
+  it("keeps the archived category an item already carries, marked as archived", () => {
+    expect(categoryChoices(categories, 2)).toEqual([
+      { value: "1", label: "Software" },
+      { value: "2", label: "Altes Abo (archiviert)" },
+      { value: "3", label: "Reisekosten" },
+    ]);
+  });
+});
+
 describe("item rows", () => {
   it("derives the price text from stored cents and trims text fields for saving", () => {
     const row = itemRowFromStored({
@@ -308,5 +362,25 @@ describe("item rows", () => {
   it("starts with the standard VAT rate", () => {
     expect(emptyItemRow().vatRate).toBe(19);
     expect(emptyItemRow({ vatRate: 0 }).vatRate).toBe(0);
+  });
+});
+
+describe("vatTreatmentOf", () => {
+  it("round-trips every choice through the two stored columns", () => {
+    for (const { value } of EXPENSE_VAT_TREATMENT_ITEMS) {
+      const form = emptyExpenseForm();
+      applyVatTreatment(form, value);
+      expect(vatTreatmentOf(form)).toBe(value);
+    }
+  });
+
+  it("stores an Erwerb as intra-EU goods and a third-country purchase as services", () => {
+    const form = emptyExpenseForm();
+    applyVatTreatment(form, "eu_acquisition");
+    expect([form.reverseChargeType, form.supplyKind]).toEqual(["intra_eu", "goods"]);
+    applyVatTreatment(form, "reverse_charge_third_country");
+    expect([form.reverseChargeType, form.supplyKind]).toEqual(["third_country", "services"]);
+    applyVatTreatment(form, "invoiced");
+    expect([form.reverseChargeType, form.supplyKind]).toEqual(["none", "services"]);
   });
 });

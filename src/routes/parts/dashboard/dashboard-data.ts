@@ -23,10 +23,20 @@ import {
   type OldestOverdue,
   type TopCustomerRow,
 } from "$lib/dashboard/queries";
+import { loadKleinunternehmerTurnover } from "$lib/dashboard/kleinunternehmer-turnover";
+import { loadVatReturnStatus, type VatReturnStatus } from "$lib/reports/vat-return-status";
+import { loadChangedEuerYears } from "$lib/reports/euer-filing";
+import { loadChangedVatReturnYears } from "$lib/reports/vat-annual";
+import { loadDueSpecialPrepayment, type DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
+import { loadZmStatus, type ZmStatus } from "$lib/reports/zm-status";
+import { countOpenBankBookings } from "$lib/db/bank";
+import { listInbox } from "$lib/inbox";
 import type { ExpectedPayments } from "$lib/dashboard/weeks";
+import type { KleinunternehmerTurnover } from "$lib/tax/kleinunternehmer-limits";
 import { listCustomers } from "$lib/db/queries";
 import { expireDueOffers, openOffersStats } from "$lib/db/offers";
 import { dueRecurring, type RecurringListRow } from "$lib/db/recurring";
+import { dueRecurringExpenses, type RecurringExpenseListRow } from "$lib/db/recurring-expenses";
 import { listTimeEntries } from "$lib/db/time-entries";
 import { summarizeEntries } from "$lib/time/summary";
 import { nowUnix } from "$lib/utils/date";
@@ -49,10 +59,20 @@ export type OverviewData = {
   followUps: FollowUpItem[];
   offerStats: OfferStats;
   dueTemplates: RecurringListRow[];
+  dueExpenseTemplates: RecurringExpenseListRow[];
   cashFlow: CashFlowForecast;
   expectedPayments: ExpectedPayments;
   drafts: DraftSummary;
   unbilled: UnbilledTime;
+  /** Null when the Kleinunternehmer status does not apply now. */
+  kleinunternehmer: KleinunternehmerTurnover | null;
+  openBankBookings: number;
+  inboxReceipts: number;
+  vatReturns: VatReturnStatus;
+  changedEuerYears: number[];
+  changedVatReturnYears: number[];
+  specialPrepayment: DueSpecialPrepayment | null;
+  zm: ZmStatus;
 };
 
 /** The figures of the selected period and of the same span one year earlier. */
@@ -84,10 +104,19 @@ export async function loadOverviewData(): Promise<OverviewData> {
     followUps,
     offerStats,
     dueTemplates,
+    dueExpenseTemplates,
     cashFlow,
     expectedPayments,
     drafts,
     unbilled,
+    kleinunternehmer,
+    openBankBookings,
+    inboxReceipts,
+    vatReturns,
+    changedEuerYears,
+    changedVatReturnYears,
+    specialPrepayment,
+    zm,
   ] = await Promise.all([
     listCustomers(),
     oldestOverdue(openInvoices),
@@ -95,10 +124,20 @@ export async function loadOverviewData(): Promise<OverviewData> {
     loadFollowUps(),
     openOffersStats(),
     dueRecurring(),
+    dueRecurringExpenses(),
     cashFlowForecast30d(),
     expectedPaymentsByWeek(now, openInvoices),
     draftInvoiceSummary(),
     loadUnbilledTime(),
+    loadKleinunternehmerTurnover(now),
+    countOpenBankBookings(),
+    // The folder is a convenience: an unreachable documents root must not take the overview down.
+    listInbox().then((files) => files.length).catch(() => 0),
+    loadVatReturnStatus(now),
+    loadChangedEuerYears(),
+    loadChangedVatReturnYears(),
+    loadDueSpecialPrepayment(now),
+    loadZmStatus(now),
   ]);
   return {
     customerCount: customers.length,
@@ -107,10 +146,19 @@ export async function loadOverviewData(): Promise<OverviewData> {
     followUps,
     offerStats,
     dueTemplates,
+    dueExpenseTemplates,
     cashFlow,
     expectedPayments,
     drafts,
     unbilled,
+    kleinunternehmer,
+    openBankBookings,
+    inboxReceipts,
+    vatReturns,
+    changedEuerYears,
+    changedVatReturnYears,
+    specialPrepayment,
+    zm,
   };
 }
 

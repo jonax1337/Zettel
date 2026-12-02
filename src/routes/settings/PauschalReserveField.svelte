@@ -11,12 +11,12 @@
 <CheckField
   bind:checked={enabled}
   label="Pauschal-Modus zusätzlich anzeigen"
-  hint="Statt der detaillierten Tarif-Rechnung einfach „X % vom Umsatz brutto zurücklegen“. Wird neben der Detail-Rücklage angezeigt, du entscheidest, welcher Wert dir besser dient."
+  hint="Statt der detaillierten Tarif-Rechnung einfach „X % der Einnahmen brutto zurücklegen“. Wird neben der Detail-Rücklage angezeigt, du entscheidest, welcher Wert dir besser dient."
 />
 {#if enabled}
   <div class="mt-4 ml-6.5 max-w-md space-y-2">
     <div class="flex items-center justify-between">
-      <Label class="text-[13px]">Prozentsatz vom Brutto-Umsatz</Label>
+      <Label class="text-[13px]">Prozentsatz der Einnahmen (brutto)</Label>
       <span class="text-base font-bold tabular-nums">{Math.round(percent)} %</span>
     </div>
     <Slider

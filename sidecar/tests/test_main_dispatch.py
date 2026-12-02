@@ -56,6 +56,18 @@ def test_generate_xrechnung_writes_the_xml_file(tmp_path):
     assert "xrechnung_3.0" in target.read_text(encoding="utf-8")
 
 
+def test_einvoice_xml_requires_its_path_and_reports_a_missing_file(tmp_path):
+    assert _error_code(main.handle({"command": "extract_einvoice_xml", "payload": {}})) == "MISSING_FIELD"
+    request = {"command": "extract_einvoice_xml", "payload": {"xmlPath": str(tmp_path / "missing.xml")}}
+    assert _error_code(main.handle(request)) == "XML_NOT_FOUND"
+
+
+def test_text_fields_require_text_but_accept_blank_text():
+    assert _error_code(main.handle({"command": "extract_text_fields", "payload": {}})) == "MISSING_FIELD"
+    response = main.handle({"command": "extract_text_fields", "payload": {"text": ""}})
+    assert response == {"success": True, "found": False, "textLength": 0}
+
+
 def test_bank_statement_requires_path():
     assert _error_code(main.handle({"command": "parse_bank_statement"})) == "MISSING_FIELD"
 
@@ -79,6 +91,31 @@ def test_bank_statement_parse_failure_is_reported(tmp_path):
     response = main.handle(request)
     assert _error_code(response) == "PARSE_FAILED"
     assert response["error"]["details"]
+
+
+def test_bank_statement_response_carries_bookings_and_statement_balances(tmp_path):
+    statement = tmp_path / "statement.sta"
+    statement.write_text(
+        ":20:REF\n:25:12345678/0123456789\n:28C:1/1\n:60F:C250301EUR10,00\n"
+        ":61:2503020302CR5,00NTRFNONREF\n:86:166?00X\n:62F:C250302EUR15,00\n",
+        encoding="utf-8",
+    )
+    response = main.handle({"command": "parse_bank_statement", "payload": {"path": str(statement)}})
+    assert response["format"] == "mt940"
+    assert [b["amountCent"] for b in response["bookings"]] == [500]
+    assert [(s["openingCent"], s["closingCent"], s["bookingsSumCent"]) for s in response["statements"]] == [(1000, 1500, 500)]
+
+
+def test_bank_statement_file_with_a_byte_order_mark_is_read_completely(tmp_path):
+    statement = tmp_path / "statement.sta"
+    one = ":20:ONE\n:25:12345678/0123456789\n:28C:1/1\n:60F:C250301EUR10,00\n:61:2503020302CR5,00NTRFNONREF\n:86:166?00X\n:62F:C250302EUR15,00\n"
+    two = ":20:TWO\n:25:12345678/0123456789\n:28C:2/1\n:60F:C250302EUR15,00\n:61:2503030303CR5,00NTRFREF-2\n:86:166?00Y\n:62F:C250303EUR20,00\n"
+    statement.write_bytes(b"\xef\xbb\xbf" + (one + two).encode("utf-8"))
+
+    response = main.handle({"command": "parse_bank_statement", "payload": {"path": str(statement)}})
+
+    assert [s["statementRef"] for s in response["statements"]] == ["ONE", "TWO"]
+    assert len(response["bookings"]) == 2
 
 
 class TestRespond:
