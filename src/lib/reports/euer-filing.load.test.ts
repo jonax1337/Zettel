@@ -28,6 +28,7 @@ const income = (year: number, amountCent: number): TransactionInput => ({
   counterparty: null,
   description: "Vorgang",
   notes: null,
+  pdfPath: null,
 });
 
 async function fileEuer(year: number): Promise<void> {

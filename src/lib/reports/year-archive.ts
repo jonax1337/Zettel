@@ -1,7 +1,8 @@
 /**
  * The Jahresarchiv: the reports of a year as CSV and every Beleg and filing protocol that belongs to
  * it, for the Rust command that packs them with SHA-256 checksums. A Beleg belongs to the year it
- * was issued in and to every year with a payment on it, because the Anlage EÜR counts payments.
+ * was issued in and to every year with a payment on it, because the Anlage EÜR counts payments; the
+ * Beleg of a Vorgang belongs to the year it was paid in.
  */
 import { periodForYear } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
@@ -35,13 +36,15 @@ async function documentPaths(year: number): Promise<string[]> {
          AND ((issue_date >= ? AND issue_date < ?)
               OR EXISTS (SELECT 1 FROM expense_payments p WHERE p.expense_id = e.id AND p.paid_at >= ? AND p.paid_at < ?))
      UNION
+     SELECT pdf_path FROM transactions WHERE pdf_path IS NOT NULL AND paid_at >= ? AND paid_at < ?
+     UNION
      SELECT protocol_path FROM vat_filings WHERE year = ? AND protocol_path IS NOT NULL
      UNION
      SELECT protocol_path FROM annual_filings WHERE year = ? AND protocol_path IS NOT NULL
      UNION
      SELECT protocol_path FROM zm_filings WHERE year = ? AND protocol_path IS NOT NULL
      ORDER BY path`,
-    [start, end, start, end, start, end, start, end, year, year, year],
+    [start, end, start, end, start, end, start, end, start, end, year, year, year],
   );
   return rows.map((r) => r.path);
 }
@@ -53,6 +56,7 @@ function contentsNote(year: number, createdAt: Date): string {
     "Enthalten:",
     `- Anlage EÜR ${year}, die Umsatzsteuer-Voranmeldungen, die Umsatzsteuererklärung und die Zusammenfassenden Meldungen des Jahres als CSV, wie Zettel sie beim Erstellen berechnet.`,
     `- Die Belege der Rechnungen und Ausgaben, die ${year} ausgestellt oder bezahlt wurden, in ihren Ordnern: PDFs, bei einer XRechnung auch die XML-Datei daneben, bei Ausgaben auch E-Rechnungen als XML und Fotos.`,
+    `- Die Belege der Vorgänge, die ${year} bezahlt wurden, im Ordner Vorgaenge.`,
     `- Die Übermittlungsprotokolle der Abgaben für ${year}.`,
     "",
     "Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei (prüfbar mit sha256sum -c).",

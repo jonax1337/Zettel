@@ -7,6 +7,7 @@
   import { isKleinunternehmerAt, listKleinunternehmerPeriods, type KleinunternehmerPeriod } from "$lib/db/kleinunternehmer";
   import type { ExpenseCategory, TaxType, Transaction, TransactionKind } from "$lib/db/schema";
   import { createTransaction, deleteTransaction, getTransaction, updateTransaction } from "$lib/db/transactions";
+  import { importTransactionDocument } from "$lib/sidecar/extract";
   import {
     carriesVat,
     isTaxKind,
@@ -39,12 +40,12 @@
     toast,
   } from "$lib/ui";
   import { Trash2 } from "$lib/brand-icons";
-  import { formatDate, nowUnix, toIsoDate } from "$lib/utils/date";
-  import { centsToEur } from "$lib/utils/money";
+  import { formatDate, nowUnix, toIsoDate } from "$lib/utils/date";  import { centsToEur } from "$lib/utils/money";
   import { intQueryParam } from "./invoice/route-query";
   import { transactionFormFromBooking } from "./parts/bank/bank-view";
   import { VAT_RATE_ITEMS } from "$lib/utils/vat";
   import { createEntityForm } from "./parts/entity/entity-form.svelte";
+  import TransactionReceipt from "./parts/transaction/TransactionReceipt.svelte";
   import { categoryChoices } from "./parts/expense/expense-form";
   import {
     emptyTransactionForm,
@@ -66,6 +67,8 @@
   const bookingId = untrack(() => (mode === "new" ? intQueryParam(router.querystring, "booking") : null));
   let sourceBooking = $state<BankBookingRow | null>(null);
 
+  // Copied into the document folder only on save, so abandoning the form leaves no stray file.
+  let pendingReceiptSource = $state<string | null>(null);
   let form = $state<TransactionFormState>(emptyTransactionForm(toIsoDate(nowUnix())));
   let existing = $state<Transaction | null>(null);
   let categories = $state<ExpenseCategory[]>([]);
@@ -80,10 +83,13 @@
       form = formFromTransaction(t);
     },
     create: createAndLink,
-    update: (id) => updateTransaction(id, inputFromForm(form)),
+    update: async (id) => {
+      await storePendingReceipt();
+      await updateTransaction(id, inputFromForm(form));
+    },
     createdMessage: "Vorgang erfasst",
     listRoute: bookingId !== null ? BANK_ROUTE : LIST_ROUTE,
-    unsavedState: () => form,
+    unsavedState: () => [form, pendingReceiptSource],
   });
 
   $effect(() => {
@@ -101,7 +107,21 @@
       .catch((e) => toast.error("Kontoumsatz konnte nicht geladen werden", errorMessage(e)));
   });
 
+  /** The folder is that of the year of payment, which the form holds as an ISO date. */
+  async function storePendingReceipt() {
+    if (!pendingReceiptSource) return;
+    form.pdfPath = await importTransactionDocument(pendingReceiptSource, Number(form.paidIso.slice(0, 4)));
+    // A failed save below must not copy the file a second time on retry.
+    pendingReceiptSource = null;
+  }
+
+  function removeReceipt() {
+    form.pdfPath = null;
+    pendingReceiptSource = null;
+  }
+
   async function createAndLink(): Promise<number> {
+    await storePendingReceipt();
     const id = await createTransaction(inputFromForm(form));
     if (sourceBooking) await linkBookingToTransaction(sourceBooking.id, id);
     return id;
@@ -285,6 +305,15 @@
           </FieldGrid>
         </FormSection>
       {/if}
+
+      <FormSection title="Beleg">
+        <TransactionReceipt
+          storedPath={form.pdfPath}
+          pendingSource={pendingReceiptSource}
+          onAttach={(path) => (pendingReceiptSource = path)}
+          onRemove={removeReceipt}
+        />
+      </FormSection>
 
       <FormSection title="Notiz">
         <FieldGrid>

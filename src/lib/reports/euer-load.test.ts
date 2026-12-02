@@ -310,6 +310,7 @@ describe("Vorgänge across EÜR, UStVA and the KPIs", () => {
     counterparty: null,
     description: "Vorgang",
     notes: null,
+    pdfPath: null,
     ...overrides,
   });
 

@@ -25,6 +25,7 @@ type TransactionRow = {
   description: string;
   notes: string | null;
   bank_transaction_id: string | null;
+  pdf_path: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -47,6 +48,7 @@ function mapTransaction(r: TransactionRow): Transaction {
     description: r.description,
     notes: r.notes,
     bankTransactionId: r.bank_transaction_id,
+    pdfPath: r.pdf_path,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -134,14 +136,15 @@ function columnValues(t: TransactionInput): unknown[] {
     t.counterparty,
     t.description,
     t.notes,
+    t.pdfPath,
   ];
 }
 
 export async function createTransaction(input: TransactionInput): Promise<number> {
   return insert(
     `INSERT INTO transactions (kind, paid_at, amount_cent, vat_rate, vat_cent, category_id, tax_type, period_year,
-       period_quarter, books_in_prior_year, payment_method, counterparty, description, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       period_quarter, books_in_prior_year, payment_method, counterparty, description, notes, pdf_path)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     columnValues(await validated(input)),
   );
 }
@@ -150,7 +153,7 @@ export async function updateTransaction(id: number, input: TransactionInput): Pr
   await execute(
     `UPDATE transactions SET kind = ?, paid_at = ?, amount_cent = ?, vat_rate = ?, vat_cent = ?, category_id = ?,
        tax_type = ?, period_year = ?, period_quarter = ?, books_in_prior_year = ?, payment_method = ?,
-       counterparty = ?, description = ?, notes = ?, updated_at = unixepoch()
+       counterparty = ?, description = ?, notes = ?, pdf_path = ?, updated_at = unixepoch()
      WHERE id = ?`,
     [...columnValues(await validated(input)), id],
   );

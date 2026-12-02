@@ -113,6 +113,11 @@ export async function recognizeDocumentText(path: string): Promise<RecognizedTex
   return invoke<RecognizedText>("recognize_document_text", { path });
 }
 
+/** Copies the Beleg of a Vorgang (PDF, XML or image) into Vorgaenge/<year of payment>; returns the copy's path. */
+export async function importTransactionDocument(srcPath: string, year: number): Promise<string> {
+  return invoke<string>("import_transaction_document", { srcPath, year });
+}
+
 /** Copies a receipt (PDF, XML or image) into Eingangsrechnungen/<vendor>; returns the copy's path. */
 export async function importExpensePdf(
   srcPath: string,

@@ -562,6 +562,8 @@ export const transactions = sqliteTable("transactions", {
   description: text("description").notNull(),
   notes: text("notes"),
   bankTransactionId: text("bank_transaction_id").unique(),
+  /** The Beleg, copied below Vorgaenge/<year of payment>/; absolute like expenses.pdf_path (migration 0046). */
+  pdfPath: text("pdf_path"),
   createdAt: integer("created_at")
     .notNull()
     .default(sql`(unixepoch())`),

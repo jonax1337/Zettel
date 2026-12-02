@@ -13,6 +13,7 @@ const CLEAN: YearEndFacts = {
   invoiceDrafts: 0,
   expenseDrafts: 0,
   expensesWithoutDocument: 0,
+  transactionsWithoutDocument: 0,
   unpaidInvoices: 0,
   unpaidExpenses: 0,
   vatReturns: { unfiled: [], changed: [] },
@@ -63,6 +64,16 @@ describe("yearEndChecks", () => {
 
   it("asks for the missing Belege", () => {
     expect(check("documents", { expensesWithoutDocument: 4 })).toMatchObject({ state: "open", title: "4 Ausgaben ohne Beleg" });
+  });
+
+  it("hints at Vorgänge without a Beleg but does not count them as open", () => {
+    expect(check("transaction-documents", { transactionsWithoutDocument: 1 })).toMatchObject({
+      state: "note",
+      title: "1 Vorgang aus 2025 ohne Beleg",
+      link: { href: "/transactions" },
+    });
+    expect(check("transaction-documents", { transactionsWithoutDocument: 3 })?.title).toBe("3 Vorgänge aus 2025 ohne Beleg");
+    expect(check("transaction-documents")).toBeUndefined();
   });
 
   it("mentions unpaid documents as a note only", () => {

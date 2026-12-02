@@ -19,6 +19,8 @@ use tauri_plugin_opener::OpenerExt;
 use crate::tenants::active_documents_root_for;
 
 pub(crate) const INCOMING_INVOICES_DIR: &str = "Eingangsrechnungen";
+/// Receipts of Vorgänge (other income and expenses, private movements, tax payments), one folder per year of payment.
+pub(crate) const TRANSACTION_DOCUMENTS_DIR: &str = "Vorgaenge";
 /// Protocols of filed tax returns, below the documents root.
 pub(crate) const TAX_FILINGS_DIR: &str = "Steuer";
 const VAT_RETURNS_DIR: &str = "UStVA";
@@ -30,6 +32,7 @@ const VERSIONS_DIR: &str = "Versionen";
 /// Separates the PDF's own name from the mtime in archived file names.
 const VERSION_SEPARATOR: &str = "__";
 const DEFAULT_IMPORT_STEM: &str = "eingangsrechnung";
+const DEFAULT_TRANSACTION_DOCUMENT_STEM: &str = "beleg";
 const DEFAULT_ARCHIVE_STEM: &str = "rechnung";
 const DEFAULT_EXTENSION: &str = "pdf";
 
@@ -141,23 +144,52 @@ fn import_pdf(
     incoming_root: &Path,
     vendor_slug: Option<&str>,
 ) -> Result<PathBuf, String> {
-    if !src.is_file() {
-        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
-    }
     let vendor_dir = vendor_slug.map(sanitize_segment).filter(|s| !s.is_empty());
     let dest_dir = match vendor_dir {
         Some(vendor) => incoming_root.join(vendor),
         None => incoming_root.to_path_buf(),
     };
-    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    copy_receipt(src, &dest_dir, DEFAULT_IMPORT_STEM)
+}
 
+/// Copy the receipt of a Vorgang (PDF, e-invoice XML or image) into
+/// `Vorgaenge/<year>/`, `year` being the year of its payment, keeping its
+/// extension. Returns the final destination path; never overwrites.
+#[tauri::command]
+pub async fn import_transaction_document(
+    app: AppHandle,
+    src_path: String,
+    year: i32,
+) -> Result<String, String> {
+    let documents_root = active_documents_root_for(&app)?;
+    let destination = import_transaction_receipt(Path::new(&src_path), &documents_root, year)?;
+    Ok(path_string(&destination))
+}
+
+fn import_transaction_receipt(
+    src: &Path,
+    documents_root: &Path,
+    year: i32,
+) -> Result<PathBuf, String> {
+    let dest_dir = documents_root
+        .join(TRANSACTION_DOCUMENTS_DIR)
+        .join(year.to_string());
+    copy_receipt(src, &dest_dir, DEFAULT_TRANSACTION_DOCUMENT_STEM)
+}
+
+/// Copies `src` into `dest_dir` under a name that is still free there.
+fn copy_receipt(src: &Path, dest_dir: &Path, default_stem: &str) -> Result<PathBuf, String> {
+    if !src.is_file() {
+        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
+    }
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let stem = src
         .file_stem()
         .and_then(|s| s.to_str())
         .map(sanitize_segment)
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_IMPORT_STEM.to_string());
-    let destination = first_free_receipt_path(&dest_dir, &stem, extension_of(src));
+        .unwrap_or_else(|| default_stem.to_string());
+    let destination = first_free_receipt_path(dest_dir, &stem, extension_of(src));
     fs::copy(src, &destination).map_err(|e| e.to_string())?;
     Ok(destination)
 }
@@ -649,6 +681,61 @@ mod tests {
         assert_eq!(first, root.join("Acme_GmbH").join("Rechnung 1.pdf"));
         assert_eq!(second, root.join("Acme_GmbH").join("Rechnung 1-2.pdf"));
         assert_eq!(fs::read(first).unwrap(), b"first");
+    }
+
+    #[test]
+    fn a_transaction_receipt_goes_to_the_folder_of_its_year_and_never_overwrites() {
+        let dir = TempDir::new("import-transaction");
+        let src = dir.path().join("Kassenbon.JPG");
+        fs::write(&src, b"first").unwrap();
+        let root = dir.path().join("Zettel");
+
+        let first = import_transaction_receipt(&src, &root, 2025).unwrap();
+        fs::write(&src, b"second").unwrap();
+        let second = import_transaction_receipt(&src, &root, 2025).unwrap();
+        let other_year = import_transaction_receipt(&src, &root, 2026).unwrap();
+
+        let folder = root.join(TRANSACTION_DOCUMENTS_DIR);
+        assert_eq!(first, folder.join("2025").join("Kassenbon.JPG"));
+        assert_eq!(second, folder.join("2025").join("Kassenbon-2.JPG"));
+        assert_eq!(other_year, folder.join("2026").join("Kassenbon.JPG"));
+        assert_eq!(fs::read(first).unwrap(), b"first");
+        assert_eq!(fs::read(second).unwrap(), b"second");
+    }
+
+    #[test]
+    fn a_transaction_receipt_keeps_a_safe_name_and_its_xml_never_pairs_with_a_pdf() {
+        let dir = TempDir::new("import-transaction-names");
+        let pdf = dir.path().join("Bescheid.pdf");
+        let xml = dir.path().join("Bescheid.xml");
+        let unnamed = dir.path().join("...pdf");
+        for file in [&pdf, &xml, &unnamed] {
+            fs::write(file, b"x").unwrap();
+        }
+        let root = dir.path().join("Zettel");
+        let folder = root.join(TRANSACTION_DOCUMENTS_DIR).join("2025");
+
+        assert_eq!(
+            import_transaction_receipt(&pdf, &root, 2025).unwrap(),
+            folder.join("Bescheid.pdf")
+        );
+        assert_eq!(
+            import_transaction_receipt(&xml, &root, 2025).unwrap(),
+            folder.join("Bescheid-2.xml")
+        );
+        assert_eq!(
+            import_transaction_receipt(&unnamed, &root, 2025).unwrap(),
+            folder.join("beleg.pdf")
+        );
+    }
+
+    #[test]
+    fn a_transaction_receipt_needs_an_existing_source() {
+        let dir = TempDir::new("import-transaction-missing");
+        let err = import_transaction_receipt(&dir.path().join("fehlt.pdf"), dir.path(), 2025)
+            .unwrap_err();
+        assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
+        assert!(!dir.path().join(TRANSACTION_DOCUMENTS_DIR).exists());
     }
 
     #[test]

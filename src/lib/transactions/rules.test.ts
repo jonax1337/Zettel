@@ -25,6 +25,7 @@ const input = (overrides: Partial<TransactionInput> = {}): TransactionInput => (
   counterparty: " Parkhaus ",
   description: " Parken Kundentermin ",
   notes: " ",
+  pdfPath: null,
   ...overrides,
 });
 

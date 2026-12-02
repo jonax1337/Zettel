@@ -22,6 +22,8 @@ export type YearEndFacts = {
   expenseDrafts: number;
   /** Booked expenses without an attached document. */
   expensesWithoutDocument: number;
+  /** Vorgänge paid in the year that are other income or expenses and have no Beleg; private movements and tax payments need none. */
+  transactionsWithoutDocument: number;
   unpaidInvoices: number;
   unpaidExpenses: number;
   vatReturns: VatReturnStatus;
@@ -40,6 +42,7 @@ type DocumentCounts = {
   invoice_drafts: number;
   expense_drafts: number;
   expenses_without_document: number;
+  transactions_without_document: number;
   unpaid_invoices: number;
   unpaid_expenses: number;
 };
@@ -52,9 +55,11 @@ async function countDocuments(start: number, end: number): Promise<DocumentCount
        (SELECT COUNT(*) FROM expenses WHERE status = 'draft' AND ${inYear}) AS expense_drafts,
        (SELECT COUNT(*) FROM expenses
           WHERE status IN ('open', 'partial', 'paid') AND pdf_path IS NULL AND ${inYear}) AS expenses_without_document,
+       (SELECT COUNT(*) FROM transactions
+          WHERE kind IN ('income', 'expense') AND pdf_path IS NULL AND paid_at >= ? AND paid_at < ?) AS transactions_without_document,
        (SELECT COUNT(*) FROM invoices WHERE status IN ('sent', 'partial') AND ${inYear}) AS unpaid_invoices,
        (SELECT COUNT(*) FROM expenses WHERE status IN ('open', 'partial') AND ${inYear}) AS unpaid_expenses`,
-    [start, end, start, end, start, end, start, end, start, end],
+    [start, end, start, end, start, end, start, end, start, end, start, end],
   );
   return row;
 }
@@ -79,6 +84,7 @@ export async function loadYearEndFacts(year: number, now: number): Promise<YearE
     invoiceDrafts: counts.invoice_drafts,
     expenseDrafts: counts.expense_drafts,
     expensesWithoutDocument: counts.expenses_without_document,
+    transactionsWithoutDocument: counts.transactions_without_document,
     unpaidInvoices: counts.unpaid_invoices,
     unpaidExpenses: counts.unpaid_expenses,
     vatReturns,

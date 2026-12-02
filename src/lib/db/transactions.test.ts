@@ -36,6 +36,7 @@ const input = (overrides: Partial<TransactionInput> = {}): TransactionInput => (
   counterparty: "Parkhaus",
   description: "Parken",
   notes: null,
+  pdfPath: null,
   ...overrides,
 });
 
@@ -78,6 +79,27 @@ describe("updateTransaction and deleteTransaction", () => {
     await updateTransaction(id, input({ kind: "tax_payment", taxType: "vat", periodYear: 2026, periodQuarter: 1, amountCent: 5_000 }));
 
     expect(await getTransaction(id)).toMatchObject({ kind: "tax_payment", vatRate: 0, vatCent: 0, categoryId: null, taxType: "vat", periodQuarter: 1, amountCent: 5_000 });
+  });
+
+  it("stores the Beleg and forgets the path again", async () => {
+    const id = await createTransaction(input({ pdfPath: "/docs/Vorgaenge/2026/bon.jpg" }));
+    expect((await getTransaction(id))?.pdfPath).toBe("/docs/Vorgaenge/2026/bon.jpg");
+
+    await updateTransaction(id, input({ pdfPath: "/docs/Vorgaenge/2026/bon-2.jpg" }));
+    expect((await getTransaction(id))?.pdfPath).toBe("/docs/Vorgaenge/2026/bon-2.jpg");
+
+    await updateTransaction(id, input({ pdfPath: null }));
+    expect((await getTransaction(id))?.pdfPath).toBeNull();
+  });
+
+  it("logs a changed Beleg in the audit log", async () => {
+    const id = await createTransaction(input());
+
+    await updateTransaction(id, input({ pdfPath: "/docs/Vorgaenge/2026/bon.jpg" }));
+
+    const [update] = db().prepare("SELECT old_values, new_values FROM audit_log WHERE table_name = 'transactions' AND row_id = ? AND action = 'update'").all(id) as { old_values: string; new_values: string }[];
+    expect(JSON.parse(update.old_values)).toEqual({ pdf_path: null });
+    expect(JSON.parse(update.new_values)).toEqual({ pdf_path: "/docs/Vorgaenge/2026/bon.jpg" });
   });
 
   it("deletes a Vorgang", async () => {
