@@ -1,25 +1,32 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { errorMessage } from "$lib/utils/error-message";
   import { Badge, Button, ConfirmDialog, DatePicker, Dialog, Field, Input, Segmented, StatusBadge, toast } from "$lib/ui";
   import { Check, Plus, Trash2 } from "$lib/brand-icons";
-  import type { Expense, ExpensePayment, PaymentMethod } from "$lib/db/schema";
+  import type { Expense, ExpenseDiscount, ExpensePayment, PaymentMethod } from "$lib/db/schema";
   import { addExpensePayment, deleteExpensePayment, expenseOpenCent, payExpenseInFull } from "$lib/db/expense-payments";
+  import { deleteExpenseDiscount } from "$lib/db/expense-discounts";
   import { PAYMENT_METHOD_LABELS } from "$lib/transactions/rules";
   import { formatDate, fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
   import { centsToPriceText } from "../entity/format";
   import { paidDateWarning } from "../../invoice/date-warnings";
   import { EXPENSE_STATUS } from "./expense-status";
+  import ExpenseDiscountDialog from "./ExpenseDiscountDialog.svelte";
 
   type Props = {
     expense: Expense;
     payments: ExpensePayment[];
+    /** The Skonto that closed the expense; while it exists the payments stay as they are. */
+    discount: ExpenseDiscount | null;
+    /** Opens the Skonto dialog right away, for a rest the bank reconciliation left open. */
+    offerDiscount?: boolean;
     /** Saves pending edits first, since a payment closes the expense for editing; false stops the payment. */
     beforeAdd: () => Promise<boolean>;
     /** Called after a payment was added or removed, so the editor can reload. */
     onChanged: () => Promise<void>;
   };
-  let { expense, payments, beforeAdd, onChanged }: Props = $props();
+  let { expense, payments, discount, offerDiscount = false, beforeAdd, onChanged }: Props = $props();
 
   const methodItems = Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => ({ value, label }));
 
@@ -31,9 +38,14 @@
   let busy = $state(false);
   let paymentToRemove = $state<ExpensePayment | null>(null);
   let removeOpen = $state(false);
+  let discountOpen = $state(untrack(() => offerDiscount && expense.status === "partial"));
+  let removeDiscountOpen = $state(false);
 
   const paidCent = $derived(payments.reduce((sum, p) => sum + p.amountCent, 0));
-  const openCent = $derived(expenseOpenCent(expense.total, paidCent));
+  const openCent = $derived(discount ? 0 : expenseOpenCent(expense.total, paidCent));
+  /** A partly paid expense may close its rest as a Skonto; the dialog says when it cannot. */
+  const canDiscount = $derived(expense.status === "partial" && discount === null);
+  const lastPaidAt = $derived(payments.at(-1)?.paidAt ?? nowUnix());
   const canAdd = $derived(expense.status !== "cancelled" && openCent > 0);
   /** An expense of 0,00 € has nothing to pay; marking it paid records one payment of 0. */
   const canMarkZeroPaid = $derived(expense.status !== "cancelled" && expense.total === 0 && payments.length === 0);
@@ -98,6 +110,20 @@
     removeOpen = true;
   }
 
+  async function confirmRemoveDiscount() {
+    if (!discount || busy) return;
+    busy = true;
+    try {
+      await deleteExpenseDiscount(expense.id);
+      await onChanged();
+      toast.success("Skonto entfernt");
+    } catch (e) {
+      toast.error("Entfernen fehlgeschlagen", errorMessage(e));
+    } finally {
+      busy = false;
+    }
+  }
+
   async function confirmRemove() {
     const payment = paymentToRemove;
     if (!payment || busy) return;
@@ -117,17 +143,24 @@
 <div class="flex flex-wrap items-center gap-3 text-sm">
   <StatusBadge status={expense.status} table={EXPENSE_STATUS} />
   {#if expense.status === "paid" && expense.paidDate}
-    <span class="text-muted-foreground">Bezahlt am {formatDate(expense.paidDate)}</span>
+    <span class="text-muted-foreground">Bezahlt am {formatDate(expense.paidDate)}{discount ? ", Rest als Skonto" : ""}</span>
   {:else if openCent > 0 && expense.status !== "cancelled"}
     <span class="tabular-nums text-muted-foreground">
       {centsToEur(openCent)} offen{expense.dueDate ? `, fällig am ${formatDate(expense.dueDate)}` : ""}
     </span>
   {/if}
   {#if canAdd}
-    <Button type="button" variant="outline" class="ml-auto" onclick={openDialog} disabled={busy}>
-      <Plus />
-      Zahlung erfassen
-    </Button>
+    <div class="ml-auto flex flex-wrap gap-2">
+      {#if canDiscount}
+        <Button type="button" variant="ghost" onclick={() => (discountOpen = true)} disabled={busy}>
+          Rest als Skonto ausbuchen
+        </Button>
+      {/if}
+      <Button type="button" variant="outline" onclick={openDialog} disabled={busy}>
+        <Plus />
+        Zahlung erfassen
+      </Button>
+    </div>
   {:else if canMarkZeroPaid}
     <Button type="button" variant="outline" class="ml-auto" onclick={markZeroPaid} disabled={busy}>
       <Check />
@@ -156,7 +189,7 @@
         <button
           type="button"
           onclick={() => askToRemove(p)}
-          disabled={busy}
+          disabled={busy || discount !== null}
           class="cursor-pointer text-muted-foreground transition-colors hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
           aria-label="Zahlung vom {formatDate(p.paidAt)} über {centsToEur(Math.abs(p.amountCent))} entfernen"
         >
@@ -164,8 +197,44 @@
         </button>
       </li>
     {/each}
+    {#if discount}
+      <li class="flex items-center justify-between gap-3 text-sm">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <time class="text-xs text-muted-foreground tabular-nums">{formatDate(discount.discountedAt)}</time>
+          <span class="font-bold tabular-nums">{centsToEur(discount.amountCent)}</span>
+          <Badge variant="calm" class="h-[18px] px-2 text-[11px]">Skonto</Badge>
+        </div>
+        <button
+          type="button"
+          onclick={() => (removeDiscountOpen = true)}
+          disabled={busy}
+          class="cursor-pointer text-muted-foreground transition-colors hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
+          aria-label="Skonto vom {formatDate(discount.discountedAt)} über {centsToEur(discount.amountCent)} entfernen"
+        >
+          <Trash2 class="size-3.5" />
+        </button>
+      </li>
+    {/if}
   </ul>
+  {#if discount}
+    <p class="mt-2 text-[13px] text-muted-foreground">
+      Die Zahlungen lassen sich erst ändern, wenn der Skonto entfernt ist.
+    </p>
+  {/if}
 {/if}
+
+<ExpenseDiscountDialog bind:open={discountOpen} {expense} defaultDate={lastPaidAt} onBooked={onChanged} />
+
+<ConfirmDialog
+  bind:open={removeDiscountOpen}
+  title="Skonto entfernen?"
+  description={discount
+    ? `Der Skonto über ${centsToEur(discount.amountCent)} vom ${formatDate(discount.discountedAt)} wird entfernt. Die Ausgabe ist danach wieder teilbezahlt, die Vorsteuer-Korrektur entfällt.`
+    : undefined}
+  confirmLabel="Entfernen"
+  destructive
+  onConfirm={confirmRemoveDiscount}
+/>
 
 <ConfirmDialog
   bind:open={removeOpen}

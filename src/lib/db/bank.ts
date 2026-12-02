@@ -1,5 +1,5 @@
 import { containsPattern, execute, select, toSqlBool } from "./client";
-import { addExpensePayment, deleteExpensePayment, expenseOpenCent } from "./expense-payments";
+import { addExpensePayment, assertNoExpenseDiscount, deleteExpensePayment, expenseOpenCent } from "./expense-payments";
 import { addPayment, deletePayment, invoiceOpenBalanceCent } from "./invoice-payments";
 import { generateExpenseDatedAt } from "./recurring-expenses";
 import type { BankAccount, BankTransaction, InvoicePaymentSource, TransactionKind } from "./schema";
@@ -498,7 +498,10 @@ export async function loadAllBookingLinks(): Promise<Map<string, BookingLink[]>>
 export async function unlinkBankBooking(bookingId: number): Promise<void> {
   const booking = await getBankBooking(bookingId);
   if (!booking) return;
-  for (const link of await listBookingLinks(booking.bookingKey)) {
+  const links = await listBookingLinks(booking.bookingKey);
+  // Checked before anything goes, so a refused expense does not leave the booking half unassigned.
+  await assertNoExpenseDiscount(links.filter((link) => link.kind === "expense").map((link) => link.targetId));
+  for (const link of links) {
     if (link.kind === "invoice") await deletePayment(link.id);
     else if (link.kind === "expense") await deleteExpensePayment(link.id);
     else await execute("UPDATE transactions SET bank_transaction_id = NULL, updated_at = unixepoch() WHERE id = ?", [link.id]);

@@ -662,6 +662,21 @@ export const expensePayments = sqliteTable("expense_payments", {
 
 export type ExpensePayment = typeof expensePayments.$inferSelect;
 
+/** A supplier's cash discount that closes the rest of a partly paid expense; no payment. */
+export const expenseDiscounts = sqliteTable("expense_discounts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  expenseId: integer("expense_id").notNull().unique(),
+  /** Local midnight of the day the discount is booked. */
+  discountedAt: integer("discounted_at").notNull(),
+  /** Gross, positive: the open amount when the discount was booked. */
+  amountCent: integer("amount_cent").notNull(),
+  createdAt: integer("created_at")
+    .notNull()
+    .default(sql`(unixepoch())`),
+});
+
+export type ExpenseDiscount = typeof expenseDiscounts.$inferSelect;
+
 export const bankAccounts = sqliteTable("bank_accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   iban: text("iban").notNull().unique(),

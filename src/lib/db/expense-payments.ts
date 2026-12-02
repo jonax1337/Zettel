@@ -53,22 +53,43 @@ export function expenseOpenCent(totalCent: number, paidCent: number): number {
 /** Statuses whose expense takes payments: a draft may be paid before it is complete, as before. */
 const PAYABLE_STATUSES: ExpenseStatus[] = ["draft", "open", "partial"];
 
-type PaymentFacts = { status: ExpenseStatus; total: number; paid_cent: number; payment_count: number };
+type PaymentFacts = {
+  status: ExpenseStatus;
+  total: number;
+  paid_cent: number;
+  payment_count: number;
+  has_discount: number;
+};
 
 async function loadPaymentFacts(expenseId: number): Promise<PaymentFacts | null> {
   const [row] = await select<PaymentFacts>(
     `SELECT e.status, e.total,
             (SELECT COALESCE(SUM(p.amount_cent), 0) FROM expense_payments p WHERE p.expense_id = e.id) AS paid_cent,
-            (SELECT COUNT(*) FROM expense_payments p WHERE p.expense_id = e.id) AS payment_count
+            (SELECT COUNT(*) FROM expense_payments p WHERE p.expense_id = e.id) AS payment_count,
+            EXISTS (SELECT 1 FROM expense_discounts d WHERE d.expense_id = e.id) AS has_discount
      FROM expenses e WHERE e.id = ?`,
     [expenseId],
   );
   return row ?? null;
 }
 
+export const DISCOUNT_BLOCKS_PAYMENTS =
+  "Die Ausgabe ist mit Skonto abgeschlossen. Entferne erst den Skonto, dann lassen sich die Zahlungen ändern.";
+
+/** Payments of a discounted expense stay as they are: the discount is the rest they left open. */
+export async function assertNoExpenseDiscount(expenseIds: number[]): Promise<void> {
+  if (expenseIds.length === 0) return;
+  const [row] = await select<{ discounted: number }>(
+    `SELECT COUNT(*) AS discounted FROM expense_discounts WHERE expense_id IN (${expenseIds.map(() => "?").join(", ")})`,
+    expenseIds,
+  );
+  if (row.discounted > 0) throw new Error(DISCOUNT_BLOCKS_PAYMENTS);
+}
+
 /**
- * Re-derives status and paid_date from the payments: paid_date is the day of the
- * last payment once the expense is paid. Cancelled expenses are left alone.
+ * Re-derives status and paid_date from the payments and a discount: paid_date is the day of the
+ * last payment once the expense is paid, or the day of the discount that closed it. Cancelled
+ * expenses are left alone.
  */
 export async function recomputeExpenseStatus(expenseId: number): Promise<void> {
   const [row] = await select<{
@@ -77,20 +98,24 @@ export async function recomputeExpenseStatus(expenseId: number): Promise<void> {
     paid_cent: number;
     payment_count: number;
     last_paid_at: number | null;
+    discount_cent: number | null;
+    discounted_at: number | null;
   }>(
     `SELECT e.status, e.total, COALESCE(SUM(p.amount_cent), 0) AS paid_cent, COUNT(p.id) AS payment_count,
-            MAX(p.paid_at) AS last_paid_at
-     FROM expenses e LEFT JOIN expense_payments p ON p.expense_id = e.id
+            MAX(p.paid_at) AS last_paid_at, d.amount_cent AS discount_cent, d.discounted_at
+     FROM expenses e
+     LEFT JOIN expense_payments p ON p.expense_id = e.id
+     LEFT JOIN expense_discounts d ON d.expense_id = e.id
      WHERE e.id = ? GROUP BY e.id`,
     [expenseId],
   );
   if (!row || row.status === "cancelled") return;
-  const settled = expenseStatusForPaid(row.paid_cent, row.total, row.payment_count);
+  const settled = expenseStatusForPaid(row.paid_cent + (row.discount_cent ?? 0), row.total, row.payment_count);
   // An unpaid draft stays a draft; any payment makes it a real, open or paid expense.
   const status = settled === "open" && row.status === "draft" ? "draft" : settled;
   await execute("UPDATE expenses SET status = ?, paid_date = ?, updated_at = unixepoch() WHERE id = ?", [
     status,
-    status === "paid" ? row.last_paid_at : null,
+    status === "paid" ? (row.discounted_at ?? row.last_paid_at) : null,
     expenseId,
   ]);
 }
@@ -108,6 +133,7 @@ export type AddExpensePaymentInput = {
 
 /** Why a payment of `amountCent` cannot be recorded, or null when it can. */
 export function expensePaymentRejection(facts: PaymentFacts, amountCent: number): string | null {
+  if (facts.has_discount === 1) return DISCOUNT_BLOCKS_PAYMENTS;
   if (!PAYABLE_STATUSES.includes(facts.status)) {
     return facts.status === "paid"
       ? "Die Ausgabe ist bereits vollständig bezahlt."
@@ -164,6 +190,7 @@ export async function payExpenseInFull(expenseId: number, paidAt: number): Promi
 export async function deleteExpensePayment(id: number): Promise<void> {
   const [payment] = await select<{ expense_id: number }>("SELECT expense_id FROM expense_payments WHERE id = ?", [id]);
   if (!payment) return;
+  await assertNoExpenseDiscount([payment.expense_id]);
   await execute("DELETE FROM expense_payments WHERE id = ?", [id]);
   await recomputeExpenseStatus(payment.expense_id);
 }

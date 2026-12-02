@@ -4,6 +4,7 @@
   import { Button, Input, Label, Select, Checkbox, DatePicker, toast } from "$lib/ui";
   import { loadInvoicesForExport } from "$lib/db/invoices";
   import { loadExpensesForExport } from "$lib/db/expenses";
+  import { loadDiscountsBetween } from "$lib/db/expense-discounts";
   import { loadTransactionsPaidBetween } from "$lib/db/transactions";
   import { loadFlatRatesBetween } from "$lib/db/flat-rates";
   import { loadReportAssets } from "$lib/db/assets";
@@ -78,9 +79,10 @@
   }
 
   async function loadDocuments(from: number, to: number) {
-    const [invoices, rawExpenses, rawTransactions, flatRates, categoriesById, allAssets] = await Promise.all([
+    const [invoices, rawExpenses, discounts, rawTransactions, flatRates, categoriesById, allAssets] = await Promise.all([
       includeInvoices ? loadInvoicesForExport(from, to) : [],
       includeExpenses ? loadExpensesForExport(from, to, { includeCancelled }) : [],
+      includeExpenses ? loadDiscountsBetween(from, to) : [],
       includeTransactions ? loadTransactionsPaidBetween(from, to + 1) : [],
       includeFlatRates ? loadFlatRates(from, to) : [],
       loadCategoriesById(),
@@ -101,13 +103,19 @@
       categoryKz: transaction.euerKz,
       isKleinunternehmer: transaction.isKleinunternehmer,
     }));
-    return { invoices, expenses, transactions, flatRates, assets };
+    const expenseDiscounts = discounts.map((d) => ({
+      discountedAt: d.discount.discountedAt,
+      expenseInternalNumber: d.expenseInternalNumber,
+      vendorName: d.vendorName,
+      shares: d.shares,
+    }));
+    return { invoices, expenses, expenseDiscounts, transactions, flatRates, assets };
   }
 
   type Documents = Awaited<ReturnType<typeof loadDocuments>>;
 
   const documentCount = (d: Documents) =>
-    d.invoices.length + d.expenses.length + d.transactions.length + d.flatRates.length + d.assets.length;
+    d.invoices.length + d.expenses.length + d.expenseDiscounts.length + d.transactions.length + d.flatRates.length + d.assets.length;
 
   const countsOf = (d: Documents) =>
     describeExportCounts(d.invoices.length, d.expenses.length, d.transactions.length, d.flatRates.length, d.assets.length);
@@ -316,7 +324,9 @@
         {accounts.expenseEuAcquisitionNoInputVat}. Vorgänge: Bank {accounts.bank}, Kasse {accounts.cash}, Privatentnahmen
         {accounts.privateWithdrawal}, Privateinlagen {accounts.privateDeposit}, Privatsteuern {accounts.privateTaxes},
         Umsatzsteuer-Vorauszahlungen {accounts.vatPrepayment}, Gewerbesteuer {accounts.tradeTax}. Nicht abziehbare
-        Bewirtung {accounts.entertainmentNondeductible}. Pauschalen: Homeoffice {accounts.homeOfficeDay}, Arbeitszimmer
+        Bewirtung {accounts.entertainmentNondeductible}. Skonto auf Ausgaben: Kreditor an Erhaltene Skonti
+        {accounts.discountReceived19} (19 %), {accounts.discountReceived7} (7 %) und
+        {accounts.discountReceivedNoInputVat} (ohne Vorsteuer), zum Tag des Skontos. Pauschalen: Homeoffice {accounts.homeOfficeDay}, Arbeitszimmer
         {accounts.study}, Verpflegung {accounts.meals}, Privatwagen {accounts.privateCarTrips}, Entfernungspauschale
         {accounts.commuteAllowance}; Firmenwagen: private Nutzung {accounts.privateCarUse19} und
         {accounts.privateCarUseNoVat}, Wege {accounts.commuteNondeductible} an {accounts.commuteCredit}.

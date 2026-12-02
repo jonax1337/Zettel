@@ -16,7 +16,8 @@
  *  - 84/85: §13b-Bezug von Leistungen eines Drittland-Unternehmers (§ 13b Abs. 2 Nr. 1, eingehend), dito
  *  - 89: Innergemeinschaftlicher Erwerb zu 19 % (§ 1a, Ware von einem EU-Lieferanten ohne Umsatzsteuer)
  *  - 61: Vorsteuer aus dem innergemeinschaftlichen Erwerb (§ 15 Abs. 1 Satz 1 Nr. 3)
- *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen und sonstigen Ausgaben außerhalb der Zeit als Kleinunternehmer)
+ *  - 66: Abziehbare Vorsteuer (aus Eingangsrechnungen und sonstigen Ausgaben außerhalb der Zeit als Kleinunternehmer),
+ *        gemindert um die Vorsteuer aus Skonti im Zeitraum des Skontos (§ 17 UStG)
  *  - 67: Vorsteuer aus §13b-Bezügen (§ 15 Abs. 1 Satz 1 Nr. 4), ebenfalls nicht aus der Zeit als Kleinunternehmer
  *
  * Bemessungsgrundlagen (81, 86, 41, 21, 43, 45, 46, 84, 89) sind wie in ELSTER auf volle
@@ -53,6 +54,7 @@ import { loadReportAssets } from "$lib/db/assets";
 import { loadFlatRatesBetween, type ReportFlatRate } from "$lib/db/flat-rates";
 import { disposalVatBase } from "$lib/assets/aveur";
 import { loadRestrictedExpenseItems } from "$lib/db/restricted-expenses";
+import { loadDiscountInputVatBetween } from "$lib/db/expense-discounts";
 import { privateUseVatBaseCent } from "$lib/flat-rates/effects";
 import { loadTransactionsPaidBetween, type ReportTransaction } from "$lib/db/transactions";
 import type { Settings } from "$lib/db/schema";
@@ -444,9 +446,10 @@ export type VatFigures = {
 };
 
 export async function loadVatFigures(from: number, to: number, vatAccounting: VatAccounting): Promise<VatFigures> {
-  const [invoiceGroups, invoiceInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
+  const [invoiceGroups, invoiceInputVat, discountInputVat, reverseChargePurchases, transactions, flatRates, assets] = await Promise.all([
     loadInvoiceGroups(from, to),
     loadDeductibleInputVat(from, to),
+    loadDiscountInputVatBetween(from, to),
     loadReverseChargePurchases(from, to),
     loadTransactionsPaidBetween(from, to + 1),
     loadFlatRatesBetween(from, to + 1),
@@ -467,7 +470,7 @@ export async function loadVatFigures(from: number, to: number, vatAccounting: Va
     privateUseBase: sumPrivateUseBase(flatRates),
     outgoing,
     purchases: sumReverseChargePurchases(reverseChargePurchases),
-    inputVat: invoiceInputVat + other.inputVat,
+    inputVat: invoiceInputVat - discountInputVat + other.inputVat,
   };
 }
 
@@ -563,7 +566,7 @@ export async function buildUstvaReport(
       amount: inputVat,
       wholeEuros: false,
       computedFrom:
-        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer.",
+        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer. Ein Skonto mindert sie im Zeitraum des Skontos um seinen Steueranteil (§ 17 UStG).",
     },
     taxRow(
       KZ_REVERSE_CHARGE_INPUT_VAT,
