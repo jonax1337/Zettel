@@ -4,6 +4,7 @@ import { addPayment, deletePayment, invoiceOpenBalanceCent } from "./invoice-pay
 import { generateExpenseDatedAt } from "./recurring-expenses";
 import type { BankAccount, BankTransaction, InvoicePaymentSource, TransactionKind } from "./schema";
 import { bookingKeys, expenseFitsBooking, invoiceFitsBooking, type Booking } from "$lib/bank/match";
+import type { ParsedStatement } from "$lib/bank/statement-check";
 import { isIncoming, transactionReference } from "$lib/transactions/rules";
 import { fromIsoDate } from "$lib/utils/date";
 
@@ -194,6 +195,8 @@ export type BankImportResult = {
   known: number;
   /** Bookings without a date, which cannot be stored. */
   skipped: number;
+  /** Newly stored statement balances; those of an earlier import, or without account or dates, are not counted. */
+  statementsAdded: number;
 };
 
 /** Rows per INSERT: a year's statement in a few round trips, well below SQLite's limit of bound values. */
@@ -202,11 +205,52 @@ const BOOKING_COLUMNS =
   "booking_key, account_id, booked_on, amount_cent, currency, party_name, party_iban, purpose, bank_reference, source";
 const BOOKING_PLACEHOLDERS = `(${BOOKING_COLUMNS.split(",").map(() => "?").join(", ")})`;
 
-/** Stores the bookings of a statement; a booking stored before is recognised by its key and left as it is. */
-export async function importBankBookings(bookings: Booking[], source: BankSource): Promise<BankImportResult> {
+const STATEMENT_COLUMNS =
+  "account_id, source, currency, statement_ref, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent";
+
+/** The bank's statement id with its sequence number: "STARTUMSE 0/1". */
+function statementReference({ statementRef, sequenceNumber }: ParsedStatement): string {
+  return [statementRef, sequenceNumber].filter(Boolean).join(" ");
+}
+
+/** Stores the balances of the statements of an account; one stored before is recognised by account, dates and balances. */
+async function storeStatements(statements: ParsedStatement[], source: BankSource, accountIds: Map<string, number | null>): Promise<number> {
+  let added = 0;
+  for (const statement of statements) {
+    const accountId = accountIds.get(statement.accountIban);
+    if (accountId == null || !statement.openingDate || !statement.closingDate) continue;
+    const { rowsAffected } = await execute(
+      `INSERT OR IGNORE INTO bank_statements (${STATEMENT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        accountId,
+        source,
+        statement.currency.trim().toUpperCase() || "EUR",
+        statementReference(statement),
+        fromIsoDate(statement.openingDate),
+        statement.openingCent,
+        fromIsoDate(statement.closingDate),
+        statement.closingCent,
+        statement.bookingsSumCent,
+      ],
+    );
+    added += rowsAffected;
+  }
+  return added;
+}
+
+/**
+ * Stores the bookings of a statement file and the balances of its statements; a booking stored
+ * before is recognised by its key and left as it is.
+ */
+export async function importBankBookings(
+  bookings: Booking[],
+  source: BankSource,
+  statements: ParsedStatement[] = [],
+): Promise<BankImportResult> {
   const keys = bookingKeys(bookings);
   const accountIds = new Map<string, number | null>();
-  for (const iban of new Set(bookings.map((b) => b.accountIban))) accountIds.set(iban, await accountIdFor(iban));
+  const ibans = new Set([...bookings.map((b) => b.accountIban), ...statements.map((s) => s.accountIban)]);
+  for (const iban of ibans) accountIds.set(iban, await accountIdFor(iban));
   const rows = bookings.flatMap((booking, i) =>
     booking.valutaDate
       ? [
@@ -234,7 +278,12 @@ export async function importBankBookings(bookings: Booking[], source: BankSource
     );
     added += rowsAffected;
   }
-  return { added, known: rows.length - added, skipped: bookings.length - rows.length };
+  return {
+    added,
+    known: rows.length - added,
+    skipped: bookings.length - rows.length,
+    statementsAdded: await storeStatements(statements, source, accountIds),
+  };
 }
 
 export async function setBankBookingIgnored(id: number, ignored: boolean, note: string | null = null): Promise<void> {

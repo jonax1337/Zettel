@@ -131,6 +131,13 @@ const CASES: Case[] = [
     changed: { column: "ignored", value: 1 },
   },
   {
+    table: "bank_statements",
+    insertSql:
+      "INSERT INTO bank_statements (account_id, source, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent) VALUES (1, 'camt053', 100, 1000, 200, 1500, 500)",
+    parentColumn: null,
+    changed: { column: "closing_cent", value: 1600 },
+  },
+  {
     table: "vat_filings",
     insertSql:
       "INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen) VALUES (2026, '41', 100, 'elster_upload', 1900, '{\"81\":10000}')",
@@ -191,6 +198,7 @@ beforeEach(() => {
     INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Papier AG');
     INSERT INTO invoices (id, number, customer_id, issue_date, due_date) VALUES (1, 'RE-0001', 1, 100, 200);
     INSERT INTO expenses (id, internal_number, vendor_id, issue_date) VALUES (1, 'EX-0001', 1, 100);
+    INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE00000000000000000000', 'Konto');
   `);
 });
 

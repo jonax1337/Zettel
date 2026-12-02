@@ -16,6 +16,32 @@ def normalize_account(account: str) -> str:
     return "".join(account.split()).upper()
 
 
+def make_statement(
+    *,
+    account_iban: str,
+    currency: str,
+    statement_ref: str,
+    sequence_number: str,
+    opening_date: str,
+    opening_cent: int,
+    closing_date: str,
+    closing_cent: int,
+    bookings_sum_cent: int,
+) -> dict[str, Any]:
+    """One statement's balances (signed cents, dates as ISO YYYY-MM-DD) and the sum of its own bookings."""
+    return {
+        "accountIban": normalize_account(account_iban),
+        "currency": currency,
+        "statementRef": statement_ref,
+        "sequenceNumber": sequence_number,
+        "openingDate": opening_date,
+        "openingCent": opening_cent,
+        "closingDate": closing_date,
+        "closingCent": closing_cent,
+        "bookingsSumCent": bookings_sum_cent,
+    }
+
+
 def make_booking(
     *,
     valuta_date: str,

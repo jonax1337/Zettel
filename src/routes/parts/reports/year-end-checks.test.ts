@@ -3,6 +3,8 @@ import type { AnnualFiling } from "$lib/db/annual-filings";
 import type { EuerReport } from "$lib/reports/euer";
 import type { VatAnnualReturn } from "$lib/reports/vat-annual";
 import type { YearEndFacts } from "$lib/reports/year-end";
+import type { AccountStatements } from "$lib/db/bank-statements";
+import type { BankAccount, BankStatement } from "$lib/db/schema";
 import { yearEndChecks, type YearEndCheck } from "./year-end-checks";
 
 const CURRENT_YEAR = 2026;
@@ -10,6 +12,7 @@ const CURRENT_YEAR = 2026;
 const CLEAN: YearEndFacts = {
   year: 2025,
   bank: { total: 120, open: 0 },
+  bankStatements: [],
   invoiceDrafts: 0,
   expenseDrafts: 0,
   expensesWithoutDocument: 0,
@@ -51,6 +54,105 @@ describe("yearEndChecks", () => {
     [{ total: 1, open: 0 }, "done", "Alle Kontoumsätze zugeordnet"],
   ] as const)("judges the bank bookings %o", (bank, state, title) => {
     expect(check("bank", { bank })).toMatchObject({ state, title });
+  });
+
+  describe("Saldenprüfung der Kontoauszüge", () => {
+    const day = (month: number, d: number) => Math.floor(new Date(2025, month - 1, d).getTime() / 1000);
+    const statement = (openingCent: number, closingCent: number, month: number): BankStatement =>
+      ({
+        id: month,
+        accountId: 1,
+        currency: "EUR",
+        openingDate: day(month, 1),
+        openingCent,
+        closingDate: day(month, 28),
+        closingCent,
+        bookingsSumCent: closingCent - openingCent,
+      }) as BankStatement;
+    const account = (name: string, overrides: Partial<AccountStatements> = {}): AccountStatements => ({
+      account: { id: 1, name } as BankAccount,
+      bookingCount: 10,
+      uncoveredBookingCount: 0,
+      statements: [],
+      issues: [],
+      ...overrides,
+    });
+    const january = statement(100, 200, 1);
+    const march = statement(900, 950, 3);
+    const gap = { kind: "gap", before: january, after: march, differenceCent: 700 } as const;
+    const wrong = { kind: "unbalanced", statement: march, differenceCent: 5 } as const;
+
+    it("warns about findings of a year even when no account has bookings in it", () => {
+      const result = check("statements", {
+        bankStatements: [account("Giro", { bookingCount: 0, statements: [january, march], issues: [gap] })],
+      });
+
+      expect(result).toMatchObject({ state: "open", title: "1 Auffälligkeit in den Kontoauszügen von 2025" });
+    });
+
+    it("notes bookings outside every statement next to the stable balances", () => {
+      const facts = { bankStatements: [account("Giro", { statements: [january, march], uncoveredBookingCount: 3 })] };
+
+      expect(check("statements", facts)?.state).toBe("done");
+      expect(check("statements-uncovered", facts)).toMatchObject({
+        state: "note",
+        title: "3 Umsätze ohne Kontoauszug-Saldo",
+        link: { href: "/bank-import" },
+      });
+      expect(check("statements-uncovered", { bankStatements: [account("Giro", { statements: [january] })] })).toBeUndefined();
+    });
+
+    it("leaves the bookings of an account without any statement to the hint about missing balances", () => {
+      expect(check("statements-uncovered", { bankStatements: [account("Giro", { uncoveredBookingCount: 10 })] })).toBeUndefined();
+    });
+
+    it("has no check when no account has bookings in the year", () => {
+      expect(check("statements", { bankStatements: [account("Giro", { bookingCount: 0 })] })).toBeUndefined();
+      expect(check("statements-missing", { bankStatements: [] })).toBeUndefined();
+    });
+
+    it("is done when every account with bookings has statements and no issue", () => {
+      expect(check("statements", { bankStatements: [account("Giro", { statements: [january, march] })] })).toMatchObject({
+        state: "done",
+        title: "Salden der Kontoauszüge stimmig",
+        detail: "2 Auszüge geprüft",
+      });
+    });
+
+    it("warns about a gap and links to the Bank-Abgleich", () => {
+      const result = check("statements", { bankStatements: [account("Giro", { statements: [january, march], issues: [gap] })] });
+
+      expect(result).toMatchObject({ state: "open", title: "1 Auffälligkeit in den Kontoauszügen von 2025", link: { href: "/bank-import" } });
+      expect(result?.detail).toContain("Lücke zwischen den Auszügen");
+    });
+
+    it("names the account when there are several, and counts the further issues", () => {
+      const result = check("statements", {
+        bankStatements: [
+          account("Giro", { statements: [january, march], issues: [gap, wrong] }),
+          account("Tagesgeld", { statements: [january] }),
+        ],
+      });
+
+      expect(result?.title).toBe("2 Auffälligkeiten in den Kontoauszügen von 2025");
+      expect(result?.detail).toMatch(/^Giro: Lücke zwischen den Auszügen.* \(und 1 weitere\)$/);
+    });
+
+    it("only hints at an account with bookings but without statement balances", () => {
+      expect(check("statements-missing", { bankStatements: [account("Giro")] })).toMatchObject({
+        state: "note",
+        title: "Keine Kontoauszug-Salden für Giro",
+        link: { href: "/bank-import" },
+      });
+      expect(check("statements", { bankStatements: [account("Giro")] })).toBeUndefined();
+    });
+
+    it("hints at the account without balances next to the warning for the other", () => {
+      const facts = { bankStatements: [account("Giro", { statements: [january, march], issues: [gap] }), account("Tagesgeld")] };
+
+      expect(check("statements", facts)?.state).toBe("open");
+      expect(check("statements-missing", facts)?.title).toBe("Keine Kontoauszug-Salden für Tagesgeld");
+    });
   });
 
   it("names drafts of both kinds and links to the invoices first", () => {

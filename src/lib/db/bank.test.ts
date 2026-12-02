@@ -25,6 +25,7 @@ import {
 } from "./bank";
 import { createRecurringExpense, listRecurringExpenses, type RecurringExpenseFormInput } from "./recurring-expenses";
 import { bankBookingKey, suggestTemplates, type Booking } from "$lib/bank/match";
+import type { ParsedStatement } from "$lib/bank/statement-check";
 import { toUnix } from "$lib/utils/date";
 
 const db = () => sqlite.current!;
@@ -71,6 +72,23 @@ function seedTransaction(kind: string, amountCent: number, paymentMethod = "bank
   return Number(lastInsertRowid);
 }
 
+function statement(overrides: Partial<ParsedStatement> = {}): ParsedStatement {
+  return {
+    accountIban: IBAN,
+    currency: "EUR",
+    statementRef: "STARTUMSE",
+    sequenceNumber: "0/1",
+    openingDate: "2026-03-01",
+    openingCent: 100_000,
+    closingDate: "2026-03-31",
+    closingCent: 111_900,
+    bookingsSumCent: 11_900,
+    ...overrides,
+  };
+}
+
+const storedStatements = () => db().prepare("SELECT * FROM bank_statements ORDER BY id").all() as Record<string, unknown>[];
+
 async function onlyBooking() {
   const [row] = await listBankBookings();
   return row;
@@ -103,8 +121,9 @@ describe("importBankBookings", () => {
       added: 2,
       known: 0,
       skipped: 0,
+      statementsAdded: 0,
     });
-    expect(await importBankBookings([booking()], "camt053")).toEqual({ added: 0, known: 1, skipped: 0 });
+    expect(await importBankBookings([booking()], "camt053")).toEqual({ added: 0, known: 1, skipped: 0, statementsAdded: 0 });
 
     expect(await listBankAccounts()).toMatchObject([{ iban: IBAN, name: "Konto …2051" }]);
     const rows = await listBankBookings();
@@ -125,13 +144,65 @@ describe("importBankBookings", () => {
   it("stores a statement longer than one batch completely", async () => {
     const many = Array.from({ length: 120 }, (_, i) => booking({ transactionId: `ref-${i}`, amountCent: 100 + i }));
 
-    expect(await importBankBookings(many, "camt053")).toEqual({ added: 120, known: 0, skipped: 0 });
-    expect(await importBankBookings(many.slice(100), "camt053")).toEqual({ added: 0, known: 20, skipped: 0 });
+    expect(await importBankBookings(many, "camt053")).toEqual({ added: 120, known: 0, skipped: 0, statementsAdded: 0 });
+    expect(await importBankBookings(many.slice(100), "camt053")).toEqual({ added: 0, known: 20, skipped: 0, statementsAdded: 0 });
     expect(await listBankBookings()).toHaveLength(120);
   });
 
+  it("stores the balances of the statements with the account of their IBAN and keeps a re-import to one row", async () => {
+    const result = await importBankBookings([booking()], "camt053", [statement()]);
+
+    expect(result.statementsAdded).toBe(1);
+    expect(storedStatements()).toMatchObject([
+      {
+        account_id: (await listBankAccounts())[0].id,
+        source: "camt053",
+        currency: "EUR",
+        statement_ref: "STARTUMSE 0/1",
+        opening_date: toUnix(new Date(2026, 2, 1)),
+        opening_cent: 100_000,
+        closing_date: toUnix(new Date(2026, 2, 31)),
+        closing_cent: 111_900,
+        bookings_sum_cent: 11_900,
+      },
+    ]);
+
+    expect((await importBankBookings([booking()], "camt053", [statement()])).statementsAdded).toBe(0);
+    expect(storedStatements()).toHaveLength(1);
+  });
+
+  it("stores several statements of one file, each on its own account, with a negative balance as it is", async () => {
+    const other = "DE89370400440532013000";
+    const result = await importBankBookings([], "mt940", [
+      statement({ statementRef: "A" }),
+      statement({ accountIban: other, openingCent: -2_050, closingCent: -2_475, bookingsSumCent: -425 }),
+    ]);
+
+    expect(result.statementsAdded).toBe(2);
+    expect(await listBankAccounts()).toHaveLength(2);
+    expect(storedStatements().map((r) => [r.opening_cent, r.closing_cent])).toEqual([
+      [100_000, 111_900],
+      [-2_050, -2_475],
+    ]);
+  });
+
+  it("stores a statement of another period although the bank reuses the statement id", async () => {
+    await importBankBookings([], "mt940", [statement()]);
+
+    const april = statement({ openingDate: "2026-03-31", openingCent: 111_900, closingDate: "2026-04-30", closingCent: 120_000, bookingsSumCent: 8_100 });
+    expect((await importBankBookings([], "mt940", [april])).statementsAdded).toBe(1);
+    expect(storedStatements()).toHaveLength(2);
+  });
+
+  it("does not store a statement without an account or without dates", async () => {
+    const result = await importBankBookings([], "camt053", [statement({ accountIban: "" }), statement({ closingDate: "" })]);
+
+    expect(result.statementsAdded).toBe(0);
+    expect(storedStatements()).toEqual([]);
+  });
+
   it("skips bookings without a date", async () => {
-    expect(await importBankBookings([booking({ valutaDate: "" })], "mt940")).toEqual({ added: 0, known: 0, skipped: 1 });
+    expect(await importBankBookings([booking({ valutaDate: "" })], "mt940")).toEqual({ added: 0, known: 0, skipped: 1, statementsAdded: 0 });
   });
 
   it("shows a booking a former import already paid an invoice with as assigned", async () => {

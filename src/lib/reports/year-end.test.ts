@@ -56,6 +56,22 @@ beforeEach(() => {
 });
 
 describe("loadYearEndFacts", () => {
+  it("carries the Saldenprüfung of the bank statements of the year", async () => {
+    const account = Number(db().prepare("INSERT INTO bank_accounts (iban, name) VALUES ('DE02120300000000202051', 'Giro')").run().lastInsertRowid);
+    const statement = db().prepare(
+      `INSERT INTO bank_statements (account_id, source, opening_date, opening_cent, closing_date, closing_cent, bookings_sum_cent)
+       VALUES (?, 'camt053', ?, ?, ?, ?, ?)`,
+    );
+    statement.run(account, at(YEAR, 1, 1), 100, at(YEAR, 1, 31), 200, 100);
+    statement.run(account, at(YEAR, 3, 1), 500, at(YEAR, 3, 31), 600, 100);
+
+    const facts = await loadYearEndFacts(YEAR, NOW);
+
+    expect(facts.bankStatements).toHaveLength(1);
+    expect(facts.bankStatements[0].statements).toHaveLength(2);
+    expect(facts.bankStatements[0].issues).toMatchObject([{ kind: "gap", differenceCent: 300 }]);
+  });
+
   it("counts drafts, Belege without a document and unpaid ones of the year only", async () => {
     invoice("draft", at(YEAR, 3, 1));
     invoice("draft", at(YEAR + 1, 1, 2));

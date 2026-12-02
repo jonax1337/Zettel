@@ -27,6 +27,7 @@
     type BankBookingRow,
     type BookingLink,
   } from "$lib/db/bank";
+  import { loadAccountStatements, type AccountStatements } from "$lib/db/bank-statements";
   import { listExpenses } from "$lib/db/expenses";
   import { listInvoices } from "$lib/db/invoices";
   import { listVendors } from "$lib/db/queries";
@@ -41,6 +42,7 @@
     ConfirmDialog,
     DropdownItem,
     DropdownMenu,
+    FormSection,
     MoreActionsTrigger,
     PageHeader,
     QueryBoundary,
@@ -61,6 +63,7 @@
   import AccountsDialog from "./parts/bank/AccountsDialog.svelte";
   import AssignDialog from "./parts/bank/AssignDialog.svelte";
   import StatementDropZone from "./parts/bank/StatementDropZone.svelte";
+  import StatementsPanel from "./parts/bank/StatementsPanel.svelte";
   import {
     assignableTargets,
     BOOKING_STATE,
@@ -117,9 +120,13 @@
     search: f.search,
   });
   const bookings = createQueryState<BankBookingRow[]>([], () => listBankBookings(filter));
+  const statements = createQueryState<AccountStatements[]>([], () => loadAccountStatements(filter.year ?? ALL));
 
   $effect(() => {
     bookings.reload();
+  });
+  $effect(() => {
+    statements.reload();
   });
   let shownCount = $state(PAGE_SIZE);
   $effect(() => {
@@ -154,6 +161,9 @@
   );
   const summary = $derived(bookingListSummary(bookings.data));
   const showAccount = $derived(accounts.length > 1);
+  const shownStatements = $derived(
+    statements.data.filter((entry) => f.account === ALL || String(entry.account.id) === f.account),
+  );
 
   let parsing = $state(false);
   let busy = $state(false);
@@ -188,7 +198,7 @@
   }
 
   async function reloadAll() {
-    await Promise.all([bookings.reload(), reloadContext()]);
+    await Promise.all([bookings.reload(), statements.reload(), reloadContext()]);
   }
 
   async function loadStatement(path: string) {
@@ -200,11 +210,15 @@
         toast.error("Kontoauszug konnte nicht gelesen werden", result.error.message);
         return;
       }
-      if (result.bookings.length === 0) {
+      if (result.bookings.length === 0 && result.statements.length === 0) {
         toast.warning("Keine Umsätze gefunden", "Die Datei enthält keine Buchungen. Ist es der Kontoauszug im Format CAMT oder MT940?");
         return;
       }
-      const imported = await importBankBookings(result.bookings, result.format === "mt940" ? "mt940" : "camt053");
+      const imported = await importBankBookings(
+        result.bookings,
+        result.format === "mt940" ? "mt940" : "camt053",
+        result.statements,
+      );
       const message = importMessage(imported);
       loaded = {
         fileName: fileNameOf(path),
@@ -475,6 +489,21 @@
   {/if}
   <ListSummary segments={summary} />
 </QueryBoundary>
+
+{#if shownStatements.length > 0}
+  <div class="mt-8">
+    <FormSection
+      title={f.year === ALL ? "Kontoauszüge" : `Kontoauszüge ${f.year}`}
+      description="Der Schlusssaldo eines Auszugs muss der Anfangssaldo des nächsten sein, sonst fehlt ein Auszug."
+    >
+      <div class="flex flex-col gap-3">
+        {#each shownStatements as entry (entry.account.id)}
+          <StatementsPanel {entry} />
+        {/each}
+      </div>
+    </FormSection>
+  </div>
+{/if}
 
 <AssignDialog
   bind:open={assignOpen}

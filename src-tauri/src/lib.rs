@@ -121,6 +121,7 @@ fn build_migrations() -> Vec<Migration> {
             "v0.27_transaction_documents",
             "0046_v0.27_transaction_documents"
         ),
+        (48, "v0.27_bank_statements", "0047_v0.27_bank_statements"),
     ]
 }
 

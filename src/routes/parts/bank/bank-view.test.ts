@@ -146,8 +146,12 @@ describe("assignableTargets", () => {
 
 describe("texts", () => {
   it("summarise an import", () => {
-    expect(importMessage({ added: 3, known: 0, skipped: 0 })).toBe("3 Umsätze neu");
-    expect(importMessage({ added: 1, known: 2, skipped: 1 })).toBe("1 Umsatz neu, 2 schon vorhanden, 1 ohne Datum übersprungen");
+    expect(importMessage({ added: 3, known: 0, skipped: 0, statementsAdded: 0 })).toBe("3 Umsätze neu");
+    expect(importMessage({ added: 1, known: 2, skipped: 1, statementsAdded: 0 })).toBe(
+      "1 Umsatz neu, 2 schon vorhanden, 1 ohne Datum übersprungen",
+    );
+    expect(importMessage({ added: 3, known: 0, skipped: 0, statementsAdded: 1 })).toBe("3 Umsätze neu, 1 Auszugssaldo gespeichert");
+    expect(importMessage({ added: 0, known: 3, skipped: 0, statementsAdded: 2 })).toBe("0 Umsätze neu, 3 schon vorhanden, 2 Auszugssalden gespeichert");
   });
 
   it("name a candidate and what is open on it", () => {

@@ -79,8 +79,8 @@ from invoice.extract import extract_from_pdf, extract_xml_only  # noqa: E402
 from invoice.xml_extract import extract_from_xml  # noqa: E402
 from invoice.zugferd import write_xrechnung_xml  # noqa: E402
 from invoice.text_extract import extract_fields_from_text, extract_text_heuristic  # noqa: E402
-from bank.camt import detect_format, parse_camt053  # noqa: E402
-from bank.mt940 import parse_mt940  # noqa: E402
+from bank.camt import detect_format, read_camt  # noqa: E402
+from bank.mt940 import read_mt940  # noqa: E402
 
 
 class _RequestError(Exception):
@@ -187,17 +187,17 @@ def _extract_text_fields(payload: dict) -> dict:
 def _parse_bank_statement(payload: dict) -> dict:
     path = _require(payload, "path")
     fmt = payload.get("format") or "auto"
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as fh:
         content = fh.read()
     if fmt == "auto":
         fmt = detect_format(content)
     if fmt == "camt":
-        bookings = parse_camt053(content)
+        bookings, statements = read_camt(content)
     elif fmt == "mt940":
-        bookings = parse_mt940(content)
+        bookings, statements = read_mt940(content)
     else:
         raise _RequestError("UNKNOWN_FORMAT", f"Unknown bank statement format: {fmt}")
-    return {"success": True, "format": fmt, "bookings": bookings}
+    return {"success": True, "format": fmt, "bookings": bookings, "statements": statements}
 
 
 @dataclass(frozen=True)

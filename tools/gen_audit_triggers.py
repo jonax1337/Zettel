@@ -37,6 +37,7 @@ AUDITED_TABLES: dict[str, str | None] = {
     "expense_payments": "expense_id",
     "bank_accounts": None,
     "bank_transactions": None,
+    "bank_statements": None,
     "vat_filings": None,
     "annual_filings": None,
     "zm_filings": None,

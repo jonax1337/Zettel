@@ -1,3 +1,4 @@
+import { describeStatementIssue } from "$lib/bank/statement-check";
 import type { YearEndFacts } from "$lib/reports/year-end";
 import { vatPeriodLabel } from "$lib/reports/vat-period";
 import { zmPeriodLabel } from "$lib/reports/zm";
@@ -51,6 +52,62 @@ function bankCheck({ bank, year }: YearEndFacts): YearEndCheck {
     title: "Alle Kontoumsätze zugeordnet",
     detail: `${count(bank.total, "Kontoumsatz", "Kontoumsätze")} im Jahr`,
   };
+}
+
+/**
+ * The Saldenprüfung: gaps and inconsistencies between the statements of the year are to be settled;
+ * an account with bookings but no statement balances cannot be checked, and bookings dated outside
+ * every statement are not covered by a balance. Both are only hints.
+ */
+function statementsCheck({ bankStatements, year }: YearEndFacts): YearEndCheck[] {
+  const link = { label: "Bank-Abgleich", href: "/bank-import" };
+  const several = bankStatements.length > 1;
+  const issues = bankStatements.flatMap(({ account, issues }) =>
+    issues.map((issue) => (several ? `${account.name}: ` : "") + describeStatementIssue(issue)),
+  );
+  const unchecked = bankStatements.filter((entry) => entry.bookingCount > 0 && entry.statements.length === 0);
+  const uncovered = bankStatements
+    .filter((entry) => entry.statements.length > 0)
+    .reduce((total, entry) => total + entry.uncoveredBookingCount, 0);
+  const checks: YearEndCheck[] = [];
+  if (issues.length > 0) {
+    const [first, ...rest] = issues;
+    checks.push({
+      id: "statements",
+      state: "open",
+      title: `${count(issues.length, "Auffälligkeit", "Auffälligkeiten")} in den Kontoauszügen von ${year}`,
+      detail: rest.length > 0 ? `${first} (und ${rest.length} weitere)` : first,
+      link,
+    });
+  }
+  if (unchecked.length > 0) {
+    checks.push({
+      id: "statements-missing",
+      state: "note",
+      title: `Keine Kontoauszug-Salden für ${unchecked.map(({ account }) => account.name).join(", ")}`,
+      detail: "Ohne Salden zeigt sich nicht, ob ein Auszug fehlt. Lies den Auszug als CAMT.053- oder MT940-Datei ein.",
+      link,
+    });
+  }
+  if (issues.length === 0 && unchecked.length === 0 && bankStatements.some((entry) => entry.statements.length > 0)) {
+    const statementCount = bankStatements.reduce((total, entry) => total + entry.statements.length, 0);
+    checks.push({
+      id: "statements",
+      state: "done",
+      title: "Salden der Kontoauszüge stimmig",
+      detail: `${count(statementCount, "Auszug", "Auszüge")} geprüft`,
+    });
+  }
+  if (uncovered > 0) {
+    checks.push({
+      id: "statements-uncovered",
+      state: "note",
+      title: `${count(uncovered, "Umsatz", "Umsätze")} ohne Kontoauszug-Saldo`,
+      detail: "Sie liegen außerhalb der eingelesenen Auszüge. Lies den Auszug dazu als CAMT.053- oder MT940-Datei ein.",
+      link,
+    });
+  }
+  return checks;
 }
 
 function draftsCheck({ invoiceDrafts, expenseDrafts, year }: YearEndFacts): YearEndCheck {
@@ -237,6 +294,7 @@ function vatAnnualReturnCheck(facts: YearEndFacts, currentYear: number): YearEnd
 export function yearEndChecks(facts: YearEndFacts, currentYear: number): YearEndCheck[] {
   return [
     bankCheck(facts),
+    ...statementsCheck(facts),
     draftsCheck(facts),
     documentsCheck(facts),
     ...transactionDocumentsNote(facts),
