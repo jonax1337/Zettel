@@ -131,7 +131,10 @@ export function vatTreatmentOf(form: Pick<ExpenseFormState, "reverseChargeType" 
   return "invoiced";
 }
 
-export function applyVatTreatment(form: ExpenseFormState, treatment: ExpenseVatTreatment): void {
+export function applyVatTreatment(
+  form: Pick<ExpenseFormState, "reverseChargeType" | "supplyKind">,
+  treatment: ExpenseVatTreatment,
+): void {
   Object.assign(form, TREATMENT_COLUMNS[treatment]);
 }
 

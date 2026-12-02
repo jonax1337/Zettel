@@ -38,6 +38,7 @@
   import { createListSort } from "./parts/entity/list-sort.svelte";
   import { createQueryState } from "./parts/entity/query-state.svelte";
   import SortableHeaderRow, { type SortColumn } from "./parts/entity/SortableHeaderRow.svelte";
+  import ExpenseTabs from "./parts/list/ExpenseTabs.svelte";
   import ListSummary from "./parts/list/ListSummary.svelte";
   import { expenseSummary } from "./parts/list/list-summary";
   import { EXPENSE_STATUS, EXPENSE_STATUS_FILTER_ORDER } from "./parts/expense/expense-status";
@@ -242,6 +243,8 @@
     </Button>
   {/snippet}
 </PageHeader>
+
+<ExpenseTabs active="all" />
 
 <ReceiptDropZone
   importing={false}

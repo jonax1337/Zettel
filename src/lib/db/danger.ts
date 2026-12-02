@@ -16,7 +16,7 @@ export type WipeableTable =
 export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   invoices: "Rechnungen (inkl. Positionen)",
   offers: "Angebote (inkl. Positionen)",
-  expenses: "Eingangsrechnungen (inkl. Positionen)",
+  expenses: "Eingangsrechnungen (inkl. Positionen und wiederkehrender Ausgaben)",
   reminders: "Mahnungen",
   customers: "Kunden",
   vendors: "Lieferanten",
@@ -35,7 +35,13 @@ export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
 // invoice_payments has no FK to invoices, so it must be cleared explicitly.
 const INVOICE_TABLES = ["reminders", "invoice_payments", "invoice_items", "invoices"];
 const OFFER_TABLES = ["offer_items", "offers"];
-const EXPENSE_TABLES = ["expense_payments", "expense_items", "expenses"];
+const EXPENSE_TABLES = [
+  "recurring_expense_items",
+  "recurring_expenses",
+  "expense_payments",
+  "expense_items",
+  "expenses",
+];
 const BANK_TABLES = ["bank_transactions", "bank_accounts"];
 const RECURRING_TABLES = ["recurring_invoice_items", "recurring_invoices"];
 const TIME_TABLES = ["time_entries", "projects"];

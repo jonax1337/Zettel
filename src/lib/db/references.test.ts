@@ -48,8 +48,15 @@ describe("assertCustomerDeletable", () => {
 
 describe("assertVendorDeletable", () => {
   it("refuses a vendor that still has expenses", async () => {
-    select.mockResolvedValueOnce([{ c0: 1 }]);
+    select.mockResolvedValueOnce([{ c0: 1, c1: 0 }]);
 
     await expect(assertVendorDeletable(3)).rejects.toThrow("1 Ausgabe.");
+  });
+
+  it("refuses a vendor that still has recurring expenses", async () => {
+    select.mockResolvedValueOnce([{ c0: 2, c1: 1 }]);
+
+    await expect(assertVendorDeletable(3)).rejects.toThrow("2 Ausgaben, 1 wiederkehrende Ausgabe.");
+    expect(select.mock.calls[0][0]).toContain("FROM recurring_expenses WHERE vendor_id = ?");
   });
 });

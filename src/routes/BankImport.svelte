@@ -2,10 +2,19 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { link, push } from "svelte-spa-router";
   import { parseBankStatement } from "$lib/sidecar/bank";
-  import { suggestMatches, unambiguousMatch, type MatchCandidate, type MatchSources, type MatchTarget } from "$lib/bank/match";
+  import {
+    suggestMatches,
+    suggestTemplates,
+    unambiguousMatch,
+    type MatchCandidate,
+    type MatchSources,
+    type MatchTarget,
+    type TemplateCandidate,
+  } from "$lib/bank/match";
   import {
     assignBookingToExpense,
     assignBookingToInvoice,
+    createExpenseFromTemplate,
     getBankBookingYears,
     importBankBookings,
     linkBookingToTransaction,
@@ -21,6 +30,7 @@
   import { listExpenses } from "$lib/db/expenses";
   import { listInvoices } from "$lib/db/invoices";
   import { listVendors } from "$lib/db/queries";
+  import { listRecurringExpenses, type RecurringExpenseListRow } from "$lib/db/recurring-expenses";
   import { listTransactions } from "$lib/db/transactions";
   import type { BankAccount } from "$lib/db/schema";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
@@ -60,6 +70,7 @@
     linkHref,
     targetKey,
     targetParts,
+    templateParts,
     vendorIbanMap,
   } from "./parts/bank/bank-view";
   import { fileNameOf, statementSummary } from "./parts/bank/statement-summary";
@@ -68,6 +79,7 @@
 
   /** More suggestions than this per booking only crowd the row; the dialog lists everything. */
   const MAX_SHOWN_CANDIDATES = 3;
+  const MAX_SHOWN_TEMPLATES = 2;
   /** A year's statement has well over a thousand bookings; rendering them all at once makes every change slow. */
   const PAGE_SIZE = 200;
   const FORMAT_LABEL = { camt: "CAMT.053", mt940: "MT940" } as const;
@@ -90,6 +102,7 @@
   let accounts = $state<BankAccount[]>([]);
   let years = $state<number[]>([]);
   let sources = $state<MatchSources>({ invoices: [], expenses: [], vendorIbans: new Map(), transactions: [] });
+  let templates = $state<RecurringExpenseListRow[]>([]);
   let links = $state<Map<string, BookingLink[]>>(new Map());
 
   const accountItems = $derived([
@@ -126,6 +139,13 @@
         .map((b) => [b.id, suggestMatches(b, sources)] as const),
     ),
   );
+  const templateSuggestions = $derived(
+    new Map(
+      bookings.data
+        .filter((b) => b.state === "open" || b.state === "partial")
+        .map((b) => [b.id, suggestTemplates(b, templates, sources.vendorIbans)] as const),
+    ),
+  );
   const sureMatches = $derived(
     bookings.data.flatMap((booking) => {
       const candidate = unambiguousMatch(suggestions.get(booking.id) ?? []);
@@ -147,16 +167,18 @@
   /** Everything the suggestions and the dialog choose from; reloaded after each change. */
   async function reloadContext() {
     try {
-      const [invoices, expenses, vendors, transactions, loadedAccounts, loadedYears, loadedLinks] = await Promise.all([
+      const [invoices, expenses, vendors, transactions, loadedTemplates, loadedAccounts, loadedYears, loadedLinks] = await Promise.all([
         listInvoices({}),
         listExpenses({}, { categories: false }),
         listVendors(),
         listTransactions(),
+        listRecurringExpenses(),
         listBankAccounts(),
         getBankBookingYears(),
         loadAllBookingLinks(),
       ]);
       sources = { invoices, expenses, vendorIbans: vendorIbanMap(vendors), transactions };
+      templates = loadedTemplates;
       accounts = loadedAccounts;
       years = loadedYears;
       links = loadedLinks;
@@ -229,6 +251,14 @@
     return runChange(() => assignTarget(booking, target), "Zugeordnet", "Zuordnen fehlgeschlagen");
   }
 
+  function createFromTemplate(booking: BankBookingRow, template: RecurringExpenseListRow) {
+    return runChange(
+      () => createExpenseFromTemplate(booking.id, template.id),
+      "Ausgabe aus Vorlage angelegt und zugeordnet",
+      "Anlegen fehlgeschlagen",
+    );
+  }
+
   /** Confirms every booking with exactly one sure candidate; a failure leaves that booking open. */
   async function confirmSureMatches() {
     if (busy) return;
@@ -274,6 +304,8 @@
 
   const shownCandidates = (booking: BankBookingRow): MatchCandidate[] =>
     (suggestions.get(booking.id) ?? []).slice(0, MAX_SHOWN_CANDIDATES);
+  const shownTemplates = (booking: BankBookingRow): TemplateCandidate[] =>
+    (templateSuggestions.get(booking.id) ?? []).slice(0, MAX_SHOWN_TEMPLATES);
 </script>
 
 <PageHeader
@@ -331,6 +363,7 @@
       {#each shownBookings as booking (booking.id)}
         {@const bookingLinks = links.get(booking.bookingKey) ?? []}
         {@const candidates = shownCandidates(booking)}
+        {@const templateCandidates = shownTemplates(booking)}
         {@const todo = booking.state === "open" || booking.state === "partial"}
         <tr class="align-top [&>td]:h-auto [&>td]:py-3">
           <td class="whitespace-nowrap tabular-nums text-muted-foreground">{formatDate(booking.bookedOn)}</td>
@@ -410,7 +443,20 @@
                     </Button>
                   </div>
                 {/each}
-                {#if candidates.length === 0}
+                {#each templateCandidates as candidate (candidate.template.id)}
+                  {@const parts = templateParts(candidate.template)}
+                  <div class="flex items-start gap-2 rounded-md bg-surface px-2 py-1.5">
+                    <div class="min-w-0 flex-1">
+                      <div class="truncate text-[13px] font-semibold" title={parts.title}>{parts.title}</div>
+                      <div class="text-[12px] tabular-nums text-muted-foreground">{parts.amount}</div>
+                      <div class="text-[12px] text-muted-foreground">{candidateNote(candidate)}</div>
+                    </div>
+                    <Button size="sm" variant="outline" onclick={() => createFromTemplate(booking, candidate.template)} disabled={busy}>
+                      Aus Vorlage anlegen
+                    </Button>
+                  </div>
+                {/each}
+                {#if candidates.length === 0 && templateCandidates.length === 0}
                   <span class="text-[13px] text-muted-foreground">Kein Vorschlag. Über das Menü selbst zuordnen oder anlegen.</span>
                 {/if}
               {/if}

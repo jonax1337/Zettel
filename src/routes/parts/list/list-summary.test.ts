@@ -7,6 +7,7 @@ import {
   invoiceSummary,
   offerSummary,
   openInvoiceSummary,
+  recurringExpenseSummary,
   reminderSummary,
   sumByCurrency,
   type InvoiceSummaryRow,
@@ -203,5 +204,22 @@ describe("assetSummary", () => {
 
   it("is empty without assets", () => {
     expect(assetSummary([], 2026)).toEqual([]);
+  });
+});
+
+describe("recurringExpenseSummary", () => {
+  it("counts all templates and prices only the active ones per year", () => {
+    const segments = recurringExpenseSummary([
+      { active: true, interval: "monthly", totalCent: 850_00 },
+      { active: true, interval: "quarterly", totalCent: 100_00 },
+      { active: true, interval: "yearly", totalCent: 59_00 },
+      { active: false, interval: "monthly", totalCent: 999_00 },
+    ]);
+    expect(segments[0].label).toBe("4 Vorlagen");
+    expect(plain(segments[1].value)).toBe("10.659,00 €");
+  });
+
+  it("speaks of one template in the singular", () => {
+    expect(recurringExpenseSummary([{ active: true, interval: "yearly", totalCent: 1_00 }])[0].label).toBe("1 Vorlage");
   });
 });

@@ -13,6 +13,7 @@ const NOTHING: TodoSources = {
   overdue: { count: 0, total: 0 },
   oldestDaysOverdue: null,
   dueTemplates: [],
+  dueExpenseTemplates: [],
   expiringOffersCount: 0,
   followUps: [],
   drafts: { count: 0, total: 0, unconvertedCount: 0 },
@@ -124,6 +125,24 @@ describe("buildTodoItems", () => {
       ["due", "Serie „Pflege“ ist am 4.12.2026 fällig"],
     ]);
     expect(items[0].action).toEqual({ kind: "generate", label: "Jetzt erzeugen", recurringId: 7 });
+  });
+
+  it("offers to generate each due recurring expense, apart from the series and with its own id", () => {
+    const items = todo({
+      dueTemplates: [{ id: 7, name: "Support", customerName: "Nordlicht", nextDueDate: midnight(11, 27) }],
+      dueExpenseTemplates: [
+        { id: 7, name: "Büromiete", vendorName: "Vermieter GmbH", totalCent: 85_000, nextDueDate: midnight(11, 24) },
+        { id: 8, name: "Hosting", vendorName: "Host AG", totalCent: 1_190, nextDueDate: midnight(12, 4) },
+      ],
+    });
+
+    expect(items.map((i) => [i.id, i.urgency, i.title])).toEqual([
+      ["recurring-expense-7", "late", "Wiederkehrende Ausgabe „Büromiete“ ist seit 3 Tagen fällig"],
+      ["recurring-7", "due", "Serie „Support“ ist heute fällig"],
+      ["recurring-expense-8", "due", "Wiederkehrende Ausgabe „Hosting“ ist am 4.12.2026 fällig"],
+    ]);
+    expect(items[0].detail).toMatch(/^Vermieter GmbH · 850,00\s€$/);
+    expect(items[0].action).toEqual({ kind: "generate-expense", label: "Jetzt erzeugen", recurringExpenseId: 7 });
   });
 
   it("words expiring offers in singular and plural", () => {

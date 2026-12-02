@@ -59,7 +59,13 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Einkauf",
     items: [
-      { href: "/expenses", label: "Ausgaben", icon: FileInput, keywords: "eingangsrechnungen belege" },
+      {
+        href: "/expenses",
+        label: "Ausgaben",
+        icon: FileInput,
+        match: ["/recurring-expenses"],
+        keywords: "eingangsrechnungen belege",
+      },
     ],
   },
   {
@@ -168,6 +174,16 @@ const INVOICE_SUBPAGES: NavItem[] = [
   { href: "/recurring", label: "Wiederkehrende Rechnungen", icon: Repeat, keywords: "serien abo" },
 ];
 
+/** The tab next to "Ausgaben". */
+const EXPENSE_SUBPAGES: NavItem[] = [
+  {
+    href: "/recurring-expenses",
+    label: "Wiederkehrende Ausgaben",
+    icon: Repeat,
+    keywords: "miete abo abonnement serien vorlagen dauerrechnung",
+  },
+];
+
 /** The tab next to "Vorgänge". */
 const TRANSACTION_SUBPAGES: NavItem[] = [
   {
@@ -183,6 +199,7 @@ const TRANSACTION_SUBPAGES: NavItem[] = [
 export const PALETTE_DESTINATIONS: NavItem[] = [
   ...NAV_GROUPS.flatMap((group) => group.items),
   ...INVOICE_SUBPAGES,
+  ...EXPENSE_SUBPAGES,
   ...TRANSACTION_SUBPAGES,
   ...REPORT_PAGES,
   SETTINGS_NAV_ITEM,

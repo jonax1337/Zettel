@@ -31,6 +31,7 @@ describe("palette commands", () => {
     expect(Object.fromEntries(reached)).toMatchObject({
       "/reminders": "Mahnungen",
       "/recurring": "Wiederkehrende Rechnungen",
+      "/recurring-expenses": "Wiederkehrende Ausgaben",
       "/reports/ustva": "UStVA",
       "/reports/euer": "Anlage EÜR",
       "/reports/taxes": "Steuer-Rücklage",
