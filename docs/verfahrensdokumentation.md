@@ -44,9 +44,11 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 2.2 Eingangsrechnungen und Ausgaben
 
-- Eingangsrechnungen werden als Ausgabe erfasst (Lieferant, Datum, Beträge, Positionen) und das Original-PDF importiert. Zettel legt es unter `Eingangsrechnungen/<Lieferant>/` ab.
-- ZUGFeRD-/Factur-X-Rechnungen werden beim Import ausgelesen; bei reinen PDFs werden Datum, Betrag und Rechnungsnummer als Vorschlag erkannt und von dir geprüft.
-- Das Originalbeleg-PDF ist maßgeblich, nicht die erfassten Felder.
+- Eingangsrechnungen werden als Ausgabe erfasst (Lieferant, Datum, Beträge, Positionen) und das Original importiert: PDF, E-Rechnung als XML oder Foto bzw. Scan. Zettel legt es unter `Eingangsrechnungen/<Lieferant>/` ab.
+- ZUGFeRD-/Factur-X-Rechnungen und reine XML-E-Rechnungen (XRechnung/CII, UBL) werden beim Import ausgelesen. Bei PDFs ohne XML, Fotos und Scans werden Datum, Betrag, Rechnungsnummer und Lieferant als Vorschlag erkannt (bei Fotos und Scans über die Texterkennung des Betriebssystems) und von dir geprüft.
+- Belege, die noch nicht erfasst sind, landen im Eingangsordner `Eingang/` unter dem Dokumente-Root, etwa vom Handy über einen synchronisierten Ordner. Die Ausgabenliste zeigt sie als „zu erfassen“; nach dem Erfassen verschiebt Zettel die Datei nach `Eingangsrechnungen/<Lieferant>/`, Fehlgriffe nach `Eingang/Aussortiert/`. [Wie Papierbelege digitalisiert werden, wer sie prüft und ob und wann Papieroriginale vernichtet werden.]
+- Regelmäßige Kosten (Miete, Abos) werden als **wiederkehrende Ausgabe** angelegt; Zettel erzeugt die einzelne Ausgabe nur auf deinen Klick oder beim Zuordnen des Kontoumsatzes, mit der Dauerrechnung oder dem Vertrag als Beleg.
+- Der Originalbeleg ist maßgeblich, nicht die erfassten Felder; bei einer reinen XML-E-Rechnung ist das die XML-Datei.
 - Zahlungen werden je Ausgabe erfasst (Datum, Betrag, Bank oder bar), von Hand oder aus dem Kontoauszug (2.3). Teilzahlungen sind möglich; die Ausgabe gilt erst bei vollständiger Zahlung als bezahlt, und die Anlage EÜR zählt jede Zahlung an ihrem Tag. Eine Ausgabe mit Zahlungen ist nicht mehr änderbar, bis die Zahlungen entfernt sind.
 - Zieht ein Lieferant Skonto ab, wird der offene Rest einer teilbezahlten Ausgabe als **Skonto** ausgebucht (Datum, Betrag); die Ausgabe gilt dann als bezahlt. Der Skonto ist keine Zahlung: Die Anlage EÜR zählt weiter nur die Zahlungen, die Vorsteuer sinkt um seinen Steueranteil in der Voranmeldung des Skontodatums (§ 17 UStG). Solange ein Skonto besteht, lassen sich die Zahlungen der Ausgabe nicht ändern; bei Reverse Charge bucht Zettel keinen Skonto aus.
 - Prüfung und Freigabe: [wer, wann, z. B. wöchentlich].

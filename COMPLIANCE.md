@@ -43,8 +43,8 @@ Rechnungen lassen sich zusätzlich als **XRechnung 3.0 (CII)** exportieren — a
 Was Zettel dazu bietet:
 
 - **Ausgang:** ZUGFeRD/Factur-X (PDF/A-3 mit eingebettetem XML) im Profil EN 16931 sowie XRechnung (XML); beide prüft der gebündelte Validator. BASIC und EXTENDED bietet Zettel zusätzlich an, prüft sie aber nicht (siehe oben); ob sie bei deinem Empfänger als E-Rechnung gelten, klärst du mit dem Steuerberater. MINIMUM und BASIC WL bietet Zettel nicht an.
-- **Eingang:** Zettel liest eingehende ZUGFeRD-/Factur-X-PDFs aus (Ausgaben → Drop-Zone). Reine XML-Dateien (z.B. XRechnung) lassen sich unter Auswertungen → „E-Rechnung prüfen" prüfen, aber nicht als Ausgabe importieren. PDFs ohne XML liest Zettel nur über eine Text-Heuristik als Vorschlag; Scans werden nicht erkannt.
-- **Ablage:** Zettel kopiert das importierte Original-PDF (mit dem eingebetteten XML) nach `Eingangsrechnungen/<Lieferant>/`; maßgeblich ist das Original, nicht die erfassten Felder. Wie lange und in welcher Form du empfangene E-Rechnungen aufbewahren musst, klärst du mit dem Steuerberater.
+- **Eingang:** Zettel liest eingehende ZUGFeRD-/Factur-X-PDFs und reine XML-E-Rechnungen (XRechnung und andere CII-Rechnungen, UBL) als Ausgabe ein (Ausgaben → Drop-Zone oder Eingangsordner). Ob eine XML-Datei der Norm entspricht, prüft Auswertungen → „E-Rechnung prüfen". PDFs ohne XML liest Zettel über eine Text-Heuristik, Fotos und Scans über die Texterkennung des Betriebssystems (Windows, macOS); beides ist nur ein Vorschlag, den du prüfst.
+- **Ablage:** Zettel kopiert das importierte Original (PDF mit eingebettetem XML, reine XML-Datei oder Bild) nach `Eingangsrechnungen/<Lieferant>/`; maßgeblich ist das Original, nicht die erfassten Felder. Bei einer reinen XML-E-Rechnung ist die XML-Datei das Original, nicht eine Darstellung davon. Wie lange und in welcher Form du empfangene E-Rechnungen aufbewahren musst, klärst du mit dem Steuerberater.
 
 ## GoBD — Grenzen, die du kennen musst
 
@@ -67,7 +67,7 @@ Die [Grundsätze zur ordnungsmäßigen Führung und Aufbewahrung von Büchern, A
 
 | GoBD-Aspekt | Status in Zettel |
 |---|---|
-| Append-only Audit-Log aller Änderungen | ⚠️ teilweise — Änderungsprotokoll und Rechnungssiegel sind vorhanden (s. o.), aber **keine qualifizierte elektronische Signatur** und **kein Zeitstempel einer dritten Stelle**. Die Hash-Kette ist ein einfacher SHA-256 ohne geheimen Schlüssel und ohne externen Anker, die Sperr-Trigger sind gewöhnliche SQLite-Trigger: Wer die Datenbank mit einem SQLite-Werkzeug bearbeitet, kann Trigger entfernen und die Kette neu berechnen oder die gesamte Datenbank ersetzen. Dagegen helfen Zugriffsschutz und Backups an getrennten Orten. **Ausnahme von „append-only“:** Eine Teil-Wiederherstellung des Bereichs Rechnungen entfernt die Trigger kurzzeitig, ersetzt `invoice_seals` durch die Siegel des Backups (Siegel, die nach dem Backup entstanden sind, gehen verloren) und stellt die Trigger wieder her; im Änderungsprotokoll steht dafür ein Eintrag `restore`. Jede ausgestellte Rechnung ohne Siegel versiegelt Zettel beim Start nachträglich und zeigt einen Hinweis — der Nachweis beginnt für sie erst dann, den Hinweis also nicht übergehen. Nicht protokolliert werden u. a. Angebote, wiederkehrende Rechnungen und Zeiterfassung |
+| Append-only Audit-Log aller Änderungen | ⚠️ teilweise — Änderungsprotokoll und Rechnungssiegel sind vorhanden (s. o.), aber **keine qualifizierte elektronische Signatur** und **kein Zeitstempel einer dritten Stelle**. Die Hash-Kette ist ein einfacher SHA-256 ohne geheimen Schlüssel und ohne externen Anker, die Sperr-Trigger sind gewöhnliche SQLite-Trigger: Wer die Datenbank mit einem SQLite-Werkzeug bearbeitet, kann Trigger entfernen und die Kette neu berechnen oder die gesamte Datenbank ersetzen. Dagegen helfen Zugriffsschutz und Backups an getrennten Orten. **Ausnahme von „append-only“:** Eine Teil-Wiederherstellung des Bereichs Rechnungen entfernt die Trigger kurzzeitig, ersetzt `invoice_seals` durch die Siegel des Backups (Siegel, die nach dem Backup entstanden sind, gehen verloren) und stellt die Trigger wieder her; im Änderungsprotokoll steht dafür ein Eintrag `restore`. Jede ausgestellte Rechnung ohne Siegel versiegelt Zettel beim Start nachträglich und zeigt einen Hinweis — der Nachweis beginnt für sie erst dann, den Hinweis also nicht übergehen. Nicht protokolliert werden u. a. Angebote, Vorlagen wiederkehrender Rechnungen und Ausgaben und Zeiterfassung; die aus einer Vorlage erzeugten Ausgaben stehen im Protokoll |
 | Versionierung von Stammdaten (Kunde X hatte 2024 Adresse A, 2025 Adresse B) | ⚠️ teilweise — Änderungen an Kunden, Lieferanten, Einstellungen und Ausgabenkategorien stehen mit alten und neuen Werten im Änderungsprotokoll, eine Versionierung der Stammdaten selbst gibt es nicht (der aktuelle Stand überschreibt den alten). Ausgestellte Rechnungen enthalten den damaligen Kundenstand (Snapshot beim Ausstellen) |
 | Verfahrensdokumentation | ⚠️ Du musst sie selbst erstellen — Zettel liefert nur die [Vorlage](./docs/verfahrensdokumentation.md), siehe Abschnitt unten |
 | Aufbewahrung der Originale (Fristen siehe unten) | ⚠️ Liegt bei dir — Zettel legt die PDFs im Dokumente-Ordner ab (siehe „Speicherorte"), Backup-Verantwortung ist deine |
@@ -80,7 +80,7 @@ Bei einer Betriebsprüfung kann das Finanzamt verlangen, deine **Verfahrensdokum
 Eine Minimal-Verfahrensdokumentation für einen Solo-Selbstständigen mit Zettel sollte enthalten:
 
 1. **Allgemein:** Wer (du), wo (Privatadresse / Büro), womit (Zettel v0.x.y, Plattform)
-2. **Erfassung:** Wie kommen Belege rein? (Eingangsrechnung als ZUGFeRD-PDF → `/expenses` → Drop-Zone; Papier-Belege werden nicht erfasst, weil Zettel kein OCR macht — separate Ablage in Ordner XYZ)
+2. **Erfassung:** Wie kommen Belege rein? (Eingangsrechnung als ZUGFeRD-PDF oder XML → Ausgaben → Drop-Zone; Papierbelege als Foto oder Scan, etwa vom Handy über den Eingangsordner `Eingang/`; Kassenbons und Bescheide als Beleg am Vorgang; ob und wann du Papieroriginale nach dem Scannen vernichtest, regelst du hier)
 3. **Bearbeitung:** Wer hat Zugriff (nur du), wann werden Rechnungen ausgestellt (in der Regel innerhalb 6 Monate nach Leistungserbringung gemäß § 14 UStG)
 4. **Speicherung:** Wo liegen die PDFs (Dokumente-Ordner, siehe „Speicherorte"), wo die DB (siehe `PRIVACY.md`), wie wird gesichert (Backup-Funktion in Zettel → verschlüsseltes ZIP → externe Festplatte / NAS / Cloud nach Wahl), Rotations-Intervall
 5. **Aufbewahrung:** Fristen siehe Abschnitt „Aufbewahrungsfristen"; Sicherstellung der Lesbarkeit über diesen Zeitraum (das eingebettete ZUGFeRD-XML hilft hier — PDF/A-3 ist langzeit-archivfähig)
@@ -90,7 +90,7 @@ Als Ausgangspunkt dient die mitgelieferte [Vorlage `docs/verfahrensdokumentation
 
 ## Speicherorte
 
-Zettel legt PDFs (`Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/`) und Backups (`Backups/`) unter einem Dokumente-Root ab:
+Zettel legt Belege (`Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/`, `Vorgaenge/<Jahr>/`), den Eingangsordner (`Eingang/`) und Backups (`Backups/`) unter einem Dokumente-Root ab:
 
 - Standard: `<Dokumente>/Zettel`
 - Sandbox: `<Dokumente>/Zettel-Sandbox`

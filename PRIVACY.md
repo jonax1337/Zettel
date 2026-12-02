@@ -18,7 +18,9 @@ Die **generierten PDFs und Backups** liegen unter einem Dokumente-Root im Ordner
 - Sandbox: `<Dokumente>/Zettel-Sandbox`
 - Eigener Mandant: `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>`
 
-Darunter liegen `Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/` (eingelesene Lieferanten-PDFs, der Ordnername ist unverändert), `Vorgaenge/<Jahr>/` (Belege von Vorgängen, nach dem Zahlungsjahr) und `Backups/`.
+Darunter liegen `Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/<Lieferant>/` (eingelesene Belege von Lieferanten: PDF, E-Rechnung als XML oder Foto; der Ordnername ist unverändert), `Vorgaenge/<Jahr>/` (Belege von Vorgängen, nach dem Zahlungsjahr), `Eingang/` (der Eingangsordner: Belege, die noch nicht erfasst sind, aussortierte unter `Eingang/Aussortiert/`) und `Backups/`.
+
+**Texterkennung:** Fotos und gescannte PDFs liest Zettel mit der Texterkennung des Betriebssystems (Windows: `Windows.Media.Ocr`, macOS: Apple Vision). Sie läuft auf deinem Gerät; Zettel schickt kein Bild und keinen erkannten Text an einen Dienst. Den erkannten Text speichert Zettel nicht, nur die Werte, die du in der Ausgabe bestätigst.
 
 Die **PDF-Vorschau** von Entwürfen („PDF-Vorschau“ bei Rechnungs-, Stornorechnungs- und Angebotsentwürfen) schreibt ihre Dateien nicht dorthin, sondern in den Cache-Ordner der App unter `pdf-preview/`:
 

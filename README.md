@@ -94,11 +94,13 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **PDF-Vorschau für Entwürfe:** Entwurfs-Rechnungen, Stornorechnungs- und Angebotsentwürfe lassen sich als PDF mit „ENTWURF“ auf jeder Seite ansehen, ohne dass etwas ausgestellt, nummeriert, versiegelt oder archiviert wird (kein XML, kein Zahlungs-QR-Code; die Datei liegt nur im Cache-Ordner der App)
 
 ### Buchhaltungs-Light
-- **Ausgaben** (Eingangsrechnungen) mit Drop-Zone für ZUGFeRD-PDFs (automatisches Parsing) und OCR-Light-Fallback (Text-Layer-Extraktion, kein Tesseract); Zahlungen je Ausgabe mit Teilzahlungen, Bank oder bar
+- **Ausgaben** (Eingangsrechnungen) aus ZUGFeRD-PDFs, reinen XML-E-Rechnungen (XRechnung/CII und UBL), PDFs mit Text sowie Fotos und Scans (Texterkennung des Betriebssystems unter Windows und macOS, kein Tesseract); Zahlungen je Ausgabe mit Teilzahlungen, Bank oder bar
+- **Eingangsordner** `Eingang/` im Dokumente-Ordner: Belege, etwa vom Handy über einen synchronisierten Ordner, erscheinen in der Ausgabenliste als „zu erfassen“
+- **Wiederkehrende Ausgaben** für Miete und Abos als Vorlagen, per Klick erzeugt oder aus dem passenden Kontoumsatz
 - **Lieferanten-Verwaltung** mit USt-IdNr.-Matching beim Drop
 - **Ausgabenkategorien** mit SKR03- und SKR04-Konto und Zeile der Anlage EÜR: mitgelieferte (Software, Hardware, Reise, Bewirtung, Geschenke, Kfz, …), eigene anlegen, umbenennen und archivieren; Bewirtung zählt zu 70 %, Geschenke über 50 € ohne Vorsteuer
 - **Bank-Abgleich**: Kontoauszüge (CAMT.053, MT940) einlesen, jeden Umsatz einer Rechnung, Ausgabe oder einem Vorgang zuordnen (mit Vorschlägen, Sammelüberweisungen auf mehrere Belege) oder als „kein Betriebsvorgang“ markieren; offene Umsätze stehen in der Aufgabenliste
-- **Vorgänge** für Geld ohne Rechnung: sonstige Einnahmen und Ausgaben, Privatentnahmen und -einlagen, Steuerzahlungen und -erstattungen, bar oder per Bank; sie zählen in Anlage EÜR (auch Kz 141/186/122/123, Gewerbesteuer in Kz 168), UStVA, Steuer-Rücklage und DATEV-Export
+- **Vorgänge** für Geld ohne Rechnung: sonstige Einnahmen und Ausgaben, Privatentnahmen und -einlagen, Steuerzahlungen und -erstattungen, bar oder per Bank, mit Beleg (Kassenbon, Steuerbescheid); sie zählen in Anlage EÜR (auch Kz 141/186/122/123, Gewerbesteuer in Kz 168), UStVA, Steuer-Rücklage und DATEV-Export
 - **Pauschalen** ohne Beleg: Homeoffice-Tagespauschale, Arbeitszimmer, Verpflegung, Fahrten mit dem Privatwagen, Entfernungspauschale und der Firmenwagen (1-%-Regel mit Umsatzsteuer und Kostendeckelung, 0,03 % für die Wege), mit den Sätzen und Höchstbeträgen des Jahres
 - **Anlagen**: Anlageverzeichnis mit AfA (linear, degressiv, E-Auto, Gebäude, GWG, Sammelposten, § 7g), Abgängen und der Anlage AVEÜR; aus einer Ausgabe heraus anlegbar
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
@@ -183,7 +185,7 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 - **Keine Online-Banking-Anbindung** — der Bank-Import liest CAMT.053-/MT940-Dateien lokal ein, keine Live-Verbindung zur Bank
 - **Keine Cloud, kein Sync, keine Mobile-App** — bewusst nicht in Scope
 - **Kein SMTP** — Zettel übergibt die Rechnung samt PDF an dein Mail-Programm, versendet wird dort
-- **Kein Tesseract-OCR** — gescannte Belege funktionieren bisher nicht; geplant ist die Texterkennung des Betriebssystems, kein mitgeliefertes OCR
+- **Kein mitgeliefertes OCR** — Fotos und Scans liest die Texterkennung des Betriebssystems (Windows, macOS); unter Linux trägst du die Werte von Hand ein
 - **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
 
 Noch nicht drin, aber das Ziel für 1.0: die Abgabe an ELSTER direkt aus Zettel. Bis dahin lädst du die UStVA als XML-Datei in Mein ELSTER hoch, tippst die Anlage EÜR ab oder gibst die Werte dem Steuerberater (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).
