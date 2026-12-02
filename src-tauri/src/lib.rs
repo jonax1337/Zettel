@@ -123,9 +123,9 @@ fn build_migrations() -> Vec<Migration> {
         ),
         (48, "v0.27_bank_statements", "0047_v0.27_bank_statements"),
         (
-            47,
+            49,
             "v0.27_expense_discounts",
-            "0046_v0.27_expense_discounts"
+            "0048_v0.27_expense_discounts"
         ),
     ]
 }
