@@ -106,6 +106,18 @@ def test_bank_statement_response_carries_bookings_and_statement_balances(tmp_pat
     assert [(s["openingCent"], s["closingCent"], s["bookingsSumCent"]) for s in response["statements"]] == [(1000, 1500, 500)]
 
 
+def test_bank_statement_file_with_a_byte_order_mark_is_read_completely(tmp_path):
+    statement = tmp_path / "statement.sta"
+    one = ":20:ONE\n:25:12345678/0123456789\n:28C:1/1\n:60F:C250301EUR10,00\n:61:2503020302CR5,00NTRFNONREF\n:86:166?00X\n:62F:C250302EUR15,00\n"
+    two = ":20:TWO\n:25:12345678/0123456789\n:28C:2/1\n:60F:C250302EUR15,00\n:61:2503030303CR5,00NTRFREF-2\n:86:166?00Y\n:62F:C250303EUR20,00\n"
+    statement.write_bytes(b"\xef\xbb\xbf" + (one + two).encode("utf-8"))
+
+    response = main.handle({"command": "parse_bank_statement", "payload": {"path": str(statement)}})
+
+    assert [s["statementRef"] for s in response["statements"]] == ["ONE", "TWO"]
+    assert len(response["bookings"]) == 2
+
+
 class TestRespond:
     def test_empty_input(self):
         assert _error_code(main.respond(b"  \n")) == "EMPTY_REQUEST"

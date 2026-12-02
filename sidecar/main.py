@@ -187,7 +187,7 @@ def _extract_text_fields(payload: dict) -> dict:
 def _parse_bank_statement(payload: dict) -> dict:
     path = _require(payload, "path")
     fmt = payload.get("format") or "auto"
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+    with open(path, "r", encoding="utf-8-sig", errors="replace") as fh:
         content = fh.read()
     if fmt == "auto":
         fmt = detect_format(content)

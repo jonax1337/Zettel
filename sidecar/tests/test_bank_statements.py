@@ -122,10 +122,10 @@ class TestMt940:
         assert booking["partyIban"] == "DE89370400440532013000"
 
 
-def _camt_balance(code: str, amount: str, indicator: str, date: str, currency: str = "EUR") -> str:
+def _camt_balance(code: str, amount: str, indicator: str, date: str, currency: str = "EUR", date_tag: str = "Dt") -> str:
     return (
         f"<Bal><Tp><CdOrPrtry><Cd>{code}</Cd></CdOrPrtry></Tp><Amt Ccy=\"{currency}\">{amount}</Amt>"
-        f"<CdtDbtInd>{indicator}</CdtDbtInd><Dt><Dt>{date}</Dt></Dt></Bal>"
+        f"<CdtDbtInd>{indicator}</CdtDbtInd><Dt><{date_tag}>{date}</{date_tag}></Dt></Bal>"
     )
 
 
@@ -229,6 +229,28 @@ class TestCamtStatements:
             assert len(bookings) == 1
             assert statements == []
 
+    @pytest.mark.parametrize(
+        ("date_time", "expected"),
+        [
+            ("2025-03-31T22:30:00Z", "2025-04-01"),
+            ("2025-03-01T00:00:00+01:00", "2025-03-01"),
+            ("2025-03-01T23:30:00-05:00", "2025-03-02"),
+            ("2025-03-31T10:00:00", "2025-03-31"),
+            ("2025-03-31T23:59:59.123", "2025-03-31"),
+        ],
+    )
+    def test_a_balance_date_time_with_a_zone_is_the_berlin_day(self, date_time, expected):
+        statement = _camt_statement(
+            "Stmt",
+            "DE02120300000000202051",
+            _camt_balance("OPBD", "1.00", "CRDT", date_time, date_tag="DtTm")
+            + _camt_balance("CLBD", "2.00", "CRDT", "2025-05-05"),
+            "",
+        )
+        (balances,) = read_camt(_camt_file(statement))[1]
+        assert balances["openingDate"] == expected
+        assert balances["closingDate"] == "2025-05-05"
+
     def test_the_existing_fixture_without_balances_yields_no_statements(self):
         assert read_camt(CAMT_STATEMENT)[1] == []
 
@@ -301,6 +323,41 @@ class TestMt940Statements:
                 "accountIban": "11111111/111",
             },
         ]
+
+    def test_reversals_leave_or_enter_the_account_opposite_to_their_mark(self):
+        content = (
+            ":20:REV\n:25:12345678/0123456789\n:28C:1/1\n:60F:C250301EUR1000,00\n"
+            ":61:2503020302RC25,00NTRFREF-1\n:86:166?00Rueckbuchung Gutschrift\n"
+            ":61:2503030303RD10,00NTRFREF-2\n:86:166?00Rueckbuchung Lastschrift\n"
+            ":61:2503030303D5,00NTRFREF-3\n:86:166?00Lastschrift\n"
+            ":61:2503040304C7,00NTRFREF-4\n:86:166?00Gutschrift\n"
+            ":62F:C250304EUR987,00\n"
+        )
+        bookings, (statement,) = read_mt940(content)
+
+        assert [b["amountCent"] for b in bookings] == [-2500, 1000, -500, 700]
+        assert statement["bookingsSumCent"] == -1300
+        assert statement["closingCent"] - statement["openingCent"] == statement["bookingsSumCent"]
+
+    def test_a_byte_order_mark_does_not_cost_the_first_statement(self):
+        second = (
+            ":20:NEXT\n:25:99999999/0000000001\n:28C:1/1\n:60F:C250302EUR20,00\n"
+            ":61:2503030303DR5,00NTRFNONREF\n:86:166?00Miete\n:62F:C250303EUR15,00\n"
+        )
+        bookings, statements = read_mt940("\ufeff" + MT940_STATEMENT + second)
+
+        assert [(b["accountIban"], b["amountCent"]) for b in bookings] == [
+            ("12345678/0123456789", 11900),
+            ("99999999/0000000001", -500),
+        ]
+        assert [s["statementRef"] for s in statements] == ["STARTUMSE", "NEXT"]
+
+    def test_bookings_before_the_first_statement_header_are_not_dropped(self):
+        headless = ":25:12345678/0123456789\n:28C:0/1\n:60F:C250301EUR10,00\n:61:2503020302CR5,00NTRFNONREF\n:86:166?00X\n:62F:C250302EUR15,00\n"
+        bookings, statements = read_mt940(headless + MT940_STATEMENT)
+
+        assert [b["amountCent"] for b in bookings] == [500, 11900]
+        assert len(statements) == 2
 
     def test_a_zero_opening_balance_is_a_balance(self):
         _, (statement,) = read_mt940(MT940_STATEMENT.replace("C250301EUR1000,00", "C250301EUR0,00"))

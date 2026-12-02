@@ -16,6 +16,7 @@ from typing import Any
 from .booking import make_booking, make_statement, to_cents
 
 STATEMENT_START = re.compile(r"^(?=:20:)", re.MULTILINE)
+BYTE_ORDER_MARK = "\ufeff"
 
 
 def _transaction_to_booking(data: dict[str, Any], account: str) -> dict[str, Any]:
@@ -43,8 +44,8 @@ def _transaction_to_booking(data: dict[str, Any], account: str) -> dict[str, Any
 
 
 def _statement_blocks(content: str) -> list[str]:
-    """The :20: blocks of a file; a file without one is parsed as a whole."""
-    blocks = [block for block in STATEMENT_START.split(content) if block.startswith(":20:")]
+    """The :20: blocks of a file, and text before the first one only if it holds bookings (not a message header)."""
+    blocks = [block for block in STATEMENT_START.split(content) if block.startswith(":20:") or ":61:" in block]
     return blocks or [content]
 
 
@@ -75,9 +76,10 @@ def read_mt940(content: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]
 
     bookings: list[dict[str, Any]] = []
     statements: list[dict[str, Any]] = []
-    for block in _statement_blocks(content):
-        # Without applicant_iban the library glues the counterparty IBAN (?31) in front of the name.
-        transactions = mt940.models.Transactions(options=mt940.Options(applicant_iban=True))
+    for block in _statement_blocks(content.lstrip(BYTE_ORDER_MARK)):
+        # Without applicant_iban the library glues the counterparty IBAN (?31) in front of the name;
+        # reversal_sign makes an RC (reversal of a credit) leave the account like a debit.
+        transactions = mt940.models.Transactions(options=mt940.Options(applicant_iban=True, reversal_sign=True))
         try:
             transactions.parse(block)
         except Exception as e:

@@ -15,9 +15,11 @@ defensively rather than trying to keep up.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from xml.etree import ElementTree as ET
+from zoneinfo import ZoneInfo
 
 from .booking import make_booking, make_statement, to_cents
 
@@ -28,6 +30,8 @@ STATEMENT_CONTAINER = "Stmt"
 OPENING_BALANCE_TYPES = ("OPBD", "PRCD")
 CLOSING_BALANCE_TYPES = ("CLBD",)
 ISO_DATE_LENGTH = len("YYYY-MM-DD")
+# Dates in Zettel are the German calendar day; a CAMT date-time with a zone is converted to it.
+LOCAL_TIMEZONE = ZoneInfo("Europe/Berlin")
 FORMAT_SNIFF_LENGTH = 512
 XML_PROLOG_SNIFF_LENGTH = 50
 
@@ -120,9 +124,21 @@ def _balance(statement: ET.Element, types: tuple[str, ...]) -> ET.Element | None
     return None
 
 
+def _local_date(date_time: str) -> str:
+    """The Berlin day of an ISO date-time; one without a zone (or one that does not parse) keeps its date part."""
+    try:
+        parsed = datetime.fromisoformat(date_time)
+    except ValueError:
+        return date_time[:ISO_DATE_LENGTH]
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(LOCAL_TIMEZONE)
+    return parsed.date().isoformat()
+
+
 def _balance_date(balance: ET.Element) -> str:
     date_el = _find_direct(balance, "Dt")
-    return (_text(_find_direct(date_el, "Dt")) or _text(_find_direct(date_el, "DtTm")))[:ISO_DATE_LENGTH]
+    plain_date = _text(_find_direct(date_el, "Dt"))
+    return plain_date[:ISO_DATE_LENGTH] if plain_date else _local_date(_text(_find_direct(date_el, "DtTm")))
 
 
 def _statement_balances(statement: ET.Element, account_iban: str, bookings: list[dict[str, Any]]) -> dict[str, Any] | None:
