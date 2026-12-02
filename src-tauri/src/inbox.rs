@@ -37,7 +37,13 @@ pub struct InboxFile {
 }
 
 fn inbox_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = active_documents_root_for(app)?.join(INBOX_DIR);
+    Ok(active_documents_root_for(app)?.join(INBOX_DIR))
+}
+
+/// Created only when something goes in or the user opens it, so reading the
+/// list leaves no empty folder in every documents root.
+fn created_inbox_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = inbox_dir(app)?;
     fs::create_dir_all(&dir).map_err(|e| format!("Eingangsordner nicht anlegbar: {e}"))?;
     Ok(dir)
 }
@@ -46,7 +52,7 @@ fn inbox_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// here because a tenant's documents root may lie outside the opener's scope.
 #[tauri::command]
 pub async fn open_inbox_folder(app: AppHandle) -> Result<(), String> {
-    let dir = inbox_dir(&app)?;
+    let dir = created_inbox_dir(&app)?;
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
@@ -54,14 +60,24 @@ pub async fn open_inbox_folder(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn list_inbox(app: AppHandle) -> Result<Vec<InboxFile>, String> {
-    list(&inbox_dir(&app)?)
+    let dir = inbox_dir(&app)?;
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    list(&dir)
 }
 
 /// Copies dropped files into the folder; returns the new paths. Files Zettel
-/// cannot read are skipped.
+/// cannot read, and files already lying in the folder, are skipped.
 #[tauri::command]
 pub async fn add_to_inbox(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
-    add(&inbox_dir(&app)?, &paths)
+    add(&created_inbox_dir(&app)?, &paths)
+}
+
+/// Whether `path` is a receipt lying in the folder, e.g. one dragged from there onto Zettel.
+#[tauri::command]
+pub async fn inbox_contains(app: AppHandle, path: String) -> Result<bool, String> {
+    Ok(checked_inbox_file(&inbox_dir(&app)?, Path::new(&path)).is_ok())
 }
 
 /// Called once an expense holds its own copy of the receipt.
@@ -92,10 +108,12 @@ fn is_receipt(path: &Path) -> bool {
 
 fn list(dir: &Path) -> Result<Vec<InboxFile>, String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("Eingangsordner nicht lesbar: {e}"))?;
+    // `file_type` does not follow links: a link could be listed but never removed or set aside.
     let mut files: Vec<InboxFile> = entries
         .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
         .map(|entry| entry.path())
-        .filter(|path| path.is_file() && is_receipt(path))
+        .filter(|path| is_receipt(path))
         .map(|path| InboxFile {
             name: path
                 .file_name()
@@ -116,8 +134,10 @@ fn list(dir: &Path) -> Result<Vec<InboxFile>, String> {
 
 fn add(dir: &Path, paths: &[String]) -> Result<Vec<String>, String> {
     let mut added = Vec::new();
+    let inbox = resolved(dir);
     for source in paths.iter().map(Path::new) {
-        if !source.is_file() || !is_receipt(source) {
+        let already_inside = resolved(source).parent() == Some(inbox.as_path());
+        if !source.is_file() || !is_receipt(source) || already_inside {
             continue;
         }
         let destination = free_name_in(dir, source);
@@ -215,6 +235,19 @@ mod tests {
         assert!(first[0].ends_with("scan.pdf"));
         assert!(second[0].ends_with("scan-2.pdf"));
         assert!(source.is_file(), "the original stays where it was");
+    }
+
+    #[test]
+    fn a_file_already_in_the_inbox_is_not_copied_again() {
+        let dir = TempDir::new("inbox-readd");
+        let inbox = dir.path().join("Eingang");
+        let inside = inbox.join("scan.pdf");
+        touch(&inside);
+
+        let added = add(&inbox, &[inside.to_string_lossy().into_owned()]).unwrap();
+
+        assert!(added.is_empty());
+        assert_eq!(list(&inbox).unwrap().len(), 1);
     }
 
     #[test]

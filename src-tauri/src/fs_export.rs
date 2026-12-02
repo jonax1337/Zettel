@@ -157,9 +157,30 @@ fn import_pdf(
         .map(sanitize_segment)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_IMPORT_STEM.to_string());
-    let destination = first_free_path(&dest_dir, &stem, extension_of(src));
+    let destination = first_free_receipt_path(&dest_dir, &stem, extension_of(src));
     fs::copy(src, &destination).map_err(|e| e.to_string())?;
     Ok(destination)
+}
+
+/// Like `first_free_path`, but a PDF and an XML of the same stem count as one
+/// name: an XML next to a PDF reads as that PDF's XRechnung (year archive), so
+/// two receipts must never pair up by accident.
+fn first_free_receipt_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
+    let partner = match ext.to_ascii_lowercase().as_str() {
+        "pdf" => Some("xml"),
+        "xml" => Some("pdf"),
+        _ => None,
+    };
+    let taken = |candidate: &Path| {
+        candidate.exists() || partner.is_some_and(|other| candidate.with_extension(other).exists())
+    };
+    let mut candidate = dir.join(format!("{base}.{ext}"));
+    let mut n = 2u32;
+    while taken(&candidate) {
+        candidate = dir.join(format!("{base}-{n}.{ext}"));
+        n += 1;
+    }
+    candidate
 }
 
 #[derive(Serialize)]
@@ -628,6 +649,22 @@ mod tests {
         assert_eq!(first, root.join("Acme_GmbH").join("Rechnung 1.pdf"));
         assert_eq!(second, root.join("Acme_GmbH").join("Rechnung 1-2.pdf"));
         assert_eq!(fs::read(first).unwrap(), b"first");
+    }
+
+    #[test]
+    fn an_xml_receipt_never_takes_the_stem_of_a_pdf_receipt() {
+        let dir = TempDir::new("import-pair");
+        let pdf = dir.path().join("Rechnung.pdf");
+        let xml = dir.path().join("Rechnung.xml");
+        fs::write(&pdf, b"pdf").unwrap();
+        fs::write(&xml, b"xml").unwrap();
+        let root = dir.path().join("incoming");
+
+        let stored_pdf = import_pdf(&pdf, &root, None).unwrap();
+        let stored_xml = import_pdf(&xml, &root, None).unwrap();
+
+        assert_eq!(stored_pdf, root.join("Rechnung.pdf"));
+        assert_eq!(stored_xml, root.join("Rechnung-2.xml"));
     }
 
     #[test]

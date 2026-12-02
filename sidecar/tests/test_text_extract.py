@@ -56,6 +56,13 @@ class TestTotal:
     def test_nothing_found(self):
         assert _find_total_cents("keine Beträge") is None
 
+    def test_a_specific_cue_alone_on_its_line_takes_the_value_below(self):
+        assert _find_total_cents("Gesamtbetrag:\n119,00 EUR\nBar 200,00 EUR") == 11900
+        assert _find_total_cents("Gesamtbetrag\n119,00 €\nGegeben\n150,00 €") == 11900
+
+    def test_a_specific_cue_wins_over_a_generic_one_above_it(self):
+        assert _find_total_cents("Total 3 Positionen\nRechnungsbetrag 59,50 EUR") == 5950
+
     def test_a_column_header_does_not_take_the_amount_below_it(self):
         # Recognized text of a scan lists a table column by column.
         text = "Gesamt\n960,00 €\n500,00 €\nNetto\n1.460,00 €\nGesamtbetrag\n1.737,40 €"

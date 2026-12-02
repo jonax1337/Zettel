@@ -61,6 +61,17 @@ def _text(node, xpath: str, default: str | None = None) -> str | None:
     return str(val).strip()
 
 
+EMAIL_SCHEME = "EM"
+
+
+def _email_address(value: str | None, scheme: str | None) -> str | None:
+    """BT-34/BT-49 is an electronic address of any scheme (often a Leitweg-ID or
+    VAT number in XRechnung); only an e-mail scheme or an @ makes it an e-mail."""
+    if value and (scheme == EMAIL_SCHEME or "@" in value):
+        return value
+    return None
+
+
 def _number(raw: str | None, default: float) -> float:
     """Parse a decimal string (comma or dot separator); `default` if unparsable."""
     if not raw:
@@ -110,7 +121,10 @@ def _parse_party(node) -> dict[str, Any]:
         "country": _text(node, "ram:PostalTradeAddress/ram:CountryID") or "DE",
         "vatId": _text(node, 'ram:SpecifiedTaxRegistration/ram:ID[@schemeID="VA"]'),
         "taxNumber": _text(node, 'ram:SpecifiedTaxRegistration/ram:ID[@schemeID="FC"]'),
-        "email": _text(node, "ram:URIUniversalCommunication/ram:URIID"),
+        "email": _email_address(
+            _text(node, "ram:URIUniversalCommunication/ram:URIID"),
+            _text(node, "ram:URIUniversalCommunication/ram:URIID/@schemeID"),
+        ),
     }
 
 

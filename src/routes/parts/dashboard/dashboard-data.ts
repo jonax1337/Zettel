@@ -127,7 +127,8 @@ export async function loadOverviewData(): Promise<OverviewData> {
     loadUnbilledTime(),
     loadKleinunternehmerTurnover(now),
     countOpenBankBookings(),
-    listInbox().then((files) => files.length),
+    // The folder is a convenience: an unreachable documents root must not take the overview down.
+    listInbox().then((files) => files.length).catch(() => 0),
     loadVatReturnStatus(now),
     loadChangedEuerYears(),
     loadChangedVatReturnYears(),

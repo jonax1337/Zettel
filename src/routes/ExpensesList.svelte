@@ -44,7 +44,14 @@
   import ReceiptDropZone from "./parts/expense/ReceiptDropZone.svelte";
   import InboxReceipts from "./parts/expense/InboxReceipts.svelte";
   import { setPendingImport } from "./parts/expense/pending-import";
-  import { addToInbox, listInbox, openInboxFolder, setAsideInboxFile, type InboxFile } from "$lib/inbox";
+  import {
+    addToInbox,
+    inboxContains,
+    listInbox,
+    openInboxFolder,
+    setAsideInboxFile,
+    type InboxFile,
+  } from "$lib/inbox";
   import { onMount } from "svelte";
 
   const VENDOR_COUNTERPARTY = { label: "Lieferant", allLabel: "Alle Lieferanten" };
@@ -100,11 +107,16 @@
 
   let inboxFiles = $state<InboxFile[]>([]);
 
+  let inboxUnreadable = false;
+
   async function reloadInbox() {
     try {
       inboxFiles = await listInbox();
+      inboxUnreadable = false;
     } catch (e) {
-      toast.error("Eingangsordner konnte nicht gelesen werden", errorMessage(e));
+      // Read again on every focus: one message per outage, not one per window switch.
+      if (!inboxUnreadable) toast.error("Eingangsordner konnte nicht gelesen werden", errorMessage(e));
+      inboxUnreadable = true;
     }
   }
 
@@ -123,12 +135,15 @@
 
   async function onReceiptFiles(paths: string[]) {
     if (paths.length === 1) {
-      captureReceipt(paths[0], false);
+      // A file of unknown origin stays in the Eingang folder; nothing is deleted on a guess.
+      captureReceipt(paths[0], await inboxContains(paths[0]).catch(() => false));
       return;
     }
     try {
       const parked = await addToInbox(paths);
-      toast.success(`${parked.length} ${pluralize(parked.length, "Beleg wartet", "Belege warten")} unter „Zu erfassen“`);
+      if (parked.length > 0) {
+        toast.success(`${parked.length} ${pluralize(parked.length, "Beleg wartet", "Belege warten")} unter „Zu erfassen“`);
+      }
     } catch (e) {
       toast.error("Belege nicht übernommen", errorMessage(e));
     }

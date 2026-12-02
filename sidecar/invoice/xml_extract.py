@@ -22,6 +22,7 @@ from .extract import (
     INTRA_EU_REVERSE_CHARGE_CATEGORIES,
     THIRD_COUNTRY_CATEGORY,
     _decimal,
+    _email_address,
     _map_invoice,
     _profile_from_urn,
     _text as _cii_text,
@@ -153,7 +154,7 @@ class _UblDocument:
             "country": self.text("cac:PostalAddress/cac:Country/cbc:IdentificationCode", party) or "DE",
             "vatId": self.text(f"cac:PartyTaxScheme[cac:TaxScheme/cbc:ID='{UBL_VAT_SCHEME}']/cbc:CompanyID", party),
             "taxNumber": self.text(f"cac:PartyTaxScheme[cac:TaxScheme/cbc:ID!='{UBL_VAT_SCHEME}']/cbc:CompanyID", party),
-            "email": self.text("cbc:EndpointID", party),
+            "email": _email_address(self.text("cbc:EndpointID", party), self.text("cbc:EndpointID/@schemeID", party)),
         }
 
     def _tax_groups(self, currency: str) -> list[dict[str, Any]]:

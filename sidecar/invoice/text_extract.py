@@ -60,13 +60,18 @@ _RE_DUE_DATE_CUE = re.compile(
     re.IGNORECASE,
 )
 
-# Total amount cues. Captures the value to the right; the value itself must
-# stay on one line, otherwise it swallows digits of the following line.
-_RE_TOTAL_CUE = re.compile(
-    r"(?:Gesamt(?:betrag|summe)?|Rechnungs(?:betrag|summe)|Endbetrag|Zahlbetrag|Summe\s+brutto|Total\s+amount|Total)"
-    r"[:\t ]*([0-9][0-9.,\t ]*)\s*(?:EUR|€|\$)?",
+# Total amount cues. The value itself stays on one line, otherwise it swallows
+# digits of the following line. A specific cue standing alone on its line takes
+# the value from the next one (recognized text often breaks there); a bare
+# "Gesamt" or "Total" may head a table column, so it only takes a value on its
+# own line.
+_TOTAL_VALUE = r"([0-9][0-9.,\t ]*)\s*(?:EUR|€|\$)?"
+_RE_TOTAL_SPECIFIC_CUE = re.compile(
+    r"(?:Gesamt(?:betrag|summe)|Rechnungs(?:betrag|summe)|Endbetrag|Zahlbetrag|Summe\s+brutto|Total\s+amount)"
+    r"[:\t ]*(?:\r?\n[\t ]*)?" + _TOTAL_VALUE,
     re.IGNORECASE,
 )
+_RE_TOTAL_GENERIC_CUE = re.compile(r"(?:Gesamt|Total)[:\t ]*" + _TOTAL_VALUE, re.IGNORECASE)
 
 _RE_EUR_AMOUNT = re.compile(r"([0-9]{1,3}(?:[.\s][0-9]{3})*(?:,\d{2})|[0-9]+,\d{2}|[0-9]+\.\d{2})\s*(?:EUR|€)")
 
@@ -169,10 +174,11 @@ def _find_due_date(text: str) -> int | None:
 
 
 def _find_total_cents(text: str) -> int | None:
-    m = _RE_TOTAL_CUE.search(text)
-    total_cents = _de_amount_to_cents(m.group(1)) if m else None
-    if total_cents is not None:
-        return total_cents
+    for cue in (_RE_TOTAL_SPECIFIC_CUE, _RE_TOTAL_GENERIC_CUE):
+        m = cue.search(text)
+        total_cents = _de_amount_to_cents(m.group(1)) if m else None
+        if total_cents is not None:
+            return total_cents
     # Fallback: largest EUR amount in the document.
     amounts = [_de_amount_to_cents(x) for x in _RE_EUR_AMOUNT.findall(text)]
     positive = [a for a in amounts if a is not None and a > 0]

@@ -8,6 +8,7 @@ import {
   applyCategory,
   applyInvoiceExtract,
   applyTextExtract,
+  untakenAmountsReason,
   categoryChoices,
   commitPendingPrices,
   emptyExpenseForm,
@@ -65,7 +66,28 @@ function text(overrides: Partial<ExtractedText> = {}): ExtractedText {
   };
 }
 
+describe("untakenAmountsReason", () => {
+  it("takes the amounts of a euro invoice", () => {
+    expect(untakenAmountsReason(invoice())).toBeNull();
+  });
+
+  it("refuses the amounts of a credit note and of a foreign currency", () => {
+    expect(untakenAmountsReason(invoice({ isCreditNote: true }))).toMatch(/Gutschrift/);
+    expect(untakenAmountsReason(invoice({ currency: "USD" }))).toMatch(/lautet auf USD/);
+  });
+});
+
 describe("applyInvoiceExtract", () => {
+  it("keeps the header of a credit note but leaves its amounts to the user", () => {
+    const form = emptyExpenseForm();
+    const before = form.items;
+
+    applyInvoiceExtract(form, invoice({ isCreditNote: true }), vendor);
+
+    expect(form.vendorNumber).toBe("R-1");
+    expect(form.items).toBe(before);
+  });
+
   it("copies header fields, vendor and line items into the form", () => {
     const form = emptyExpenseForm();
     applyInvoiceExtract(form, invoice(), vendor);

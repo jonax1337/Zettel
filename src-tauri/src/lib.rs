@@ -181,6 +181,7 @@ pub fn run() {
             sidecar::extract_text_fields,
             ocr::recognize_document_text,
             inbox::open_inbox_folder,
+            inbox::inbox_contains,
             inbox::list_inbox,
             inbox::add_to_inbox,
             inbox::remove_inbox_file,

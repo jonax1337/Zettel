@@ -1,6 +1,7 @@
 //! The Jahresarchiv of a tax year: reports and Belege in one ZIP with a SHA-256
 //! checksum per file, so a Betriebsprüfung years later can see that nothing changed.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -88,6 +89,8 @@ fn write_entries(
     let root = documents_root.canonicalize().ok();
     let mut missing = Vec::new();
     let mut written = texts.len();
+    // A Beleg stored as XML may also be the XRechnung next to a PDF; a ZIP holds each name once.
+    let mut belege = HashSet::new();
     for stored in files {
         let found = root.as_deref().and_then(|root| below_root(root, stored));
         let Some((name, path)) = found else {
@@ -98,11 +101,15 @@ fn write_entries(
             missing.push(stored.clone());
             continue;
         };
-        add(&mut zip, &name, &bytes)?;
-        written += 1;
-        if let Some((xml_name, xml)) = xrechnung_next_to(&name, &path) {
-            add(&mut zip, &xml_name, &xml)?;
+        if belege.insert(name.clone()) {
+            add(&mut zip, &name, &bytes)?;
             written += 1;
+        }
+        if let Some((xml_name, xml)) = xrechnung_next_to(&name, &path) {
+            if belege.insert(xml_name.clone()) {
+                add(&mut zip, &xml_name, &xml)?;
+                written += 1;
+            }
         }
     }
     if !missing.is_empty() {
@@ -229,6 +236,40 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  Anlage-EUER_2025.csv"
         );
         assert!(!dir.path().join("archiv.zip.partial").exists());
+    }
+
+    #[test]
+    fn an_xml_beleg_next_to_a_pdf_beleg_goes_in_once() {
+        let dir = TempDir::new("year-archive-pair");
+        let root = dir.path().join("Zettel");
+        fs::create_dir_all(root.join("Eingangsrechnungen")).unwrap();
+        let pdf = root.join("Eingangsrechnungen/rechnung.pdf");
+        let xml = root.join("Eingangsrechnungen/rechnung.xml");
+        fs::write(&pdf, b"%PDF").unwrap();
+        fs::write(&xml, b"<Invoice/>").unwrap();
+        let target = dir.path().join("archiv.zip");
+
+        let summary = write_archive(
+            &target,
+            &root,
+            &[],
+            &[
+                pdf.to_string_lossy().into_owned(),
+                xml.to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(summary.written, 2);
+        let names: Vec<String> = entries(&target).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(
+            names,
+            [
+                "Eingangsrechnungen/rechnung.pdf",
+                "Eingangsrechnungen/rechnung.xml",
+                CHECKSUM_FILE
+            ]
+        );
     }
 
     #[test]

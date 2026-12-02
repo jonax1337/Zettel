@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from invoice.extract import _email_address
 from invoice.xml_extract import extract_from_xml
 
 FIXTURES = Path(__file__).parent / "fixtures" / "xrechnung"
@@ -118,6 +119,13 @@ def test_xml_that_is_no_invoice_is_not_found(tmp_path):
     path.write_text("<note><to>Tove</to></note>", encoding="utf-8")
 
     assert extract_from_xml(str(path)) == {"found": False}
+
+
+def test_an_electronic_address_is_an_email_only_in_the_email_scheme():
+    assert _email_address("seller@email.de", "EM") == "seller@email.de"
+    assert _email_address("rechnung@acme.example", None) == "rechnung@acme.example"
+    assert _email_address("DE123456789", "9930") is None
+    assert _email_address("04011000-12345-34", "0204") is None
 
 
 def test_a_missing_file_raises(tmp_path):

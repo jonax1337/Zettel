@@ -53,7 +53,7 @@
   import ReceiptDropZone from "./parts/expense/ReceiptDropZone.svelte";
   import { hasErrors, validateExpenseForm } from "./parts/expense/form-validation";
   import { importWhenReady, takePendingImport } from "./parts/expense/pending-import";
-  import { addToInbox, removeInboxFile } from "$lib/inbox";
+  import { addToInbox, inboxContains, removeInboxFile } from "$lib/inbox";
   import { pluralize } from "./parts/entity/format";
   import VendorQuickCreateDialog from "./parts/expense/VendorQuickCreateDialog.svelte";
   import { findDuplicateExpense, type ComparableExpense } from "./parts/expense/duplicate-check";
@@ -63,6 +63,7 @@
   import {
     applyInvoiceExtract,
     applyTextExtract,
+    untakenAmountsReason,
     commitPendingPrices,
     emptyExpenseForm,
     emptyItemRow,
@@ -115,8 +116,9 @@
   // Taken when the editor is created, so a failed or abandoned load cannot leak it into a later editor.
   const pendingImport = untrack(() => (mode === "new" ? takePendingImport() : null));
   let queuedPdf = $state<string | null>(pendingImport?.path ?? null);
-  // The Eingang file this expense is captured from; it leaves the folder once the expense is saved.
+  // The Eingang file this expense is captured from; it leaves the folder once the expense holds a copy of it.
   let inboxSource = $state<string | null>(pendingImport?.fromInbox ? pendingImport.path : null);
+  let storedReceiptSource: string | null = null;
 
   type AfterSave = "leave" | "again";
 
@@ -137,6 +139,8 @@
   let submitMode: AfterSave = "leave";
 
   let importing = $state(false);
+  // Saving while a receipt is still read would store the expense without it.
+  const readingReceipt = $derived(importing || queuedPdf !== null);
   let importedNote = $state<string | null>(null);
   let zugferdExtracted = $state(false);
   let validation = $state<ImportValidation | null>(null);
@@ -212,13 +216,14 @@
     });
   });
 
-  function onReceiptFiles([first, ...more]: string[]) {
-    if (queuedPdf) {
+  async function onReceiptFiles([first, ...more]: string[]) {
+    if (readingReceipt) {
       toast.warning("Der abgelegte Beleg wird noch gelesen", "Lege weitere Dateien danach ab.");
       return;
     }
     if (more.length > 0) void parkInInbox(more);
-    inboxSource = null;
+    // A file of unknown origin stays in the Eingang folder; nothing is deleted on a guess.
+    inboxSource = (await inboxContains(first).catch(() => false)) ? first : null;
     return handleImport(first);
   }
 
@@ -318,9 +323,12 @@
   function announceImport(outcome: DocumentReadOutcome) {
     const storedNote = "Der Beleg wird beim Speichern abgelegt";
     switch (outcome.kind) {
-      case "einvoice":
+      case "einvoice": {
         announceEinvoiceImport(outcome.vendor, storedNote);
+        const notTaken = untakenAmountsReason(outcome.data);
+        if (notTaken) toast.warning("Beträge nicht übernommen", notTaken);
         break;
+      }
       case "text":
         toast.warning(
           outcome.recognized ? "Text des Belegs erkannt" : "Keine E-Rechnung, Werte aus dem Text gelesen",
@@ -369,16 +377,17 @@
     if (importing) return;
     importing = true;
     importedNote = null;
+    // Attached before reading: a receipt that cannot be read is still the Beleg of the expense.
+    pendingPdfSource = srcPath;
     try {
       const outcome = await readExpenseDocument(srcPath, vendors);
       applyReadOutcome(outcome);
       const matchedVendor = outcome.kind === "einvoice" || outcome.kind === "text" ? outcome.vendor : null;
-      pendingPdfSource = srcPath;
       vendorDraft = matchedVendor ? null : vendorDraftFromOutcome(outcome);
       validation = outcome.kind === "einvoice" ? await validateImportedDocument(srcPath) : null;
       announceImport(outcome);
     } catch (e) {
-      toast.error("Import fehlgeschlagen", errorMessage(e));
+      toast.error("Beleg konnte nicht gelesen werden", `${errorMessage(e)} Er wird trotzdem beim Speichern abgelegt.`);
     } finally {
       importing = false;
     }
@@ -393,6 +402,7 @@
     if (!pendingPdfSource) return;
     const vendor = vendors.find((v) => v.id === vendorId) ?? null;
     pdfPath = await importExpensePdf(pendingPdfSource, vendorFileSlug(vendor));
+    storedReceiptSource = pendingPdfSource;
     // A failed save below must not copy the PDF a second time on retry.
     pendingPdfSource = null;
   }
@@ -465,7 +475,7 @@
 
   /** The expense keeps its own copy now; a receipt left behind only shows up again as „zu erfassen“. */
   async function clearInboxSource() {
-    if (!inboxSource) return;
+    if (!inboxSource || storedReceiptSource !== inboxSource) return;
     try {
       await removeInboxFile(inboxSource);
       inboxSource = null;
@@ -544,6 +554,7 @@
 
   function onSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (readingReceipt) return;
     return requestSave(submitMode);
   }
 
@@ -762,11 +773,16 @@
 
     <SaveBar>
       {#if editable}
-        <Button type="submit" disabled={saving} onclick={() => (submitMode = "leave")}>
+        <Button type="submit" disabled={saving || readingReceipt} onclick={() => (submitMode = "leave")}>
           {saving ? "Speichere…" : "Speichern"}
         </Button>
         {#if mode === "new" && !sourceBooking}
-          <Button type="submit" variant="outline" disabled={saving} onclick={() => (submitMode = "again")}>
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={saving || readingReceipt}
+            onclick={() => (submitMode = "again")}
+          >
             Speichern und weitere erfassen
           </Button>
         {/if}

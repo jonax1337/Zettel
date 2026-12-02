@@ -67,9 +67,12 @@ fn recognize(path: &str) -> Result<RecognizedText, String> {
 #[cfg(target_os = "macos")]
 fn recognize(path: &str) -> Result<RecognizedText, String> {
     ensure_file(path)?;
+    // Absolute, so osascript can never read the path as one of its options.
+    let absolute =
+        std::fs::canonicalize(path).map_err(|e| format!("Datei nicht lesbar: {path}: {e}"))?;
     Ok(RecognizedText {
         supported: true,
-        text: vision_ocr::recognize(path)?,
+        text: vision_ocr::recognize(&absolute.to_string_lossy())?,
     })
 }
 
@@ -85,7 +88,7 @@ fn recognize(path: &str) -> Result<RecognizedText, String> {
 #[cfg(windows)]
 mod windows_ocr {
     use super::{MAX_PDF_PAGES, PDF_RENDER_WIDTH};
-    use windows::core::{Interface, Result, HSTRING};
+    use windows::core::{Error, Interface, Result, HRESULT, HSTRING};
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Globalization::Language;
     use windows::Graphics::Imaging::{
@@ -96,6 +99,9 @@ mod windows_ocr {
     use windows::Storage::Streams::{IRandomAccessStream, InMemoryRandomAccessStream};
     use windows::Storage::{FileAccessMode, StorageFile};
     use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+
+    const E_FAIL: HRESULT = HRESULT(0x8000_4005_u32 as i32);
+    const NO_LANGUAGE: &str = "Keine Sprache für die Texterkennung installiert (Windows-Einstellungen, Zeit und Sprache, Sprache).";
 
     /// The blocking pool's threads start without a COM apartment.
     struct Apartment(bool);
@@ -135,9 +141,14 @@ mod windows_ocr {
     /// The user's display languages first; a system without a German or
     /// English profile language still gets German, the language of receipts here.
     fn engine() -> Result<OcrEngine> {
-        OcrEngine::TryCreateFromUserProfileLanguages().or_else(|_| {
-            OcrEngine::TryCreateFromLanguage(&Language::CreateLanguage(&HSTRING::from("de-DE"))?)
-        })
+        OcrEngine::TryCreateFromUserProfileLanguages()
+            .or_else(|_| {
+                OcrEngine::TryCreateFromLanguage(&Language::CreateLanguage(&HSTRING::from(
+                    "de-DE",
+                ))?)
+            })
+            // Without any OCR language Windows answers with an empty error.
+            .map_err(|_| Error::new(E_FAIL, NO_LANGUAGE))
     }
 
     fn pdf_pages(file: &StorageFile) -> Result<Vec<IRandomAccessStream>> {

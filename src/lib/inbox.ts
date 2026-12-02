@@ -7,6 +7,11 @@ export function listInbox(): Promise<InboxFile[]> {
   return invoke<InboxFile[]>("list_inbox");
 }
 
+/** Whether the path is a receipt lying in the folder, as opposed to a file dropped from elsewhere. */
+export function inboxContains(path: string): Promise<boolean> {
+  return invoke<boolean>("inbox_contains", { path });
+}
+
 /** Opens the folder in the file manager; it is created on first use. */
 export function openInboxFolder(): Promise<void> {
   return invoke<void>("open_inbox_folder");
