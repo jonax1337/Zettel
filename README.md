@@ -94,12 +94,12 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **PDF-Vorschau für Entwürfe:** Entwurfs-Rechnungen, Stornorechnungs- und Angebotsentwürfe lassen sich als PDF mit „ENTWURF“ auf jeder Seite ansehen, ohne dass etwas ausgestellt, nummeriert, versiegelt oder archiviert wird (kein XML, kein Zahlungs-QR-Code; die Datei liegt nur im Cache-Ordner der App)
 
 ### Buchhaltungs-Light
-- **Ausgaben** (Eingangsrechnungen) aus ZUGFeRD-PDFs, reinen XML-E-Rechnungen (XRechnung/CII und UBL), PDFs mit Text sowie Fotos und Scans (Texterkennung des Betriebssystems unter Windows und macOS, kein Tesseract); Zahlungen je Ausgabe mit Teilzahlungen, Bank oder bar
+- **Ausgaben** (Eingangsrechnungen) aus ZUGFeRD-PDFs, reinen XML-E-Rechnungen (XRechnung/CII und UBL), PDFs mit Text sowie Fotos und Scans (Texterkennung des Betriebssystems unter Windows und macOS, kein Tesseract); Zahlungen je Ausgabe mit Teilzahlungen, Bank oder bar, und Skonto mit Vorsteuerkorrektur
 - **Eingangsordner** `Eingang/` im Dokumente-Ordner: Belege, etwa vom Handy über einen synchronisierten Ordner, erscheinen in der Ausgabenliste als „zu erfassen“
 - **Wiederkehrende Ausgaben** für Miete und Abos als Vorlagen, per Klick erzeugt oder aus dem passenden Kontoumsatz
 - **Lieferanten-Verwaltung** mit USt-IdNr.-Matching beim Drop
 - **Ausgabenkategorien** mit SKR03- und SKR04-Konto und Zeile der Anlage EÜR: mitgelieferte (Software, Hardware, Reise, Bewirtung, Geschenke, Kfz, …), eigene anlegen, umbenennen und archivieren; Bewirtung zählt zu 70 %, Geschenke über 50 € ohne Vorsteuer
-- **Bank-Abgleich**: Kontoauszüge (CAMT.053, MT940) einlesen, jeden Umsatz einer Rechnung, Ausgabe oder einem Vorgang zuordnen (mit Vorschlägen, Sammelüberweisungen auf mehrere Belege) oder als „kein Betriebsvorgang“ markieren; offene Umsätze stehen in der Aufgabenliste
+- **Bank-Abgleich**: Kontoauszüge (CAMT.053, MT940) einlesen, jeden Umsatz einer Rechnung, Ausgabe oder einem Vorgang zuordnen (mit Vorschlägen, Sammelüberweisungen auf mehrere Belege) oder als „kein Betriebsvorgang“ markieren; offene Umsätze stehen in der Aufgabenliste; die Saldenprüfung meldet fehlende Auszüge
 - **Vorgänge** für Geld ohne Rechnung: sonstige Einnahmen und Ausgaben, Privatentnahmen und -einlagen, Steuerzahlungen und -erstattungen, bar oder per Bank, mit Beleg (Kassenbon, Steuerbescheid); sie zählen in Anlage EÜR (auch Kz 141/186/122/123, Gewerbesteuer in Kz 168), UStVA, Steuer-Rücklage und DATEV-Export
 - **Pauschalen** ohne Beleg: Homeoffice-Tagespauschale, Arbeitszimmer, Verpflegung, Fahrten mit dem Privatwagen, Entfernungspauschale und der Firmenwagen (1-%-Regel mit Umsatzsteuer und Kostendeckelung, 0,03 % für die Wege), mit den Sätzen und Höchstbeträgen des Jahres
 - **Anlagen**: Anlageverzeichnis mit AfA (linear, degressiv, E-Auto, Gebäude, GWG, Sammelposten, § 7g), Abgängen und der Anlage AVEÜR; aus einer Ausgabe heraus anlegbar
@@ -110,7 +110,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026) von der Einkunftsart bis zum steuerpflichtigen Gewinn (Kz 219), zum Abtippen in ELSTER, mit Abgabevermerk; Export als CSV
 - **Umsatzsteuererklärung** in der Ordnung des Vordrucks USt 2 A (2025/2026) zum Abtippen in ELSTER, mit Abschlusszahlung und Abgabevermerk
 - **Zusammenfassende Meldung** je Quartal oder Monat aus den EU-Reverse-Charge-Rechnungen (USt-IdNr., Summe, Lieferung oder sonstige Leistung) zum Abtippen in ELSTER oder im BZSt-Online-Portal, mit Termin, Abgabevermerk und den Zeilen einer Berichtigung
-- **Jahresabschluss**: Prüfliste vor der Anlage EÜR (offene Kontoumsätze, Entwürfe, Ausgaben ohne Beleg, Voranmeldungen, ZM, Hinweise der EÜR, Abgaben) und Jahresarchiv als ZIP mit Anlage EÜR, Voranmeldungen, Umsatzsteuererklärung, ZM, Belegen, Übermittlungsprotokollen und SHA-256-Prüfsummen
+- **Jahresabschluss**: Prüfliste vor der Anlage EÜR (offene Kontoumsätze, Salden der Kontoauszüge, Entwürfe, Ausgaben ohne Beleg, Voranmeldungen, ZM, Hinweise der EÜR, Abgaben) und Jahresarchiv als ZIP mit Anlage EÜR, Voranmeldungen, Umsatzsteuererklärung, ZM, Belegen, Übermittlungsprotokollen und SHA-256-Prüfsummen
 - **Zeiterfassung** mit Projekten je Kunde, Timer oder Handeingabe und Abrechnung der Zeiten als Rechnungsentwurf; „Offene Zeiten abrechnen“ rechnet alle noch nicht abgerechneten Einträge der aktuellen Ansicht in einem Schritt ab
 - **Mahnungen** als eigene Dokumentenklasse mit Nummernkreis `MA-…`, Eskalations-Strip pro Rechnung; Mahnungen und wiederkehrende Rechnungen sind Reiter im Bereich Rechnungen
 - **Bulk-Aktionen** in Rechnungen-, Angebote- und Ausgaben-Listen
