@@ -53,7 +53,7 @@ Für die GoBD-Nachvollziehbarkeit protokolliert Zettel Änderungen in der Datenb
 - **Kontoumsätze:** Ein eingelesener Kontoauszug wird vollständig gespeichert, mit Name, IBAN und Verwendungszweck der Gegenpartei, auch private Umsätze eines gemischt genutzten Kontos, die du als „kein Betriebsvorgang“ markierst. Sie stehen damit auch im Änderungsprotokoll. Von Auszügen im Format CAMT.053 oder MT940 speichert Zettel zusätzlich Anfangs- und Schlusssaldo je Auszug, damit die Saldenprüfung eine Lücke zwischen den Auszügen findet. Lies nur Auszüge der Konten ein, die du für das Geschäft brauchst.
 - **Rechnungssiegel (`invoice_seals`):** SHA-256-Hashes und Zeitpunkte zu ausgestellten Rechnungen.
 - Beide Tabellen sind **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen einzelner Zeilen. Das schützt vor Versehen und macht Änderungen sichtbar, die an der Hash-Kette vorbei erfolgen, ist aber kein kryptografischer Schutz (kein geheimer Schlüssel, kein externer Anker): Wer die Datenbank mit einem SQLite-Werkzeug bearbeitet, kann die Trigger entfernen und die Kette neu berechnen. Dagegen helfen Zugriffsschutz auf deinen Rechner und Backups an getrennten Orten.
-- **Ausnahme:** Eine Teil-Wiederherstellung des Bereichs Rechnungen entfernt die Trigger kurzzeitig, ersetzt `invoice_seals` durch die Siegel des Backups (Siegel, die nach dem Backup entstanden sind, gehen verloren) und stellt die Trigger wieder her. Das Änderungsprotokoll bleibt erhalten und erhält dafür einen Eintrag `restore`.
+- **Teil-Wiederherstellung:** Sie ersetzt nur die Kunden, entfernt dafür kurzzeitig die Trigger und stellt sie wieder her. Protokoll und Siegel bleiben unverändert, das Protokoll erhält einen Eintrag `restore`. Bis Version 0.27 konnte eine Teil-Wiederherstellung des Bereichs Rechnungen `invoice_seals` durch die Siegel des Backups ersetzen; auch das steht als `restore` im Protokoll.
 
 ## Änderungsprotokoll und Löschung
 
@@ -132,7 +132,7 @@ Zettel unterstützt dich dabei durch:
 
 - **Lokale Speicherung** — keine Auftragsverarbeitungsvereinbarung mit einem Cloud-Anbieter nötig
 - **Verschlüsselte Backups** (AES-256-GCM + Argon2id) — siehe `src-tauri/src/crypto.rs`
-- **Granulares Restore** und **Sandbox-Modus** zum Testen ohne Risiko für die Echtdaten
+- **Restore** komplett oder nur der Kunden und **Sandbox-Modus** zum Testen ohne Risiko für die Echtdaten
 - **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, die UStVA als XML-Datei für Mein ELSTER (Zettel schickt sie nicht selbst ab), das Änderungsprotokoll als CSV und die XRechnung-XML
 
 ## Cookies, Tracking, Werbung

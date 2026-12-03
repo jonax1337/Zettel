@@ -4,16 +4,16 @@
   import { invoke } from "@tauri-apps/api/core";
   import { writeBackupZip, writeSafetyBackup } from "$lib/utils/backup";
   import { relaunchApp } from "$lib/utils/relaunch";
-  import { Button, Input, Label, Card, ConfirmDialog, toast, PERSISTENT_TOAST, FormSection, CheckField } from "$lib/ui";
+  import { Button, Input, Label, Card, ConfirmDialog, toast, PERSISTENT_TOAST, FormSection, CheckField, Field, Segmented } from "$lib/ui";
   import { Download, Upload } from "$lib/brand-icons";
   import {
     BACKUP_PASSWORD_MIN_LENGTH,
     backupPasswordProblem,
     defaultBackupFilename,
     isPasswordRequiredError,
-    restoreSealWarning,
-    restoreTimeEntryWarning,
-    type PartialRestoreOutcome,
+    RESTORE_SCOPE_ITEMS,
+    restoreSections,
+    type RestoreScope,
   } from "./backup-form";
 
   type RestoreOutcome = "done" | "needsPassword" | "failed";
@@ -31,12 +31,9 @@
   let confirmPartialRestoreOpen = $state(false);
   let restartPending = $state(false);
   let pendingRestoreZip = $state<string | null>(null);
-  let restoreSections = $state({ customers: true, invoices: true, settings: true });
+  let restoreScope = $state<RestoreScope>("all");
   let restorePassword = $state("");
   let restoreNeedsPassword = $state(false);
-
-  const restoreIsFull = $derived(Object.values(restoreSections).every(Boolean));
-  const restoreAnySelected = $derived(Object.values(restoreSections).some(Boolean));
 
   async function onBackup() {
     if (backupEncrypt) {
@@ -68,15 +65,15 @@
     const picked = await open({ multiple: false, filters: BACKUP_FILE_FILTER });
     if (typeof picked !== "string") return;
     pendingRestoreZip = picked;
-    restoreSections = { customers: true, invoices: true, settings: true };
+    restoreScope = "all";
     restoreNeedsPassword = false;
     restorePassword = "";
   }
 
-  function stageRestore(sections: typeof restoreSections | null) {
+  function stageRestore() {
     return invoke<string>("stage_restore", {
       sourceZip: pendingRestoreZip,
-      sections,
+      sections: restoreSections(restoreScope),
       password: restorePassword || null,
     });
   }
@@ -104,11 +101,7 @@
 
   async function onRunRestore() {
     if (!pendingRestoreZip) return;
-    if (!restoreAnySelected) {
-      toast.error("Nichts ausgewählt", "Bitte mindestens einen Bereich wählen.");
-      return;
-    }
-    if (restoreIsFull) {
+    if (restoreScope === "all") {
       confirmFullRestoreOpen = true;
     } else {
       confirmPartialRestoreOpen = true;
@@ -118,40 +111,30 @@
   async function onConfirmPartialRestore() {
     if (!pendingRestoreZip) return;
     let safetyBackup = "";
-    let restored = null as PartialRestoreOutcome | null;
     const outcome = await attemptRestore(async () => {
       // Staging first: it rejects a wrong or missing password before any
       // safety backup gets written.
-      await stageRestore(restoreSections);
+      await stageRestore();
       try {
         safetyBackup = await writeSafetyBackup(SAFETY_BACKUP_PREFIX);
       } catch (e) {
         await invoke<void>("discard_pending_restore");
         throw new Error(`Sicherheits-Backup fehlgeschlagen, nichts wurde verändert: ${errorMessage(e)}`);
       }
-      restored = await invoke<PartialRestoreOutcome>("apply_pending_partial_restore");
+      await invoke<void>("apply_pending_partial_restore");
     });
     if (outcome === "done") {
       toast.success(
-        "Wiederherstellung abgeschlossen",
-        `Die ausgewählten Bereiche wurden eingespielt. Der vorherige Stand liegt in ${safetyBackup}.`,
+        "Kunden wiederhergestellt",
+        `Die Kunden stammen jetzt aus dem Backup. Der vorherige Stand liegt in ${safetyBackup}.`,
       );
-      const warnings = restored ? [restoreSealWarning(restored), restoreTimeEntryWarning(restored)] : [];
-      for (const warning of warnings) {
-        if (!warning) continue;
-        toast.show(warning.title, {
-          description: warning.description,
-          variant: "warning",
-          duration: PERSISTENT_TOAST,
-        });
-      }
     }
   }
 
   async function onConfirmFullRestore() {
     if (!pendingRestoreZip) return;
     const outcome = await attemptRestore(async () => {
-      await stageRestore(null);
+      await stageRestore();
     });
     if (outcome === "done") {
       restartPending = true;
@@ -222,16 +205,16 @@
         <span class="text-muted-foreground">Quelle:</span>
         <code class="ml-1 break-all">{pendingRestoreZip}</code>
       </div>
-      <div class="text-sm font-bold">Welche Bereiche wiederherstellen?</div>
-      <div class="flex flex-col gap-2">
-        <CheckField bind:checked={restoreSections.customers} label="Kunden" />
-        <CheckField
-          bind:checked={restoreSections.invoices}
-          label="Rechnungen und PDFs"
-          hint="Inklusive Zahlungen, Mahnungen, Anhängen, Angeboten, wiederkehrenden Rechnungen und Zeiterfassung."
+      <Field
+        label="Was wiederherstellen?"
+        hint="Rechnungen, Ausgaben, Bankumsätze, Meldungen und Einstellungen hängen steuerlich zusammen und lassen sich deshalb nur vollständig wiederherstellen."
+      >
+        <Segmented
+          bind:value={() => restoreScope, (scope) => (restoreScope = scope as RestoreScope)}
+          items={RESTORE_SCOPE_ITEMS}
+          ariaLabel="Umfang der Wiederherstellung"
         />
-        <CheckField bind:checked={restoreSections.settings} label="Einstellungen" />
-      </div>
+      </Field>
       {#if restoreNeedsPassword}
         <div class="flex flex-col gap-1.5">
           <Label class="font-bold">Passwort des Backups</Label>
@@ -246,7 +229,7 @@
           type="button"
           variant="outline"
           onclick={onRunRestore}
-          disabled={restoreBusy || !restoreAnySelected}
+          disabled={restoreBusy}
         >
           {restoreBusy ? "Stelle wieder her…" : "Wiederherstellen"}
         </Button>
@@ -259,9 +242,9 @@
           Abbrechen
         </Button>
         <span class="text-[12.5px] text-muted-foreground">
-          {restoreIsFull
+          {restoreScope === "all"
             ? "Volle Wiederherstellung, App-Neustart erforderlich."
-            : "Teil-Wiederherstellung, wird nach einem Sicherheits-Backup sofort eingespielt."}
+            : "Nur die Kunden, wird nach einem Sicherheits-Backup sofort eingespielt."}
         </span>
       </div>
     </Card>
@@ -269,8 +252,7 @@
 
   <p class="mt-3 text-[12.5px] text-muted-foreground">
     Bei voller Wiederherstellung wird die gesamte Datenbank ersetzt (die alte DB bleibt als
-    <code>zettel.db.bak</code> erhalten); bei Teil-Wiederherstellung werden nur die gewählten Bereiche
-    aus dem Backup übernommen.
+    <code>zettel.db.bak</code> erhalten); „Nur Kunden“ übernimmt nur die Kundenstammdaten aus dem Backup.
   </p>
 </FormSection>
 
@@ -285,8 +267,8 @@
 
 <ConfirmDialog
   bind:open={confirmPartialRestoreOpen}
-  title="Bereiche wiederherstellen?"
-  description={`Die ausgewählten Bereiche werden durch den Stand aus dem Backup ersetzt — Änderungen seit dem Backup gehen in diesen Bereichen verloren. Vorher wird automatisch ein Sicherheits-Backup im Backup-Ordner angelegt.\n\nQuelle: ${pendingRestoreZip ?? ""}`}
+  title="Kunden wiederherstellen?"
+  description={`Die Kunden werden durch den Stand aus dem Backup ersetzt — Änderungen an Kunden seit dem Backup gehen verloren. Vorher wird automatisch ein Sicherheits-Backup im Backup-Ordner angelegt.\n\nQuelle: ${pendingRestoreZip ?? ""}`}
   confirmLabel="Wiederherstellen"
   cancelLabel="Abbrechen"
   onConfirm={onConfirmPartialRestore}

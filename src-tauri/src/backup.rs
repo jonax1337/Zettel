@@ -22,7 +22,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{OpenFlags, OptionalExtension};
+use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use walkdir::WalkDir;
@@ -74,57 +74,21 @@ const SQLITE_COMPANION_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
 /// Error code the frontend matches on to prompt for a password.
 const PASSWORD_REQUIRED: &str = "password_required";
 
-const CUSTOMER_TABLES: [&str; 1] = ["customers"];
-/// Children before their parents, so deleting in this order is FK-safe.
-/// Offers point at the invoice they were converted into, payments and
-/// reminders (without a declared FK) at the invoice they belong to. The seals
-/// of the hash chain travel with the invoices they seal. Time entries point at
-/// the invoice they were billed on and at their project, so they travel with
-/// both.
-const INVOICE_TABLES: [&str; 11] = [
-    "offer_items",
-    "offers",
-    "invoice_payments",
-    "invoice_seals",
-    "reminders",
-    "time_entries",
-    "invoice_items",
-    "invoices",
-    "projects",
-    "recurring_invoice_items",
-    "recurring_invoices",
-];
-/// The Kleinunternehmer periods travel with the settings, whose
-/// `is_kleinunternehmer` flag mirrors the latest of them.
-const SETTINGS_TABLES: [&str; 2] = ["kleinunternehmer_periods", "settings"];
-/// Restorable tables created after `MIN_PARTIAL_RESTORE_SCHEMA`: a backup
-/// without them simply had no rows yet, except for the Kleinunternehmer
-/// periods, which are derived from the restored settings instead.
-const TABLES_NEWER_THAN_MIN_PARTIAL_SCHEMA: [&str; 5] = [
-    "invoice_payments",
-    "invoice_seals",
-    "kleinunternehmer_periods",
-    "projects",
-    "time_entries",
-];
-const KLEINUNTERNEHMER_PERIODS_TABLE: &str = "kleinunternehmer_periods";
-/// Of those, the tables holding work that is entered independently of the
-/// invoices: a backup that predates them says nothing about it, so the live
-/// rows stay (payments and seals, in contrast, belong to the replaced invoices
-/// and go with them).
-const TIME_TRACKING_TABLES: [&str; 2] = ["projects", "time_entries"];
-const PROJECTS_TABLE: &str = "projects";
-const TIME_ENTRIES_TABLE: &str = "time_entries";
-const INVOICE_SEALS_TABLE: &str = "invoice_seals";
-const SETTINGS_ROW_ID: i64 = 1;
-/// `settings` columns holding the last drawn document number.
-const NUMBER_COUNTER_SUFFIX: &str = "_number_counter";
-/// Oldest backup schema a partial restore accepts. Migration 0018 (schema 19)
-/// is the last one that rewrites data in restorable tables; an older backup
-/// copied column by column would skip those fixes. A full restore still works,
-/// because the SQL plugin migrates the replaced DB when it opens it.
-const MIN_PARTIAL_RESTORE_SCHEMA: u32 = 19;
+/// The one section a partial restore replaces. Invoices, expenses, bank
+/// bookings, filed returns and the settings (Kleinunternehmer periods, VAT
+/// basis, filing period, number counters) feed the figures of past periods
+/// and point at each other partly without declared references, so they only
+/// come back together, with a full restore. Customers stand alone: issued
+/// invoices, reports and exports read each invoice's customer snapshot.
+const CUSTOMERS_TABLE: &str = "customers";
+/// The column through which invoices, offers, recurring invoices and projects
+/// point at their customer.
+const CUSTOMER_REFERENCE_COLUMN: &str = "customer_id";
+const CUSTOMERS_ONLY: &str = "Einzeln wiederherstellen lassen sich nur die Kunden. Rechnungen, Ausgaben, Bankumsätze, Meldungen und Einstellungen hängen steuerlich zusammen und kommen nur mit einer vollständigen Wiederherstellung zurück.";
 
+/// The sections a partial restore asks for. Older versions also offered
+/// invoices and settings; the fields stay so that a restore they staged still
+/// parses and is refused instead of being read as a different selection.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PartialRestoreSections {
     pub customers: bool,
@@ -137,48 +101,13 @@ impl PartialRestoreSections {
         self.customers && self.invoices && self.settings
     }
 
-    /// Tables to replace, children before parents.
-    fn tables(&self) -> Vec<&'static str> {
-        let mut tables = Vec::new();
-        if self.customers {
-            tables.extend(CUSTOMER_TABLES);
+    fn ensure_restorable_alone(&self) -> Result<(), String> {
+        if self.customers && !self.invoices && !self.settings {
+            Ok(())
+        } else {
+            Err(CUSTOMERS_ONLY.into())
         }
-        if self.invoices {
-            tables.extend(INVOICE_TABLES);
-        }
-        if self.settings {
-            tables.extend(SETTINGS_TABLES);
-        }
-        tables
     }
-
-    fn names(&self) -> Vec<&'static str> {
-        [
-            (self.customers, "customers"),
-            (self.invoices, "invoices"),
-            (self.settings, "settings"),
-        ]
-        .into_iter()
-        .filter_map(|(selected, name)| selected.then_some(name))
-        .collect()
-    }
-}
-
-/// What the frontend needs to know about an applied partial restore.
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PartialRestoreOutcome {
-    /// Whether the restored invoices came with their seals. `None` when the
-    /// invoice section was not restored; `Some(false)` for a backup from
-    /// before the seals existed, whose invoices the next start seals anew.
-    seals_from_backup: Option<bool>,
-    /// Live seals whose hash is not in the backup: the invoices they sealed
-    /// are gone with the restore, and so are the seals. 0 when the invoice
-    /// section was not restored.
-    dropped_live_seals: u32,
-    /// Live time entries that were billed on an invoice and are open again:
-    /// the restored invoices come from a backup that does not know them.
-    unlinked_time_entries: u32,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -191,10 +120,13 @@ enum RestoreMode {
 impl RestoreMode {
     /// No section selection, or all sections, is a full restore, which
     /// replaces the DB file before the SQL plugin opens it.
-    fn from_sections(sections: Option<PartialRestoreSections>) -> Self {
+    fn from_sections(sections: Option<PartialRestoreSections>) -> Result<Self, String> {
         match sections {
-            Some(s) if !s.is_everything() => RestoreMode::Partial { sections: s },
-            _ => RestoreMode::Full,
+            Some(s) if !s.is_everything() => {
+                s.ensure_restorable_alone()?;
+                Ok(RestoreMode::Partial { sections: s })
+            }
+            _ => Ok(RestoreMode::Full),
         }
     }
 }
@@ -675,7 +607,7 @@ pub async fn stage_restore(
     let data_dir = app_data_dir(&app)?;
     fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     let staged = StagedRestore {
-        mode: RestoreMode::from_sections(sections),
+        mode: RestoreMode::from_sections(sections)?,
         target_db: Some(tenants::active_db_file(&data_dir, &app_config_dir(&app)?)),
         documents_root: active_documents_root_for(&app)
             .inspect_err(|e| eprintln!("[backup] documents dir unavailable at staging: {e}"))
@@ -791,19 +723,22 @@ fn extract_backup(zip_path: &Path, pending_root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn read_staged_restore(data_dir: &Path) -> StagedRestore {
-    let assume_full = StagedRestore {
-        mode: RestoreMode::Full,
-        target_db: None,
-        documents_root: None,
+/// A missing mode file comes from a version that only knew full restores. An
+/// unreadable one is not guessed at: restoring more or less than the user
+/// chose is worse than restoring nothing, so the caller discards it.
+fn read_staged_restore(data_dir: &Path) -> Result<StagedRestore, String> {
+    let json = match fs::read_to_string(data_dir.join(RESTORE_MODE_FILE)) {
+        Ok(json) => json,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(StagedRestore {
+                mode: RestoreMode::Full,
+                target_db: None,
+                documents_root: None,
+            })
+        }
+        Err(e) => return Err(format!("{RESTORE_MODE_FILE}: {e}")),
     };
-    let Ok(json) = fs::read_to_string(data_dir.join(RESTORE_MODE_FILE)) else {
-        return assume_full;
-    };
-    serde_json::from_str(&json).unwrap_or_else(|e| {
-        eprintln!("[backup] unreadable {RESTORE_MODE_FILE}, assuming full restore: {e}");
-        assume_full
-    })
+    serde_json::from_str(&json).map_err(|e| format!("{RESTORE_MODE_FILE}: {e}"))
 }
 
 /// Drops a staged restore that will not be applied, so the (possibly
@@ -851,7 +786,14 @@ fn apply_pending_full_restore(data_dir: &Path, config_dir: &Path, documents_dir:
         clear_pending(data_dir);
         return;
     }
-    let staged = read_staged_restore(data_dir);
+    let staged = match read_staged_restore(data_dir) {
+        Ok(staged) => staged,
+        Err(e) => {
+            eprintln!("[backup] discarding the staged restore: {e}");
+            clear_pending(data_dir);
+            return;
+        }
+    };
     // Partial restore is triggered post-init by the frontend.
     if matches!(staged.mode, RestoreMode::Partial { .. }) {
         return;
@@ -939,73 +881,64 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 
 /// Post-init partial restore. Runs after the SQL plugin opened the DB — opens a
 /// second `rusqlite` connection to the same file (SQLite handles concurrent
-/// connections via locks), attaches the staged backup DB, and copies only
-/// the chosen sections inside a single transaction.
+/// connections via locks), attaches the staged backup DB, and replaces the
+/// customers inside a single transaction.
 #[tauri::command]
-pub async fn apply_pending_partial_restore(
-    app: AppHandle,
-) -> Result<PartialRestoreOutcome, String> {
+pub async fn apply_pending_partial_restore(app: AppHandle) -> Result<(), String> {
     let data_dir = app_data_dir(&app)?;
     let config_dir = app_config_dir(&app)?;
-    apply_partial_restore(&data_dir, &config_dir, documents_dir().as_deref())
+    apply_partial_restore(&data_dir, &config_dir)
 }
 
 /// Clears the staged files after every attempt, failed ones included: the
 /// frontend stages again for each attempt, and a failed one must not leave
-/// the (possibly decrypted) backup behind in the app-data dir.
-fn apply_partial_restore(
-    data_dir: &Path,
-    config_dir: &Path,
-    documents_dir: Option<&Path>,
-) -> Result<PartialRestoreOutcome, String> {
+/// the (possibly decrypted) backup behind in the app-data dir. A selection
+/// staged by an older version that this one no longer restores on its own is
+/// refused the same way, before the DB is touched.
+fn apply_partial_restore(data_dir: &Path, config_dir: &Path) -> Result<(), String> {
     let pending_root = data_dir.join(PENDING_DIR);
     if !data_dir.join(PENDING_MARKER).exists() || !pending_root.is_dir() {
         return Err("Keine ausstehende Wiederherstellung gefunden.".into());
     }
-    let staged = read_staged_restore(data_dir);
+    let staged = match read_staged_restore(data_dir) {
+        Ok(staged) => staged,
+        Err(e) => {
+            clear_pending(data_dir);
+            return Err(format!(
+                "Die vorbereitete Wiederherstellung war unlesbar und wurde verworfen ({e})."
+            ));
+        }
+    };
     let RestoreMode::Partial { sections } = staged.mode else {
         return Err("Volle Wiederherstellung — bitte App neu starten.".into());
     };
 
     let target = staged.resolve_target(data_dir, config_dir);
-    let documents_root = staged.resolve_documents_root(data_dir, documents_dir);
-    let restored =
-        restore_staged_sections(&pending_root, &target, sections, documents_root.as_deref());
+    let restored = sections
+        .ensure_restorable_alone()
+        .and_then(|()| restore_staged_customers(&pending_root, &target));
     clear_pending(data_dir);
     restored
 }
 
-fn restore_staged_sections(
-    pending_root: &Path,
-    live_db: &Path,
-    sections: PartialRestoreSections,
-    documents_root: Option<&Path>,
-) -> Result<PartialRestoreOutcome, String> {
+fn restore_staged_customers(pending_root: &Path, live_db: &Path) -> Result<(), String> {
     let staged_db = pending_root.join(DB_ENTRY);
     if !staged_db.is_file() {
         return Err("Backup-Datenbank fehlt im pending-Ordner.".into());
     }
-    let outcome = restore_sections(live_db, &staged_db, sections)?;
-    if sections.invoices {
-        restore_pdfs(pending_root, documents_root, live_db);
-    }
-    Ok(outcome)
+    restore_customers(live_db, &staged_db)
 }
 
-/// Replaces the selected sections of `live_db` with those of `staged_db`.
-/// All-or-nothing: any failure, including a reference the restored rows
-/// leave dangling, rolls the transaction back.
+/// Replaces the customers of `live_db` with those of `staged_db`.
+/// All-or-nothing: the transaction rolls back when a live row would point at
+/// a customer the backup lacks or holds as a different one, or when a
+/// declared reference would dangle.
 ///
 /// The audit and seal-lock triggers are dropped for the copy and recreated
-/// from their stored SQL before the commit: the lock triggers would abort the
-/// replacement of `invoice_seals`, and the audit triggers would log every
-/// copied row. The restore leaves one `restore` row in `audit_log` instead.
-fn restore_sections(
-    live_db: &Path,
-    staged_db: &Path,
-    sections: PartialRestoreSections,
-) -> Result<PartialRestoreOutcome, String> {
-    let tables = sections.tables();
+/// from their stored SQL before the commit, so the audit triggers do not log
+/// every copied row. The restore leaves one `restore` row in `audit_log`
+/// instead.
+fn restore_customers(live_db: &Path, staged_db: &Path) -> Result<(), String> {
     let mut conn = rusqlite::Connection::open(live_db).map_err(|e| e.to_string())?;
     // Both must run outside the transaction: `PRAGMA foreign_keys` is a no-op
     // inside one and ATTACH is rejected. Dropping the connection detaches.
@@ -1016,154 +949,64 @@ fn restore_sections(
         [staged_db.to_string_lossy().as_ref()],
     )
     .map_err(|e| e.to_string())?;
-    ensure_partially_restorable(&conn)?;
 
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let columns =
+        shared_columns(&tx, CUSTOMERS_TABLE).map_err(|e| format!("{CUSTOMERS_TABLE}: {e}"))?;
+    ensure_references_keep_their_customers(&tx)?;
     let violations_before = foreign_key_violations(&tx)?;
-    let live_counters = number_counters(&tx, "main")?;
-    let dropped_live_seals = if sections.invoices {
-        count_live_seals_missing_from_backup(&tx)?
-    } else {
-        0
-    };
     let triggers = drop_triggers(&tx)?;
-    let mut missing_in_backup = Vec::new();
-    for table in &tables {
-        if TABLES_NEWER_THAN_MIN_PARTIAL_SCHEMA.contains(table)
-            && table_columns(&tx, "bak", table)?.is_empty()
-        {
-            missing_in_backup.push(*table);
-        }
-    }
-    let kept_live: Vec<&str> = missing_in_backup
-        .iter()
-        .copied()
-        .filter(|table| TIME_TRACKING_TABLES.contains(table))
-        .collect();
-    if sections.customers {
-        ensure_kept_projects_keep_their_customers(&tx, &kept_live)?;
-    }
-    for table in tables.iter().filter(|table| !kept_live.contains(table)) {
-        tx.execute_batch(&format!("DELETE FROM main.{table};"))
+    tx.execute_batch(&format!(
+        "DELETE FROM main.{CUSTOMERS_TABLE};
+         INSERT INTO main.{CUSTOMERS_TABLE} ({columns}) SELECT {columns} FROM bak.{CUSTOMERS_TABLE};"
+    ))
+    .map_err(|e| format!("{CUSTOMERS_TABLE}: {e}"))?;
+    ensure_no_new_dangling_references(&tx, &violations_before)?;
+    record_restore(&tx)?;
+    recreate_triggers(&tx, &triggers)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// Live rows that would point at a different customer, or at none, once the
+/// backup's customers replace the live ones: the backup lacks their customer
+/// or holds another one under its id (a backup of another database). The
+/// customer number and creation time tell them apart; neither changes after a
+/// customer is created. Rows that already point at nothing are left alone.
+fn ensure_references_keep_their_customers(conn: &rusqlite::Connection) -> Result<(), String> {
+    let referencing_tables: Vec<String> = conn
+        .prepare(
+            "SELECT m.name FROM main.sqlite_master m, pragma_table_info(m.name, 'main') c
+             WHERE m.type = 'table' AND c.name = ?1",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([CUSTOMER_REFERENCE_COLUMN], |row| row.get(0))?
+                .collect()
+        })
+        .map_err(|e| format!("{CUSTOMER_REFERENCE_COLUMN}: {e}"))?;
+    let mut repointed: i64 = 0;
+    for table in &referencing_tables {
+        repointed += conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM main.\"{table}\" r
+                     JOIN main.{CUSTOMERS_TABLE} live ON live.id = r.{CUSTOMER_REFERENCE_COLUMN}
+                     WHERE NOT EXISTS (
+                       SELECT 1 FROM bak.{CUSTOMERS_TABLE} b
+                       WHERE b.id = live.id AND b.customer_number = live.customer_number
+                         AND b.created_at = live.created_at)"
+                ),
+                [],
+                |row| row.get::<_, i64>(0),
+            )
             .map_err(|e| format!("{table}: {e}"))?;
     }
-    // Parents before children — the reverse of the deletion order.
-    for table in tables.iter().rev() {
-        if missing_in_backup.contains(table) {
-            continue;
-        }
-        let columns = shared_columns(&tx, table).map_err(|e| format!("{table}: {e}"))?;
-        tx.execute_batch(&format!(
-            "INSERT INTO main.{table} ({columns}) SELECT {columns} FROM bak.{table};"
-        ))
-        .map_err(|e| format!("{table}: {e}"))?;
-    }
-    if missing_in_backup.contains(&KLEINUNTERNEHMER_PERIODS_TABLE) {
-        start_kleinunternehmer_periods_from_settings(&tx)?;
-    }
-    let unlinked_time_entries = if kept_live.contains(&TIME_ENTRIES_TABLE) {
-        unlink_time_entries_from_invoices(&tx)?
-    } else {
-        0
-    };
-    keep_number_counters_ahead(&tx, &live_counters, sections.invoices)?;
-    let restored_tables: Vec<&str> = tables
-        .iter()
-        .copied()
-        .filter(|table| !kept_live.contains(table))
-        .collect();
-    ensure_no_new_dangling_references(&tx, &violations_before, &restored_tables)?;
-    let seals_from_backup = if sections.invoices {
-        reset_seal_sequence(&tx)?;
-        Some(!table_columns(&tx, "bak", INVOICE_SEALS_TABLE)?.is_empty())
-    } else {
-        None
-    };
-    let outcome = PartialRestoreOutcome {
-        seals_from_backup,
-        dropped_live_seals,
-        unlinked_time_entries,
-    };
-    record_restore(&tx, sections, &outcome)?;
-    recreate_triggers(&tx, &triggers)?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(outcome)
-}
-
-/// A backup from before schema 34 knows the Kleinunternehmer status only as
-/// the flag in its settings; like migration 0033, it applies from the beginning.
-fn start_kleinunternehmer_periods_from_settings(conn: &rusqlite::Connection) -> Result<(), String> {
-    conn.execute_batch(
-        "INSERT INTO main.kleinunternehmer_periods (valid_from, is_kleinunternehmer)
-         SELECT 0, is_kleinunternehmer FROM main.settings WHERE id = 1;",
-    )
-    .map_err(|e| format!("{KLEINUNTERNEHMER_PERIODS_TABLE}: {e}"))
-}
-
-/// Live projects belong to the live customers. A backup that predates time
-/// tracking has no say over them, and restoring its customers would leave the
-/// projects pointing at customers it lacks or, for a foreign backup, at other
-/// ones under the same id. Without live projects there is nothing to protect.
-fn ensure_kept_projects_keep_their_customers(
-    conn: &rusqlite::Connection,
-    kept_live: &[&str],
-) -> Result<(), String> {
-    if !kept_live.contains(&PROJECTS_TABLE) {
-        return Ok(());
-    }
-    let live_projects: i64 = conn
-        .query_row(
-            &format!("SELECT COUNT(*) FROM main.{PROJECTS_TABLE}"),
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|e| format!("{PROJECTS_TABLE}: {e}"))?;
-    if live_projects == 0 {
+    if repointed == 0 {
         return Ok(());
     }
     Err(format!(
-        "Teil-Wiederherstellung abgebrochen: {live_projects} Zeiterfassungs-Projekte gehören zu Kunden, die diese Sicherung nicht enthält oder anders belegt hat. Bitte alle Bereiche vollständig wiederherstellen oder die Kunden nicht mit wiederherstellen."
+        "Teil-Wiederherstellung abgebrochen: {repointed} Rechnungen, Angebote, Vorlagen oder Projekte gehören zu Kunden, die in dieser Sicherung fehlen oder dort ein anderer Kunde sind. Bitte das Backup vollständig wiederherstellen."
     ))
-}
-
-/// The restored invoices come from a backup that predates time tracking, so
-/// their ids no longer stand for the invoices the live entries were billed on.
-/// Returns how many billed entries are open again.
-fn unlink_time_entries_from_invoices(conn: &rusqlite::Connection) -> Result<u32, String> {
-    conn.execute(
-        &format!(
-            "UPDATE main.{TIME_ENTRIES_TABLE} SET invoice_id = NULL WHERE invoice_id IS NOT NULL"
-        ),
-        [],
-    )
-    .map(|unlinked| unlinked as u32)
-    .map_err(|e| format!("{TIME_ENTRIES_TABLE}: {e}"))
-}
-
-/// Live seals the restore removes for good: all of them when the backup
-/// predates the seals.
-fn count_live_seals_missing_from_backup(conn: &rusqlite::Connection) -> Result<u32, String> {
-    let backup_has_seals = !table_columns(conn, "bak", INVOICE_SEALS_TABLE)?.is_empty();
-    let query = if backup_has_seals {
-        "SELECT COUNT(*) FROM main.invoice_seals live
-         WHERE NOT EXISTS (SELECT 1 FROM bak.invoice_seals WHERE hash = live.hash)"
-    } else {
-        "SELECT COUNT(*) FROM main.invoice_seals"
-    };
-    conn.query_row(query, [], |row| row.get(0))
-        .map_err(|e| format!("{INVOICE_SEALS_TABLE}: {e}"))
-}
-
-/// The integrity check treats an AUTOINCREMENT counter above the highest seal
-/// id as removed seals. The copy only ever raises the counter, so a restore
-/// from an older backup has to pull it back to the restored chain.
-fn reset_seal_sequence(conn: &rusqlite::Connection) -> Result<(), String> {
-    conn.execute_batch(&format!(
-        "DELETE FROM main.sqlite_sequence WHERE name = '{INVOICE_SEALS_TABLE}';
-         INSERT INTO main.sqlite_sequence (name, seq)
-           SELECT '{INVOICE_SEALS_TABLE}', MAX(id) FROM main.{INVOICE_SEALS_TABLE} HAVING COUNT(*) > 0;"
-    ))
-    .map_err(|e| format!("{INVOICE_SEALS_TABLE}: {e}"))
 }
 
 /// `(name, CREATE TRIGGER sql)` of every trigger in `main`.
@@ -1202,17 +1045,8 @@ fn recreate_triggers(
 
 /// The one `audit_log` entry a partial restore leaves; the replaced rows
 /// themselves are not logged.
-fn record_restore(
-    conn: &rusqlite::Connection,
-    sections: PartialRestoreSections,
-    outcome: &PartialRestoreOutcome,
-) -> Result<(), String> {
-    let details = serde_json::json!({
-        "sections": sections.names(),
-        "seals_from_backup": outcome.seals_from_backup,
-        "dropped_live_seals": outcome.dropped_live_seals,
-        "unlinked_time_entries": outcome.unlinked_time_entries,
-    });
+fn record_restore(conn: &rusqlite::Connection) -> Result<(), String> {
+    let details = serde_json::json!({ "sections": [CUSTOMERS_TABLE] });
     conn.execute(
         "INSERT INTO main.audit_log (table_name, row_id, action, new_values)
          VALUES ('backup', 0, 'restore', ?1)",
@@ -1241,91 +1075,23 @@ fn foreign_key_violations(
     Ok(violations)
 }
 
-/// Violations that existed before the restore in tables it kept are the live
-/// DB's own and do not block it; any other one means rows point at rows of a
-/// section that was not restored. A violation in a `restored_table` always
-/// counts: its rows were replaced, and a restored row reusing the rowid of a
-/// deleted one would otherwise hide behind the old violation.
+/// Violations that existed before the restore are the live DB's own and do
+/// not block it; a new one means a row points at a customer the backup lacks.
+/// The customers themselves declare no references, so none of their rows can
+/// hide behind an old violation.
 fn ensure_no_new_dangling_references(
     conn: &rusqlite::Connection,
     before: &HashSet<ForeignKeyViolation>,
-    restored_tables: &[&str],
 ) -> Result<(), String> {
     let after = foreign_key_violations(conn)?;
-    let mut new = after
-        .iter()
-        .filter(|v| restored_tables.contains(&v.0.as_str()) || !before.contains(*v));
+    let mut new = after.iter().filter(|v| !before.contains(*v));
     let Some((table, _, parent, _)) = new.next() else {
         return Ok(());
     };
     Err(format!(
-        "Teil-Wiederherstellung abgebrochen: {} Verweise würden ins Leere zeigen (z. B. {table} → {parent}). Bitte die zugehörigen Bereiche gemeinsam wiederherstellen.",
+        "Teil-Wiederherstellung abgebrochen: {} Verweise würden ins Leere zeigen (z. B. {table} → {parent}). Bitte das Backup vollständig wiederherstellen.",
         new.count() + 1
     ))
-}
-
-/// Document number counters in `schema.settings` as (column, value).
-fn number_counters(
-    conn: &rusqlite::Connection,
-    schema: &str,
-) -> Result<Vec<(String, i64)>, String> {
-    let columns = table_columns(conn, schema, "settings")?;
-    let mut counters = Vec::new();
-    for column in columns
-        .into_iter()
-        .filter(|c| c.ends_with(NUMBER_COUNTER_SUFFIX))
-    {
-        let value: Option<i64> = conn
-            .query_row(
-                &format!("SELECT \"{column}\" FROM {schema}.settings WHERE id = ?1"),
-                [SETTINGS_ROW_ID],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| format!("settings.{column}: {e}"))?
-            .flatten();
-        counters.push((column, value.unwrap_or(0)));
-    }
-    Ok(counters)
-}
-
-/// A number already drawn must never be drawn again: the live counters cover
-/// every number issued live (also from invoices the restore replaced), and
-/// restored invoices carry numbers up to the backup's counters.
-fn keep_number_counters_ahead(
-    conn: &rusqlite::Connection,
-    live_counters: &[(String, i64)],
-    invoices_restored: bool,
-) -> Result<(), String> {
-    let backup_counters = if invoices_restored {
-        number_counters(conn, "bak")?
-    } else {
-        Vec::new()
-    };
-    for (column, live) in live_counters {
-        let backup = backup_counters
-            .iter()
-            .find(|(c, _)| c == column)
-            .map_or(0, |(_, value)| *value);
-        conn.execute(
-            &format!("UPDATE main.settings SET \"{column}\" = ?1 WHERE id = ?2"),
-            [(*live).max(backup), SETTINGS_ROW_ID],
-        )
-        .map_err(|e| format!("settings.{column}: {e}"))?;
-    }
-    Ok(())
-}
-
-fn ensure_partially_restorable(conn: &rusqlite::Connection) -> Result<(), String> {
-    let backup_schema: u32 = conn
-        .query_row("PRAGMA bak.user_version", [], |row| row.get(0))
-        .map_err(|e| e.to_string())?;
-    if backup_schema < MIN_PARTIAL_RESTORE_SCHEMA {
-        return Err(format!(
-            "Backup-Schema {backup_schema} ist zu alt für eine Teil-Wiederherstellung (mindestens Schema {MIN_PARTIAL_RESTORE_SCHEMA}). Bitte alle Bereiche wiederherstellen."
-        ));
-    }
-    Ok(())
 }
 
 /// Quoted, comma-separated columns present in both `main.table` and
@@ -1370,13 +1136,6 @@ mod tests {
     use rusqlite::Connection;
     use std::collections::BTreeMap;
 
-    fn all_tables() -> impl Iterator<Item = &'static str> {
-        CUSTOMER_TABLES
-            .into_iter()
-            .chain(INVOICE_TABLES)
-            .chain(SETTINGS_TABLES)
-    }
-
     fn sections(customers: bool, invoices: bool, settings: bool) -> PartialRestoreSections {
         PartialRestoreSections {
             customers,
@@ -1406,203 +1165,32 @@ mod tests {
         new_values TEXT
     );";
 
-    /// The columns of the real `invoice_seals` that the restore touches.
-    const SEALS_DDL: &str =
-        "CREATE TABLE invoice_seals (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT, hash TEXT);";
-
-    /// DB with every restorable table holding one row tagged `tag`; its seal
-    /// has the hash `<tag>-1`.
+    /// DB with customer 1, an invoice of it and a seal, each tagged `tag`.
+    /// Customer 1 has the same number and creation time in every such DB, as
+    /// in backups of one database.
     fn create_db(path: &Path, tag: &str) {
-        let conn = open_current_db(path);
-        conn.execute_batch(AUDIT_LOG_DDL).unwrap();
-        for table in all_tables() {
-            let ddl = if table == INVOICE_SEALS_TABLE {
-                SEALS_DDL.to_string()
-            } else {
-                format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY, tag TEXT);")
-            };
-            conn.execute_batch(&format!(
-                "{ddl} INSERT INTO {table} (tag) VALUES ('{tag}');"
+        open_current_db(path)
+            .execute_batch(&format!(
+                "{AUDIT_LOG_DDL}
+                 CREATE TABLE customers (id INTEGER PRIMARY KEY, tag TEXT,
+                   customer_number TEXT NOT NULL DEFAULT 'K-0001', created_at INTEGER NOT NULL DEFAULT 1);
+                 CREATE TABLE invoices (id INTEGER PRIMARY KEY, tag TEXT,
+                   customer_id INTEGER NOT NULL REFERENCES customers(id));
+                 CREATE TABLE invoice_seals (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT, hash TEXT);
+                 INSERT INTO customers (id, tag) VALUES (1, '{tag}');
+                 INSERT INTO invoices (tag, customer_id) VALUES ('{tag}', 1);
+                 INSERT INTO invoice_seals (tag, hash) VALUES ('{tag}', '{tag}-1');"
             ))
             .unwrap();
-        }
-        conn.execute_batch(&format!(
-            "UPDATE {INVOICE_SEALS_TABLE} SET hash = '{tag}-' || id;"
-        ))
-        .unwrap();
     }
 
-    /// DB built by the first `count` real migrations. The stub tables of
-    /// `create_db` mirror `INVOICE_TABLES`, so only these catch a restorable
-    /// table the real schema no longer has.
+    /// DB built by the first `count` real migrations.
     fn migrated_db(path: &Path, count: usize) -> Connection {
         let conn = Connection::open(path).unwrap();
         for migration in crate::build_migrations().into_iter().take(count) {
             conn.execute_batch(migration.sql).unwrap();
         }
         conn
-    }
-
-    fn seed_issued_invoice(conn: &Connection, number: &str) {
-        conn.execute_batch(&format!(
-            "INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme');
-             INSERT INTO invoices (number, customer_id, issue_date, due_date, status)
-               VALUES ('{number}', 1, 1, 2, 'sent');"
-        ))
-        .unwrap();
-    }
-
-    /// A project of the seeded customer with one time entry billed on the
-    /// seeded invoice; `description` tells live and backup rows apart.
-    fn seed_billed_time_entry(conn: &Connection, description: &str) {
-        conn.execute_batch(&format!(
-            "INSERT INTO projects (id, customer_id, name) VALUES (1, 1, 'Projekt');
-             INSERT INTO time_entries (project_id, entry_date, duration_minutes, description, invoice_id)
-               VALUES (1, 1, 90, '{description}', 1);"
-        ))
-        .unwrap();
-    }
-
-    fn time_entry_descriptions(path: &Path) -> Vec<String> {
-        let conn = Connection::open(path).unwrap();
-        let mut statement = conn
-            .prepare("SELECT description FROM time_entries ORDER BY id")
-            .unwrap();
-        let rows = statement
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        rows
-    }
-
-    fn time_entry_invoice_ids(path: &Path) -> Vec<Option<i64>> {
-        let conn = Connection::open(path).unwrap();
-        let mut statement = conn
-            .prepare("SELECT invoice_id FROM time_entries ORDER BY id")
-            .unwrap();
-        let rows = statement
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        rows
-    }
-
-    fn tag_of_invoice_number(path: &Path) -> String {
-        Connection::open(path)
-            .unwrap()
-            .query_row("SELECT number FROM invoices", [], |row| row.get(0))
-            .unwrap()
-    }
-
-    #[test]
-    fn restore_sections_runs_on_the_real_schema() {
-        let all_migrations = crate::build_migrations().len();
-        // Schema 29 is the last one before the seals existed.
-        let pre_seal_migrations = 29;
-        let combos = [
-            sections(true, false, false),
-            sections(false, true, false),
-            sections(false, false, true),
-            sections(true, true, false),
-        ];
-        for (i, wanted) in combos.into_iter().enumerate() {
-            for backup_migrations in [all_migrations, pre_seal_migrations] {
-                let dir = TempDir::new(&format!("restore-real-{i}-{backup_migrations}"));
-                let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-                let live_db = migrated_db(&live, all_migrations);
-                seed_issued_invoice(&live_db, "RE-LIVE");
-                seed_billed_time_entry(&live_db, "live");
-                let staged_db = migrated_db(&staged, backup_migrations);
-                seed_issued_invoice(&staged_db, "RE-BACKUP");
-                let backup_has_time_entries = backup_migrations == all_migrations;
-                if backup_has_time_entries {
-                    seed_billed_time_entry(&staged_db, "backup");
-                }
-                drop((live_db, staged_db));
-                let triggers_before = trigger_sql(&live);
-
-                if wanted.customers && wanted.invoices && !backup_has_time_entries {
-                    let err = restore_sections(&live, &staged, wanted).unwrap_err();
-                    assert!(err.contains("Zeiterfassungs-Projekte"), "{err}");
-                    assert_eq!(row_count(&live, "projects"), 1, "{err}");
-                    assert_eq!(tag_of_invoice_number(&live), "RE-LIVE", "{err}");
-                    continue;
-                }
-                let outcome = restore_sections(&live, &staged, wanted)
-                    .unwrap_or_else(|e| panic!("{wanted:?} from {backup_migrations}: {e}"));
-
-                let number = tag_of_invoice_number(&live);
-                let expected = if wanted.invoices {
-                    "RE-BACKUP"
-                } else {
-                    "RE-LIVE"
-                };
-                assert_eq!(number, expected, "{wanted:?}");
-                assert_eq!(trigger_sql(&live), triggers_before, "{wanted:?}");
-                let entries_expected: &[&str] = match (wanted.invoices, backup_has_time_entries) {
-                    (true, true) => &["backup"],
-                    _ => &["live"],
-                };
-                assert_eq!(
-                    time_entry_descriptions(&live),
-                    entries_expected,
-                    "{wanted:?} from {backup_migrations}"
-                );
-                let invoice_ids_expected = if wanted.invoices && !backup_has_time_entries {
-                    None
-                } else {
-                    Some(1)
-                };
-                assert_eq!(
-                    time_entry_invoice_ids(&live),
-                    [invoice_ids_expected],
-                    "{wanted:?} from {backup_migrations}"
-                );
-                let projects: i64 = Connection::open(&live)
-                    .unwrap()
-                    .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
-                    .unwrap();
-                assert_eq!(projects, 1, "{wanted:?} from {backup_migrations}");
-                let unlinked_expected = u32::from(wanted.invoices && !backup_has_time_entries);
-                assert_eq!(
-                    outcome.unlinked_time_entries, unlinked_expected,
-                    "{wanted:?} from {backup_migrations}"
-                );
-                let seals_expected = wanted
-                    .invoices
-                    .then_some(backup_migrations == all_migrations);
-                assert_eq!(outcome.seals_from_backup, seals_expected, "{wanted:?}");
-            }
-        }
-    }
-
-    /// Replaces the seals of `path` by one per hash, in this order.
-    fn set_seal_hashes(path: &Path, hashes: &[&str]) {
-        let conn = Connection::open(path).unwrap();
-        conn.execute_batch(
-            "DELETE FROM invoice_seals; DELETE FROM sqlite_sequence WHERE name = 'invoice_seals';",
-        )
-        .unwrap();
-        for hash in hashes {
-            conn.execute(
-                "INSERT INTO invoice_seals (tag, hash) VALUES ('seal', ?1)",
-                [hash],
-            )
-            .unwrap();
-        }
-    }
-
-    fn seal_sequence(path: &Path) -> Option<i64> {
-        Connection::open(path)
-            .unwrap()
-            .query_row(
-                "SELECT seq FROM sqlite_sequence WHERE name = 'invoice_seals'",
-                [],
-                |row| row.get(0),
-            )
-            .ok()
     }
 
     fn tag_of(path: &Path, table: &str) -> String {
@@ -1664,18 +1252,30 @@ mod tests {
     }
 
     #[test]
-    fn selecting_everything_or_nothing_is_a_full_restore() {
-        assert_eq!(RestoreMode::from_sections(None), RestoreMode::Full);
+    fn only_the_customers_restore_on_their_own() {
+        assert_eq!(RestoreMode::from_sections(None), Ok(RestoreMode::Full));
         assert_eq!(
             RestoreMode::from_sections(Some(sections(true, true, true))),
-            RestoreMode::Full
+            Ok(RestoreMode::Full)
         );
         assert_eq!(
-            RestoreMode::from_sections(Some(sections(true, false, true))),
-            RestoreMode::Partial {
-                sections: sections(true, false, true)
-            }
+            RestoreMode::from_sections(Some(sections(true, false, false))),
+            Ok(partial(sections(true, false, false)))
         );
+        for refused in [
+            sections(false, true, false),
+            sections(false, false, true),
+            sections(true, true, false),
+            sections(true, false, true),
+            sections(false, true, true),
+            sections(false, false, false),
+        ] {
+            assert_eq!(
+                RestoreMode::from_sections(Some(refused)),
+                Err(CUSTOMERS_ONLY.to_string()),
+                "{refused:?}"
+            );
+        }
     }
 
     fn kleinunternehmer_state(path: &Path) -> (Vec<(i64, i64)>, i64) {
@@ -1716,237 +1316,10 @@ mod tests {
         assert_eq!(kleinunternehmer_state(&path), (vec![(0, 0)], 0));
     }
 
-    #[test]
-    fn restoring_settings_from_a_backup_without_periods_starts_them_from_its_flag() {
-        let dir = TempDir::new("restore-ku-periods");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        let all_migrations = crate::build_migrations().len();
-        let live_db = migrated_db(&live, all_migrations);
-        live_db
-            .execute_batch(
-                "INSERT OR IGNORE INTO settings (id) VALUES (1);
-                 UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0;
-                 INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (1735686000, 1);",
-            )
-            .unwrap();
-        let staged_db = migrated_db(&staged, MIGRATIONS_BEFORE_KLEINUNTERNEHMER_PERIODS);
-        staged_db
-            .execute_batch(
-                "INSERT OR IGNORE INTO settings (id) VALUES (1);
-                 UPDATE settings SET is_kleinunternehmer = 0;",
-            )
-            .unwrap();
-        drop((live_db, staged_db));
-        assert_eq!(
-            kleinunternehmer_state(&live),
-            (vec![(0, 0), (1735686000, 1)], 1)
-        );
-
-        restore_sections(&live, &staged, sections(false, false, true)).unwrap();
-
-        assert_eq!(kleinunternehmer_state(&live), (vec![(0, 0)], 0));
-    }
-
-    #[test]
-    fn restore_sections_replaces_only_selected_tables() {
-        let dir = TempDir::new("restore-sections");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-
-        restore_sections(&live, &staged, sections(true, false, true)).unwrap();
-
-        assert_eq!(tag_of(&live, "customers"), "backup");
-        assert_eq!(tag_of(&live, "settings"), "backup");
-        assert_eq!(tag_of(&live, "invoices"), "live");
-        assert_eq!(tag_of(&live, "offers"), "live");
-    }
-
-    #[test]
-    fn restore_sections_covers_all_invoice_tables() {
-        let dir = TempDir::new("restore-invoices");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-
-        restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        for table in INVOICE_TABLES {
-            assert_eq!(tag_of(&live, table), "backup", "{table}");
-        }
-        assert_eq!(tag_of(&live, "customers"), "live");
-    }
-
-    #[test]
-    fn restoring_invoices_keeps_payments_reminders_and_attachments_with_their_invoices() {
-        let dir = TempDir::new("restore-invoice-children");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-
-        restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        for table in ["invoice_payments", "reminders"] {
-            assert_eq!(tag_of(&live, table), "backup", "{table}");
-        }
-    }
-
-    #[test]
-    fn restoring_invoices_from_a_backup_without_payments_clears_the_live_payments() {
-        let dir = TempDir::new("restore-without-payments");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        Connection::open(&staged)
-            .unwrap()
-            .execute_batch("DROP TABLE invoice_payments;")
-            .unwrap();
-
-        restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        let payments: i64 = Connection::open(&live)
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM invoice_payments", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(payments, 0);
-        assert_eq!(tag_of(&live, "invoices"), "backup");
-    }
-
-    #[test]
-    fn restoring_invoices_from_a_backup_without_time_tracking_keeps_the_live_time_data() {
-        let dir = TempDir::new("restore-without-time-tracking");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        Connection::open(&live)
-            .unwrap()
-            .execute_batch(
-                "ALTER TABLE time_entries ADD COLUMN invoice_id INTEGER;
-                 UPDATE time_entries SET invoice_id = 1;
-                 INSERT INTO time_entries (tag, invoice_id) VALUES ('live', NULL);",
-            )
-            .unwrap();
-        Connection::open(&staged)
-            .unwrap()
-            .execute_batch("DROP TABLE projects; DROP TABLE time_entries;")
-            .unwrap();
-
-        let outcome = restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        assert_eq!(tag_of(&live, "projects"), "live");
-        assert_eq!(time_entry_invoice_ids(&live), [None, None]);
-        assert_eq!(tag_of(&live, "invoices"), "backup");
-        assert_eq!(outcome.unlinked_time_entries, 1);
-        assert_eq!(restore_details(&live)["unlinked_time_entries"], 1);
-    }
-
-    #[test]
-    fn restoring_invoices_from_a_backup_with_time_tracking_replaces_the_live_time_data() {
-        let dir = TempDir::new("restore-with-time-tracking");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        for path in [&live, &staged] {
-            Connection::open(path)
-                .unwrap()
-                .execute_batch(
-                    "ALTER TABLE time_entries ADD COLUMN invoice_id INTEGER;
-                     UPDATE time_entries SET invoice_id = 1;",
-                )
-                .unwrap();
-        }
-
-        restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        assert_eq!(tag_of(&live, "projects"), "backup");
-        assert_eq!(tag_of(&live, "time_entries"), "backup");
-        assert_eq!(time_entry_invoice_ids(&live), [Some(1)]);
-    }
-
-    /// Live DB at the current schema, backup DB from before time tracking
-    /// (schema 29), both holding customer 1 with an issued invoice.
-    fn live_and_pre_time_tracking_backup(dir: &TempDir) -> (PathBuf, PathBuf) {
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        let live_db = migrated_db(&live, crate::build_migrations().len());
-        seed_issued_invoice(&live_db, "RE-LIVE");
-        let staged_db = migrated_db(&staged, 29);
-        seed_issued_invoice(&staged_db, "RE-BACKUP");
-        (live, staged)
-    }
-
-    #[test]
-    fn restoring_customers_aborts_when_a_live_project_belongs_to_a_customer_the_backup_lacks() {
-        let dir = TempDir::new("restore-project-customer-missing");
-        let (live, staged) = live_and_pre_time_tracking_backup(&dir);
-        Connection::open(&live)
-            .unwrap()
-            .execute_batch(
-                "INSERT INTO customers (id, customer_number, name) VALUES (2, 'K-0002', 'Neu');
-                 INSERT INTO projects (id, customer_id, name) VALUES (1, 2, 'Projekt');",
-            )
-            .unwrap();
-
-        let err = restore_sections(&live, &staged, sections(true, true, false)).unwrap_err();
-
-        assert!(err.contains("1 Zeiterfassungs-Projekte"), "{err}");
-        assert!(!err.contains("Verweise würden ins Leere zeigen"), "{err}");
-        assert_eq!(row_count(&live, "customers"), 2);
-        assert_eq!(row_count(&live, "projects"), 1);
-        assert_eq!(tag_of_invoice_number(&live), "RE-LIVE");
-    }
-
-    #[test]
-    fn restoring_customers_without_live_projects_works_with_a_backup_without_time_tracking() {
-        let dir = TempDir::new("restore-no-projects");
-        let (live, staged) = live_and_pre_time_tracking_backup(&dir);
-
-        restore_sections(&live, &staged, sections(true, true, false)).unwrap();
-
-        assert_eq!(tag_of_invoice_number(&live), "RE-BACKUP");
-    }
-
-    #[test]
-    fn restoring_only_invoices_keeps_live_projects_of_customers_the_backup_lacks() {
-        let dir = TempDir::new("restore-invoices-keep-projects");
-        let (live, staged) = live_and_pre_time_tracking_backup(&dir);
-        Connection::open(&live)
-            .unwrap()
-            .execute_batch(
-                "INSERT INTO customers (id, customer_number, name) VALUES (2, 'K-0002', 'Neu');
-                 INSERT INTO projects (id, customer_id, name) VALUES (1, 2, 'Projekt');",
-            )
-            .unwrap();
-
-        restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        assert_eq!(row_count(&live, "projects"), 1);
-        assert_eq!(tag_of_invoice_number(&live), "RE-BACKUP");
-    }
-
-    #[test]
-    fn dangling_references_in_kept_live_time_data_do_not_block_a_restore() {
-        let dir = TempDir::new("restore-kept-time-data-dangling");
-        let (live, staged) = live_and_pre_time_tracking_backup(&dir);
-        Connection::open(&live)
-            .unwrap()
-            .execute_batch(
-                "PRAGMA foreign_keys=OFF;
-                 INSERT INTO time_entries (project_id, entry_date, duration_minutes)
-                   VALUES (99, 1, 30);",
-            )
-            .unwrap();
-
-        restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        assert_eq!(row_count(&live, "time_entries"), 1);
-    }
-
     /// Audit triggers on a few tables and the lock triggers of the real schema.
     fn add_audit_and_lock_triggers(path: &Path) {
         let mut ddl = String::new();
-        for table in ["customers", "invoices", "settings"] {
+        for table in ["customers", "invoices"] {
             for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
                 ddl.push_str(&format!(
                     "CREATE TRIGGER audit_{table}_{event} AFTER {event} ON {table}
@@ -2012,6 +1385,20 @@ mod tests {
     }
 
     #[test]
+    fn restoring_customers_replaces_only_the_customers() {
+        let dir = TempDir::new("restore-customers");
+        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
+        create_db(&live, "live");
+        create_db(&staged, "backup");
+
+        restore_customers(&live, &staged).unwrap();
+
+        assert_eq!(tag_of(&live, "customers"), "backup");
+        assert_eq!(tag_of(&live, "invoices"), "live");
+        assert_eq!(tag_of(&live, "invoice_seals"), "live");
+    }
+
+    #[test]
     fn restore_passes_the_audit_and_lock_triggers_and_logs_one_restore_row() {
         let dir = TempDir::new("restore-triggers");
         let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
@@ -2020,10 +1407,8 @@ mod tests {
         add_audit_and_lock_triggers(&live);
         let triggers_before = trigger_sql(&live);
 
-        let outcome = restore_sections(&live, &staged, sections(true, true, true)).unwrap();
+        restore_customers(&live, &staged).unwrap();
 
-        assert_eq!(outcome.seals_from_backup, Some(true));
-        assert_eq!(tag_of(&live, "invoice_seals"), "backup");
         assert_eq!(trigger_sql(&live), triggers_before);
         let rows = audit_rows(&live);
         assert_eq!(rows.len(), 1, "{rows:?}");
@@ -2033,12 +1418,7 @@ mod tests {
         );
         assert_eq!(
             restore_details(&live),
-            serde_json::json!({
-                "sections": ["customers", "invoices", "settings"],
-                "seals_from_backup": true,
-                "dropped_live_seals": 1,
-                "unlinked_time_entries": 0
-            })
+            serde_json::json!({ "sections": ["customers"] })
         );
     }
 
@@ -2049,134 +1429,18 @@ mod tests {
         create_db(&live, "live");
         create_db(&staged, "backup");
         add_audit_and_lock_triggers(&live);
-        restore_sections(&live, &staged, sections(true, true, false)).unwrap();
+        restore_customers(&live, &staged).unwrap();
 
         let conn = Connection::open(&live).unwrap();
-        conn.execute("INSERT INTO customers (tag) VALUES ('later')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO customers (tag, customer_number) VALUES ('later', 'K-0002')",
+            [],
+        )
+        .unwrap();
         let lock = conn.execute("DELETE FROM invoice_seals", []);
 
         assert!(lock.is_err());
         assert_eq!(audit_rows(&live).last().unwrap().2, "insert");
-    }
-
-    #[test]
-    fn seals_stay_untouched_when_the_invoice_section_is_not_restored() {
-        let dir = TempDir::new("restore-seals-untouched");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        add_audit_and_lock_triggers(&live);
-
-        let outcome = restore_sections(&live, &staged, sections(true, false, false)).unwrap();
-
-        assert_eq!(outcome.seals_from_backup, None);
-        assert_eq!(tag_of(&live, "invoice_seals"), "live");
-        assert_eq!(
-            restore_details(&live)["seals_from_backup"],
-            serde_json::Value::Null
-        );
-    }
-
-    #[test]
-    fn a_backup_without_seals_clears_the_live_seals_and_reports_it() {
-        let dir = TempDir::new("restore-without-seals");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        Connection::open(&staged)
-            .unwrap()
-            .execute_batch("DROP TABLE invoice_seals;")
-            .unwrap();
-        add_audit_and_lock_triggers(&live);
-
-        let outcome = restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        assert_eq!(outcome.seals_from_backup, Some(false));
-        assert_eq!(row_count(&live, "invoice_seals"), 0);
-        assert_eq!(tag_of(&live, "invoices"), "backup");
-        assert_eq!(
-            restore_details(&live)["seals_from_backup"],
-            serde_json::json!(false)
-        );
-    }
-
-    /// Live seals `live_hashes`, backup seals `backup_hashes`, invoices restored.
-    fn restore_invoices_with_seals(
-        label: &str,
-        live_hashes: &[&str],
-        backup_hashes: &[&str],
-    ) -> (PathBuf, PartialRestoreOutcome, TempDir) {
-        let dir = TempDir::new(label);
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        set_seal_hashes(&live, live_hashes);
-        set_seal_hashes(&staged, backup_hashes);
-        add_audit_and_lock_triggers(&live);
-
-        let outcome = restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-        (live, outcome, dir)
-    }
-
-    #[test]
-    fn live_seals_missing_from_the_backup_are_counted_and_logged() {
-        let (live, outcome, _dir) =
-            restore_invoices_with_seals("restore-dropped-seals", &["a", "b", "c"], &["a"]);
-
-        assert_eq!(outcome.dropped_live_seals, 2);
-        assert_eq!(restore_details(&live)["dropped_live_seals"], 2);
-        assert_eq!(row_count(&live, "invoice_seals"), 1);
-    }
-
-    #[test]
-    fn nothing_is_reported_when_the_backup_holds_every_live_seal() {
-        let (live, outcome, _dir) =
-            restore_invoices_with_seals("restore-kept-seals", &["a", "b"], &["a", "b", "c"]);
-
-        assert_eq!(outcome.dropped_live_seals, 0);
-        assert_eq!(restore_details(&live)["dropped_live_seals"], 0);
-    }
-
-    #[test]
-    fn a_backup_without_seals_drops_every_live_seal() {
-        let dir = TempDir::new("restore-all-seals-dropped");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        set_seal_hashes(&live, &["a", "b", "c"]);
-        Connection::open(&staged)
-            .unwrap()
-            .execute_batch("DROP TABLE invoice_seals;")
-            .unwrap();
-
-        let outcome = restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        assert_eq!(outcome.dropped_live_seals, 3);
-        assert_eq!(seal_sequence(&live), None);
-    }
-
-    #[test]
-    fn no_seal_is_dropped_when_the_invoice_section_is_not_restored() {
-        let dir = TempDir::new("restore-seals-not-dropped");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        set_seal_hashes(&live, &["a", "b"]);
-
-        let outcome = restore_sections(&live, &staged, sections(true, false, false)).unwrap();
-
-        assert_eq!(outcome.dropped_live_seals, 0);
-        assert_eq!(restore_details(&live)["dropped_live_seals"], 0);
-        assert_eq!(seal_sequence(&live), Some(2));
-    }
-
-    #[test]
-    fn the_seal_sequence_follows_the_restored_chain_not_the_live_one() {
-        let (live, _, _dir) =
-            restore_invoices_with_seals("restore-seal-sequence", &["a", "b", "c"], &["a"]);
-
-        assert_eq!(seal_sequence(&live), Some(1));
     }
 
     #[test]
@@ -2185,221 +1449,63 @@ mod tests {
         let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
         create_db(&live, "live");
         open_current_db(&staged)
-            .execute_batch("CREATE TABLE customers (id INTEGER PRIMARY KEY, tag TEXT);")
+            .execute_batch("CREATE TABLE invoices (id INTEGER PRIMARY KEY, tag TEXT);")
             .unwrap();
         add_audit_and_lock_triggers(&live);
         let triggers_before = trigger_sql(&live);
 
-        let result = restore_sections(&live, &staged, sections(true, true, false));
+        let err = restore_customers(&live, &staged).unwrap_err();
 
-        assert!(result.is_err());
+        assert!(err.contains("Tabelle fehlt im Backup"), "{err}");
         assert_eq!(trigger_sql(&live), triggers_before);
         assert!(audit_rows(&live).is_empty());
-        assert_eq!(tag_of(&live, "invoice_seals"), "live");
-    }
-
-    #[test]
-    fn partial_restore_reports_whether_the_seals_came_from_the_backup() {
-        let dirs = AppDirs::new("partial-outcome");
-        let live = dirs.config.join("zettel.db");
-        create_db(&live, "live");
-        let pending = dirs.stage(partial(sections(false, true, false)), Some(live));
-        create_db(&pending.join(DB_ENTRY), "backup");
-
-        let outcome = apply_partial_restore(&dirs.data, &dirs.config, None).unwrap();
-
-        assert_eq!(
-            serde_json::to_value(&outcome).unwrap(),
-            serde_json::json!({
-                "sealsFromBackup": true,
-                "droppedLiveSeals": 1,
-                "unlinkedTimeEntries": 0
-            })
-        );
-    }
-
-    /// Customers and invoices with the real foreign key between them.
-    fn create_linked_db(path: &Path, customer_ids: &[i64], invoice_customer_id: i64) {
-        let conn = open_current_db(path);
-        conn.execute_batch(AUDIT_LOG_DDL).unwrap();
-        conn.execute_batch(
-            "PRAGMA foreign_keys=OFF;
-             CREATE TABLE customers (id INTEGER PRIMARY KEY, tag TEXT);
-             CREATE TABLE invoices (id INTEGER PRIMARY KEY, tag TEXT,
-               customer_id INTEGER NOT NULL REFERENCES customers(id));",
-        )
-        .unwrap();
-        for table in INVOICE_TABLES
-            .into_iter()
-            .filter(|t| *t != "invoices")
-            .chain(SETTINGS_TABLES)
-        {
-            let ddl = if table == INVOICE_SEALS_TABLE {
-                SEALS_DDL.to_string()
-            } else {
-                format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY, tag TEXT);")
-            };
-            conn.execute_batch(&ddl).unwrap();
-        }
-        for id in customer_ids {
-            conn.execute("INSERT INTO customers (id, tag) VALUES (?1, 'c')", [id])
-                .unwrap();
-        }
-        conn.execute(
-            "INSERT INTO invoices (tag, customer_id) VALUES ('invoice', ?1)",
-            [invoice_customer_id],
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn restoring_invoices_whose_customer_is_missing_live_is_rolled_back() {
-        let dir = TempDir::new("restore-dangling-fk");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_linked_db(&live, &[1], 1);
-        create_linked_db(&staged, &[1, 2], 2);
-
-        let err = restore_sections(&live, &staged, sections(false, true, false)).unwrap_err();
-
-        assert!(err.contains("invoices → customers"), "{err}");
-        let customer_id: i64 = Connection::open(&live)
-            .unwrap()
-            .query_row("SELECT customer_id FROM invoices", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(customer_id, 1);
-    }
-
-    #[test]
-    fn restoring_customers_and_invoices_together_satisfies_the_foreign_key() {
-        let dir = TempDir::new("restore-linked");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_linked_db(&live, &[1], 1);
-        create_linked_db(&staged, &[1, 2], 2);
-
-        restore_sections(&live, &staged, sections(true, true, false)).unwrap();
+        assert_eq!(tag_of(&live, "customers"), "live");
     }
 
     #[test]
     fn dangling_references_the_live_db_already_had_do_not_block_a_restore() {
         let dir = TempDir::new("restore-old-dangling");
         let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_linked_db(&live, &[], 7);
-        create_linked_db(&staged, &[], 7);
-
-        restore_sections(&live, &staged, sections(false, false, true)).unwrap();
-    }
-
-    #[test]
-    fn an_old_dangling_reference_at_the_same_rowid_does_not_hide_a_restored_one() {
-        let dir = TempDir::new("restore-masked-dangling");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_linked_db(&live, &[], 7);
-        create_linked_db(&staged, &[], 9);
-
-        let err = restore_sections(&live, &staged, sections(false, true, false)).unwrap_err();
-
-        assert!(err.contains("invoices → customers"), "{err}");
-    }
-
-    /// DB whose settings row carries an invoice counter.
-    fn create_db_with_counter(path: &Path, tag: &str, invoice_counter: i64) {
-        create_db(path, tag);
-        Connection::open(path)
-            .unwrap()
-            .execute_batch(&format!(
-                "ALTER TABLE settings ADD COLUMN invoice_number_counter INTEGER NOT NULL DEFAULT 0;
-                 UPDATE settings SET invoice_number_counter = {invoice_counter};"
-            ))
-            .unwrap();
-    }
-
-    fn invoice_counter_of(path: &Path) -> i64 {
-        Connection::open(path)
-            .unwrap()
-            .query_row("SELECT invoice_number_counter FROM settings", [], |row| {
-                row.get(0)
-            })
-            .unwrap()
-    }
-
-    #[test]
-    fn restoring_settings_keeps_the_live_counter_ahead_of_an_older_backup() {
-        let dir = TempDir::new("restore-counter-settings");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db_with_counter(&live, "live", 7);
-        create_db_with_counter(&staged, "backup", 3);
-
-        restore_sections(&live, &staged, sections(false, false, true)).unwrap();
-
-        assert_eq!(tag_of(&live, "settings"), "backup");
-        assert_eq!(invoice_counter_of(&live), 7);
-    }
-
-    #[test]
-    fn restoring_invoices_raises_the_counter_to_the_backups_numbers() {
-        let dir = TempDir::new("restore-counter-invoices");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db_with_counter(&live, "live", 4);
-        create_db_with_counter(&staged, "backup", 9);
-
-        restore_sections(&live, &staged, sections(false, true, false)).unwrap();
-
-        assert_eq!(invoice_counter_of(&live), 9);
-    }
-
-    #[test]
-    fn restoring_invoices_never_lowers_the_counter() {
-        let dir = TempDir::new("restore-counter-no-rollback");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db_with_counter(&live, "live", 12);
-        create_db_with_counter(&staged, "backup", 9);
-
-        restore_sections(&live, &staged, sections(false, true, true)).unwrap();
-
-        assert_eq!(invoice_counter_of(&live), 12);
-    }
-
-    #[test]
-    fn restore_sections_rolls_back_when_a_table_is_missing_in_the_backup() {
-        let dir = TempDir::new("restore-rollback");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
         create_db(&live, "live");
-        open_current_db(&staged)
-            .execute_batch("CREATE TABLE customers (id INTEGER PRIMARY KEY, tag TEXT);")
+        create_db(&staged, "backup");
+        Connection::open(&live)
+            .unwrap()
+            .execute_batch(
+                "PRAGMA foreign_keys=OFF;
+                 INSERT INTO invoices (tag, customer_id) VALUES ('orphan', 7);",
+            )
             .unwrap();
 
-        let result = restore_sections(&live, &staged, sections(true, false, true));
+        restore_customers(&live, &staged).unwrap();
 
-        assert!(result.is_err());
-        assert_eq!(tag_of(&live, "customers"), "live");
-        assert_eq!(tag_of(&live, "settings"), "live");
+        assert_eq!(tag_of(&live, "customers"), "backup");
     }
 
     #[test]
-    fn restore_sections_fills_columns_missing_in_an_older_backup_with_defaults() {
+    fn restore_fills_customer_columns_missing_in_an_older_backup_with_defaults() {
         let dir = TempDir::new("restore-older-schema");
         let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
         create_db(&live, "live");
         Connection::open(&live)
             .unwrap()
-            .execute_batch("ALTER TABLE settings ADD COLUMN \"vat accounting\" TEXT NOT NULL DEFAULT 'accrual';")
+            .execute_batch(
+                "ALTER TABLE customers ADD COLUMN \"leitweg id\" TEXT NOT NULL DEFAULT 'keine';",
+            )
             .unwrap();
         create_db(&staged, "backup");
 
-        restore_sections(&live, &staged, sections(false, false, true)).unwrap();
+        restore_customers(&live, &staged).unwrap();
 
-        let vat_accounting: String = Connection::open(&live)
+        let leitweg_id: String = Connection::open(&live)
             .unwrap()
-            .query_row("SELECT \"vat accounting\" FROM settings", [], |row| {
-                row.get(0)
-            })
+            .query_row("SELECT \"leitweg id\" FROM customers", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(tag_of(&live, "settings"), "backup");
-        assert_eq!(vat_accounting, "accrual");
+        assert_eq!(tag_of(&live, "customers"), "backup");
+        assert_eq!(leitweg_id, "keine");
     }
 
     #[test]
-    fn restore_sections_ignores_columns_the_live_schema_does_not_have() {
+    fn restore_ignores_customer_columns_the_live_schema_does_not_have() {
         let dir = TempDir::new("restore-newer-columns");
         let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
         create_db(&live, "live");
@@ -2409,32 +1515,294 @@ mod tests {
             .execute_batch("ALTER TABLE customers ADD COLUMN extra TEXT;")
             .unwrap();
 
-        restore_sections(&live, &staged, sections(true, false, false)).unwrap();
+        restore_customers(&live, &staged).unwrap();
 
         assert_eq!(tag_of(&live, "customers"), "backup");
     }
 
-    #[test]
-    fn restore_sections_rejects_backups_older_than_the_last_data_migration() {
-        let dir = TempDir::new("restore-too-old");
-        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
-        create_db(&live, "live");
-        create_db(&staged, "backup");
-        let set_backup_schema = |version: u32| {
-            Connection::open(&staged)
-                .unwrap()
-                .execute_batch(&format!("PRAGMA user_version = {version};"))
+    const JAN_15: i64 = 1_768_435_200;
+    const FEB_02: i64 = 1_769_990_400;
+    const MAR_10: i64 = 1_773_100_800;
+    const APR_05: i64 = 1_775_347_200;
+    const APR_10: i64 = 1_775_779_200;
+    const JUL_01: i64 = 1_782_864_000;
+    const BOOKING_KEY: &str = "camt053:REF-1";
+
+    /// The state a backup and the live DB share: customer K-0001 with invoice
+    /// RE-2026-0001 (Q1 2026, 100 € + 19 € VAT, sent), regular taxation on the
+    /// accrual basis, quarterly returns.
+    fn seed_business_at_backup(conn: &Connection) {
+        conn.execute_batch(&format!(
+            "UPDATE settings SET is_kleinunternehmer = 0, vat_accounting = 'accrual',
+                                 vat_filing_period = 'quarter', invoice_number_counter = 1;
+             UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0;
+             INSERT INTO customers (id, customer_number, name, created_at) VALUES (1, 'K-0001', 'Acme', {JAN_15});
+             INSERT INTO invoices (id, number, customer_id, issue_date, due_date, status, subtotal, vat_amount, total)
+               VALUES (1, 'RE-2026-0001', 1, {JAN_15}, {FEB_02}, 'sent', 10000, 1900, 11900);"
+        ))
+        .unwrap();
+    }
+
+    /// What happened live after the backup: the invoice was paid by a matched
+    /// bank booking, a second invoice was issued, Q1 was filed, an expense was
+    /// paid, the business became Kleinunternehmer from 1 July and switched to
+    /// the cash basis and monthly returns.
+    fn seed_business_after_backup(conn: &Connection) {
+        conn.execute_batch(&format!(
+            "INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE02120300000000202051', 'Giro');
+             INSERT INTO bank_transactions (booking_key, account_id, booked_on, amount_cent, source)
+               VALUES ('{BOOKING_KEY}', 1, {FEB_02}, 11900, 'camt053');
+             INSERT INTO invoice_payments (invoice_id, paid_at, amount_cent, source, bank_transaction_id)
+               VALUES (1, {FEB_02}, 11900, 'camt053', '{BOOKING_KEY}');
+             UPDATE invoices SET status = 'paid', amount_paid_cent = 11900, paid_at = {FEB_02} WHERE id = 1;
+             INSERT INTO invoices (id, number, customer_id, issue_date, due_date, status, subtotal, vat_amount, total)
+               VALUES (2, 'RE-2026-0002', 1, {MAR_10}, {APR_10}, 'sent', 5000, 950, 5950);
+             UPDATE settings SET invoice_number_counter = 2;
+             INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen)
+               VALUES (2026, '41', {APR_10}, 'elster', 2850, '{{}}');
+             INSERT INTO expenses (id, internal_number, vendor_id, issue_date, status, subtotal, vat_amount, total)
+               VALUES (1, 'EX-2026-0001', 1, {APR_05}, 'paid', 1000, 190, 1190);
+             INSERT INTO expense_payments (expense_id, paid_at, amount_cent) VALUES (1, {APR_05}, 1190);
+             INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES ({JUL_01}, 1);
+             UPDATE settings SET is_kleinunternehmer = 1, vat_accounting = 'cash', vat_filing_period = 'month';"
+        ))
+        .unwrap();
+    }
+
+    /// An older backup at `staged` and the live DB at `live` that went on
+    /// from it, both built by the real migrations.
+    fn create_backup_and_later_live_db(live: &Path, staged: &Path) {
+        let all_migrations = crate::build_migrations().len();
+        seed_business_at_backup(&migrated_db(staged, all_migrations));
+        let live_db = migrated_db(live, all_migrations);
+        seed_business_at_backup(&live_db);
+        seed_business_after_backup(&live_db);
+    }
+
+    /// Every row of every table except the restore's own bookkeeping, for
+    /// comparing a DB before and after a restore.
+    fn rows_outside(path: &Path, excluded: &[&str]) -> BTreeMap<String, Vec<String>> {
+        let conn = Connection::open(path).unwrap();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut dump = BTreeMap::new();
+        for table in tables
+            .into_iter()
+            .filter(|t| !excluded.contains(&t.as_str()))
+        {
+            let mut statement = conn
+                .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY rowid"))
                 .unwrap();
-        };
+            let width = statement.column_count();
+            let rows = statement
+                .query_map([], |row| {
+                    (0..width)
+                        .map(|i| row.get_ref(i).map(|value| format!("{value:?}")))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .map(|values| values.join("|"))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            dump.insert(table, rows);
+        }
+        dump
+    }
 
-        set_backup_schema(MIN_PARTIAL_RESTORE_SCHEMA - 1);
-        let err = restore_sections(&live, &staged, sections(true, false, false)).unwrap_err();
-        assert!(err.contains("zu alt"), "{err}");
+    const RESTORE_BOOKKEEPING: [&str; 3] = ["customers", "audit_log", "sqlite_sequence"];
+
+    fn query_text(path: &Path, sql: &str) -> String {
+        Connection::open(path)
+            .unwrap()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    }
+
+    /// Stages `mode_json` as an older version wrote it, with `backup_db` as
+    /// the staged backup, and returns the pending dir.
+    fn stage_as_written(dirs: &AppDirs, mode_json: &str, backup_db: &Path) -> PathBuf {
+        let pending = dirs.data.join(PENDING_DIR);
+        fs::create_dir_all(&pending).unwrap();
+        fs::copy(backup_db, pending.join(DB_ENTRY)).unwrap();
+        fs::write(dirs.data.join(RESTORE_MODE_FILE), mode_json).unwrap();
+        fs::write(dirs.data.join(PENDING_MARKER), b"pending").unwrap();
+        pending
+    }
+
+    /// Restoring the invoices alone used to leave the matched bank booking
+    /// unassigned and change the figures of the filed first quarter; restoring
+    /// the settings alone took back the cash basis, the monthly returns and the
+    /// Kleinunternehmer change under periods already filed.
+    #[test]
+    fn a_staged_restore_of_invoices_or_settings_from_an_older_version_is_refused_untouched() {
+        let dirs = AppDirs::new("legacy-tax-sections");
+        let (live, backup) = (
+            dirs.config.join("zettel.db"),
+            dirs.root.path().join("backup.db"),
+        );
+        create_backup_and_later_live_db(&live, &backup);
+        let before = rows_outside(&live, &[]);
+        let legacy_selections = [
+            r#"{"customers":false,"invoices":true,"settings":false}"#,
+            r#"{"customers":false,"invoices":false,"settings":true}"#,
+            r#"{"customers":true,"invoices":true,"settings":false}"#,
+            r#"{"customers":true,"invoices":false,"settings":true}"#,
+            r#"{"customers":false,"invoices":true,"settings":true}"#,
+        ];
+
+        for selection in legacy_selections {
+            let mode = format!(r#"{{"mode":"partial","sections":{selection}}}"#);
+            let pending = stage_as_written(&dirs, &mode, &backup);
+
+            apply_pending_full_restore(&dirs.data, &dirs.config, None);
+            assert!(pending.is_dir(), "startup applied {selection}");
+            let err = apply_partial_restore(&dirs.data, &dirs.config).unwrap_err();
+
+            assert_eq!(err, CUSTOMERS_ONLY, "{selection}");
+            assert!(!pending.exists(), "{selection}");
+            assert!(!dirs.data.join(PENDING_MARKER).exists(), "{selection}");
+            assert_eq!(rows_outside(&live, &[]), before, "{selection}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_staged_restore_is_discarded_instead_of_applied_in_full() {
+        let dirs = AppDirs::new("unreadable-mode-file");
+        let live = dirs.config.join("zettel.db");
+        create_db(&live, "live");
+        let backup = dirs.root.path().join("backup.db");
+        create_db(&backup, "backup");
+
+        let pending = stage_as_written(&dirs, r#"{"mode":"partial","sections":"#, &backup);
+        apply_pending_full_restore(&dirs.data, &dirs.config, None);
         assert_eq!(tag_of(&live, "customers"), "live");
+        assert!(!pending.exists());
+        assert!(!dirs.data.join(PENDING_MARKER).exists());
 
-        set_backup_schema(MIN_PARTIAL_RESTORE_SCHEMA);
-        restore_sections(&live, &staged, sections(true, false, false)).unwrap();
-        assert_eq!(tag_of(&live, "customers"), "backup");
+        let pending = stage_as_written(&dirs, "{}", &backup);
+        let err = apply_partial_restore(&dirs.data, &dirs.config).unwrap_err();
+        assert!(err.contains("verworfen"), "{err}");
+        assert_eq!(tag_of(&live, "customers"), "live");
+        assert!(!pending.exists());
+    }
+
+    #[test]
+    fn restoring_customers_reverts_their_edits_and_leaves_every_other_table_alone() {
+        let dirs = AppDirs::new("restore-customers-safe");
+        let (live, backup) = (
+            dirs.config.join("zettel.db"),
+            dirs.root.path().join("backup.db"),
+        );
+        create_backup_and_later_live_db(&live, &backup);
+        Connection::open(&live)
+            .unwrap()
+            .execute_batch(
+                "UPDATE customers SET name = 'Acme AG', vat_id = 'DE123456789' WHERE id = 1;",
+            )
+            .unwrap();
+        let before = rows_outside(&live, &RESTORE_BOOKKEEPING);
+        let audit_rows_before = row_count(&live, "audit_log");
+        let mode =
+            r#"{"mode":"partial","sections":{"customers":true,"invoices":false,"settings":false}}"#;
+        stage_as_written(&dirs, mode, &backup);
+
+        apply_partial_restore(&dirs.data, &dirs.config).unwrap();
+
+        assert_eq!(
+            query_text(&live, "SELECT name FROM customers WHERE id = 1"),
+            "Acme"
+        );
+        assert_eq!(rows_outside(&live, &RESTORE_BOOKKEEPING), before);
+        assert_eq!(row_count(&live, "audit_log"), audit_rows_before + 1);
+    }
+
+    #[test]
+    fn restoring_customers_is_refused_while_live_rows_belong_to_customers_the_backup_lacks() {
+        let dir = TempDir::new("restore-customers-missing");
+        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
+        create_backup_and_later_live_db(&live, &staged);
+        Connection::open(&live)
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO customers (id, customer_number, name, created_at) VALUES (2, 'K-0002', 'Neu', {APR_05});
+                 INSERT INTO offers (number, customer_id, issue_date, valid_until) VALUES ('AN-2026-0001', 2, {APR_05}, {APR_10});
+                 INSERT INTO recurring_invoices (name, customer_id, interval, start_date, next_due_date)
+                   VALUES ('Wartung', 2, 'monthly', {APR_05}, {APR_10});
+                 INSERT INTO projects (customer_id, name) VALUES (2, 'Projekt');"
+            ))
+            .unwrap();
+        let before = rows_outside(&live, &[]);
+
+        let err = restore_customers(&live, &staged).unwrap_err();
+
+        assert!(
+            err.starts_with("Teil-Wiederherstellung abgebrochen: 3 "),
+            "{err}"
+        );
+        assert_eq!(rows_outside(&live, &[]), before);
+    }
+
+    #[test]
+    fn restoring_customers_from_another_database_is_refused() {
+        let dir = TempDir::new("restore-customers-foreign");
+        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
+        create_backup_and_later_live_db(&live, &staged);
+        Connection::open(&staged)
+            .unwrap()
+            .execute_batch(&format!(
+                "UPDATE customers SET name = 'Fremd GmbH', created_at = {MAR_10} WHERE id = 1;"
+            ))
+            .unwrap();
+
+        let err = restore_customers(&live, &staged).unwrap_err();
+
+        assert!(
+            err.starts_with("Teil-Wiederherstellung abgebrochen: 2 "),
+            "{err}"
+        );
+        assert_eq!(
+            query_text(&live, "SELECT name FROM customers WHERE id = 1"),
+            "Acme"
+        );
+    }
+
+    /// The migrations before the one that adds `leitweg_id` to the customers (schema 28).
+    const MIGRATIONS_BEFORE_LEITWEG_ID: usize = 28;
+
+    #[test]
+    fn restoring_customers_from_an_older_schema_fills_their_newer_columns_with_defaults() {
+        let dir = TempDir::new("restore-customers-old-schema");
+        let (live, staged) = (dir.path().join("live.db"), dir.path().join("staged.db"));
+        migrated_db(&staged, MIGRATIONS_BEFORE_LEITWEG_ID)
+            .execute_batch(&format!(
+                "INSERT INTO customers (id, customer_number, name, created_at) VALUES (1, 'K-0001', 'Acme', {JAN_15});"
+            ))
+            .unwrap();
+        let live_db = migrated_db(&live, crate::build_migrations().len());
+        seed_business_at_backup(&live_db);
+        live_db
+            .execute_batch(
+                "UPDATE customers SET leitweg_id = '991-12345-67', receives_xrechnung = 1;",
+            )
+            .unwrap();
+        drop(live_db);
+
+        restore_customers(&live, &staged).unwrap();
+
+        let (leitweg_id, receives_xrechnung): (Option<String>, i64) = Connection::open(&live)
+            .unwrap()
+            .query_row(
+                "SELECT leitweg_id, receives_xrechnung FROM customers",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((leitweg_id, receives_xrechnung), (None, 0));
     }
 
     #[test]
@@ -2751,35 +2119,6 @@ mod tests {
     }
 
     #[test]
-    fn partial_invoice_restore_points_rows_at_the_restored_pdfs() {
-        let dirs = AppDirs::new("partial-restore-repoint");
-        let live = dirs.config.join("zettel.db");
-        create_db(&live, "live");
-        let pending = dirs.stage(partial(sections(false, true, false)), Some(live.clone()));
-        let staged_db = pending.join(DB_ENTRY);
-        create_db(&staged_db, "backup");
-        let elsewhere = dirs.root.path().join("old/Zettel/Mahnungen/MA-1.pdf");
-        Connection::open(&staged_db)
-            .unwrap()
-            .execute_batch(&format!(
-                "ALTER TABLE reminders ADD COLUMN pdf_path TEXT;
-                 UPDATE reminders SET pdf_path = '{}';",
-                path_string(&elsewhere)
-            ))
-            .unwrap();
-        Connection::open(&live)
-            .unwrap()
-            .execute_batch("ALTER TABLE reminders ADD COLUMN pdf_path TEXT;")
-            .unwrap();
-        write_file(&pending.join("Mahnungen/MA-1.pdf"), b"reminder");
-
-        apply_partial_restore(&dirs.data, &dirs.config, Some(&dirs.documents)).unwrap();
-
-        let restored = dirs.documents.join("Zettel/Mahnungen/MA-1.pdf");
-        assert_eq!(pdf_path_of(&live, "reminders"), restored);
-    }
-
-    #[test]
     fn extract_rejects_entries_escaping_the_pending_dir() {
         let dir = TempDir::new("zip-slip");
         let zip_path = dir.path().join("evil.zip");
@@ -2948,7 +2287,7 @@ mod tests {
             r#"{"mode":"partial","sections":{"customers":true,"invoices":false,"settings":false}}"#;
         fs::write(dirs.data.join(RESTORE_MODE_FILE), legacy).unwrap();
 
-        let staged = read_staged_restore(&dirs.data);
+        let staged = read_staged_restore(&dirs.data).unwrap();
 
         let expected = StagedRestore {
             mode: partial(sections(true, false, false)),
@@ -3087,7 +2426,7 @@ mod tests {
         );
         create_db(&pending.join(DB_ENTRY), "backup");
 
-        apply_partial_restore(&dirs.data, &dirs.config, None).unwrap();
+        apply_partial_restore(&dirs.data, &dirs.config).unwrap();
 
         assert_eq!(tag_of(&tenant_db, "customers"), "backup");
         assert_eq!(tag_of(&tenant_db, "invoices"), "live");
@@ -3100,12 +2439,12 @@ mod tests {
         let dirs = AppDirs::new("partial-failure");
         let live = dirs.config.join("zettel.db");
         create_db(&live, "live");
-        let pending = dirs.stage(partial(sections(true, false, true)), Some(live.clone()));
+        let pending = dirs.stage(partial(sections(true, false, false)), Some(live.clone()));
         open_current_db(&pending.join(DB_ENTRY))
-            .execute_batch("CREATE TABLE customers (id INTEGER PRIMARY KEY, tag TEXT);")
+            .execute_batch("CREATE TABLE invoices (id INTEGER PRIMARY KEY, tag TEXT);")
             .unwrap();
 
-        let result = apply_partial_restore(&dirs.data, &dirs.config, None);
+        let result = apply_partial_restore(&dirs.data, &dirs.config);
 
         assert!(result.is_err());
         assert_eq!(tag_of(&live, "customers"), "live");
@@ -3119,7 +2458,7 @@ mod tests {
         let dirs = AppDirs::new("partial-on-full");
         let pending = dirs.stage(RestoreMode::Full, Some(dirs.config.join("zettel.db")));
 
-        let err = apply_partial_restore(&dirs.data, &dirs.config, None).unwrap_err();
+        let err = apply_partial_restore(&dirs.data, &dirs.config).unwrap_err();
 
         assert!(err.contains("App neu starten"), "{err}");
         assert!(pending.is_dir());
