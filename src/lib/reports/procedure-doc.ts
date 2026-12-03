@@ -474,10 +474,10 @@ function integrityAndExportSection(): string[] {
     "",
     "### 3.7 Schnittstellen und Exporte",
     "",
-    "- Export: DATEV-Buchungsstapel (CSV), UStVA-, Anlage-EÜR-, Umsatzsteuererklärungs- und ZM-Auswertung (CSV), UStVA als XML für Mein ELSTER, Änderungsprotokoll (CSV), XRechnung-XML, Backup-ZIP, Jahresarchiv (2.5) und diese Verfahrensdokumentation (Markdown; Einstellungen → Daten und Backup).",
+    "- Export: DATEV-Buchungsstapel (CSV), UStVA-, Anlage-EÜR-, Umsatzsteuererklärungs- und ZM-Auswertung (CSV), UStVA als XML für Mein ELSTER, Änderungsprotokoll (CSV), XRechnung-XML, Backup-ZIP, Jahresarchiv (2.5), Export für die Betriebsprüfung (ZIP mit `index.xml` und CSV-Tabellen im Beschreibungsstandard der Finanzverwaltung, ein Jahr; Auswertungen → Jahresabschluss) und diese Verfahrensdokumentation (Markdown; Einstellungen → Daten und Backup).",
     "- Kommandozeile: " + code("zettel-cli") + " steuert dieselbe Datenbank ohne die App (Rechnungen, Angebote, Mahnungen, Kunden) und führt Siegel und Änderungsprotokoll nach denselben Regeln. " + placeholder("Falls genutzt: wofür, durch wen"),
     "- Versand per E-Mail: Zettel übergibt PDF und Empfänger an das lokale Mail-Programm (kein SMTP, keine Kopie der Nachricht in Zettel). Die versendete E-Mail wird im Mail-Programm archiviert (Aufbewahrung siehe 4.2).",
-    "- Maschinelle Auswertbarkeit für Betriebsprüfungen (Datenzugriff Z1–Z3): " + placeholder("Vorgehen, z. B. Export als CSV/DATEV und Herausgabe der PDF-Belege auf Datenträger") + ".",
+    "- Maschinelle Auswertbarkeit für Betriebsprüfungen (Datenzugriff Z1–Z3): Für Z3 (Datenüberlassung) bietet Zettel den Export für die Betriebsprüfung: `index.xml` mit CSV-Tabellen je Jahr, dazu die PDF-Belege aus dem Jahresarchiv. Die DTD `gdpdu-01-09-2004.dtd` des Beschreibungsstandards liegt nicht bei und wird bei Bedarf neben `index.xml` gelegt. " + placeholder("Vorgehen ergänzen: Herausgabe auf Datenträger, Ansprechpartner, Zeitpunkt") + ".",
     "",
   ];
 }

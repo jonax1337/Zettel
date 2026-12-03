@@ -41,7 +41,8 @@ function invoice(status: string, issuedAt: number, pdfPath: string | null = null
   seq += 1;
   const { lastInsertRowid } = db()
     .prepare("INSERT INTO invoices (number, customer_id, issue_date, due_date, status, total, pdf_path) VALUES (?, 1, ?, ?, ?, 100, ?)")
-    .run(`RE-${seq}`, issuedAt, issuedAt, status, pdfPath);
+    // A draft has not been issued a number yet; one that has a number is a reopened invoice.
+    .run(status === "draft" ? `DRAFT-${seq}` : `RE-${seq}`, issuedAt, issuedAt, status, pdfPath);
   if (paidAt !== undefined) {
     db().prepare("INSERT INTO invoice_payments (invoice_id, paid_at, amount_cent) VALUES (?, ?, 100)").run(Number(lastInsertRowid), paidAt);
   }
