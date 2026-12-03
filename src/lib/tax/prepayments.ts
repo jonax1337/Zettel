@@ -2,8 +2,10 @@
  * Which Vorauszahlungen of Einkommensteuer and Gewerbesteuer are still unpaid, for the to-do list.
  * Zettel knows no Vorauszahlungsbescheid; it infers that a tax has prepayments from the Steuerzahlung
  * Vorgänge the user recorded for a quarter (a payment for the whole year is a Nachzahlung). Only the
- * previous and the current year count, and nothing before the first recorded quarter, so an old
- * prepayment does not leave a red entry for every quarter since.
+ * previous and the current year count. A quarter is unpaid when it lies between the first recorded
+ * quarter and the newest recorded one plus two quarters and has no payment: gaps between recorded
+ * quarters show, and after two quarters without any recorded prepayment Zettel assumes the
+ * prepayments ended or changed and stops, so an old prepayment does not nag forever.
  */
 import { taxPrepaymentDueDate, type PrepaymentTax } from "./deadlines";
 
@@ -42,6 +44,9 @@ export function prepaymentLabel(tax: PrepaymentTax, year: number, quarter: numbe
 
 const slotOf = (year: number, quarter: number) => year * QUARTERS.length + quarter;
 
+/** Quarters after the newest recorded one that still count as unpaid. */
+const QUARTERS_BEYOND_NEWEST = 2;
+
 /** The most recent by the quarter it is for, then by the day it was paid. */
 function mostRecent(prepayments: RecordedPrepayment[]): RecordedPrepayment {
   return prepayments.reduce((latest, p) =>
@@ -57,11 +62,16 @@ function unpaidOf(
 ): UnpaidTaxPrepayment[] {
   const prepayments = recorded.filter((p) => p.tax === tax && (p.year === currentYear || p.year === currentYear - 1));
   if (prepayments.length === 0) return [];
-  const firstSlot = Math.min(...prepayments.map((p) => slotOf(p.year, p.quarter)));
+  const slots = prepayments.map((p) => slotOf(p.year, p.quarter));
+  const firstSlot = Math.min(...slots);
+  const lastSlot = Math.max(...slots) + QUARTERS_BEYOND_NEWEST;
   const paid = new Set(prepayments.map((p) => slotOf(p.year, p.quarter)));
   const { amountCent } = mostRecent(prepayments);
   return [currentYear - 1, currentYear].flatMap((year) =>
-    QUARTERS.filter((quarter) => slotOf(year, quarter) >= firstSlot && !paid.has(slotOf(year, quarter))).map((quarter) => ({
+    QUARTERS.filter((quarter) => {
+      const slot = slotOf(year, quarter);
+      return slot >= firstSlot && slot <= lastSlot && !paid.has(slot);
+    }).map((quarter) => ({
       tax,
       year,
       quarter,

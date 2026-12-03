@@ -64,7 +64,7 @@
         </p>
         <Field
           label="Bundesland des Finanzamts"
-          hint={`${elsterTaxNumberHint(s)} Das Land bestimmt auch die Feiertage, die Fristen verschieben.`}
+          hint={`${elsterTaxNumberHint(s).replace(/\.?$/, ".")} Das Land bestimmt auch die Feiertage, die Fristen verschieben.`}
         >
           <Select items={federalStateItems} bind:value={s.taxOfficeState} placeholder="Wählen…" />
         </Field>

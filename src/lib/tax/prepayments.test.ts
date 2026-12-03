@@ -25,7 +25,26 @@ describe("unpaidTaxPrepayments", () => {
   });
 
   it("lists the quarters after a recorded one that have no payment", () => {
-    expect(unpaid([paid("income_tax", 2026, 1)])).toEqual(["income_tax 2026-2", "income_tax 2026-3", "income_tax 2026-4"]);
+    expect(unpaid([paid("income_tax", 2026, 1)])).toEqual(["income_tax 2026-2", "income_tax 2026-3"]);
+  });
+
+  it("stops two quarters after the newest recorded one: +2 is shown, +3 is not", () => {
+    const quarters = unpaid([paid("income_tax", 2026, 1)]);
+    expect(quarters).toContain("income_tax 2026-3");
+    expect(quarters).not.toContain("income_tax 2026-4");
+  });
+
+  it("counts the two quarters from the newest recorded one across the turn of the year", () => {
+    expect(unpaid([paid("income_tax", 2025, 4)])).toEqual(["income_tax 2026-1", "income_tax 2026-2"]);
+  });
+
+  it("keeps showing a gap between recorded quarters", () => {
+    expect(unpaid([paid("income_tax", 2025, 2), paid("income_tax", 2026, 1)])).toEqual([
+      "income_tax 2025-3",
+      "income_tax 2025-4",
+      "income_tax 2026-2",
+      "income_tax 2026-3",
+    ]);
   });
 
   it("counts a quarter as paid once a payment for that year and quarter exists", () => {
@@ -35,20 +54,13 @@ describe("unpaidTaxPrepayments", () => {
   });
 
   it("starts at the first recorded quarter of the previous year, not before", () => {
-    expect(unpaid([paid("income_tax", 2025, 3)])).toEqual([
-      "income_tax 2025-4",
-      "income_tax 2026-1",
-      "income_tax 2026-2",
-      "income_tax 2026-3",
-      "income_tax 2026-4",
-    ]);
+    expect(unpaid([paid("income_tax", 2025, 3)])).toEqual(["income_tax 2025-4", "income_tax 2026-1"]);
   });
 
   it("continues across the turn of the year", () => {
     expect(unpaid([paid("income_tax", 2025, 4), paid("income_tax", 2026, 1)])).toEqual([
       "income_tax 2026-2",
       "income_tax 2026-3",
-      "income_tax 2026-4",
     ]);
   });
 
@@ -60,7 +72,6 @@ describe("unpaidTaxPrepayments", () => {
       "trade_tax 2026-3", // 15.8.
       "income_tax 2026-3", // 10.9.
       "trade_tax 2026-4", // 15.11.
-      "income_tax 2026-4", // 10.12.
     ]);
   });
 

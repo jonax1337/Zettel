@@ -75,8 +75,9 @@ export function taxPrepaymentDueDate(tax: PrepaymentTax, year: number, quarter: 
 
 /**
  * The first tax year whose annual returns are due on the regular date again; the years before had longer
- * deadlines (Art. 97 § 36 EGAO, table of the Finanzministerium Rheinland-Pfalz: 31 July 2025 for 2024,
- * 2 September 2024 for 2023), which Zettel does not model.
+ * deadlines (Art. 97 § 36 EGAO, table of the Finanzministerium Rheinland-Pfalz): 2023 was due on
+ * 2 September 2024, from 2024 on the regular date applies (31 July 2025 for 2024). Zettel does not model
+ * the longer ones.
  */
 export const FIRST_REGULAR_RETURN_YEAR = 2024;
 

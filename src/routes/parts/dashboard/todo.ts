@@ -339,7 +339,7 @@ function duePrepayments({ taxPrepayments, now }: TodoSources): TodoItem[] {
     items.push({
       id: `tax-prepayment-${p.tax}-${p.year}-${p.quarter}`,
       urgency: "late",
-      title: `${prepaymentLabel(p.tax, p.year, p.quarter)} war am ${formatDate(p.dueDate)} fällig`,
+      title: `${prepaymentLabel(p.tax, p.year, p.quarter)}: keine Zahlung erfasst (fällig am ${formatDate(p.dueDate)})`,
       detail: `Voraussichtlich ${centsToEur(p.expectedCent)}, wie die letzte. ${RECORD_PAYMENT_HINT}`,
       action: prepaymentAction("Zahlung erfassen", p),
     });
@@ -347,7 +347,7 @@ function duePrepayments({ taxPrepayments, now }: TodoSources): TodoItem[] {
     items.push({
       id: "tax-prepayments-late",
       urgency: "late",
-      title: `${late.length} Steuervorauszahlungen sind überfällig`,
+      title: `${late.length} Steuervorauszahlungen ohne erfasste Zahlung`,
       detail: `${late.map((p) => prepaymentLabel(p.tax, p.year, p.quarter)).join(", ")}. ${RECORD_PAYMENT_HINT}`,
       action: prepaymentAction("Zahlung erfassen", late[0]),
     });
@@ -358,19 +358,29 @@ function duePrepayments({ taxPrepayments, now }: TodoSources): TodoItem[] {
 /** The annual returns turn urgent this many days before their due date. */
 const ANNUAL_RETURN_SOON_DAYS = 30;
 
-const RECORD_ANNUAL_HINT = "Mit Steuerberatung gilt eine längere Frist. Schon abgegeben? Dann vermerke die Abgabe im Bericht.";
+const RECORD_ANNUAL_HINT = "Schon abgegeben? Dann vermerke die Abgabe im Bericht.";
 const SAME_DEADLINE_HINT = "Dieselbe Frist gilt für die Einkommensteuererklärung. ";
 
-/** The Anlage EÜR and Umsatzsteuererklärung of the previous year until they are recorded as filed (§ 149 Abs. 2 Satz 1 AO). */
+/**
+ * The Anlage EÜR and Umsatzsteuererklärung of the previous year until they are recorded as filed (§ 149 Abs. 2 Satz 1 AO).
+ * Zettel does not know whether a Steuerberater files them, with whom a later date applies (§ 149 Abs. 3 AO),
+ * so after the date the entry says nothing is recorded and never turns late.
+ */
 function unfiledAnnualReturns({ annualReturns, now }: TodoSources): TodoItem[] {
   return annualReturns.map(({ kind, year, dueDate }) => {
     const daysUntil = daysUntilDue(dueDate, now);
     const label = kind === "euer" ? "Anlage EÜR" : "Umsatzsteuererklärung";
+    const sameDeadline = kind === "euer" ? SAME_DEADLINE_HINT : "";
+    const passed = daysUntil < 0;
     return {
       id: `annual-return-${kind}-${year}`,
-      urgency: daysUntil < 0 ? "late" : daysUntil <= ANNUAL_RETURN_SOON_DAYS ? "due" : "calm",
-      title: daysUntil < 0 ? `${label} ${year} war am ${formatDate(dueDate)} fällig` : `${label} ${year} bis ${formatDate(dueDate)} abgeben`,
-      detail: (kind === "euer" ? SAME_DEADLINE_HINT : "") + RECORD_ANNUAL_HINT,
+      urgency: daysUntil <= ANNUAL_RETURN_SOON_DAYS ? "due" : "calm",
+      title: passed
+        ? `${label} ${year} noch nicht als abgegeben vermerkt`
+        : `${label} ${year} bis ${formatDate(dueDate)} abgeben (Frist ohne Steuerberatung)`,
+      detail: passed
+        ? `${sameDeadline}Die Frist ohne Steuerberatung war der ${formatDate(dueDate)}; mit Steuerberatung gilt ein späterer Termin (§ 149 Abs. 3 AO). ${RECORD_ANNUAL_HINT}`
+        : `${sameDeadline}Mit Steuerberatung gilt ein späterer Termin (§ 149 Abs. 3 AO). ${RECORD_ANNUAL_HINT}`,
       action: {
         kind: "link",
         label: "Öffnen",
