@@ -3,10 +3,10 @@
   import { Badge, Panel } from "$lib/ui";
   import { AlertTriangle, ShieldCheck } from "$lib/brand-icons";
   import { listInvoiceHistory, type AuditEntry } from "$lib/db/audit";
-  import { describeAuditEntry } from "./audit-description";
+  import AuditEntryList from "./AuditEntryList.svelte";
   import type { Invoice } from "$lib/db/schema";
   import { checkInvoiceSeal, type InvoiceSealStatus } from "$lib/db/seals";
-  import { formatDate, formatDateTime } from "$lib/utils/date";
+  import { formatDate } from "$lib/utils/date";
 
   type Props = { invoice: Invoice };
   let { invoice }: Props = $props();
@@ -75,19 +75,6 @@
   {/if}
 
   {#if open}
-    {#if loading && entries.length === 0}
-      <p class="text-sm text-muted-foreground">Änderungsverlauf wird geladen …</p>
-    {:else if entries.length === 0 && !error}
-      <p class="text-sm text-muted-foreground">Keine Änderungen protokolliert.</p>
-    {:else}
-      <ul class="grid grid-cols-1 gap-2.5 text-[13px]">
-        {#each entries as entry (entry.id)}
-          <li class="grid grid-cols-[84px_minmax(0,1fr)] gap-2">
-            <time class="text-muted-foreground">{formatDateTime(entry.changedAt)}</time>
-            <span class="break-words">{describeAuditEntry(entry, invoice.currency)}</span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
+    <AuditEntryList {entries} {loading} failed={error !== null} currency={invoice.currency} />
   {/if}
 </Panel>

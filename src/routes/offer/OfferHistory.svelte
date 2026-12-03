@@ -3,8 +3,7 @@
   import { Panel } from "$lib/ui";
   import { listOfferHistory, type AuditEntry } from "$lib/db/audit";
   import type { Offer } from "$lib/db/schema";
-  import { formatDateTime } from "$lib/utils/date";
-  import { describeAuditEntry } from "../invoice/audit-description";
+  import AuditEntryList from "../invoice/AuditEntryList.svelte";
 
   type Props = { offer: Offer };
   let { offer }: Props = $props();
@@ -55,20 +54,7 @@
   {/if}
 
   {#if open}
-    {#if loading && entries.length === 0}
-      <p class="text-sm text-muted-foreground">Änderungsverlauf wird geladen …</p>
-    {:else if entries.length === 0 && !error}
-      <p class="text-sm text-muted-foreground">Keine Änderungen protokolliert.</p>
-    {:else}
-      <ul class="grid grid-cols-1 gap-2.5 text-[13px]">
-        {#each entries as entry (entry.id)}
-          <li class="grid grid-cols-[84px_minmax(0,1fr)] gap-2">
-            <time class="text-muted-foreground">{formatDateTime(entry.changedAt)}</time>
-            <span class="break-words">{describeAuditEntry(entry, offer.currency)}</span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
+    <AuditEntryList {entries} {loading} failed={error !== null} currency={offer.currency} />
   {:else}
     <p class="text-sm text-muted-foreground">Jede Änderung am Angebot und seinen Positionen wird protokolliert.</p>
   {/if}
