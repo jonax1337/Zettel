@@ -1,7 +1,7 @@
 /**
  * Read side of the GoBD audit log (#143). The triggers in migration 0029 fill
  * `audit_log`; insert/delete rows hold the whole row, update rows only the changed columns.
- * Freeing time entries of a reversed invoice (`releaseTimeEntriesOfReversedInvoice`) appends
+ * Offers and their items are logged the same way (migration 0049). Freeing time entries of a reversed invoice (`releaseTimeEntriesOfReversedInvoice`) appends
  * its own `time_entries` rows, in the same shape.
  */
 import { select } from "./client";
@@ -61,6 +61,18 @@ function mapAuditRow(row: AuditRow): AuditEntry {
     oldValues: parseValues(row.old_values),
     newValues: parseValues(row.new_values),
   };
+}
+
+/** Changes of the offer itself and of its items, newest first. */
+export async function listOfferHistory(offerId: number): Promise<AuditEntry[]> {
+  const rows = await select<AuditRow>(
+    `SELECT * FROM audit_log
+     WHERE (table_name = 'offers' AND row_id = ?)
+        OR (table_name = 'offer_items' AND parent_id = ?)
+     ORDER BY id DESC`,
+    [offerId, offerId],
+  );
+  return rows.map(mapAuditRow);
 }
 
 /** Changes of the invoice itself and of its items, payments and reminders, newest first. */

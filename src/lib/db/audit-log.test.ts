@@ -15,7 +15,7 @@ type AuditRow = {
 type Case = {
   table: string;
   insertSql: string;
-  /** Column that holds the id of the invoice or expense the row belongs to. */
+  /** Column that holds the id of the invoice, expense or offer the row belongs to. */
   parentColumn: string | null;
   /** A column to update; null for an append-only table, whose rows never change. */
   changed: { column: string; value: string | number } | null;
@@ -164,6 +164,18 @@ const CASES: Case[] = [
     parentColumn: "expense_id",
     changed: { column: "discounted_at", value: 200 },
   },
+  {
+    table: "offers",
+    insertSql: "INSERT INTO offers (number, customer_id, issue_date, valid_until) VALUES ('AN-0002', 1, 100, 200)",
+    parentColumn: null,
+    changed: { column: "notes", value: "Gilt bei Annahme bis Monatsende" },
+  },
+  {
+    table: "offer_items",
+    insertSql: "INSERT INTO offer_items (offer_id, position, description, quantity) VALUES (1, 1, 'Beratung', 1.5)",
+    parentColumn: "offer_id",
+    changed: { column: "description", value: "Entwicklung" },
+  },
 ];
 
 type MutableCase = Case & { changed: NonNullable<Case["changed"]> };
@@ -204,6 +216,7 @@ beforeEach(() => {
     INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Papier AG');
     INSERT INTO invoices (id, number, customer_id, issue_date, due_date) VALUES (1, 'RE-0001', 1, 100, 200);
     INSERT INTO expenses (id, internal_number, vendor_id, issue_date) VALUES (1, 'EX-0001', 1, 100);
+    INSERT INTO offers (id, number, customer_id, issue_date, valid_until) VALUES (1, 'AN-0001', 1, 100, 200);
     INSERT INTO bank_accounts (id, iban, name) VALUES (1, 'DE00000000000000000000', 'Konto');
   `);
 });
@@ -301,6 +314,17 @@ describe.each(MUTABLE_CASES)("changes to $table", ({ table, insertSql, parentCol
     expect(entry).toMatchObject({ table_name: table, row_id: id, parent_id: parentColumn ? removed[parentColumn] : null, action: "delete", new_values: null });
     expect(JSON.parse(entry.old_values!)).toEqual(removed);
   });
+});
+
+describe("the tables that stay unaudited", () => {
+  // Templates and a preliminary stage, not Belege (COMPLIANCE.md, "Nicht protokolliert").
+  it.each([["recurring_invoices"], ["recurring_invoice_items"], ["recurring_expenses"], ["recurring_expense_items"], ["time_entries"]])(
+    "has no audit trigger on %s",
+    (table) => {
+      expect(AUDITED_TABLES).not.toContain(table);
+      expect(rows("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?", table)).toEqual([]);
+    },
+  );
 });
 
 describe("the append-only tables", () => {

@@ -42,6 +42,8 @@ AUDITED_TABLES: dict[str, str | None] = {
     "annual_filings": None,
     "zm_filings": None,
     "expense_discounts": "expense_id",
+    "offers": None,
+    "offer_items": "offer_id",
 }
 
 # Bookkeeping columns that change on every save or on a timer; the audit row
