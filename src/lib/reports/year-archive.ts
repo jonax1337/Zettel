@@ -8,7 +8,7 @@ import { periodForYear } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
 import { loadSettings } from "$lib/db/queries";
 import { ustvaXmlFileName } from "$lib/elster/ustva-xml";
-import { HAS_REAL_NUMBER_SQL } from "$lib/utils/invoice-number";
+import { hasRealNumberSql } from "$lib/utils/invoice-number";
 import { euerToCsv } from "./euer";
 import { buildEuerReport } from "./euer-load";
 import { PROCEDURE_DOC_ARCHIVE_NOTE } from "./procedure-doc";
@@ -30,7 +30,7 @@ async function documentPaths(year: number): Promise<string[]> {
   const { start, end } = periodForYear(year);
   const rows = await select<{ path: string }>(
     `SELECT pdf_path AS path FROM invoices i
-       WHERE ${HAS_REAL_NUMBER_SQL} AND pdf_path IS NOT NULL
+       WHERE ${hasRealNumberSql("i.number")} AND pdf_path IS NOT NULL
          AND ((issue_date >= ? AND issue_date < ?)
               OR EXISTS (SELECT 1 FROM invoice_payments p WHERE p.invoice_id = i.id AND p.paid_at >= ? AND p.paid_at < ?))
      UNION

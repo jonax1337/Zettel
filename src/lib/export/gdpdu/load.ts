@@ -4,7 +4,8 @@
  * Skonto) in the year. An invoice is a draft while it carries the DRAFT-… placeholder; that also holds for
  * a discarded draft, which is only marked cancelled, whereas a reopened invoice keeps its real number and
  * stays in. Payments, Skonti and bank bookings (not the ones marked as no business transaction) are those
- * dated in the year, the change log those entries of the year that are about delivered rows. Because every
+ * dated in the year, the change log those entries of the year that are about delivered rows or about rows of
+ * the financial tables deleted since. Because every
  * payment belongs to a document of the selection, no row points to a document that is not in the delivery;
  * the Kunden and Lieferanten are the ones those documents use.
  */
@@ -12,7 +13,7 @@ import { assetYear } from "$lib/assets/depreciation";
 import { periodForYear } from "$lib/dashboard/period";
 import { loadReportAssets } from "$lib/db/assets";
 import { select } from "$lib/db/client";
-import { HAS_REAL_NUMBER_SQL } from "$lib/utils/invoice-number";
+import { hasRealNumberSql, isDraftNumber } from "$lib/utils/invoice-number";
 import { AUDIT_LOG_TABLES, deliveredLogEntries, type AuditLogRow, type DeliveredIds } from "./audit-log";
 import type {
   AuditAsset,
@@ -36,7 +37,7 @@ type Subquery = { sql: string; binds: number[] };
 function invoicesOfYear(start: number, end: number): Subquery {
   return {
     sql: `SELECT id FROM invoices
-          WHERE ${HAS_REAL_NUMBER_SQL}
+          WHERE ${hasRealNumberSql("invoices.number")}
             AND ((issue_date >= ? AND issue_date < ?)
                  OR EXISTS (SELECT 1 FROM invoice_payments p WHERE p.invoice_id = invoices.id AND p.paid_at >= ? AND p.paid_at < ?))`,
     binds: [start, end, start, end],
@@ -194,6 +195,39 @@ const loadAuditLog = (start: number, end: number) =>
 
 const idsOf = (rows: readonly { id: number }[]): Set<number> => new Set(rows.map((row) => row.id));
 
+type DeletedRow = { row_id: number; old_values: string };
+
+/**
+ * The financial tables whose deleted rows keep their log entries in the delivery, with the table the row
+ * was deleted from and whether the deleted row belonged to the delivery's kind: a draft was never a Beleg
+ * and a booking marked as no business transaction is not delivered either.
+ */
+const REMOVED_ROWS: Record<keyof Omit<DeliveredIds, "customers" | "vendors">, { table: string; isDelivered: (values: Record<string, unknown>) => boolean }> = {
+  invoices: { table: "invoices", isDelivered: (values) => !isDraftNumber(String(values.number)) },
+  expenses: { table: "expenses", isDelivered: (values) => values.status !== "draft" },
+  transactions: { table: "transactions", isDelivered: () => true },
+  assets: { table: "assets", isDelivered: () => true },
+  bankBookings: { table: "bank_transactions", isDelivered: (values) => values.ignored !== 1 },
+  bankAccounts: { table: "bank_accounts", isDelivered: () => true },
+};
+
+/** Ids of rows that no longer exist; the last values come from the log row the delete trigger wrote. */
+async function loadRemovedIds(table: string, isDelivered: (values: Record<string, unknown>) => boolean): Promise<Set<number>> {
+  const deleted = await select<DeletedRow>(
+    `SELECT l.row_id, l.old_values FROM audit_log l
+     WHERE l.table_name = ? AND l.action = 'delete' AND NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.id = l.row_id)`,
+    [table],
+  );
+  return new Set(deleted.filter((row) => isDelivered(JSON.parse(row.old_values))).map((row) => row.row_id));
+}
+
+async function loadRemoved(): Promise<Partial<DeliveredIds>> {
+  const entries = await Promise.all(
+    Object.entries(REMOVED_ROWS).map(async ([kind, { table, isDelivered }]) => [kind, await loadRemovedIds(table, isDelivered)] as const),
+  );
+  return Object.fromEntries(entries);
+}
+
 export async function loadAuditData(year: number): Promise<AuditData> {
   const { start, end } = periodForYear(year);
   const invoices = invoicesOfYear(start, end);
@@ -212,6 +246,7 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     assets,
     bankBookings,
     loggedEntries,
+    removed,
   ] = await Promise.all([
     loadCustomers(invoices),
     loadVendors(expenses),
@@ -226,8 +261,9 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     loadAssets(year),
     loadBankBookings(start, end),
     loadAuditLog(start, end),
+    loadRemoved(),
   ]);
-  const auditLog = deliveredLogEntries(loggedEntries, {
+  const delivered = {
     invoices: idsOf(invoiceRows),
     expenses: idsOf(expenseRows),
     transactions: idsOf(transactions),
@@ -236,7 +272,8 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     bankAccounts: new Set(bankBookings.flatMap((booking) => (booking.account_id === null ? [] : [booking.account_id]))),
     customers: idsOf(customers),
     vendors: idsOf(vendors),
-  } satisfies DeliveredIds);
+  } satisfies DeliveredIds;
+  const auditLog = deliveredLogEntries(loggedEntries, delivered, removed);
   return {
     year,
     customers,

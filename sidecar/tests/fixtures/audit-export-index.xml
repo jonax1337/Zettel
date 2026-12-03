@@ -293,6 +293,7 @@
         </VariableColumn>
         <VariableColumn>
           <Name>Brutto in EUR</Name>
+          <Description>Bei EUR-Rechnungen der Bruttobetrag selbst, sonst der bei Ausstellung eingefrorene EUR-Wert.</Description>
           <Numeric>
             <Accuracy>2</Accuracy>
           </Numeric>
@@ -1124,7 +1125,7 @@
     <Table>
       <URL>Aenderungsprotokoll.csv</URL>
       <Name>Änderungsprotokoll</Name>
-      <Description>Änderungsprotokoll (GoBD): Änderungen 2025 an den gelieferten Belegen und Stammdaten, ohne Kontakt-, Notiz- und Pfadfelder. Werte als JSON-Text, &quot; und ; ersetzt. Tabelle und Datensatz-ID nennen die Zeile.</Description>
+      <Description>Änderungsprotokoll (GoBD): Einträge 2025 zu gelieferten Belegen und Stammdaten, auch zu seither gelöschten Belegen und zu Zahlungen anderer Jahre dieser Belege. Ohne Kontakt-, Notiz- und Pfadfelder. Werte als JSON, &quot; und ; ersetzt.</Description>
       <Validity>
         <Range>
           <From>01.01.2025</From>
@@ -1167,7 +1168,7 @@
         </VariableColumn>
         <VariableColumn>
           <Name>Beleg-ID</Name>
-          <Description>Bei Positionen, Zahlungen und Mahnungen die Rechnung oder Ausgabe, zu der die Zeile gehört.</Description>
+          <Description>Bei Positionen, Zahlungen und Skonti die Rechnung oder Ausgabe, zu der die Zeile gehört.</Description>
           <Numeric/>
         </VariableColumn>
         <VariableColumn>

@@ -12,11 +12,11 @@ import { createAsset } from "$lib/db/assets";
 import { importBankBookings, setBankBookingIgnored } from "$lib/db/bank";
 import { addExpenseDiscount } from "$lib/db/expense-discounts";
 import { addExpensePayment, payExpenseInFull } from "$lib/db/expense-payments";
-import { createExpense } from "$lib/db/expenses";
+import { createExpense, deleteExpense } from "$lib/db/expenses";
 import { addPayment } from "$lib/db/invoice-payments";
-import { cancelInvoice, createCreditNoteFromInvoice, createInvoice, issueInvoice, reopenDraft } from "$lib/db/invoices";
-import { createCustomer, createVendor } from "$lib/db/queries";
-import { createTransaction } from "$lib/db/transactions";
+import { cancelInvoice, createCreditNoteFromInvoice, createInvoice, deleteInvoice, issueInvoice, reopenDraft } from "$lib/db/invoices";
+import { createCustomer, createVendor, deleteCustomer } from "$lib/db/queries";
+import { createTransaction, deleteTransaction } from "$lib/db/transactions";
 import { loadAuditData } from "$lib/export/gdpdu/load";
 import { MAX_DESCRIPTION_LENGTH, type ColumnDescription, type TableDescription } from "$lib/export/gdpdu/standard";
 import { auditTables, invoiceRates, type AuditData } from "$lib/export/gdpdu/tables";
@@ -434,6 +434,16 @@ describe("what a year of the Datenüberlassung holds", () => {
     expect(byDate(invoices, "10.03.2025")["Wechselkurs"]).toBe("");
   });
 
+  it("fills the gross amount in EUR of an EUR invoice and of its credit note, also where none was frozen", async () => {
+    await seed();
+    db().prepare("UPDATE invoices SET eur_total_cent = NULL WHERE currency = 'EUR'").run(); // an invoice from before the amount was frozen
+    const { records } = await delivery();
+    const invoices = records("Rechnungen.csv");
+
+    expect([byDate(invoices, "10.03.2025")["Brutto in EUR"], byDate(invoices, "15.06.2025")["Brutto in EUR"]]).toEqual(["226,00", "-226,00"]);
+    expect(byDate(invoices, "01.07.2025")["Brutto in EUR"]).toBe("109,68");
+  });
+
   it("takes only the payments of the year, from its first to its last day, and fills the EUR amount of EUR payments", async () => {
     await seed();
     const { records } = await delivery();
@@ -571,14 +581,15 @@ describe("what a year of the Datenüberlassung holds", () => {
 });
 
 describe("the change log of the delivery", () => {
-  const marksOf = (records: CsvRecord[]) => records.flatMap((entry) => /'mark':'([\w ]+)'/.exec(entry["Neue Werte"])?.[1] ?? []);
+  /** The first value of an entry: tests mark an entry by the shown column they write into. */
+  const marksOf = (records: CsvRecord[]) => records.flatMap((entry) => /:'([\w ]+)'/.exec(entry["Neue Werte"])?.[1] ?? []);
 
   it("holds the entries of the year, from its first to its last second", async () => {
     const { mixed } = await seed();
-    logEntry(at(YEAR, 1, 1) - 1, "invoices", mixed, { mark: "before" });
-    logEntry(at(YEAR, 1, 1), "invoices", mixed, { mark: "first" });
-    logEntry(at(YEAR + 1, 1, 1) - 1, "invoices", mixed, { mark: "last" });
-    logEntry(at(YEAR + 1, 1, 1), "invoices", mixed, { mark: "after" });
+    logEntry(at(YEAR, 1, 1) - 1, "invoices", mixed, { number: "before" });
+    logEntry(at(YEAR, 1, 1), "invoices", mixed, { number: "first" });
+    logEntry(at(YEAR + 1, 1, 1) - 1, "invoices", mixed, { number: "last" });
+    logEntry(at(YEAR + 1, 1, 1), "invoices", mixed, { number: "after" });
     const { records } = await delivery();
 
     expect(marksOf(records("Aenderungsprotokoll.csv"))).toEqual(["first", "last"]);
@@ -587,17 +598,17 @@ describe("the change log of the delivery", () => {
   it("holds only entries about delivered rows of delivered tables", async () => {
     const { mixed, draft, customerId, otherCustomerId, paidInYear } = await seed();
     const day = at(YEAR, 6, 1);
-    logEntry(day, "invoices", mixed, { mark: "invoice" });
-    logEntry(day, "invoices", draft, { mark: "draft" });
-    logEntry(day, "invoice_items", 1, { mark: "item of invoice" }, { parentId: mixed });
-    logEntry(day, "invoice_items", 2, { mark: "item of draft" }, { parentId: draft });
-    logEntry(day, "customers", customerId, { mark: "customer" });
-    logEntry(day, "customers", otherCustomerId, { mark: "other customer" });
-    logEntry(day, "expenses", paidInYear, { mark: "expense" });
-    logEntry(day, "settings", 1, { mark: "settings" });
-    logEntry(day, "offers", 1, { mark: "offer" });
-    logEntry(day, "flat_rates", 1, { mark: "flat rate" });
-    logEntry(day, "vat_filings", 1, { mark: "filing" });
+    logEntry(day, "invoices", mixed, { number: "invoice" });
+    logEntry(day, "invoices", draft, { number: "draft" });
+    logEntry(day, "invoice_items", 1, { description: "item of invoice" }, { parentId: mixed });
+    logEntry(day, "invoice_items", 2, { description: "item of draft" }, { parentId: draft });
+    logEntry(day, "customers", customerId, { name: "customer" });
+    logEntry(day, "customers", otherCustomerId, { name: "other customer" });
+    logEntry(day, "expenses", paidInYear, { number: "expense" });
+    logEntry(day, "settings", 1, { name: "settings" });
+    logEntry(day, "offers", 1, { number: "offer" });
+    logEntry(day, "flat_rates", 1, { name: "flat rate" });
+    logEntry(day, "vat_filings", 1, { name: "filing" });
     const { records } = await delivery();
     const log = records("Aenderungsprotokoll.csv");
 
@@ -605,39 +616,214 @@ describe("the change log of the delivery", () => {
     expect(new Set(log.map((entry) => text(entry["Tabelle"])))).toEqual(new Set(["invoices", "invoice_items", "customers", "expenses"]));
   });
 
-  it("cuts contact data, notes and file paths from the values, also inside a customer snapshot", async () => {
+  it("keeps the entries of a payment of another year when its document is delivered", async () => {
+    const { priorYear } = await seed();
+    logEntry(at(YEAR, 1, 1), "invoice_payments", 99, { id: 99, paid_at: at(YEAR - 1, 12, 31), amount_cent: 2_000 }, { parentId: priorYear });
+    const { records } = await delivery();
+
+    const [entry] = records("Aenderungsprotokoll.csv").filter((e) => text(e["Tabelle"]) === "invoice_payments");
+
+    expect(entry["Beleg-ID"]).toBe(String(priorYear));
+    expect(entry["Neue Werte"]).toContain("2000");
+  });
+
+  it("shows only the allowed columns of a table, not a contact, note, path or unknown column", async () => {
     const { mixed, customerId } = await seed();
-    const snapshot = JSON.stringify({ name: "Acme", city: "Berlin", email: "kunde@example.de", phone: "030 1", contactPerson: "Anna Kunde", notes: "n" });
     logEntry(at(YEAR, 6, 1), "invoices", mixed, {
-      name: "Acme",
+      number: "RE-X",
+      payment_terms: "14 Tage netto",
       notes: "geheime Notiz",
       notes_internal: "intern",
       pdf_path: "C:/Users/jonas/Rechnung.pdf",
-      customer_snapshot: snapshot,
+      follow_up_date: 1_900_000_000,
+      added_by_a_later_migration: "unbekannt",
     });
-    logEntry(at(YEAR, 6, 1), "customers", customerId, { name: "Acme", contact_person: "Anna Kunde", email: "kunde@example.de", phone: "030 1", notes: "n" });
+    logEntry(at(YEAR, 6, 1), "customers", customerId, {
+      name: "Acme",
+      contact_person: "Anna Kunde",
+      email: "kunde@example.de",
+      phone: "030 1",
+      notes: "n",
+      follow_up_date: 1_900_000_000,
+    });
     const { records } = await delivery();
 
-    const [invoice, customer] = records("Aenderungsprotokoll.csv").filter((entry) => entry["Neue Werte"].includes("Acme"));
+    const [invoice, customer] = records("Aenderungsprotokoll.csv");
 
-    for (const forbidden of ["geheime", "intern", "pdf", "Users", "kunde@example.de", "030 1"]) {
-      expect(invoice["Neue Werte"], forbidden).not.toContain(forbidden);
-      expect(customer["Neue Werte"], forbidden).not.toContain(forbidden);
-    }
-    expect(invoice["Neue Werte"]).toContain("Berlin");
-    expect(invoice["Neue Werte"]).not.toContain("Anna");
-    expect(customer["Neue Werte"]).toContain("Anna Kunde");
+    expect(text(invoice["Neue Werte"])).toBe("{'number':'RE-X','payment_terms':'14 Tage netto'}");
+    expect(text(customer["Neue Werte"])).toBe("{'name':'Acme','contact_person':'Anna Kunde'}");
   });
 
-  it("leaves out an update that only changed fields that are cut", async () => {
-    const { customerId } = await seed();
-    logEntry(at(YEAR, 6, 1), "customers", customerId, { notes: "neu" }, { action: "update", old: { notes: "alt" } });
-    logEntry(at(YEAR, 6, 1), "customers", customerId, { name: "Neu" }, { action: "update", old: { name: "Alt" } });
+  it("shows of a document snapshot only the number, the name and the address", async () => {
+    const { mixed } = await seed();
+    const snapshot = {
+      customerNumber: "K-1",
+      name: "Acme",
+      contactPerson: "Anna Kunde",
+      street: "Weg 1",
+      postalCode: "10115",
+      city: "Berlin",
+      country: "DE",
+      email: "kunde@example.de",
+      vatId: "DE1",
+      phone: "030 1",
+    };
+    logEntry(at(YEAR, 6, 1), "invoices", mixed, { customer_snapshot: JSON.stringify(snapshot) });
     const { records } = await delivery();
 
-    const updates = records("Aenderungsprotokoll.csv").map((entry) => [text(entry["Aktion"]), text(entry["Neue Werte"])]);
+    const [entry] = records("Aenderungsprotokoll.csv");
 
-    expect(updates).toEqual([["geändert", "{'name':'Neu'}"]]);
+    expect(text(entry["Neue Werte"])).toBe(
+      "{'customer_snapshot':{'customerNumber':'K-1','name':'Acme','street':'Weg 1','postalCode':'10115','city':'Berlin','country':'DE','vatId':'DE1'}}",
+    );
+  });
+
+  it("leaves out an update whose shown values did not change, such as a snapshot that only changed its e-mail", async () => {
+    const { mixed, customerId } = await seed();
+    const snapshot = (email: string) => JSON.stringify({ name: "Acme", city: "Berlin", email });
+    const day = at(YEAR, 6, 1);
+    logEntry(day, "invoices", mixed, { customer_snapshot: snapshot("neu@example.de") }, { action: "update", old: { customer_snapshot: snapshot("alt@example.de") } });
+    logEntry(day, "customers", customerId, { notes: "neu" }, { action: "update", old: { notes: "alt" } });
+    logEntry(day, "customers", customerId, { name: "Neu" }, { action: "update", old: { name: "Alt" } });
+    const { records } = await delivery();
+
+    const updates = records("Aenderungsprotokoll.csv").map((entry) => [text(entry["Alte Werte"]), text(entry["Neue Werte"])]);
+
+    expect(updates).toEqual([["{'name':'Alt'}", "{'name':'Neu'}"]]);
+  });
+
+  it("shows of an update only the columns that changed in a shown way", async () => {
+    const { mixed } = await seed();
+    logEntry(
+      at(YEAR, 6, 1),
+      "invoices",
+      mixed,
+      { status: "paid", customer_snapshot: JSON.stringify({ name: "Acme", email: "neu@example.de" }) },
+      { action: "update", old: { status: "sent", customer_snapshot: JSON.stringify({ name: "Acme", email: "alt@example.de" }) } },
+    );
+    const { records } = await delivery();
+
+    const [entry] = records("Aenderungsprotokoll.csv");
+
+    expect([text(entry["Alte Werte"]), text(entry["Neue Werte"])]).toEqual(["{'status':'sent'}", "{'status':'paid'}"]);
+  });
+});
+
+/**
+ * The deletions below run through the real db layer and the real triggers. The triggers stamp the real clock,
+ * so these tests deliver the current year.
+ */
+describe("the change log of rows that were deleted", () => {
+  const THIS_YEAR = new Date().getFullYear();
+  const base = { contactPerson: null, street: "Hauptstr. 1", postalCode: "10115", city: "Berlin", country: "DE", email: null, phone: null, vatId: null, notes: null };
+
+  async function parties() {
+    const customerId = await createCustomer({ ...base, name: "Kunde", leitwegId: null, receivesXrechnung: false, followUpDate: null });
+    const vendorId = await createVendor({ ...base, name: "Lieferant", bankName: null, bankIban: null, bankBic: null, defaultCategory: null });
+    return { customerId, vendorId };
+  }
+
+  const expenseItem = (description: string, unitPrice: number) => ({
+    description,
+    category: null,
+    categoryId: 1,
+    datevAccount: null,
+    quantity: 1,
+    unit: "Stk",
+    unitPrice,
+    vatRate: 19,
+    reverseChargeRate: 19 as const,
+  });
+
+  const openExpense = (vendorId: number) =>
+    createExpense({
+      number: "R-9",
+      vendorId,
+      issueDate: at(THIS_YEAR, 3, 1),
+      dueDate: null,
+      notes: null,
+      reverseChargeType: "none",
+      supplyKind: "services",
+      pdfPath: null,
+      items: [expenseItem("Papier", 1_000), expenseItem("Toner", 2_000)],
+    });
+
+  const logOf = async (table: string) => {
+    const { records } = await delivery(THIS_YEAR);
+    return records("Aenderungsprotokoll.csv").filter((entry) => text(entry["Tabelle"]) === table);
+  };
+  const actions = (entries: CsvRecord[]) => entries.map((entry) => text(entry["Aktion"]));
+
+  it("delivers the entries of a Vorgang that was deleted", async () => {
+    await parties();
+    const id = await createTransaction({
+      kind: "expense",
+      paidAt: noon(THIS_YEAR, 2, 2),
+      amountCent: 1_190,
+      vatRate: 19,
+      categoryId: 1,
+      taxType: null,
+      periodYear: null,
+      periodQuarter: null,
+      booksInPriorYear: false,
+      paymentMethod: "cash",
+      counterparty: "Parkhaus",
+      description: "Parken",
+      notes: null,
+      pdfPath: null,
+    });
+    await deleteTransaction(id);
+
+    const entries = await logOf("transactions");
+
+    expect(actions(entries)).toEqual(["angelegt", "gelöscht"]);
+    expect(entries.map((entry) => entry["Datensatz-ID"])).toEqual([String(id), String(id)]);
+    expect(entries[1]["Alte Werte"]).toContain("Parkhaus");
+  });
+
+  it("delivers the entries of an open expense that was deleted, with those of its positions", async () => {
+    const { vendorId } = await parties();
+    const id = await openExpense(vendorId);
+    await deleteExpense(id);
+
+    const expense = await logOf("expenses");
+    const items = await logOf("expense_items");
+
+    expect(actions(expense)).toEqual(["angelegt", "gelöscht"]);
+    expect(actions(items)).toEqual(["angelegt", "angelegt", "gelöscht", "gelöscht"]);
+    expect(new Set(items.map((entry) => entry["Beleg-ID"]))).toEqual(new Set([String(id)]));
+  });
+
+  it("leaves out the entries of a deleted draft invoice and of a deleted customer", async () => {
+    const { customerId } = await parties();
+    const draft = await createInvoice({
+      customerId,
+      issueDate: at(THIS_YEAR, 3, 1),
+      deliveryDate: null,
+      dueDate: at(THIS_YEAR, 3, 1),
+      notes: null,
+      paymentTerms: null,
+      reverseChargeType: "none",
+      supplyKind: "services",
+      items: [{ description: "Beratung", quantity: 1, unit: "h", unitPrice: 10_000, vatRate: 19 }],
+    });
+    await deleteInvoice(draft);
+    const goneCustomer = await createCustomer({ ...base, name: "Gelöscht", leitwegId: null, receivesXrechnung: false, followUpDate: null });
+    await deleteCustomer(goneCustomer);
+
+    expect(await logOf("invoices")).toEqual([]);
+    expect(await logOf("invoice_items")).toEqual([]);
+    expect((await logOf("customers")).map((entry) => entry["Datensatz-ID"])).not.toContain(String(goneCustomer));
+  });
+
+  it("delivers the entry a partial restore leaves, with the sections it replaced", async () => {
+    db()
+      .prepare("INSERT INTO audit_log (table_name, row_id, action, new_values) VALUES ('backup', 0, 'restore', ?)")
+      .run(JSON.stringify({ sections: ["customers"] }));
+
+    const [entry] = await logOf("backup");
+
+    expect([text(entry["Aktion"]), text(entry["Neue Werte"])]).toEqual(["wiederhergestellt", "{'sections':['customers']}"]);
   });
 });
 

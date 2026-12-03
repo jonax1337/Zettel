@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { displayInvoiceNumber, draftPlaceholder, formatInvoiceNumber, isDraftNumber } from "./invoice-number";
+import { migratedDatabase } from "$lib/db/sqlite-test-db";
+import { displayInvoiceNumber, draftPlaceholder, formatInvoiceNumber, hasRealNumberSql, isDraftNumber } from "./invoice-number";
 
 const D = new Date(2026, 4, 17); // May 17, 2026
 
@@ -62,5 +63,19 @@ describe("draft numbers", () => {
     expect(displayInvoiceNumber({ number: "DRAFT-1a2b3c4d5e", status: "draft" })).toBe("Entwurf #1a2b");
     expect(displayInvoiceNumber({ number: "DRAFT-1a2b3c4d5e", status: "sent" })).toBe("DRAFT-1a2b3c4d5e");
     expect(displayInvoiceNumber({ number: "RE-2026-0001", status: "draft" })).toBe("RE-2026-0001");
+  });
+});
+
+describe("hasRealNumberSql", () => {
+  it("tells a placeholder from a real number the way isDraftNumber does, case-sensitively", () => {
+    const db = migratedDatabase();
+    const numbers = [draftPlaceholder(), "DRAFT-abc", "draft-abc", "RE-2026-0001", "XDRAFT-1"];
+    db.exec("CREATE TEMP TABLE numbers (number TEXT)");
+    for (const number of numbers) db.prepare("INSERT INTO numbers (number) VALUES (?)").run(number);
+
+    const real = (db.prepare(`SELECT n.number FROM numbers n WHERE ${hasRealNumberSql("n.number")} ORDER BY n.rowid`).all() as { number: string }[]).map((row) => row.number);
+
+    expect(real).toEqual(numbers.filter((number) => !isDraftNumber(number)));
+    expect(real).toEqual(["draft-abc", "RE-2026-0001", "XDRAFT-1"]);
   });
 });
