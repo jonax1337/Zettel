@@ -28,7 +28,7 @@
 
 <FormSection level={3}
   title="Verfahrensdokumentation"
-  description="Die GoBD verlangen eine Beschreibung, wie du Belege erfasst, aufbewahrst und sicherst. Zettel erzeugt sie als Markdown-Datei und trägt ein, was es aus Einstellungen und Daten kennt; was es nicht wissen kann, steht in [eckigen Klammern] zum Ausfüllen. Jedes Jahresarchiv enthält die Fassung vom Tag seiner Erstellung."
+  description="Die GoBD verlangen eine Beschreibung, wie du Belege erfasst, aufbewahrst und sicherst. Zettel erzeugt sie als Markdown-Datei und trägt ein, was es aus Einstellungen und Daten kennt; was es nicht wissen kann, steht in [eckigen Klammern] zum Ausfüllen. Jedes Jahresarchiv enthält eine neu erzeugte, vorausgefüllte Fassung vom Tag der Archiverstellung; die ergänzte und unterschriebene Fassung bewahrst du gesondert auf."
 >
   <Button type="button" variant="outline" onclick={generate} disabled={exporting}>
     <FileText /> {exporting ? "Erzeuge…" : "Verfahrensdokumentation erzeugen"}

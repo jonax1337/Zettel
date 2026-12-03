@@ -5,6 +5,7 @@
   import { save } from "@tauri-apps/plugin-dialog";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
   import { EUER_KZ } from "$lib/reports/euer-form";
+  import { PROCEDURE_DOC_ARCHIVE_NOTE } from "$lib/reports/procedure-doc";
   import { loadYearArchive } from "$lib/reports/year-archive";
   import { loadYearEndFacts } from "$lib/reports/year-end";
   import { nowUnix } from "$lib/utils/date";
@@ -146,7 +147,7 @@
           Zusammenfassenden Meldungen des Jahres als CSV, den PDFs der
           Rechnungen und Ausgaben, die {data.year} ausgestellt oder bezahlt wurden, den Belegen der Vorgänge, die in der Anlage EÜR
           {data.year} zählen, den Übermittlungsprotokollen der
-          Abgaben und der Verfahrensdokumentation (Markdown). Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei. Bewahre das Archiv getrennt vom Rechner auf;
+          Abgaben. {PROCEDURE_DOC_ARCHIVE_NOTE} Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei. Bewahre das Archiv getrennt vom Rechner auf;
           es ersetzt keine Datensicherung der Datenbank.
         </p>
       </div>
