@@ -871,6 +871,11 @@ describe("Allgemeine Angaben", () => {
     expect(generalText(report(2026, { legalForm }), "103")).toBe(text);
   });
 
+  it.each([2025, 2026])("names the taxpayer as the Betriebsinhaber in line 9 of %i", (year) => {
+    const owner = report(year).general.find((row) => row.kz === "104");
+    expect(owner).toMatchObject({ line: "9", text: "1 = Steuerpflichtige Person" });
+  });
+
   it("answers the land question from sales and withdrawals of land and buildings in the year", () => {
     const sold = fixedAsset({ group: "land", method: "none", disposedOn: day(2026, 6, 1), disposalKind: "sale" });
     const withdrawn = fixedAsset({ group: "office_building", method: "building", disposedOn: day(2026, 6, 1), disposalKind: "withdrawal" });

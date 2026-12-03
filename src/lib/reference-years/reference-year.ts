@@ -126,16 +126,6 @@ export const KNOWN_GAPS: KnownGap[] = [
     lowers: ["euer.108", "euer.159", "euer.290", "euer.293", "euer.219", "euer.122"],
   },
   {
-    mandant: "A",
-    field: "euerGeneral.104",
-    reason: "Zettel füllt in den Allgemeinen Angaben der Anlage EÜR die Einkunftsart und Kz 120, nicht den Betriebsinhaber (Zeile 9, Kz 104).",
-  },
-  {
-    mandant: "B",
-    field: "euerGeneral.104",
-    reason: "Zettel füllt in den Allgemeinen Angaben der Anlage EÜR die Einkunftsart und Kz 120, nicht den Betriebsinhaber (Zeile 9, Kz 104).",
-  },
-  {
     mandant: "B",
     field: "vatReturn.236",
     reason:

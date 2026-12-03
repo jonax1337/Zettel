@@ -316,8 +316,7 @@
         <p>
           Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Die Werte sind zum Abtippen in
           ELSTER gedacht, einen Upload gibt es nicht. Name, Steuernummer, Wirtschafts-Identifikationsnummer, Art und
-          Rechtsform des Betriebs, Betriebsinhaber (Kennzahl 104) und ein Betriebsende (Kennzahl 111) trägst du dort
-          selbst ein. Betriebseinnahmen und -ausgaben zählen nach Zahlungsdatum (Zufluss und Abfluss). Leere Zeilen
+          Rechtsform des Betriebs und ein Betriebsende (Kennzahl 111) trägst du dort selbst ein. Betriebseinnahmen und -ausgaben zählen nach Zahlungsdatum (Zufluss und Abfluss). Leere Zeilen
           bleiben im Formular leer.
         </p>
         <p>
