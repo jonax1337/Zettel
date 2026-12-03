@@ -1,7 +1,8 @@
 /**
  * Reads the rows of the Datenüberlassung for one tax year. The documents of a year are chosen as the
  * Jahresarchiv chooses their Belege: issued in the year or touched by a payment (an expense also by a
- * Skonto) in the year, drafts left out. Payments, Skonti, bank bookings and the change log are those
+ * Skonto) in the year, drafts left out (also a discarded draft, which is only marked cancelled and keeps its
+ * DRAFT-… placeholder instead of a number). Payments, Skonti, bank bookings and the change log are those
  * dated in the year. Because every payment belongs to a document of the selection, no row points to
  * a document that is not in the delivery; the Kunden and Lieferanten are the ones those documents use.
  */
@@ -32,7 +33,7 @@ type Subquery = { sql: string; binds: number[] };
 function invoicesOfYear(start: number, end: number): Subquery {
   return {
     sql: `SELECT id FROM invoices
-          WHERE status <> 'draft'
+          WHERE status <> 'draft' AND number NOT LIKE 'DRAFT-%'
             AND ((issue_date >= ? AND issue_date < ?)
                  OR EXISTS (SELECT 1 FROM invoice_payments p WHERE p.invoice_id = invoices.id AND p.paid_at >= ? AND p.paid_at < ?))`,
     binds: [start, end, start, end],

@@ -7,7 +7,17 @@ import type { ReportAsset } from "$lib/assets/aveur";
 import type { AssetYear } from "$lib/assets/depreciation";
 import { ASSET_GROUP_LABELS, ASSET_METHOD_LABELS, DISPOSAL_KIND_LABELS } from "$lib/assets/rules";
 import type { AuditAction } from "$lib/db/audit";
-import type { ExpenseStatus, InvoicePaymentSource, InvoiceStatus, PaymentMethod, TaxType, TransactionKind } from "$lib/db/schema";
+import type {
+  CustomerSnapshot,
+  ExpenseStatus,
+  InvoicePaymentSource,
+  InvoiceStatus,
+  PaymentMethod,
+  TaxType,
+  TransactionKind,
+  VendorSnapshot,
+} from "$lib/db/schema";
+import { parseSnapshot } from "$lib/db/snapshot-json";
 import { PAYMENT_METHOD_LABELS, TAX_TYPE_LABELS, TRANSACTION_KIND_LABELS } from "$lib/transactions/rules";
 import { parseExchangeRateScaled } from "$lib/utils/currency";
 import { lineVatCent } from "$lib/utils/totals";
@@ -245,10 +255,6 @@ const QUANTITY = decimal(4);
 const PERCENT = decimal(2);
 const EXCHANGE_RATE = decimal(8);
 
-function snapshotOf(json: string): Record<string, string | null | undefined> {
-  return JSON.parse(json) as Record<string, string | null | undefined>;
-}
-
 function localTime(unixSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
@@ -349,7 +355,7 @@ function vendorTable(): TableSpec<AuditVendor> {
 }
 
 function invoiceTable(year: number): TableSpec<AuditInvoice> {
-  const snapshot = (r: AuditInvoice) => snapshotOf(r.customer_snapshot);
+  const snapshot = (r: AuditInvoice) => parseSnapshot<CustomerSnapshot>(r.customer_snapshot, `Kundensnapshot ${r.number}`);
   return {
     file: "Rechnungen.csv",
     name: INVOICE_TABLE,
@@ -472,11 +478,11 @@ function invoicePaymentTable(year: number): TableSpec<AuditInvoicePayment> {
 }
 
 function expenseTable(year: number): TableSpec<AuditExpense> {
-  const snapshot = (r: AuditExpense) => snapshotOf(r.vendor_snapshot);
+  const snapshot = (r: AuditExpense) => parseSnapshot<VendorSnapshot>(r.vendor_snapshot, `Lieferantensnapshot ${r.internal_number}`);
   return {
     file: "Ausgaben.csv",
     name: EXPENSE_TABLE,
-    description: `Eingangsrechnungen (ohne Entwürfe), die ${year} datiert sind oder auf die ${year} gezahlt oder Skonto gebucht wurde. Beträge in der Belegwährung. Die Zahlungen stehen in den Ausgabenzahlungen.`,
+    description: `Eingangsrechnungen (ohne Entwürfe), die ${year} datiert sind oder auf die ${year} gezahlt oder Skonto gebucht wurde. Stornierte sind enthalten. Beträge in der Belegwährung. Die Zahlungen stehen in den Ausgabenzahlungen.`,
     columns: [
       key("Ausgaben-ID", INTEGER, (r) => r.id),
       col("Lieferanten-ID", INTEGER, (r) => r.vendor_id),

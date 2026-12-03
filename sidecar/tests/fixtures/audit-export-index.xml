@@ -517,7 +517,7 @@
     <Table>
       <URL>Ausgaben.csv</URL>
       <Name>Ausgaben</Name>
-      <Description>Eingangsrechnungen (ohne Entwürfe), die 2025 datiert sind oder auf die 2025 gezahlt oder Skonto gebucht wurde. Beträge in der Belegwährung. Die Zahlungen stehen in den Ausgabenzahlungen.</Description>
+      <Description>Eingangsrechnungen (ohne Entwürfe), die 2025 datiert sind oder auf die 2025 gezahlt oder Skonto gebucht wurde. Stornierte sind enthalten. Beträge in der Belegwährung. Die Zahlungen stehen in den Ausgabenzahlungen.</Description>
       <Validity>
         <Range>
           <From>01.01.2025</From>

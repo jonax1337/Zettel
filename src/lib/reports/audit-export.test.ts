@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import indexFixture from "../../../sidecar/tests/fixtures/audit-export-index.xml?raw";
 import { migratedDatabase, type SqliteState } from "$lib/db/sqlite-test-db";
 
 const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
@@ -15,7 +14,7 @@ import { addExpenseDiscount } from "$lib/db/expense-discounts";
 import { addExpensePayment, payExpenseInFull } from "$lib/db/expense-payments";
 import { createExpense } from "$lib/db/expenses";
 import { addPayment } from "$lib/db/invoice-payments";
-import { createCreditNoteFromInvoice, createInvoice, issueInvoice } from "$lib/db/invoices";
+import { cancelInvoice, createCreditNoteFromInvoice, createInvoice, issueInvoice } from "$lib/db/invoices";
 import { createCustomer, createVendor } from "$lib/db/queries";
 import { createTransaction } from "$lib/db/transactions";
 import { loadAuditData } from "$lib/export/gdpdu/load";
@@ -140,6 +139,7 @@ async function seed() {
 
   await invoice([YEAR + 1, 1, 5], [[1, 10_000, 19]]); // next year
   await invoice([YEAR, 5, 2], [[1, 10_000, 19]], false); // draft
+  await cancelInvoice(await invoice([YEAR, 5, 3], [[1, 10_000, 19]], false)); // discarded draft: cancelled, still without a number
 
   const expense = (issue: [number, number, number], unitPrice = 10_000) =>
     createExpense({
@@ -276,8 +276,15 @@ describe("what a year of the Datenüberlassung holds", () => {
     const mixed = records("Rechnungen.csv").find((i) => i["Rechnungsdatum"] === "10.03.2025")!;
 
     expect(mixed).toMatchObject({ Netto: "200,00", Umsatzsteuer: "26,00", Brutto: "226,00" });
-    expect(text(mixed["Kunde (Beleg)"])).toBe("Müller 'Bau'; GmbH");
-    expect(text(mixed["USt-IdNr. (Beleg)"])).toBe("DE123456789");
+    expect(["Kundennummer", "Kunde", "Straße", "PLZ", "Ort", "Land", "USt-IdNr."].map((name) => text(mixed[`${name} (Beleg)`]))).toEqual([
+      "K-0001",
+      "Müller 'Bau'; GmbH",
+      "Hauptstr. 1",
+      "10115",
+      "Berlin",
+      "DE",
+      "DE123456789",
+    ]);
   });
 
   it("links a credit note to the invoice it corrects and writes it with negative amounts", async () => {
@@ -353,6 +360,23 @@ describe("what a year of the Datenüberlassung holds", () => {
 
     expect(position["Kategorie"]).not.toBe('""');
     expect(position["Kz EÜR"]).toMatch(/^"\d{3}"$/);
+  });
+
+  it("writes the vendor as it was on the expense", async () => {
+    await seed();
+    const { records } = await delivery();
+
+    const [expense] = records("Ausgaben.csv");
+
+    expect(["Lieferantennummer", "Lieferant", "Straße", "PLZ", "Ort", "Land", "USt-IdNr."].map((name) => text(expense[`${name} (Beleg)`]))).toEqual([
+      "L-0001",
+      "Papierladen",
+      "Hauptstr. 1",
+      "10115",
+      "Berlin",
+      "DE",
+      "",
+    ]);
   });
 
   it("takes the customers and vendors the documents use and no others", async () => {
@@ -572,9 +596,10 @@ describe("the index.xml fixture shared with the pytest", () => {
     auditLog: [],
   };
 
-  it("is the index.xml written for a year without data", () => {
+  // Regenerate with `pnpm test -- -u audit-export` after changing a table; the pytest reads the same file.
+  it("is the index.xml written for a year without data", async () => {
     const [index] = buildAuditExport(EMPTY, { name: "Muster GmbH", location: "Berlin" }, new Date(2026, 0, 2));
 
-    expect(index.content).toBe(indexFixture);
+    await expect(index.content).toMatchFileSnapshot("../../../sidecar/tests/fixtures/audit-export-index.xml");
   });
 });
