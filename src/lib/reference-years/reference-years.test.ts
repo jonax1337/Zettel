@@ -17,7 +17,6 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 
 import { loadGesamtumsatzCent } from "$lib/dashboard/kleinunternehmer-turnover";
 import { loadSettings } from "$lib/db/queries";
-import { FIXED_ASSET_KZ } from "$lib/reports/euer-form";
 import { buildEuerReport } from "$lib/reports/euer-load";
 import { loadUstvaPeriods, remainingPayableCent } from "$lib/reports/ustva";
 import { loadVatAnnualReturn } from "$lib/reports/vat-annual";
@@ -88,17 +87,6 @@ const NOT_COMPARED: { mandant: Mandant; field: string; reason: string }[] = [
   },
 ];
 
-/**
- * Fields where the reference contradicts its own source; reported instead of adopted. The test pins both
- * sides as they are, so a change in Zettel or in the reference makes it fail.
- */
-const REFERENCE_DOUBTS: { mandant: Mandant; field: string; reason: string }[] = (["A", "B"] as const).map((mandant) => ({
-  mandant,
-  field: "aveur.48.410",
-  reason:
-    "Die Referenz trägt die Anschaffungskosten des 2025 gekauften Notebooks in Zeile 48 (Kz 410) ein. Die Anleitung zur Anlage EÜR 2025 verlangt dort die Kosten der „zu Beginn des Gewinnermittlungszeitraums vorhandenen Wirtschaftsgüter“; ein im Jahr angeschafftes gehört nur in „Summe Zugänge“ (Kz 412). Zettel lässt Kz 410 leer.",
-}));
-
 /** Bemessungsgrundlagen in whole euros (docs/reference-years.md, „Einheiten“); Zettel keeps the cents of whole euros. */
 const WHOLE_EURO_KZ = new Set(["81", "86", "21", "46", "48", "177", "275", "721", "846", "236"]);
 const CENTS_PER_EURO = 100;
@@ -156,7 +144,7 @@ function expectedValues(reference: ReferenceYear): Values {
       else values[field] = lowered;
     }
   }
-  for (const skipped of [...NOT_COMPARED, ...REFERENCE_DOUBTS].filter((s) => s.mandant === mandant)) {
+  for (const skipped of NOT_COMPARED.filter((s) => s.mandant === mandant)) {
     for (const field of fieldsOf(skipped.field)) delete values[field];
   }
   return values;
@@ -253,16 +241,6 @@ function pick(values: Values, form: string): Values {
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));
 }
 
-/** Cost of the year's purchases that go into the AVEÜR: the fixed assets, not the GWG. */
-function costOfAssetsAcquiredIn(reference: ReferenceYear): number {
-  let sum = 0;
-  for (const event of reference.events) {
-    if (event.kind !== "expense" || !event.asset?.acquiredOn.startsWith(String(reference.year))) continue;
-    if (event.items.some((item) => item.euerKz === FIXED_ASSET_KZ)) sum += event.asset.costCent;
-  }
-  return sum;
-}
-
 /** Each Beleg's net, VAT and gross, a Skonto's and a Pauschale's amount, as the events give them. */
 function eventTotals(reference: ReferenceYear): StoredTotals {
   const totals: StoredTotals = {};
@@ -323,13 +301,6 @@ describe.each(["A", "B"] as const)("Mandant %s, Referenzjahr 2025", (mandant) =>
   it("shows none of the fields it is not compared on", () => {
     for (const skipped of NOT_COMPARED.filter((s) => s.mandant === mandant)) {
       for (const field of fieldsOf(skipped.field)) expect(actual).not.toHaveProperty([field]);
-    }
-  });
-
-  it("leaves Kz 410 of the AVEÜR empty where the reference fills in this year's purchase", () => {
-    for (const doubt of REFERENCE_DOUBTS.filter((d) => d.mandant === mandant)) {
-      expect(actual).not.toHaveProperty([doubt.field]);
-      expect(referenceValues(reference)[doubt.field]).toBe(costOfAssetsAcquiredIn(reference));
     }
   });
 
