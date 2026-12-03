@@ -374,8 +374,8 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
 /**
  * Rows of the form around the income and expense lines that Zettel can fill: from "Allgemeine
  * Angaben zum Betrieb" the Einkunftsart, the Betriebsinhaber and the land question, and "Ermittlung
- * des Gewinns" down to the taxable profit. Their Kennzahlen repeat numbers of the income and expense lines, so they
- * have line numbers of their own.
+ * des Gewinns" down to the taxable profit. Their Kennzahlen repeat numbers of the income and expense
+ * lines, so they have line numbers of their own.
  */
 type EuerFrameRow =
   | "incomeType"
@@ -448,7 +448,7 @@ export function euerGeneralRows(formYear: number, legalForm: LegalForm, landDisp
       amountCent: null,
       // Zettel keeps the books of one person; 2 and 3 are only for spouses filing jointly (Anleitung, Zeile 9).
       text: "1 = Steuerpflichtige Person",
-      hint: "Zettel führt die Bücher einer einzelnen Person.",
+      hint: "1 = steuerpflichtige Person. Zusammen veranlagte Ehegatten, deren Betrieb nicht allein Person A gehört, tragen einen anderen Wert selbst ein.",
     },
     {
       line: lines.landDisposed,
