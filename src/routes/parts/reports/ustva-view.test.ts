@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { UstvaReport, UstvaRow } from "$lib/reports/ustva";
-import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./ustva-view";
+import { isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./ustva-view";
 
 const quarter4: UstvaReport = { period: { year: 2026, kind: "quarter", index: 4 }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
 const at = (year: number, month: number, day: number) => Math.floor(new Date(year, month - 1, day, 12).getTime() / 1000);
@@ -37,5 +37,18 @@ describe("isEmptyUstvaRow", () => {
     const row = (amount: number): UstvaRow => ({ kz: "81", label: "", amount, wholeEuros: true, computedFrom: "" });
     expect(isEmptyUstvaRow(row(0))).toBe(true);
     expect(isEmptyUstvaRow(row(100))).toBe(false);
+  });
+});
+
+describe("manualEntryHint", () => {
+  it("names Kennzahl 48 for a Kleinunternehmer who has to file the period", () => {
+    expect(manualEntryHint({ kind: "kleinunternehmerOwing", payableCent: 4_560 })).toContain("Kennzahl 48");
+  });
+
+  it.each([
+    ["a Kleinunternehmer without a Voranmeldung", { kind: "kleinunternehmer" } as const],
+    ["Regelbesteuerung", { kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent: 0 } as const],
+  ])("says nothing under %s", (_, summary) => {
+    expect(manualEntryHint(summary)).toBeNull();
   });
 });
