@@ -641,7 +641,7 @@ function auditLogTable(year: number): TableSpec<AuditLogRow> {
   return {
     file: "Aenderungsprotokoll.csv",
     name: "Änderungsprotokoll",
-    description: `Änderungsprotokoll (GoBD): Einträge ${year} zu gelieferten Belegen und Stammdaten, auch zu seither gelöschten Belegen und zu Zahlungen anderer Jahre dieser Belege. Ohne Kontakt-, Notiz- und Pfadfelder. Werte als JSON, " und ; ersetzt.`,
+    description: `Änderungsprotokoll (GoBD): Einträge vom 1.1.${year} bis zum Export zu gelieferten Zeilen, zu seither gelöschten Belegen, Vorgängen, Anlagen und Bankumsätzen und zu Teil-Wiederherstellungen. Ohne E-Mail, Telefon, Notiz, Pfad. Werte als JSON, " und ; ersetzt.`,
     columns: [
       key("Protokoll-ID", INTEGER, (r) => r.id),
       col("Datum", DATE, (r) => r.changed_at),
@@ -655,7 +655,6 @@ function auditLogTable(year: number): TableSpec<AuditLogRow> {
     ],
   };
 }
-
 
 /** Masters first, then the documents with their children, then payments, bank and log. */
 export function auditTables(data: AuditData): RenderedTable[] {

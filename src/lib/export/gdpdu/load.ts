@@ -184,48 +184,54 @@ const loadBankBookings = (start: number, end: number) =>
     [start, end],
   );
 
-const loadAuditLog = (start: number, end: number) =>
+/** The entries from the first second of the year up to the export: a later change to a row of the year belongs to its delivery. */
+const loadAuditLog = (start: number) =>
   select<AuditLogRow>(
     `SELECT id, changed_at, table_name, row_id, parent_id, action, old_values, new_values
      FROM audit_log
-     WHERE changed_at >= ? AND changed_at < ? AND table_name IN (${AUDIT_LOG_TABLES.map(() => "?").join(", ")})
+     WHERE changed_at >= ? AND table_name IN (${AUDIT_LOG_TABLES.map(() => "?").join(", ")})
      ORDER BY id`,
-    [start, end, ...AUDIT_LOG_TABLES],
+    [start, ...AUDIT_LOG_TABLES],
   );
 
 const idsOf = (rows: readonly { id: number }[]): Set<number> => new Set(rows.map((row) => row.id));
 
 type DeletedRow = { row_id: number; old_values: string };
 
-/**
- * The financial tables whose deleted rows keep their log entries in the delivery, with the table the row
- * was deleted from and whether the deleted row belonged to the delivery's kind: a draft was never a Beleg
- * and a booking marked as no business transaction is not delivered either.
- */
-const REMOVED_ROWS: Record<keyof Omit<DeliveredIds, "customers" | "vendors">, { table: string; isDelivered: (values: Record<string, unknown>) => boolean }> = {
-  invoices: { table: "invoices", isDelivered: (values) => !isDraftNumber(String(values.number)) },
-  expenses: { table: "expenses", isDelivered: (values) => values.status !== "draft" },
-  transactions: { table: "transactions", isDelivered: () => true },
-  assets: { table: "assets", isDelivered: () => true },
-  bankBookings: { table: "bank_transactions", isDelivered: (values) => values.ignored !== 1 },
-  bankAccounts: { table: "bank_accounts", isDelivered: () => true },
-};
+type DeletedValues = Map<number, Record<string, unknown>>;
 
-/** Ids of rows that no longer exist; the last values come from the log row the delete trigger wrote. */
-async function loadRemovedIds(table: string, isDelivered: (values: Record<string, unknown>) => boolean): Promise<Set<number>> {
+/** The last values of the rows of a table that no longer exist, from the log row the delete trigger wrote. */
+async function loadDeletedRows(table: string): Promise<DeletedValues> {
   const deleted = await select<DeletedRow>(
     `SELECT l.row_id, l.old_values FROM audit_log l
      WHERE l.table_name = ? AND l.action = 'delete' AND NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.id = l.row_id)`,
     [table],
   );
-  return new Set(deleted.filter((row) => isDelivered(JSON.parse(row.old_values))).map((row) => row.row_id));
+  return new Map(deleted.map((row) => [row.row_id, JSON.parse(row.old_values)]));
 }
 
+const idsWhere = (rows: DeletedValues, isDelivered: (values: Record<string, unknown>) => boolean): Set<number> =>
+  new Set([...rows].filter(([, values]) => isDelivered(values)).map(([id]) => id));
+
+/**
+ * The deleted rows of the financial tables whose entries the delivery keeps, without what it never held: a draft
+ * was never a Beleg, a booking marked as no business transaction is not delivered, and a bank account only counts
+ * when one of its delivered bookings was deleted with it.
+ */
 async function loadRemoved(): Promise<Partial<DeliveredIds>> {
-  const entries = await Promise.all(
-    Object.entries(REMOVED_ROWS).map(async ([kind, { table, isDelivered }]) => [kind, await loadRemovedIds(table, isDelivered)] as const),
+  const [invoices, expenses, transactions, assets, bookings, accounts] = await Promise.all(
+    ["invoices", "expenses", "transactions", "assets", "bank_transactions", "bank_accounts"].map(loadDeletedRows),
   );
-  return Object.fromEntries(entries);
+  const bankBookings = idsWhere(bookings, (values) => values.ignored !== 1);
+  const accountsOfBookings = new Set([...bankBookings].map((id) => bookings.get(id)?.account_id));
+  return {
+    invoices: idsWhere(invoices, (values) => !isDraftNumber(String(values.number))),
+    expenses: idsWhere(expenses, (values) => values.status !== "draft"),
+    transactions: new Set(transactions.keys()),
+    assets: new Set(assets.keys()),
+    bankBookings,
+    bankAccounts: new Set([...accounts.keys()].filter((id) => accountsOfBookings.has(id))),
+  };
 }
 
 export async function loadAuditData(year: number): Promise<AuditData> {
@@ -260,10 +266,10 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     loadTransactions(year),
     loadAssets(year),
     loadBankBookings(start, end),
-    loadAuditLog(start, end),
+    loadAuditLog(start),
     loadRemoved(),
   ]);
-  const delivered = {
+  const ids = {
     invoices: idsOf(invoiceRows),
     expenses: idsOf(expenseRows),
     transactions: idsOf(transactions),
@@ -273,7 +279,11 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     customers: idsOf(customers),
     vendors: idsOf(vendors),
   } satisfies DeliveredIds;
-  const auditLog = deliveredLogEntries(loggedEntries, delivered, removed);
+  const parties = {
+    customers: new Set(customers.map((customer) => customer.customer_number)),
+    vendors: new Set(vendors.map((vendor) => vendor.vendor_number)),
+  };
+  const auditLog = deliveredLogEntries(loggedEntries, { ids, removed, parties });
   return {
     year,
     customers,

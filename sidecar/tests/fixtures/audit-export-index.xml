@@ -1125,7 +1125,7 @@
     <Table>
       <URL>Aenderungsprotokoll.csv</URL>
       <Name>Änderungsprotokoll</Name>
-      <Description>Änderungsprotokoll (GoBD): Einträge 2025 zu gelieferten Belegen und Stammdaten, auch zu seither gelöschten Belegen und zu Zahlungen anderer Jahre dieser Belege. Ohne Kontakt-, Notiz- und Pfadfelder. Werte als JSON, &quot; und ; ersetzt.</Description>
+      <Description>Änderungsprotokoll (GoBD): Einträge vom 1.1.2025 bis zum Export zu gelieferten Zeilen, zu seither gelöschten Belegen, Vorgängen, Anlagen und Bankumsätzen und zu Teil-Wiederherstellungen. Ohne E-Mail, Telefon, Notiz, Pfad. Werte als JSON, &quot; und ; ersetzt.</Description>
       <Validity>
         <Range>
           <From>01.01.2025</From>

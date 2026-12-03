@@ -172,8 +172,21 @@ const RESTORE_SHOWN = ["sections"];
 /** The tables the entries are read from: the logged ones and the restore marker. */
 export const AUDIT_LOG_TABLES = [...Object.keys(LOGGED_TABLES), RESTORE_TABLE];
 
-/** Document snapshots are JSON texts inside the values; they are shown as objects and only with the number, name and address the Beleg columns deliver. */
-const SNAPSHOT_FIELDS = ["customer_snapshot", "vendor_snapshot"];
+/** The numbers of the customers and vendors the delivery holds. */
+export type DeliveredParties = { customers: ReadonlySet<string>; vendors: ReadonlySet<string> };
+
+/** What the delivery holds, and the deleted rows whose entries it keeps (a deleted customer or vendor is personal data and stays out). */
+export type Delivery = { ids: DeliveredIds; removed: Partial<DeliveredIds>; parties: DeliveredParties };
+
+/**
+ * Document snapshots are JSON texts inside the values. They are shown as objects with only the number, name and
+ * address the Beleg columns deliver, and only when they name a delivered customer or vendor: a draft's earlier
+ * customer, or an expense's earlier vendor, is not part of the delivery.
+ */
+const SNAPSHOTS: Record<string, { numberKey: string; of: keyof DeliveredParties }> = {
+  customer_snapshot: { numberKey: "customerNumber", of: "customers" },
+  vendor_snapshot: { numberKey: "vendorNumber", of: "vendors" },
+};
 const SNAPSHOT_SHOWN = ["customerNumber", "vendorNumber", "name", "street", "postalCode", "city", "country", "vatId"];
 
 type Values = Record<string, unknown>;
@@ -189,15 +202,29 @@ function parseObject(json: string, entryId: number): Values {
 const onlyKeys = (values: Values, keys: readonly string[]): Values =>
   Object.fromEntries(Object.entries(values).filter(([key]) => keys.includes(key)));
 
-/** The shown columns of an entry's values, also inside the snapshots; null stays null. */
-function shownValues(json: string | null, shown: readonly string[], entryId: number): Values | null {
+const isValues = (value: unknown): value is Values => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** A snapshot as written by the app, or null when it is unreadable: a hand-edited row must not stop the export. */
+function snapshotValues(snapshot: unknown): Values | null {
+  if (typeof snapshot !== "string") return isValues(snapshot) ? snapshot : null;
+  try {
+    const parsed: unknown = JSON.parse(snapshot);
+    return isValues(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The shown columns of an entry's values; a snapshot stays only as far as it is shown (see `SNAPSHOTS`). Null stays null. */
+function shownValues(json: string | null, shown: readonly string[], entryId: number, parties: DeliveredParties): Values | null {
   if (json === null) return null;
   const values = onlyKeys(parseObject(json, entryId), shown);
-  for (const field of SNAPSHOT_FIELDS) {
-    const snapshot = values[field];
-    if (typeof snapshot === "string") {
-      values[field] = onlyKeys(parseObject(snapshot, entryId), SNAPSHOT_SHOWN);
-    }
+  for (const [field, { numberKey, of }] of Object.entries(SNAPSHOTS)) {
+    if (!(field in values)) continue;
+    const snapshot = snapshotValues(values[field]);
+    const number = snapshot?.[numberKey];
+    if (snapshot && typeof number === "string" && parties[of].has(number)) values[field] = onlyKeys(snapshot, SNAPSHOT_SHOWN);
+    else delete values[field];
   }
   return values;
 }
@@ -211,9 +238,9 @@ function changedValues(before: Values, after: Values): [Values, Values] {
 
 const jsonOrNull = (values: Values | null) => (values === null ? null : JSON.stringify(values));
 
-function entryWithShownValues(entry: AuditLogRow, shown: readonly string[]): AuditLogRow | null {
-  let before = shownValues(entry.old_values, shown, entry.id);
-  let after = shownValues(entry.new_values, shown, entry.id);
+function entryWithShownValues(entry: AuditLogRow, shown: readonly string[], parties: DeliveredParties): AuditLogRow | null {
+  let before = shownValues(entry.old_values, shown, entry.id, parties);
+  let after = shownValues(entry.new_values, shown, entry.id, parties);
   if (entry.action === "update" && before && after) {
     [before, after] = changedValues(before, after);
     if (Object.keys(after).length === 0) return null;
@@ -222,7 +249,7 @@ function entryWithShownValues(entry: AuditLogRow, shown: readonly string[]): Aud
 }
 
 /** The columns to show of an entry, or null when the delivery does not hold the entry. */
-function shownColumnsOf(entry: AuditLogRow, delivered: DeliveredIds, removed: Partial<DeliveredIds>): readonly string[] | null {
+function shownColumnsOf(entry: AuditLogRow, { ids: delivered, removed }: Delivery): readonly string[] | null {
   if (entry.table_name === RESTORE_TABLE) return entry.action === "restore" ? RESTORE_SHOWN : null;
   const table = LOGGED_TABLES[entry.table_name];
   if (!table) return null;
@@ -232,18 +259,13 @@ function shownColumnsOf(entry: AuditLogRow, delivered: DeliveredIds, removed: Pa
 }
 
 /**
- * The entries about delivered rows, and about delivered kinds of rows that were deleted since (`removed`:
- * the ids of such rows; a deleted customer or vendor is personal data and stays out), with the values cut
- * to the shown columns. Positions and payments belong to their document, whatever the date of the payment.
+ * The entries about delivered rows, and about delivered kinds of rows that were deleted since, with the values
+ * cut to the shown columns. Positions and payments belong to their document, whatever the date of the payment.
  */
-export function deliveredLogEntries(
-  entries: readonly AuditLogRow[],
-  delivered: DeliveredIds,
-  removed: Partial<DeliveredIds>,
-): AuditLogRow[] {
+export function deliveredLogEntries(entries: readonly AuditLogRow[], delivery: Delivery): AuditLogRow[] {
   return entries.flatMap((entry) => {
-    const shown = shownColumnsOf(entry, delivered, removed);
-    const cut = shown && entryWithShownValues(entry, shown);
+    const shown = shownColumnsOf(entry, delivery);
+    const cut = shown && entryWithShownValues(entry, shown, delivery.parties);
     return cut ? [cut] : [];
   });
 }
