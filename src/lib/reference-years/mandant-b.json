@@ -1,0 +1,419 @@
+{
+  "$comment": "Hand-calculated reference for the 1.0 acceptance criterion; schema and derivation in docs/reference-years.md. Amounts in integer cents unless the form field is whole euros.",
+  "mandant": "B",
+  "year": 2025,
+  "settings": {
+    "description": "Gewerbetreibende Webdesignerin, Kleinunternehmerin nach § 19 UStG das ganze Jahr 2025",
+    "legalForm": "trade",
+    "euerEinkunftsart": 2,
+    "kleinunternehmer": true,
+    "kleinunternehmerFrom": "beginning",
+    "vatAccounting": "accrual",
+    "vatFilingPeriod": "quarter",
+    "vatDeadlineExtension": false,
+    "vatId": null,
+    "previousYear": {
+      "gesamtumsatzCent": 1840000,
+      "vatPayableCent": 0
+    },
+    "notes": "Gesamtumsatz 2024 18.400 € (nicht über 25.000 €), 2025 nicht über 100.000 € → § 19 Abs. 1 Satz 1 UStG. Voranmeldungen nur für Quartale mit Steuer nach § 13b Abs. 5 UStG (§ 18 Abs. 4a UStG). Ist oder Soll spielt keine Rolle: alle Leistungen sind im selben Quartal ausgeführt und bezahlt. Keine USt-IdNr."
+  },
+  "events": [
+    {
+      "id": "B-01",
+      "kind": "invoice",
+      "number": "RE-2025-0001",
+      "issueDate": "2025-02-14",
+      "customer": {
+        "name": "Bäckerei Sommer",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Webdesign Relaunch",
+          "quantity": 1,
+          "unitPriceCent": 185000,
+          "vatRate": 0
+        }
+      ],
+      "netCent": 185000,
+      "vatCent": 0,
+      "grossCent": 185000,
+      "payments": [
+        {
+          "date": "2025-03-01",
+          "amountCent": 185000
+        }
+      ],
+      "kleinunternehmer": true,
+      "deliveryDate": "2025-02-14",
+      "note": "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet."
+    },
+    {
+      "id": "B-02",
+      "kind": "invoice",
+      "number": "RE-2025-0002",
+      "issueDate": "2025-05-20",
+      "customer": {
+        "name": "Yoga Studio Licht",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Social-Media-Betreuung Mai",
+          "quantity": 1,
+          "unitPriceCent": 64000,
+          "vatRate": 0
+        }
+      ],
+      "netCent": 64000,
+      "vatCent": 0,
+      "grossCent": 64000,
+      "payments": [
+        {
+          "date": "2025-06-02",
+          "amountCent": 64000
+        }
+      ],
+      "kleinunternehmer": true,
+      "deliveryDate": "2025-05-31",
+      "note": "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet."
+    },
+    {
+      "id": "B-03",
+      "kind": "invoice",
+      "number": "RE-2025-0003",
+      "issueDate": "2025-09-10",
+      "customer": {
+        "name": "Bäckerei Sommer",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Webentwicklung (Stunden)",
+          "quantity": 34.5,
+          "unitPriceCent": 6595,
+          "vatRate": 0
+        }
+      ],
+      "netCent": 227528,
+      "vatCent": 0,
+      "grossCent": 227528,
+      "payments": [
+        {
+          "date": "2025-09-30",
+          "amountCent": 227528
+        }
+      ],
+      "kleinunternehmer": true,
+      "deliveryDate": "2025-09-05",
+      "note": "34,5 × 65,95 € = 2.275,275 € → 2.275,28 €. Gemäß § 19 UStG wird keine Umsatzsteuer berechnet."
+    },
+    {
+      "id": "B-04",
+      "kind": "invoice",
+      "number": "RE-2025-0004",
+      "issueDate": "2025-11-12",
+      "customer": {
+        "name": "Feinkost Aydın",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Online-Shop Einrichtung, Festpreis",
+          "quantity": 1,
+          "unitPriceCent": 348000,
+          "vatRate": 0
+        }
+      ],
+      "netCent": 348000,
+      "vatCent": 0,
+      "grossCent": 348000,
+      "payments": [
+        {
+          "date": "2025-11-28",
+          "amountCent": 348000
+        }
+      ],
+      "kleinunternehmer": true,
+      "deliveryDate": "2025-11-07",
+      "note": "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet."
+    },
+    {
+      "id": "B-05",
+      "kind": "expense",
+      "issueDate": "2025-01-20",
+      "vendor": {
+        "name": "Papeterie Kunz",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Büromaterial",
+          "quantity": 1,
+          "unitPriceCent": 3000,
+          "vatRate": 19,
+          "euerKz": "229"
+        }
+      ],
+      "netCent": 3000,
+      "vatCent": 570,
+      "grossCent": 3570,
+      "payments": [
+        {
+          "date": "2025-01-20",
+          "amountCent": 3570
+        }
+      ]
+    },
+    {
+      "id": "B-06",
+      "kind": "expense",
+      "issueDate": "2025-02-03",
+      "vendor": {
+        "name": "Fachbuchhandlung Lehmann",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Fachbuch Barrierefreies Webdesign",
+          "quantity": 1,
+          "unitPriceCent": 2794,
+          "vatRate": 7,
+          "euerKz": "229"
+        }
+      ],
+      "netCent": 2794,
+      "vatCent": 196,
+      "grossCent": 2990,
+      "payments": [
+        {
+          "date": "2025-02-03",
+          "amountCent": 2990
+        }
+      ]
+    },
+    {
+      "id": "B-07",
+      "kind": "expense",
+      "issueDate": "2025-03-18",
+      "vendor": {
+        "name": "Technikhaus Schmidt",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Notebook (Anlagegut)",
+          "quantity": 1,
+          "unitPriceCent": 121008,
+          "vatRate": 19,
+          "euerKz": "AV"
+        }
+      ],
+      "netCent": 121008,
+      "vatCent": 22992,
+      "grossCent": 144000,
+      "payments": [
+        {
+          "date": "2025-03-18",
+          "amountCent": 144000
+        }
+      ],
+      "asset": {
+        "name": "Notebook",
+        "group": "office",
+        "method": "linear",
+        "acquiredOn": "2025-03-18",
+        "costCent": 144000,
+        "includedVatCent": 22992,
+        "usefulLifeYears": 3
+      }
+    },
+    {
+      "id": "B-08",
+      "kind": "expense",
+      "issueDate": "2025-04-07",
+      "vendor": {
+        "name": "DesignSuite Ltd., Dublin",
+        "country": "IE"
+      },
+      "reverseCharge": "intra_eu",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Jahreslizenz Designsoftware (Vorauszahlung)",
+          "quantity": 1,
+          "unitPriceCent": 24000,
+          "vatRate": 0,
+          "euerKz": "228"
+        }
+      ],
+      "netCent": 24000,
+      "vatCent": 0,
+      "grossCent": 24000,
+      "payments": [
+        {
+          "date": "2025-04-07",
+          "amountCent": 24000
+        }
+      ],
+      "note": "§ 13b Abs. 1 und 5 UStG: die Kleinunternehmerin schuldet 19 %, ohne Vorsteuerabzug."
+    },
+    {
+      "id": "B-09",
+      "kind": "expense",
+      "issueDate": "2025-06-16",
+      "vendor": {
+        "name": "Druckerei Weber",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Visitenkarten und Flyer",
+          "quantity": 1,
+          "unitPriceCent": 15000,
+          "vatRate": 19,
+          "euerKz": "224"
+        }
+      ],
+      "netCent": 15000,
+      "vatCent": 2850,
+      "grossCent": 17850,
+      "payments": [
+        {
+          "date": "2025-06-16",
+          "amountCent": 17850
+        }
+      ]
+    },
+    {
+      "id": "B-10",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-07-10",
+      "amountCent": 4560,
+      "taxType": "vat",
+      "periodYear": 2025,
+      "periodQuarter": 2,
+      "booksInPriorYear": false,
+      "note": "Zahllast der Voranmeldung Q2/2025 (§ 13b)."
+    },
+    {
+      "id": "B-11",
+      "kind": "transaction",
+      "type": "private_withdrawal",
+      "paidAt": "2025-06-30",
+      "amountCent": 100000
+    }
+  ],
+  "expected": {
+    "euerGeneral": {
+      "103": 2,
+      "104": 1,
+      "120": 2
+    },
+    "euer": {
+      "111": 824528,
+      "122": 100000,
+      "130": 40000,
+      "159": 824528,
+      "186": 4560,
+      "199": 92970,
+      "219": 731558,
+      "224": 17850,
+      "228": 24000,
+      "229": 6560,
+      "290": 731558,
+      "293": 731558
+    },
+    "aveur": [
+      {
+        "zeile": 48,
+        "kz": "410",
+        "cents": 144000
+      },
+      {
+        "zeile": 50,
+        "kz": "412",
+        "cents": 144000
+      },
+      {
+        "zeile": 52,
+        "kz": "414",
+        "cents": 40000
+      },
+      {
+        "zeile": 54,
+        "kz": "416",
+        "cents": 104000
+      },
+      {
+        "zeile": 63,
+        "kz": "490",
+        "cents": 40000
+      }
+    ],
+    "ustva": {
+      "Q2": {
+        "46": 240,
+        "47": 4560,
+        "48": 640,
+        "83": 4560,
+        "zeile37": 4560,
+        "zeile45": 4560
+      }
+    },
+    "vatReturn": {
+      "236": 8245,
+      "816": 4560,
+      "820": 0,
+      "846": 240,
+      "847": 4560,
+      "zeile107": 4560,
+      "zeile108": 4560,
+      "zeile111": 4560,
+      "zeile116": 4560,
+      "zeile119": 4560
+    },
+    "zm": {},
+    "kleinunternehmer": {
+      "gesamtumsatz2025Cent": 824528,
+      "gesamtumsatz2024Cent": 1840000,
+      "staysKleinunternehmer2025": true,
+      "eligible2026": true
+    }
+  },
+  "alternatives": [
+    {
+      "path": "ustva.Q2.48",
+      "value": null,
+      "assumption": "Die Voranmeldung nennt nur die § 13b-Steuer; die steuerfreien Umsätze nach § 19 Abs. 1 UStG (640) stehen nicht in Kz 48."
+    },
+    {
+      "path": "euer.228",
+      "value": 0,
+      "assumption": "Software-Lizenz als übrige Betriebsausgabe (Kz 183 = 240,00) statt laufende EDV-Kosten."
+    },
+    {
+      "path": "aveur",
+      "value": null,
+      "assumption": "Notebook unter „Andere“ (Kz 420 ff.) statt „Büroausstattung“; 490 und Kz 130 unverändert."
+    }
+  ]
+}
