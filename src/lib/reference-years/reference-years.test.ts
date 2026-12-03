@@ -54,14 +54,14 @@ const ADOPTED_ALTERNATIVES: { mandant: Mandant; path: string; matching: string; 
 type Skipped = { mandant: Mandant; field: string; reason: string };
 
 /** Fields the form computes from compared Kennzahlen and Zettel has no field for. They are not compared. */
-const COMPUTED_BY_THE_FORM: Skipped[] = (["A", "B"] as const).flatMap((mandant) => [
+const COMPUTED_BY_THE_FORM: Skipped[] = [
   {
-    mandant,
+    mandant: "A",
     field: "ustva.*.81_steuer",
     reason: "ELSTER rechnet die Steuer zu Kz 81 aus der Bemessungsgrundlage; Zettel zeigt die Summe der Umsatzsteuer (Zeile 37), die verglichen wird.",
   },
-  { mandant, field: "ustva.*.86_steuer", reason: "Wie die Steuer zu Kz 81." },
-]);
+  { mandant: "A", field: "ustva.*.86_steuer", reason: "Wie die Steuer zu Kz 81." },
+];
 
 /** Sum lines Zettel could show but leaves out. They are not compared; the test asserts Zettel does not show them. */
 const NOT_SHOWN: Skipped[] = [
