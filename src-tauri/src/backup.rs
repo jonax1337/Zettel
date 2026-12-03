@@ -79,7 +79,9 @@ const PASSWORD_REQUIRED: &str = "password_required";
 /// basis, filing period, number counters) feed the figures of past periods
 /// and point at each other partly without declared references, so they only
 /// come back together, with a full restore. Customers stand alone: issued
-/// invoices, reports and exports read each invoice's customer snapshot.
+/// invoices keep the customer snapshot they were issued with, which the ZM and
+/// the DATEV export read; only the XRechnung export fills a Leitweg-ID or
+/// e-mail address missing from it from the current customer.
 const CUSTOMERS_TABLE: &str = "customers";
 /// The column through which invoices, offers, recurring invoices and projects
 /// point at their customer.
@@ -723,11 +725,21 @@ fn extract_backup(zip_path: &Path, pending_root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A missing mode file comes from a version that only knew full restores. An
-/// unreadable one is not guessed at: restoring more or less than the user
-/// chose is worse than restoring nothing, so the caller discards it.
-fn read_staged_restore(data_dir: &Path) -> Result<StagedRestore, String> {
-    let json = match fs::read_to_string(data_dir.join(RESTORE_MODE_FILE)) {
+/// Why the mode file of a staged restore cannot be used.
+#[derive(Debug)]
+enum StagedRestoreError {
+    /// Reading the file failed; it may well succeed at the next start.
+    Unreadable(String),
+    /// The file holds no restore this version understands. It is not guessed
+    /// at: restoring more or less than the user chose is worse than restoring
+    /// nothing, so the caller discards it.
+    Invalid(String),
+}
+
+/// A missing mode file comes from a version that only knew full restores
+/// (0.2.0 to 0.3.0).
+fn read_staged_restore(data_dir: &Path) -> Result<StagedRestore, StagedRestoreError> {
+    let json = match fs::read(data_dir.join(RESTORE_MODE_FILE)) {
         Ok(json) => json,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Ok(StagedRestore {
@@ -736,9 +748,14 @@ fn read_staged_restore(data_dir: &Path) -> Result<StagedRestore, String> {
                 documents_root: None,
             })
         }
-        Err(e) => return Err(format!("{RESTORE_MODE_FILE}: {e}")),
+        Err(e) => {
+            return Err(StagedRestoreError::Unreadable(format!(
+                "{RESTORE_MODE_FILE}: {e}"
+            )))
+        }
     };
-    serde_json::from_str(&json).map_err(|e| format!("{RESTORE_MODE_FILE}: {e}"))
+    serde_json::from_slice(&json)
+        .map_err(|e| StagedRestoreError::Invalid(format!("{RESTORE_MODE_FILE}: {e}")))
 }
 
 /// Drops a staged restore that will not be applied, so the (possibly
@@ -788,25 +805,36 @@ fn apply_pending_full_restore(data_dir: &Path, config_dir: &Path, documents_dir:
     }
     let staged = match read_staged_restore(data_dir) {
         Ok(staged) => staged,
-        Err(e) => {
+        Err(StagedRestoreError::Unreadable(e)) => {
+            eprintln!("[backup] staged restore kept for the next start: {e}");
+            return;
+        }
+        Err(StagedRestoreError::Invalid(e)) => {
             eprintln!("[backup] discarding the staged restore: {e}");
             clear_pending(data_dir);
             return;
         }
     };
-    // Partial restore is triggered post-init by the frontend.
+    // The frontend applies a partial restore right after staging it, in the
+    // same session. One found at startup is left over from a session that
+    // ended in between, or from an older version whose selection this one
+    // refuses; it goes together with the (possibly decrypted) backup.
     if matches!(staged.mode, RestoreMode::Partial { .. }) {
+        clear_pending(data_dir);
         return;
     }
 
     let target = staged.resolve_target(data_dir, config_dir);
     let pending_db = pending_root.join(DB_ENTRY);
     if pending_db.is_file() {
+        // The previous DB stays in place and points at the previous PDFs, so
+        // they are not overwritten; the next start tries again.
         if let Err(e) = place_restored_db(&pending_db, &target) {
             eprintln!(
-                "[backup] could not place restored DB at {}: {e}",
+                "[backup] could not place restored DB at {}, keeping the staged restore: {e}",
                 target.display()
             );
+            return;
         }
     }
     let documents_root = staged.resolve_documents_root(data_dir, documents_dir);
@@ -894,7 +922,8 @@ pub async fn apply_pending_partial_restore(app: AppHandle) -> Result<(), String>
 /// frontend stages again for each attempt, and a failed one must not leave
 /// the (possibly decrypted) backup behind in the app-data dir. A selection
 /// staged by an older version that this one no longer restores on its own is
-/// refused the same way, before the DB is touched.
+/// refused the same way, before the DB is touched. Only a mode file that
+/// cannot be read at all stays, for the next start to deal with.
 fn apply_partial_restore(data_dir: &Path, config_dir: &Path) -> Result<(), String> {
     let pending_root = data_dir.join(PENDING_DIR);
     if !data_dir.join(PENDING_MARKER).exists() || !pending_root.is_dir() {
@@ -902,7 +931,12 @@ fn apply_partial_restore(data_dir: &Path, config_dir: &Path) -> Result<(), Strin
     }
     let staged = match read_staged_restore(data_dir) {
         Ok(staged) => staged,
-        Err(e) => {
+        Err(StagedRestoreError::Unreadable(e)) => {
+            return Err(format!(
+                "Die vorbereitete Wiederherstellung ließ sich nicht lesen ({e})."
+            ));
+        }
+        Err(StagedRestoreError::Invalid(e)) => {
             clear_pending(data_dir);
             return Err(format!(
                 "Die vorbereitete Wiederherstellung war unlesbar und wurde verworfen ({e})."
@@ -1658,12 +1692,12 @@ mod tests {
         for selection in legacy_selections {
             let mode = format!(r#"{{"mode":"partial","sections":{selection}}}"#);
             let pending = stage_as_written(&dirs, &mode, &backup);
-
-            apply_pending_full_restore(&dirs.data, &dirs.config, None);
-            assert!(pending.is_dir(), "startup applied {selection}");
             let err = apply_partial_restore(&dirs.data, &dirs.config).unwrap_err();
-
             assert_eq!(err, CUSTOMERS_ONLY, "{selection}");
+            assert!(!pending.exists(), "{selection}");
+
+            let pending = stage_as_written(&dirs, &mode, &backup);
+            apply_pending_full_restore(&dirs.data, &dirs.config, None);
             assert!(!pending.exists(), "{selection}");
             assert!(!dirs.data.join(PENDING_MARKER).exists(), "{selection}");
             assert_eq!(rows_outside(&live, &[]), before, "{selection}");
@@ -2494,13 +2528,77 @@ mod tests {
     }
 
     #[test]
-    fn full_restore_leaves_a_pending_partial_restore_alone() {
+    fn a_partial_restore_found_at_startup_is_stale_and_cleared() {
         let dirs = AppDirs::new("partial-pending");
-        let pending = dirs.stage(partial(sections(true, false, false)), None);
+        let live = dirs.config.join("zettel.db");
+        create_db(&live, "live");
+        let pending = dirs.stage(partial(sections(true, false, false)), Some(live.clone()));
+        create_db(&pending.join(DB_ENTRY), "backup");
 
         apply_pending_full_restore(&dirs.data, &dirs.config, None);
 
+        assert_eq!(tag_of(&live, "customers"), "live");
+        assert!(!pending.exists());
+        assert!(!dirs.data.join(PENDING_MARKER).exists());
+        assert!(!dirs.data.join(RESTORE_MODE_FILE).exists());
+    }
+
+    #[test]
+    fn a_mode_file_that_cannot_be_read_keeps_the_staged_restore_for_the_next_start() {
+        let dirs = AppDirs::new("mode-file-io-error");
+        let live = dirs.config.join("zettel.db");
+        fs::write(&live, b"live").unwrap();
+        let pending = dirs.stage(RestoreMode::Full, Some(live.clone()));
+        fs::write(pending.join(DB_ENTRY), b"restored").unwrap();
+        fs::remove_file(dirs.data.join(RESTORE_MODE_FILE)).unwrap();
+        fs::create_dir(dirs.data.join(RESTORE_MODE_FILE)).unwrap();
+
+        apply_pending_full_restore(&dirs.data, &dirs.config, None);
+        let err = apply_partial_restore(&dirs.data, &dirs.config).unwrap_err();
+
+        assert!(err.contains("nicht lesen"), "{err}");
+        assert_eq!(fs::read(&live).unwrap(), b"live");
+        assert!(pending.join(DB_ENTRY).is_file());
         assert!(dirs.data.join(PENDING_MARKER).exists());
-        assert!(pending.is_dir());
+    }
+
+    #[test]
+    fn a_full_restore_whose_db_cannot_be_placed_keeps_the_pdfs_and_the_staging() {
+        let dirs = AppDirs::new("full-restore-unplaceable");
+        let blocker = dirs.root.path().join("not-a-dir");
+        fs::write(&blocker, b"file").unwrap();
+        let pending = dirs.stage(RestoreMode::Full, Some(blocker.join("zettel.db")));
+        fs::write(pending.join(DB_ENTRY), b"restored").unwrap();
+        write_file(&pending.join("Angebote/AN-1.pdf"), b"restored offer");
+        write_file(
+            &dirs.documents.join("Zettel/Angebote/AN-1.pdf"),
+            b"live offer",
+        );
+
+        apply_pending_full_restore(&dirs.data, &dirs.config, Some(&dirs.documents));
+
+        assert_eq!(
+            fs::read(dirs.documents.join("Zettel/Angebote/AN-1.pdf")).unwrap(),
+            b"live offer"
+        );
+        assert!(pending.join(DB_ENTRY).is_file());
+        assert!(dirs.data.join(PENDING_MARKER).exists());
+    }
+
+    #[test]
+    fn a_restore_staged_without_a_mode_file_is_applied_in_full() {
+        let dirs = AppDirs::new("restore-without-mode-file");
+        let live = dirs.config.join("zettel.db");
+        fs::write(&live, b"old").unwrap();
+        let pending = dirs.data.join(PENDING_DIR);
+        fs::create_dir_all(&pending).unwrap();
+        fs::write(pending.join(DB_ENTRY), b"restored").unwrap();
+        fs::write(dirs.data.join(PENDING_MARKER), b"pending").unwrap();
+
+        apply_pending_full_restore(&dirs.data, &dirs.config, None);
+
+        assert_eq!(fs::read(&live).unwrap(), b"restored");
+        assert!(!pending.exists());
+        assert!(!dirs.data.join(PENDING_MARKER).exists());
     }
 }
