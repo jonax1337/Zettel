@@ -238,6 +238,7 @@ Die Bemessungsgrundlagen werden für das Jahr einmal abgeschnitten, nicht als Su
 | 37 | – | 2.461,10 | Summe der Steuer |
 | 65 | 846 | 360 | A-15 |
 | 65 | 847 | 68,40 | |
+| 68 | – | 68,40 | Summe der Steuer aus § 13b (Kz 847 + 874 + 878; 874 und 878 leer), zu übertragen in Zeile 107 |
 | 74 | 721 | 3.150 | A-04 |
 | 79 | 320 | 661,34 | Vorsteuer der vier Quartale: 22,40 + 366,80 + 207,29 + 64,85 |
 | 83 | 467 | 68,40 | |
@@ -364,6 +365,7 @@ Abzugeben, weil die Kleinunternehmerin Steuer nach § 13b Abs. 5 UStG zu entrich
 | 48 | 236 | 8.245 | steuerfreie Umsätze nach § 19 Abs. 1 UStG, im Jahr der Ausführung: 8.245,28 ([USt 2 A] Zeile 48 verlangt die Angabe, wenn die Erklärung nach § 18 Abs. 4a UStG abzugeben ist) |
 | 65 | 846 | 240 | B-08 |
 | 65 | 847 | 45,60 | |
+| 68 | – | 45,60 | Summe der Steuer aus § 13b (nur Kz 847), zu übertragen in Zeile 107 |
 | 107 | – | 45,60 | aus Zeile 68 |
 | 108 | – | 45,60 | Zwischensumme |
 | 111 | – | 45,60 | keine Vorsteuer |
