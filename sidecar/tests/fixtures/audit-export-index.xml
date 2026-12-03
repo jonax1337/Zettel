@@ -709,6 +709,11 @@
           <Numeric/>
         </VariableColumn>
         <VariableColumn>
+          <Name>Steuersatz Reverse Charge</Name>
+          <Description>Prozent, den der Leistungsempfänger schuldet; nur bei Ausgaben mit Steuerschuldumkehr oder innergemeinschaftlichem Erwerb, sonst leer.</Description>
+          <Numeric/>
+        </VariableColumn>
+        <VariableColumn>
           <Name>Nettobetrag</Name>
           <Numeric>
             <Accuracy>2</Accuracy>

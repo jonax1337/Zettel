@@ -121,8 +121,10 @@ const loadExpenses = (expenses: Subquery) =>
 const loadExpenseItems = (expenses: Subquery) =>
   select<AuditExpenseItem>(
     `SELECT ei.expense_id, ei.position, ei.description, COALESCE(c.name, NULLIF(ei.category, '')) AS category,
-            c.euer_kz, ei.datev_account, ei.quantity, ei.unit, ei.unit_price, ei.vat_rate, ei.line_total
+            c.euer_kz, ei.datev_account, ei.quantity, ei.unit, ei.unit_price, ei.vat_rate, ei.line_total,
+            CASE WHEN e.is_reverse_charge = 1 THEN ei.reverse_charge_rate END AS reverse_charge_rate
      FROM expense_items ei
+     JOIN expenses e ON e.id = ei.expense_id
      LEFT JOIN expense_categories c ON c.id = ei.category_id
      WHERE ei.expense_id IN (${expenses.sql})
      ORDER BY ei.expense_id, ei.position`,

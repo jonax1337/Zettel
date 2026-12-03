@@ -180,17 +180,17 @@ async function seed() {
   const draft = await invoice([YEAR, 5, 2], [[1, 10_000, 19]], false);
   await cancelInvoice(await invoice([YEAR, 5, 3], [[1, 10_000, 19]], false)); // discarded draft: cancelled, still without a number
 
-  const expense = (issue: Ymd, categoryId = 1, description = "Papier") =>
+  const expense = (issue: Ymd, categoryId = 1, description = "Papier", reverseChargeType: "none" | "intra_eu" = "none") =>
     createExpense({
       number: "R-1",
       vendorId,
       issueDate: at(...issue),
       dueDate: null,
       notes: null,
-      reverseChargeType: "none",
+      reverseChargeType,
       supplyKind: "services",
       pdfPath: null,
-      items: [{ description, category: null, categoryId, datevAccount: null, quantity: 1, unit: "Stk", unitPrice: 10_000, vatRate: 19 }],
+      items: [{ description, category: null, categoryId, datevAccount: null, quantity: 1, unit: "Stk", unitPrice: 10_000, vatRate: 19, reverseChargeRate: 7 }],
     });
 
   const paidInYear = await expense([YEAR, 2, 3]);
@@ -205,6 +205,8 @@ async function seed() {
   await payExpenseInFull(earlier, at(YEAR - 1, 7, 1));
   const [assetCategory] = rows<{ id: number }>("SELECT id FROM expense_categories WHERE name = ?", ASSET_CATEGORY);
   await expense([YEAR, 4, 4], assetCategory.id, "Notebook");
+  // The item rows default to 19 % (here set to 7 %); only the reverse-charge expense owes it.
+  await expense([YEAR, 9, 9], 1, "Lizenz", "intra_eu");
 
   const asset = (name: string, acquiredOn: number) =>
     createAsset({
@@ -450,7 +452,7 @@ describe("what a year of the Datenüberlassung holds", () => {
     await seed();
     const { records } = await delivery();
 
-    expect(records("Ausgaben.csv").map((e) => e["Belegdatum"])).toEqual(["05.11.2024", "03.02.2025", "04.04.2025", "30.12.2025"]);
+    expect(records("Ausgaben.csv").map((e) => e["Belegdatum"])).toEqual(["05.11.2024", "03.02.2025", "04.04.2025", "09.09.2025", "30.12.2025"]);
     expect(records("Ausgabenzahlungen.csv").map((p) => [p["Zahlungsdatum"], p["Betrag"]])).toEqual([
       ["10.02.2025", "116,62"],
       ["01.03.2025", "119,00"],
@@ -468,6 +470,16 @@ describe("what a year of the Datenüberlassung holds", () => {
 
     expect([text(notebook["Kategorie"]), text(notebook["EÜR-Zuordnung"])]).toEqual([ASSET_CATEGORY, "AV"]);
     expect(text(paper["EÜR-Zuordnung"])).toMatch(/^\d{3}$/);
+  });
+
+  it("writes the reverse-charge rate of a position only for an expense that owes the tax", async () => {
+    await seed();
+    const { records } = await delivery();
+
+    const positions = records("Ausgabenpositionen.csv");
+    const rateOf = (description: string) => positions.find((p) => text(p["Beschreibung"]) === description)!["Steuersatz Reverse Charge"];
+
+    expect([rateOf("Lizenz"), rateOf("Papier"), rateOf("Notebook")]).toEqual(["7", "", ""]);
   });
 
   it("writes the vendor as it was on the expense", async () => {

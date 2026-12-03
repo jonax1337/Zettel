@@ -146,6 +146,8 @@ export type AuditExpenseItem = {
   unit_price: number;
   vat_rate: number;
   line_total: number;
+  /** Only set on a reverse-charge expense; the column holds a default on every other item. */
+  reverse_charge_rate: number | null;
 };
 
 export type AuditExpensePayment = {
@@ -519,6 +521,7 @@ function expenseItemTable(): TableSpec<AuditExpenseItem> {
       col("Einheit", TEXT, (r) => r.unit),
       col("Einzelpreis", MONEY, (r) => r.unit_price),
       col("Steuersatz", INTEGER, (r) => r.vat_rate, "Prozent"),
+      col("Steuersatz Reverse Charge", INTEGER, (r) => r.reverse_charge_rate, "Prozent, den der Leistungsempfänger schuldet; nur bei Ausgaben mit Steuerschuldumkehr oder innergemeinschaftlichem Erwerb, sonst leer."),
       col("Nettobetrag", MONEY, (r) => r.line_total),
     ],
     foreignKeys: [foreignKey("Ausgaben-ID", EXPENSE_TABLE)],
