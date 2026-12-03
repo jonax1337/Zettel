@@ -2298,6 +2298,16 @@ mod tests {
     }
 
     #[test]
+    fn a_full_restore_staged_by_an_older_version_stays_a_full_restore() {
+        let dirs = AppDirs::new("legacy-full-mode-file");
+        fs::write(dirs.data.join(RESTORE_MODE_FILE), r#"{"mode":"full"}"#).unwrap();
+
+        let staged = read_staged_restore(&dirs.data).unwrap();
+
+        assert_eq!(staged.mode, RestoreMode::Full);
+    }
+
+    #[test]
     fn placing_a_missing_staged_db_keeps_the_live_db_in_place() {
         let dir = TempDir::new("place-db-failure");
         let live = dir.path().join("zettel.db");

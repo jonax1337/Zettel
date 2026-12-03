@@ -7,6 +7,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
   ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
 }));
 
+import { loadInvoicesForExport } from "$lib/db/invoices";
 import { listZmFilings, recordZmFiling } from "$lib/db/zm-filings";
 import { toUnix } from "$lib/utils/date";
 import { loadUstvaPeriod } from "./ustva";
@@ -259,6 +260,19 @@ describe("with the database", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  // A partial restore may replace the customer rows (backup.rs, restore_customers); issued invoices must not follow.
+  it("takes the customer of an issued invoice from its snapshot, for the ZM and the DATEV export", async () => {
+    seedInvoice({ issuedAt: at(2026, 1, 15), net: 100_000 });
+    const load = () =>
+      Promise.all([loadZmReport(quarter(2026, 1)), loadInvoicesForExport(at(2026, 1, 1), at(2026, 3, 31))]);
+    const before = await load();
+
+    db().exec("UPDATE customers SET name = 'Anderer Kunde', vat_id = 'FR12345678901' WHERE id = 1");
+
+    expect(await load()).toEqual(before);
+    expect(before[1][0]).toMatchObject({ customerName: "EU Kunde", customerVatId: "ATU12345678" });
   });
 
   it("converts foreign currency with the frozen EUR total and counts a Storno negative", async () => {
