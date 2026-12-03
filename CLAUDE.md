@@ -65,6 +65,11 @@ Eine neue Migration `000N_<name>.sql` heißt **immer vier Stellen gleichzeitig a
 - **PDF-Vorschau** (`generate_preview` im Sidecar, `src/lib/sidecar/pdf-preview.ts`) gibt es für Rechnungs-, Stornorechnungs- und Angebotsentwürfe. Sie fixiert nichts: keine Nummer (der DRAFT-Platzhalter bleibt), kein Siegel, kein Audit-Eintrag, keine Archivierung oder Versionierung, kein XML, kein PDF/A, kein Zahlungs-QR, „ENTWURF“ auf jeder Seite, Einstellungen werden gelesen, nicht angelegt. Die **No-Write-Garantie** sichert `src/lib/sidecar/pdf-preview.test.ts` gegen eine echte DB (nichts ändert sich, zur Kontrolle ändert das echte Ausstellen sie). Wer die Vorschau erweitert, hält den Test grün und fügt keinen Schreibzugriff hinzu.
 - Die Datei liegt im **Cache-Ordner der App** (`fs_export.rs`: `<app_cache_dir>/pdf-preview/Vorschau-<Art>-<id>.pdf`), nie im Dokumente-Root (sonst landet ein Nicht-Beleg in PDF-Ordnern, Versionen und Backups; `preview_dir` lehnt das ab). Pro Dokument eine Datei, beim App-Start und -Ende gelöscht (`clear_pdf_previews`); `open_pdf_preview` öffnet nur Vorschaudateien. „Daten löschen“ räumt die Vorschauen ebenfalls (Command `discard_pdf_previews`). Ein verworfener Entwurf bietet die Vorschau statt PDF-Erzeugung und Mail an. Blatt und Vorschau zeigen die Kundendaten, die das Ausstellen als Snapshot nähme (`shown-document.ts`).
 
+## Datenüberlassung (Z3)
+- **Export für die Betriebsprüfung** (`YearEndReport.svelte` → `lib/reports/audit-export.ts`, Generator in `lib/export/gdpdu/`): `index.xml` im Beschreibungsstandard (v1.6) plus eine CSV je Tabelle, gepackt vom Rust-Command `write_year_archive` (nur Texte, keine Belege). Eine Spaltenbeschreibung (`TableSpec` in `standard.ts`) erzeugt CSV und `index.xml` zugleich; eine neue Tabelle oder Spalte steht nur in `tables.ts` (und `load.ts`), nicht in zwei Formaten. Schlüsselspalten stehen vor allen anderen (DTD), Beschreibungen höchstens 255 Zeichen (Test).
+- Beträge sind exakte Dezimalwerte aus Cent (`formatScaled`, BigInt), nie float. UTF-8 ohne BOM, `;`, Dezimalkomma, Datum TT.MM.JJJJ; der Standard kennt kein Maskierungszeichen, `"` im Text wird `'`.
+- **Die DTD `gdpdu-01-09-2004.dtd` (Audicon GmbH) nie ins Repo und nie in den Export legen**; `index.xml` verweist nur darauf. `sidecar/tests/fixtures/audit-export-index.xml` wird von `audit-export.test.ts` Byte für Byte gegen den Generator geprüft (bei Änderung neu erzeugen), `test_audit_export_index.py` prüft sie strukturell und gegen die DTD, wenn `ZETTEL_GDPDU_DTD` oder die git-ignorierte Datei `sidecar/tests/fixtures/gdpdu-01-09-2004.dtd` vorhanden ist.
+
 ## Zeiterfassung
 Abrechnung legt zuerst den Rechnungsentwurf an und beansprucht die Zeiteinträge dann per **bedingtem UPDATE** (`invoice_id IS NULL`), damit ein Eintrag nicht doppelt abgerechnet wird. Einträge werden nur frei, wenn der Entwurf gelöscht bzw. verworfen wird; ein verworfener Entwurf lässt sich nicht wieder öffnen.
 
@@ -125,6 +130,7 @@ Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Rei
 - Kein Tesseract und kein anderes mitgeliefertes OCR; Texterkennung für Belege nur über das Betriebssystem (Roadmap 2.4).
 - ERiC (ELSTER-Bibliothek) und Material aus seinem Doku-Paket (Schemas, Beispiele, Finanzamtsliste) nie ins Repo: Der Lizenzvertrag erlaubt die Auslieferung im Installer, aber keine Unterlizenz (`docs/roadmap-1.0.md`, Abschnitt ELSTER). Die Hersteller-ID kommt als Build-Secret, nicht in den Code.
 - Kein SMTP; Versand nur per Übergabe an das Mail-Programm (`mail.rs`).
+- Die DTD des Beschreibungsstandards (`gdpdu-01-09-2004.dtd`) nie committen oder in den Export legen.
 - Inhalt einer geshippten Migration niemals nachträglich ändern.
 - Niemals ein neues `WebviewWindow` für Formulare öffnen.
 
