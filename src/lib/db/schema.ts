@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
 
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(), // singleton, always 1
@@ -339,6 +340,8 @@ export const recurringExpenseItems = sqliteTable("recurring_expense_items", {
   unit: text("unit").notNull().default("Stk"),
   unitPrice: integer("unit_price").notNull().default(0),
   vatRate: integer("vat_rate").notNull().default(19),
+  /** Rate the recipient owes on a reverse-charge position. */
+  reverseChargeRate: integer("reverse_charge_rate").$type<ReverseChargeRate>().notNull().default(19),
 });
 
 export type RecurringExpense = typeof recurringExpenses.$inferSelect;
@@ -482,6 +485,8 @@ export const expenseItems = sqliteTable("expense_items", {
   unitPrice: integer("unit_price").notNull().default(0),
   vatRate: integer("vat_rate").notNull().default(19),
   lineTotal: integer("line_total").notNull().default(0),
+  /** Rate the recipient owes on a reverse-charge position. */
+  reverseChargeRate: integer("reverse_charge_rate").$type<ReverseChargeRate>().notNull().default(19),
 });
 
 export type Vendor = typeof vendors.$inferSelect;

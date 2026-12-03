@@ -6,6 +6,7 @@ import {
   endOfDayUnix,
   fiscalYearStart,
   resolveItemAccounts,
+  resolveReverseChargeItemAccounts,
 } from "./datev-export";
 
 const hosting = {
@@ -94,6 +95,31 @@ describe("resolveItemAccounts", () => {
     const original = { categoryId: 1, datevAccount: null };
     resolveItemAccounts([original], categories, "SKR03");
     expect(original.datevAccount).toBeNull();
+  });
+});
+
+describe("resolveReverseChargeItemAccounts", () => {
+  it("takes the Kennzahl of the category but not its account", () => {
+    const software = { id: 3, name: "Software", datevAccountSkr03: "4806", datevAccountSkr04: "6815", euerKz: "229" } as ExpenseCategory;
+    const [item] = resolveReverseChargeItemAccounts([{ categoryId: 3, datevAccount: null }], new Map([[3, software]]), "SKR03");
+    expect(item).toEqual({ categoryId: 3, datevAccount: null, euerKz: "229" });
+  });
+
+  it("keeps an account entered on the item", () => {
+    const [item] = resolveReverseChargeItemAccounts([{ categoryId: 1, datevAccount: "4999" }], categories, "SKR03");
+    expect(item.datevAccount).toBe("4999");
+  });
+
+  it("drops an account that equals the account of the category, in either SKR", () => {
+    const items = [{ categoryId: 1, datevAccount: "4930" }];
+    expect(resolveReverseChargeItemAccounts(items, categories, "SKR03")[0].datevAccount).toBeNull();
+    expect(resolveReverseChargeItemAccounts(items, categories, "SKR04")[0].datevAccount).toBeNull();
+    expect(resolveReverseChargeItemAccounts([{ categoryId: 1, datevAccount: "6805" }], categories, "SKR04")[0].datevAccount).toBeNull();
+  });
+
+  it("keeps the account of an item without a category", () => {
+    const [item] = resolveReverseChargeItemAccounts([{ categoryId: null, datevAccount: "4930" }], categories, "SKR03");
+    expect(item).toEqual({ categoryId: null, datevAccount: "4930", euerKz: null });
   });
 });
 

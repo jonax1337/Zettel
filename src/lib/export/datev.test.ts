@@ -88,6 +88,29 @@ describe("buildDatevCsv (bookings)", () => {
     };
   }
 
+  function reverseChargeExpense(
+    type: "intra_eu" | "third_country",
+    kind: "goods" | "services",
+    isKleinunternehmer: boolean,
+    items: Array<Pick<ExpenseItem, "lineTotal" | "reverseChargeRate"> & { datevAccount?: string }>,
+  ) {
+    return {
+      expense: {
+        number: "ER-3",
+        internalNumber: "EX-2026-0003",
+        issueDate,
+        isReverseCharge: true,
+        reverseChargeType: type,
+        supplyKind: kind,
+        status: "open",
+      } as Expense,
+      items: items.map((item) => ({ vatRate: 0, datevAccount: null, ...item })) as ExpenseItem[],
+      vendorName: "Lieferant",
+      vendorVatId: "ATU12345678",
+      isKleinunternehmer,
+    };
+  }
+
   function bookingRows(csv: string): string[][] {
     return csv
       .replace(UTF8_BOM, "")
@@ -269,23 +292,100 @@ describe("buildDatevCsv (bookings)", () => {
     ["third_country", "services", true, "3145"],
     ["intra_eu", "goods", true, "3435"],
   ] as const)("books a reverse-charge expense (%s, %s, Kleinunternehmer %s) on account %s", (type, kind, ku, account) => {
-    const expense = {
-      expense: {
-        number: "ER-3",
-        internalNumber: "EX-2026-0003",
-        issueDate,
-        isReverseCharge: true,
-        reverseChargeType: type,
-        supplyKind: kind,
-        status: "open",
-      },
-      items: [{ lineTotal: 10000, vatRate: 0, datevAccount: null }],
-      vendorName: "Lieferant",
-      vendorVatId: "ATU12345678",
-      isKleinunternehmer: ku,
-    } as never;
+    const expense = reverseChargeExpense(type, kind, ku, [{ lineTotal: 10000, reverseChargeRate: 19 }]);
     const rows = bookingRows(buildDatevCsv({ expenses: [expense] }, opts, now));
     expect(rows.map((r) => [r[COLUMN_AMOUNT], r[COLUMN_ACCOUNT]])).toEqual([["100,00", account]]);
+  });
+
+  it.each([
+    ["intra_eu", "services", false, "3113", "5913"],
+    ["third_country", "services", false, "3115", "5915"],
+    ["intra_eu", "goods", false, "3420", "5420"],
+    ["intra_eu", "services", true, "3133", "5933"],
+    ["third_country", "services", true, "3135", "5935"],
+    ["intra_eu", "goods", true, "3430", "5430"],
+  ] as const)(
+    "books a reverse-charge position at 7 %% (%s, %s, Kleinunternehmer %s) on %s in SKR03 and %s in SKR04",
+    (type, kind, ku, skr03, skr04) => {
+      const expense = reverseChargeExpense(type, kind, ku, [{ lineTotal: 10000, reverseChargeRate: 7 }]);
+      const accountIn = (accounts: typeof SKR03) =>
+        bookingRows(buildDatevCsv({ expenses: [expense] }, { ...opts, accounts }, now)).map((r) => [r[COLUMN_AMOUNT], r[COLUMN_ACCOUNT]]);
+
+      expect(accountIn(SKR03)).toEqual([["100,00", skr03]]);
+      expect(accountIn(SKR04)).toEqual([["100,00", skr04]]);
+    },
+  );
+
+  it("books the positions of one reverse-charge expense on the account of their own rate", () => {
+    const expense = reverseChargeExpense("intra_eu", "services", false, [
+      { lineTotal: 10000, reverseChargeRate: 19 },
+      { lineTotal: 5000, reverseChargeRate: 7 },
+      { lineTotal: 2000, reverseChargeRate: 19 },
+    ]);
+    const rows = bookingRows(buildDatevCsv({ expenses: [expense] }, opts, now));
+
+    expect(rows.map((r) => [r[COLUMN_AMOUNT], r[COLUMN_ACCOUNT]])).toEqual([
+      ["50,00", "3113"],
+      ["120,00", "3123"],
+    ]);
+  });
+
+  it("books a position with an account entered on it there, whatever its rate", () => {
+    const expense = reverseChargeExpense("intra_eu", "services", false, [
+      { lineTotal: 10000, reverseChargeRate: 7, datevAccount: "4964" },
+    ]);
+    const rows = bookingRows(buildDatevCsv({ expenses: [expense] }, opts, now));
+
+    expect(rows.map((r) => r[COLUMN_ACCOUNT])).toEqual(["4964"]);
+  });
+});
+
+describe("buildDatevCsv (reverse-charge rate edge cases)", () => {
+  const now = new Date(2026, 4, 17, 12, 0, 0);
+  const issueDate = Math.floor(new Date(2026, 4, 10).getTime() / 1000);
+  const COLUMN_AMOUNT = 0;
+  const COLUMN_SOLL_HABEN = 1;
+  const COLUMN_ACCOUNT = 6;
+
+  function expenseOf(isReverseCharge: boolean, items: Array<Pick<ExpenseItem, "lineTotal" | "vatRate" | "reverseChargeRate">>) {
+    return {
+      expense: {
+        number: "ER-4",
+        internalNumber: "EX-2026-0004",
+        issueDate,
+        isReverseCharge,
+        reverseChargeType: isReverseCharge ? "intra_eu" : "none",
+        supplyKind: "services",
+        status: "open",
+      } as Expense,
+      items: items.map((item) => ({ datevAccount: null, ...item })) as ExpenseItem[],
+      vendorName: "Lieferant",
+      vendorVatId: null,
+      isKleinunternehmer: false,
+    };
+  }
+
+  function bookingRows(expense: ReturnType<typeof expenseOf>): string[][] {
+    return buildDatevCsv({ expenses: [expense] }, opts, now)
+      .replace(UTF8_BOM, "")
+      .split("\r\n")
+      .filter(Boolean)
+      .slice(2)
+      .map((line) => line.split(";"));
+  }
+
+  it("ignores the stored reverse-charge rate of an expense with invoiced VAT", () => {
+    const rows = bookingRows(expenseOf(false, [{ lineTotal: 10000, vatRate: 19, reverseChargeRate: 7 }]));
+
+    expect(rows.map((r) => [r[COLUMN_AMOUNT], r[COLUMN_ACCOUNT]])).toEqual([["119,00", String(SKR03.expense19)]]);
+  });
+
+  it("books a negative reverse-charge position at 7 % on the 7 % account against the Soll/Haben of a positive one", () => {
+    const positive = bookingRows(expenseOf(true, [{ lineTotal: 10000, vatRate: 0, reverseChargeRate: 7 }]));
+    const negative = bookingRows(expenseOf(true, [{ lineTotal: -10000, vatRate: 0, reverseChargeRate: 7 }]));
+
+    expect(negative.map((r) => [r[COLUMN_AMOUNT], r[COLUMN_ACCOUNT]])).toEqual([["100,00", "3113"]]);
+    expect(negative[0][COLUMN_SOLL_HABEN]).not.toBe(positive[0][COLUMN_SOLL_HABEN]);
   });
 });
 

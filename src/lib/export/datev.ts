@@ -20,11 +20,15 @@ import { bookingsForAsset, SKR03_ASSETS, SKR04_ASSETS, type AssetAccountMap } fr
 import { FLAT_RATE_TYPE_LABELS, flatRateReference } from "$lib/flat-rates/rules";
 import { allowsInputVat, splitByKz } from "$lib/reports/euer-deduction";
 import { isIncoming, TRANSACTION_KIND_LABELS, transactionReference } from "$lib/transactions/rules";
+import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { lineVatCent } from "$lib/utils/totals";
 import type { DiscountShare } from "$lib/tax/expense-discount";
 import { CSV_LINE_BREAK, UTF8_BOM } from "$lib/utils/csv";
 
 export { UTF8_BOM };
+
+/** The account of a reverse-charge purchase per rate: DATEV keeps one account for 19 % and one for 7 %. */
+type ReverseChargeAccounts = Record<ReverseChargeRate, number>;
 
 export type DatevAccountMap = {
   /** Sammel-Debitor (Forderungen aus Lieferungen und Leistungen). */
@@ -51,15 +55,18 @@ export type DatevAccountMap = {
   expense7: number;
   /** Aufwand ohne Vorsteuerabzug (z. B. Kleinunternehmer-Lieferant). */
   expenseExempt: number;
-  /** § 13b: sonstige Leistung eines im anderen EU-Land ansässigen Unternehmers, mit und ohne Vorsteuerabzug. */
-  expenseReverseChargeEu: number;
-  expenseReverseChargeEuNoInputVat: number;
-  /** § 13b: Leistung eines im Ausland (Drittland) ansässigen Unternehmers, mit und ohne Vorsteuerabzug. */
-  expenseReverseChargeThirdCountry: number;
-  expenseReverseChargeThirdCountryNoInputVat: number;
-  /** Innergemeinschaftlicher Erwerb zu 19 %, mit und ohne Vorsteuerabzug. */
-  expenseEuAcquisition: number;
-  expenseEuAcquisitionNoInputVat: number;
+  /**
+   * § 13b: sonstige Leistung eines im anderen EU-Land ansässigen Unternehmers, mit und ohne Vorsteuerabzug,
+   * je Steuersatz, den der Leistungsempfänger anwendet (19 % und 7 %).
+   */
+  expenseReverseChargeEu: ReverseChargeAccounts;
+  expenseReverseChargeEuNoInputVat: ReverseChargeAccounts;
+  /** § 13b: Leistung eines im Ausland (Drittland) ansässigen Unternehmers, mit und ohne Vorsteuerabzug, je Steuersatz. */
+  expenseReverseChargeThirdCountry: ReverseChargeAccounts;
+  expenseReverseChargeThirdCountryNoInputVat: ReverseChargeAccounts;
+  /** Innergemeinschaftlicher Erwerb, mit und ohne Vorsteuerabzug, je Steuersatz. */
+  expenseEuAcquisition: ReverseChargeAccounts;
+  expenseEuAcquisitionNoInputVat: ReverseChargeAccounts;
   /** Nicht abzugsfähiger Teil der Bewirtung (30 %). */
   entertainmentNondeductible: number;
   /** Erhaltene Skonti mit 19 % und 7 % Vorsteuer, und ohne Vorsteuer (Kleinunternehmer, § 15 Abs. 1a UStG). */
@@ -107,12 +114,12 @@ export const SKR03: DatevAccountMap = {
   expense19: 3400,
   expense7: 3300,
   expenseExempt: 3200,
-  expenseReverseChargeEu: 3123,
-  expenseReverseChargeEuNoInputVat: 3143,
-  expenseReverseChargeThirdCountry: 3125,
-  expenseReverseChargeThirdCountryNoInputVat: 3145,
-  expenseEuAcquisition: 3425,
-  expenseEuAcquisitionNoInputVat: 3435,
+  expenseReverseChargeEu: { 19: 3123, 7: 3113 },
+  expenseReverseChargeEuNoInputVat: { 19: 3143, 7: 3133 },
+  expenseReverseChargeThirdCountry: { 19: 3125, 7: 3115 },
+  expenseReverseChargeThirdCountryNoInputVat: { 19: 3145, 7: 3135 },
+  expenseEuAcquisition: { 19: 3425, 7: 3420 },
+  expenseEuAcquisitionNoInputVat: { 19: 3435, 7: 3430 },
   entertainmentNondeductible: 4654,
   discountReceived19: 3736,
   discountReceived7: 3731,
@@ -149,12 +156,12 @@ export const SKR04: DatevAccountMap = {
   expense19: 5400,
   expense7: 5300,
   expenseExempt: 5200,
-  expenseReverseChargeEu: 5923,
-  expenseReverseChargeEuNoInputVat: 5943,
-  expenseReverseChargeThirdCountry: 5925,
-  expenseReverseChargeThirdCountryNoInputVat: 5945,
-  expenseEuAcquisition: 5425,
-  expenseEuAcquisitionNoInputVat: 5435,
+  expenseReverseChargeEu: { 19: 5923, 7: 5913 },
+  expenseReverseChargeEuNoInputVat: { 19: 5943, 7: 5933 },
+  expenseReverseChargeThirdCountry: { 19: 5925, 7: 5915 },
+  expenseReverseChargeThirdCountryNoInputVat: { 19: 5945, 7: 5935 },
+  expenseEuAcquisition: { 19: 5425, 7: 5420 },
+  expenseEuAcquisitionNoInputVat: { 19: 5435, 7: 5430 },
   entertainmentNondeductible: 6644,
   discountReceived19: 5736,
   discountReceived7: 5731,
@@ -382,24 +389,28 @@ function bookingsForInvoice(input: DatevInvoiceInput, accounts: DatevAccountMap)
 }
 
 /**
- * The account of a reverse-charge purchase: by the kind of purchase, and without Vorsteuer when its date falls in
- * the time as Kleinunternehmer, who owes the tax but cannot deduct it.
+ * The account of a reverse-charge position: by the kind of purchase and the rate the recipient owes, and without
+ * Vorsteuer when its date falls in the time as Kleinunternehmer, who owes the tax but cannot deduct it.
  */
-function reverseChargeExpenseAccount(input: DatevExpenseInput, accounts: DatevAccountMap): number {
+function reverseChargeExpenseAccount(
+  input: DatevExpenseInput,
+  rate: ReverseChargeRate,
+  accounts: DatevAccountMap,
+): number {
   const { reverseChargeType, supplyKind } = input.expense;
   const noInputVat = input.isKleinunternehmer;
   if (reverseChargeType === "third_country") {
-    return noInputVat ? accounts.expenseReverseChargeThirdCountryNoInputVat : accounts.expenseReverseChargeThirdCountry;
+    return (noInputVat ? accounts.expenseReverseChargeThirdCountryNoInputVat : accounts.expenseReverseChargeThirdCountry)[rate];
   }
-  if (supplyKind === "goods") return noInputVat ? accounts.expenseEuAcquisitionNoInputVat : accounts.expenseEuAcquisition;
-  return noInputVat ? accounts.expenseReverseChargeEuNoInputVat : accounts.expenseReverseChargeEu;
+  if (supplyKind === "goods") return (noInputVat ? accounts.expenseEuAcquisitionNoInputVat : accounts.expenseEuAcquisition)[rate];
+  return (noInputVat ? accounts.expenseReverseChargeEuNoInputVat : accounts.expenseReverseChargeEu)[rate];
 }
 
-function expenseAccountFor(vatRate: number, input: DatevExpenseInput, accounts: DatevAccountMap): number {
-  if (input.expense.isReverseCharge) return reverseChargeExpenseAccount(input, accounts);
+function expenseAccountFor(item: DatevExpenseItem, input: DatevExpenseInput, accounts: DatevAccountMap): number {
+  if (input.expense.isReverseCharge) return reverseChargeExpenseAccount(input, item.reverseChargeRate, accounts);
   if (input.isKleinunternehmer) return accounts.expenseExempt;
-  if (vatRate === 19) return accounts.expense19;
-  if (vatRate === 7) return accounts.expense7;
+  if (item.vatRate === 19) return accounts.expense19;
+  if (item.vatRate === 7) return accounts.expense7;
   return accounts.expenseExempt;
 }
 
@@ -411,7 +422,7 @@ type ExpenseGroup = { key: string; account: number; gross: number };
  */
 function defaultExpenseAccount(item: DatevExpenseItem, input: DatevExpenseInput, accounts: DatevAccountMap): number {
   if (item.euerKz && !allowsInputVat(item.euerKz) && !input.expense.isReverseCharge) return accounts.expenseExempt;
-  return expenseAccountFor(item.vatRate, input, accounts);
+  return expenseAccountFor(item, input, accounts);
 }
 
 /**
