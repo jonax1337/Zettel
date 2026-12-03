@@ -6,6 +6,9 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Added
+- **Umsatzsteuer-Voranmeldung direkt an ELSTER senden.** Auswertungen → UStVA → „An ELSTER senden“ übermittelt die Voranmeldung über ERiC, die Schnittstelle der Steuerverwaltung, mit deiner ELSTER-Zertifikatsdatei (.pfx) und PIN; eine Berichtigung ebenso. „Prüfen“ lässt ERiC die Anmeldung vorher lokal prüfen und zeigt Fehler und Hinweise je Kennzahl. Vor dem ersten Versand zeigt Zettel die Datenschutzhinweise der Steuerverwaltung und lässt die Kenntnisnahme bestätigen. Nach dem Versand legt Zettel den Abgabevermerk mit Transferticket an und speichert das Übermittlungsprotokoll unter `Steuer/UStVA/<Jahr>/`. Zettel merkt sich den Pfad der Zertifikatsdatei, nie die PIN. Die XML-Datei für Mein ELSTER bleibt.
+
 ## [0.28.0]
 
 ### Added

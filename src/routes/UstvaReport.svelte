@@ -3,7 +3,13 @@
   import { Button, Field, Input, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import { loadSettings } from "$lib/db/queries";
   import type { Settings } from "$lib/db/schema";
-  import { listVatFilings, recordVatFiling, VAT_FILING_CHANNEL_LABELS, type VatFiling } from "$lib/db/vat-filings";
+  import {
+    listVatFilings,
+    MANUAL_VAT_FILING_CHANNEL_LABELS,
+    recordVatFiling,
+    VAT_FILING_CHANNEL_LABELS,
+    type VatFiling,
+  } from "$lib/db/vat-filings";
   import {
     ANNUAL_FILING_CHANNEL_LABELS,
     listAnnualFilings,
@@ -51,8 +57,10 @@
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
   import { saveBinaryFileWithDialog, saveTextFileWithDialog } from "./parts/reports/save-text-file";
-  import { isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./parts/reports/ustva-view";
+  import { directFilingBlock, isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./parts/reports/ustva-view";
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
+  import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
+  import { ericStatus, type EricStatus } from "$lib/elster/eric";
   import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
 
@@ -76,6 +84,8 @@
   let saving = $state(false);
   let showEmptyRows = $state(false);
   let filingDialogOpen = $state(false);
+  let ericDialogOpen = $state(false);
+  let eric = $state<EricStatus | null>(null);
   let prepaymentDialogOpen = $state(false);
   /** Whole euros as announced; the dialog starts from Zettel's proposal. */
   let announcedPrepaymentEuros = $state<number | null>(null);
@@ -101,6 +111,14 @@
       .then((loaded) => (settings = loaded))
       .catch((e) => toast.error("Einstellungen nicht geladen", errorMessage(e)));
   });
+
+  function loadEricStatus() {
+    ericStatus()
+      .then((loaded) => (eric = loaded))
+      .catch((e) => toast.error("ELSTER-Schnittstelle nicht geprüft", errorMessage(e)));
+  }
+  $effect(loadEricStatus);
+  const canSend = $derived(eric?.available === true);
 
   type SpecialPrepayment = { proposal: SpecialPrepaymentProposal; filings: AnnualFiling[] };
   type PageData = LoadedUstva & { filings: VatFiling[]; specialPrepayment: SpecialPrepayment | null };
@@ -136,6 +154,7 @@
   const lastFiling = $derived(ustva.data?.filings.at(-1) ?? null);
   const isCorrection = $derived((ustva.data?.filings.length ?? 0) > 0);
   const changedSinceFiling = $derived(lastFiling !== null && filedValues !== null && !sameFiledValues(lastFiling, filedValues));
+  const sendBlock = $derived(ustva.data ? directFilingBlock(ustva.data) : null);
   const xmlProblems = $derived(ustva.data && settings ? ustvaXmlProblems(ustva.data.report, ustva.data.summary, settings) : []);
 
   async function onSaveCsv(current: UstvaReport) {
@@ -202,6 +221,7 @@
         Als CSV speichern
       </Button>
       <Button
+        variant={canSend ? "outline" : "default"}
         size="sm"
         onclick={() => ustva.data && settings && onSaveXml(ustva.data, settings)}
         disabled={saving || !exportable || xmlProblems.length > 0}
@@ -209,6 +229,11 @@
         <Download />
         {saving ? "Speichere…" : "XML für Mein ELSTER"}
       </Button>
+      {#if canSend}
+        <Button size="sm" onclick={() => (ericDialogOpen = true)} disabled={saving || !exportable || xmlProblems.length > 0 || sendBlock !== null}>
+          {isCorrection ? "Berichtigung senden" : "An ELSTER senden"}
+        </Button>
+      {/if}
     {/snippet}
   </ReportToolbar>
 
@@ -253,7 +278,7 @@
         </Notice>
       {/if}
       {#if manualHint}
-        <Notice tone="warn">{manualHint}</Notice>
+        <Notice tone="warn">{manualHint}{canSend && sendBlock && xmlProblems.length === 0 ? ` ${sendBlock}` : ""}</Notice>
       {/if}
 
       <div class="mb-2.5 flex flex-wrap items-baseline gap-x-2.5">
@@ -359,12 +384,23 @@
           bind:open={filingDialogOpen}
           title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
           description={`Voranmeldung ${vatPeriodLabel(report.period)}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Im Übermittlungsprotokoll muss Kennzahl 83 ${centsToEur(values.payableCent)} lauten.`}
-          channelLabels={VAT_FILING_CHANNEL_LABELS}
+          channelLabels={MANUAL_VAT_FILING_CHANNEL_LABELS}
           protocolForm="ustva"
           year={report.period.year}
           record={(entry) => recordVatFiling({ ...values, ...entry, period: report.period })}
           onRecorded={() => ustva.reload()}
         />
+        {#if eric && settings && canSend}
+          <EricSendDialog
+            bind:open={ericDialogOpen}
+            status={eric}
+            input={{ report, summary, settings, isCorrection }}
+            payableCent={values.payableCent}
+            protocolStem={`${ustvaXmlFileName(report.period, isCorrection).replace(/\.xml$/, "")}_Protokoll`}
+            onConsented={loadEricStatus}
+            onSent={() => ustva.reload()}
+          />
+        {/if}
       {/if}
 
       {#if ustva.data.specialPrepayment}

@@ -6,6 +6,7 @@ use tauri_plugin_window_state::StateFlags;
 
 mod backup;
 mod crypto;
+mod eric;
 mod exchange;
 mod fs_export;
 mod inbox;
@@ -246,12 +247,18 @@ pub fn run() {
             exchange::fetch_ecb_exchange_rate,
             mail::compose_mail,
             updates::check_for_update,
+            eric::eric_status,
+            eric::eric_record_consent,
+            eric::eric_open_privacy_notice,
+            eric::eric_validate,
+            eric::eric_send,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 fs_export::clear_pdf_previews(app);
+                eric::shutdown();
             }
         });
 }

@@ -1,6 +1,6 @@
 # Datenschutz / Privacy
 
-**Kurz-Fassung:** Zettel ist eine lokale Desktop-Anwendung. Sie sendet keine Telemetrie, kein Tracking, keine Analytics. Es gibt keinen Server, der Daten empfangen könnte.
+**Kurz-Fassung:** Zettel ist eine lokale Desktop-Anwendung. Sie sendet keine Telemetrie, kein Tracking, keine Analytics. Es gibt keinen Server, der Daten empfangen könnte. Daten verlassen den Rechner nur, wenn du eine Umsatzsteuer-Voranmeldung selbst an ELSTER sendest (siehe unten).
 
 ## Daten, die Zettel verarbeitet
 
@@ -38,6 +38,7 @@ Im App-Daten-Verzeichnis liegen:
 - `zettel-sandbox.db` — separate DB für den Sandbox-Modus (nur wenn aktiviert)
 - `sandbox.flag` — Marker-Datei für den aktiven Modus
 - `tenants.json` — Liste deiner Mandanten (Name und Pfad der jeweiligen Datenbank) und der aktive Mandant
+- `eric-consent.json` — Zeitpunkt, zu dem du die Datenschutzhinweise der Steuerverwaltung vor dem ersten Versand an ELSTER zur Kenntnis genommen hast
 - `pending_restore/` — temporärer Ordner während eines Restore-Vorgangs (wird nach Anwendung gelöscht)
 - `zettel.db.bak` (bzw. `<name>.db.bak` bei Mandanten-Datenbanken) — nach einer Vollwiederherstellung die vorherige Datenbank samt WAL-Dateien, im selben Ordner wie die Datenbank. Zettel überschreibt sie erst bei der nächsten Vollwiederherstellung und löscht sie sonst nicht
 
@@ -89,7 +90,7 @@ Zettel rendert seine UI in einem System-WebView (WebView2 auf Windows, WKWebView
 
 ## Ausgehende Netzwerkverbindungen
 
-Zettel hat exakt zwei Code-Pfade, die das Internet kontaktieren — beide mit klar definierten Endpunkten:
+Zettel hat exakt drei Code-Pfade, die das Internet kontaktieren — alle mit klar definierten Endpunkten:
 
 1. **GitHub Updater** (`@tauri-apps/plugin-updater`, Kanal-Logik in `src-tauri/src/updates.rs`)
    - Endpunkt stabiler Kanal: `https://github.com/jonax1337/zettel/releases/latest/download/latest.json`; Endpunkt Beta-Kanal: `https://github.com/jonax1337/zettel/releases/download/beta-feed/latest.json`; die Ed25519-Signatur steht in der `latest.json`. Der Installer wird erst heruntergeladen, wenn du bei der Update-Meldung auf „Installieren“ klickst (GitHub leitet den Download auf `*.githubusercontent.com` um)
@@ -103,6 +104,16 @@ Zettel hat exakt zwei Code-Pfade, die das Internet kontaktieren — beide mit kl
    - Inhalt: GET-Request ohne Parameter, keine Identifikation
    - Frequenz: **nur on-demand**, wenn du eine Rechnung in einer Fremdwährung erstellst und auf „EZB-Kurs" klickst
    - **Abschaltbar:** einfach den Kurs manuell eintippen
+
+3. **Versand an ELSTER** (`src-tauri/src/eric/`, über ERiC, die Bibliothek der Steuerverwaltung)
+   - Endpunkt: die Annahmeserver der Steuerverwaltung; ERiC wählt sie selbst und verschlüsselt die Daten mit deinem ELSTER-Zertifikat
+   - Inhalt: die Umsatzsteuer-Voranmeldung (Steuernummer, Name und Anschrift aus den Einstellungen, Kennzahlen) und, wie bei jeder ELSTER-Software, Angaben zu Betriebssystem und Software, die ERiC selbst ermittelt; Einzelheiten in den Datenschutzhinweisen der Steuerverwaltung, die Zettel vor dem ersten Versand zeigt
+   - Frequenz: **nur, wenn du „Senden“ klickst**; „Prüfen“ läuft lokal ohne Verbindung
+   - Zertifikat und PIN: Zettel merkt sich den Pfad der Zertifikatsdatei (`localStorage`, `zettel.eric_certificate`), nie die PIN. Die Datei liest Zettel nur zum Senden
+   - Protokolldateien: ERiC schreibt `eric.log` in den Log-Ordner der App (Windows `%LOCALAPPDATA%\digital.laux.zettel\logs\eric`, macOS `~/Library/Logs/digital.laux.zettel/eric`, Linux `~/.local/share/digital.laux.zettel/logs/eric`). Zettel liest und sendet sie nicht; du kannst sie jederzeit löschen
+   - Das Übermittlungsprotokoll (PDF) speichert Zettel unter `Steuer/UStVA/<Jahr>/` im Dokumente-Ordner
+   - „Prüfen“ und „Senden“ gibt es erst, nachdem du die Datenschutzhinweise geöffnet und ihre Kenntnisnahme bestätigt hast
+   - **Abschaltbar:** nicht senden; die XML-Datei für Mein ELSTER und das Abtippen gehen weiter
 
 Es gibt **keine** weiteren ausgehenden Verbindungen. Insbesondere:
 
@@ -133,7 +144,7 @@ Zettel unterstützt dich dabei durch:
 - **Lokale Speicherung** — keine Auftragsverarbeitungsvereinbarung mit einem Cloud-Anbieter nötig
 - **Verschlüsselte Backups** (AES-256-GCM + Argon2id) — siehe `src-tauri/src/crypto.rs`
 - **Restore** komplett oder nur der Kunden und **Sandbox-Modus** zum Testen ohne Risiko für die Echtdaten
-- **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, die UStVA als XML-Datei für Mein ELSTER (Zettel schickt sie nicht selbst ab), das Änderungsprotokoll als CSV und die XRechnung-XML
+- **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, die UStVA als XML-Datei für Mein ELSTER, das Änderungsprotokoll als CSV und die XRechnung-XML
 
 ## Cookies, Tracking, Werbung
 
