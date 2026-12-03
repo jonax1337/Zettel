@@ -52,6 +52,6 @@ Für die Grafikdateien gelten die [Lizenzbedingungen des Repositorys](LICENSE); 
 
 ## Icons in der App austauschen
 
-Die 82 Icons entsprechen den Importnamen aus den 46 verwendenden App-Dateien. Die vollständige Zuordnung steht in [ui-icons/app-icon-inventory.json](ui-icons/app-icon-inventory.json). Das austauschbare Svelte-Paket liegt im Repository unter [src/lib/brand-icons](../../src/lib/brand-icons/README.md) und als Kopie in [svelte/](svelte/README.md).
+Die 82 Icons entsprechen den Importnamen aus den 46 verwendenden App-Dateien. Die vollständige Zuordnung steht in [ui-icons/app-icon-inventory.json](ui-icons/app-icon-inventory.json). Das Svelte-Paket liegt in [svelte/](svelte/README.md). Die App selbst zeichnet ihre Icons seit 0.27.1 mit Phosphor ([src/lib/brand-icons](../../src/lib/brand-icons/README.md)) unter denselben Importnamen; dorthin lassen sich die Bürofreund-Formen wieder einsetzen.
 
 Für die Umstellung wird die Importquelle von `@lucide/svelte` auf `$lib/brand-icons` geändert. Namen wie `FileText`, `Plus`, `Calendar as CalendarIcon` und `Settings as SettingsIcon` bleiben gleich. Größe, Farbe, Strichstärke, CSS-Klassen, SVG- und ARIA-Attribute werden übernommen. Die vorhandenen App-Imports wurden für dieses vorbereitende Paket nicht verändert.

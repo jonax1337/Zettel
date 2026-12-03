@@ -1,17 +1,16 @@
 import type { Snippet } from "svelte";
 import type { SVGAttributes } from "svelte/elements";
 
-type Shape = "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon";
+export type IconWeight = "regular" | "fill";
 
-export type IconNode = ReadonlyArray<
-  readonly [Shape, Readonly<Record<string, string | number>>]
->;
+/** Phosphor path data on the 256 grid, per weight. */
+export type IconPaths = Readonly<Record<IconWeight, readonly string[]>>;
 
 export type IconProps = SVGAttributes<SVGSVGElement> & {
   size?: number | string;
   color?: string;
-  strokeWidth?: number | string;
-  absoluteStrokeWidth?: boolean;
+  /** Draws the fill weight instead of regular, for an active state. */
+  filled?: boolean;
   title?: string;
   children?: Snippet;
 };

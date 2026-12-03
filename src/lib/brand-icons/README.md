@@ -1,8 +1,6 @@
-# Bürofreund Icons in Svelte
+# Icons
 
-Dieses Verzeichnis enthält die 82 Icons, die die App am 03.11.2026 aus `@lucide/svelte` importiert. Die Formen wurden im Bürofreund-Stil neu gezeichnet.
-
-Für den Austausch reicht es, die Importquelle einer verwendenden Datei zu ändern:
+Die App bezieht alle Icons aus `$lib/brand-icons`. Die Formen stammen aus [Phosphor Icons](https://phosphoricons.com) (`@phosphor-icons/core`, MIT); die Exportnamen sind die bisherigen, damit kein Import in der App wechselt.
 
 ```svelte
 <script lang="ts">
@@ -10,18 +8,18 @@ Für den Austausch reicht es, die Importquelle einer verwendenden Datei zu ände
 </script>
 
 <FileText class="size-5" />
-<Plus size={20} strokeWidth={2} />
+<Plus size={20} />
 <Search size={24} color="currentColor" aria-label="Suchen" />
+<item.icon class="size-4" filled={active} />
 ```
 
-Die Exportnamen und bestehenden Aliase bleiben erhalten, zum Beispiel:
+Unterstützt werden die SVG-Eigenschaften sowie `size`, `color`, `filled`, `class`, `style`, Ereignisse, ARIA-Attribute, `title` und Svelte-`children`. Standard ist das Gewicht `regular`. `filled` zeichnet das Gewicht `fill` und ist für aktive Zustände gedacht (aktiver Eintrag der Seitenleiste, gewählte Option); die Komponente, die den Zustand kennt, setzt die Prop. Phosphor zeichnet Linien als Flächen, eine Strichstärke lässt sich deshalb nicht einstellen. Die Icons erben die Textfarbe. Dekorative Icons sind für Screenreader ausgeblendet, mit Beschriftung werden sie als Grafik ausgegeben.
 
-```ts
-import { Calendar as CalendarIcon, Settings as SettingsIcon } from "$lib/brand-icons";
+`nodes.ts` wird erzeugt, nicht bearbeitet:
+
+```
+node scripts/gen-brand-icons.mjs          # nach Änderung am Mapping oder Phosphor-Update
+node scripts/gen-brand-icons.mjs --check  # prüft, dass nodes.ts aktuell ist
 ```
 
-Unterstützt werden die vorhandenen SVG-Eigenschaften sowie `size`, `color`, `strokeWidth`, `absoluteStrokeWidth`, `class`, `style`, Ereignisse, ARIA-Attribute, `title` und Svelte-`children`. Die Icons erben standardmäßig die Textfarbe. Dekorative Icons sind für Screenreader ausgeblendet; mit Beschriftung werden sie als Grafik ausgegeben.
-
-Die bestehende App verwendet weiter ihre bisherigen Imports. Dieses Paket bereitet die Umstellung vor; es ersetzt die Icons an den einzelnen Stellen nach Änderung der Importquelle.
-
-Die Zuordnung zu den tatsächlich verwendenden Dateien steht im Design Kit unter `ui-icons/app-icon-inventory.json`. SVG- und PNG-Versionen liegen unter `ui-icons/app/`.
+Der Generator bricht ab, wenn das Mapping nicht genau die Exporte abdeckt, zwei Exporte dasselbe Glyph nutzen oder einem Glyph das Gewicht `fill` fehlt. Ein neues Icon braucht drei Stellen: eine Zeile im Mapping `PHOSPHOR_BY_EXPORT` des Skripts, eine Komponente `<Name>.svelte` nach dem Muster der vorhandenen und den Export in `index.ts`.

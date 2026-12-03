@@ -25,7 +25,7 @@
           active ? "border-foreground shadow-[inset_0_0_0_1px_var(--color-foreground)]" : "border-input",
         )}
       >
-        <Icon class="size-5" />
+        <Icon class="size-5" filled={active} />
         {mode.label}
       </button>
     {/each}

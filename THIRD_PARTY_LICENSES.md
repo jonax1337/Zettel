@@ -41,6 +41,7 @@ Sollte eine Lizenz hier fehlerhaft oder veraltet sein: bitte ein Issue öffnen o
 | `typescript` | 6.0.3 | Apache-2.0 | Von `svelte-check` neben TypeScript 7 benötigt |
 | `svelte-check` | 4.7.8 | MIT | Type-Check |
 | `vitest` | 5.1.0 | MIT | Unit-Tests |
+| `@phosphor-icons/core` | 2.1.1 | MIT | Icon-Formen, die `scripts/gen-brand-icons.mjs` nach `src/lib/brand-icons/nodes.ts` übernimmt (siehe Icons) |
 | `@tauri-apps/cli` | 2.12.4 | Apache-2.0 OR MIT | Build-Tool |
 
 ## Rust (`src-tauri/Cargo.toml`)
@@ -117,7 +118,7 @@ Die gebündelte JRE wird unverändert verteilt; die Classpath-Exception erlaubt 
 
 ## Icons
 
-Die Icons der App sind eigene Zeichnungen im Bürofreund-Stil (`src/lib/brand-icons/`). Ein Icon-Paket eines Dritten (früher `@lucide/svelte`) wird nicht mehr verwendet.
+Die Icons der App stammen aus [Phosphor Icons](https://phosphoricons.com) (`@phosphor-icons/core` 2.1.1, MIT, Copyright (c) 2023 Phosphor Icons), Gewichte `regular` und `fill`. Die Pfaddaten stecken in `src/lib/brand-icons/nodes.ts` und damit im App-Bundle; der Kopf dieser Datei trägt den Lizenzhinweis. Die eigenen Bürofreund-Icons liegen weiter im Design Kit (`branding/buerofreund/`), die App nutzt sie nicht mehr.
 
 ## Externe Online-Dienste (optional, on-demand)
 

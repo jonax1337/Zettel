@@ -24,7 +24,7 @@ Offline-first invoice generator for German freelancers / Kleinunternehmer. **Tau
 ## Frontend-Konventionen
 - **Svelte 5 runes only** (`$state`, `$derived`, `$effect`, `$props`). Kein `export let`, keine Legacy-Stores in Components, kein SvelteKit.
 - **Alle Form-/Edit-Screens via `push("/...")`** — niemals ein neues Tauri-`WebviewWindow` öffnen (`capabilities/default.json:windows` bleibt `["main"]`).
-- UI aus `src/lib/ui/` (shadcn-Stil über Bits UI), Theme-Tokens in `theme.svelte.ts`, Icons aus `$lib/brand-icons` (eigene Bürofreund-Icons, kein Icon-Paket). Wrapper erweitern, nicht umgehen.
+- UI aus `src/lib/ui/` (shadcn-Stil über Bits UI), Theme-Tokens in `theme.svelte.ts`, Icons aus `$lib/brand-icons` (Phosphor `regular`, Gewicht `fill` per `filled` für aktive Zustände; `nodes.ts` erzeugt `scripts/gen-brand-icons.mjs`). Wrapper erweitern, nicht umgehen.
 - **Deutsche UI-Strings**, englische Identifier/Code/Comments. Kommentare nur, wenn das WARUM nicht offensichtlich ist.
 - DB-Naming: snake_case in SQL, camelCase in TS über `mapXxx()`-Helper; Queries sind raw parameterized SQL via `client.ts`.
 - Settings ist eine Shell mit Unternavigation (`SettingsShell.svelte`, Seiten in `navigation.ts` unter `SETTINGS_PAGES`): `/settings/{company,tax,categories,documents,einvoice,mail,appearance,data,updates,advanced}`, sichtbar als Unternehmen, Steuern, Ausgabenkategorien, Belege und Nummern, E-Rechnung und PDF, E-Mail-Vorlagen, Darstellung, Daten und Backup, Updates, Gefahrenbereich. Formularseiten speichern über eine feste Leiste (`SettingsFormPage`, `SaveBar`); `saveSettings` schreibt alle Spalten und verlangt deshalb den ganzen Datensatz.

@@ -40,7 +40,7 @@
         : "text-sidebar-muted before:opacity-0 hover:bg-sidebar-hover hover:text-sidebar-foreground",
     )}
   >
-    <item.icon class="size-4 shrink-0" />
+    <item.icon class="size-4 shrink-0" filled={active} />
     {item.label}
     {#if item.showsOverdueCount && overdueInvoices.count > 0}
       <span
