@@ -1,0 +1,1056 @@
+{
+  "$comment": "Hand-calculated reference for the 1.0 acceptance criterion; schema and derivation in docs/reference-years.md. Amounts in integer cents unless the form field is whole euros.",
+  "mandant": "A",
+  "year": 2025,
+  "settings": {
+    "description": "Freiberuflicher IT-Berater (§ 18 Abs. 1 Nr. 1 EStG), Regelbesteuerung, Ist-Versteuerung, vierteljährliche Voranmeldung",
+    "legalForm": "freelancer",
+    "euerEinkunftsart": 3,
+    "kleinunternehmer": false,
+    "vatAccounting": "cash",
+    "vatFilingPeriod": "quarter",
+    "vatDeadlineExtension": false,
+    "vatId": "DE123456788",
+    "previousYear": {
+      "gesamtumsatzCent": 3800000,
+      "vatPayableCent": 295000
+    },
+    "notes": "Gesamtumsatz 2024 über 25.000 € (keine Kleinunternehmerregelung), unter 800.000 € (Ist-Versteuerung nach § 20 Satz 1 Nr. 1 und 3 UStG genehmigt). USt 2024 2.950 € → Kalendervierteljahr (§ 18 Abs. 2 Satz 1 und 2 UStG). Keine Dauerfristverlängerung."
+  },
+  "events": [
+    {
+      "id": "A-01",
+      "kind": "invoice",
+      "number": "RE-2024-0012",
+      "issueDate": "2024-12-12",
+      "customer": {
+        "name": "Müller Maschinenbau GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "IT-Beratung November 2024",
+          "quantity": 1,
+          "unitPriceCent": 240000,
+          "vatRate": 19
+        }
+      ],
+      "netCent": 240000,
+      "vatCent": 45600,
+      "grossCent": 285600,
+      "payments": [
+        {
+          "date": "2025-01-14",
+          "amountCent": 285600
+        }
+      ],
+      "deliveryDate": "2024-11-29",
+      "note": "Im Vorjahr ausgestellt, im Januar 2025 bezahlt."
+    },
+    {
+      "id": "A-02",
+      "kind": "invoice",
+      "number": "RE-2025-0001",
+      "issueDate": "2025-02-10",
+      "customer": {
+        "name": "Müller Maschinenbau GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Beratung Datenmigration (Stunden)",
+          "quantity": 12.5,
+          "unitPriceCent": 9500,
+          "vatRate": 19
+        }
+      ],
+      "netCent": 118750,
+      "vatCent": 22563,
+      "grossCent": 141313,
+      "payments": [
+        {
+          "date": "2025-03-03",
+          "amountCent": 141313
+        }
+      ],
+      "deliveryDate": "2025-02-07"
+    },
+    {
+      "id": "A-03",
+      "kind": "invoice",
+      "number": "RE-2025-0002",
+      "issueDate": "2025-03-20",
+      "customer": {
+        "name": "Fachverlag Brandt KG",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Fachartikel, Einräumung der Nutzungsrechte (§ 12 Abs. 2 Nr. 7 Buchst. c UStG)",
+          "quantity": 1,
+          "unitPriceCent": 85000,
+          "vatRate": 7
+        }
+      ],
+      "netCent": 85000,
+      "vatCent": 5950,
+      "grossCent": 90950,
+      "payments": [
+        {
+          "date": "2025-04-15",
+          "amountCent": 50000
+        },
+        {
+          "date": "2025-07-10",
+          "amountCent": 40950
+        }
+      ],
+      "deliveryDate": "2025-03-20",
+      "note": "Teilzahlung in Q2, Rest in Q3."
+    },
+    {
+      "id": "A-04",
+      "kind": "invoice",
+      "number": "RE-2025-0003",
+      "issueDate": "2025-06-02",
+      "customer": {
+        "name": "Alpenblick Software GmbH",
+        "country": "AT",
+        "vatId": "ATU12345675"
+      },
+      "reverseCharge": "intra_eu",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Architekturberatung Kubernetes-Plattform (Tage, remote)",
+          "quantity": 3,
+          "unitPriceCent": 105000,
+          "vatRate": 0
+        }
+      ],
+      "netCent": 315000,
+      "vatCent": 0,
+      "grossCent": 315000,
+      "payments": [
+        {
+          "date": "2025-07-08",
+          "amountCent": 315000
+        }
+      ],
+      "servicePeriod": {
+        "start": "2025-05-01",
+        "end": "2025-05-31"
+      },
+      "note": "Sonstige Leistung nach § 3a Abs. 2 UStG an Unternehmer in Österreich; ausgeführt im Mai, bezahlt im Juli."
+    },
+    {
+      "id": "A-05",
+      "kind": "invoice",
+      "number": "RE-2025-0004",
+      "issueDate": "2025-05-12",
+      "customer": {
+        "name": "Nordlicht Logistik GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Entwicklung Schnittstelle",
+          "quantity": 1,
+          "unitPriceCent": 200000,
+          "vatRate": 19
+        }
+      ],
+      "netCent": 200000,
+      "vatCent": 38000,
+      "grossCent": 238000,
+      "payments": [
+        {
+          "date": "2025-05-30",
+          "amountCent": 238000
+        }
+      ],
+      "deliveryDate": "2025-05-09"
+    },
+    {
+      "id": "A-06",
+      "kind": "invoice",
+      "number": "RE-2025-0005",
+      "issueDate": "2025-07-21",
+      "customer": {
+        "name": "Nordlicht Logistik GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Wartung und Weiterentwicklung (Stunden)",
+          "quantity": 22,
+          "unitPriceCent": 12000,
+          "vatRate": 19
+        }
+      ],
+      "netCent": 264000,
+      "vatCent": 50160,
+      "grossCent": 314160,
+      "payments": [
+        {
+          "date": "2025-08-04",
+          "amountCent": 314160
+        }
+      ],
+      "deliveryDate": "2025-07-18"
+    },
+    {
+      "id": "A-07",
+      "kind": "credit_note",
+      "correctsEventId": "A-05",
+      "issueDate": "2025-08-05",
+      "customer": {
+        "name": "Nordlicht Logistik GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Teilstorno Entwicklung Schnittstelle (nicht abgenommener Teil)",
+          "quantity": 1,
+          "unitPriceCent": -50000,
+          "vatRate": 19
+        }
+      ],
+      "netCent": -50000,
+      "vatCent": -9500,
+      "grossCent": -59500,
+      "payments": [
+        {
+          "date": "2025-08-12",
+          "amountCent": -59500,
+          "note": "Erstattung an den Kunden"
+        }
+      ],
+      "note": "Stornorechnung über einen Teil der bezahlten Rechnung A-05; die Erstattung fließt im August ab."
+    },
+    {
+      "id": "A-08",
+      "kind": "invoice",
+      "number": "RE-2025-0006",
+      "issueDate": "2025-09-15",
+      "customer": {
+        "name": "Müller Maschinenbau GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Beratung Sicherheitskonzept (Stunden)",
+          "quantity": 7.25,
+          "unitPriceCent": 9840,
+          "vatRate": 19
+        }
+      ],
+      "netCent": 71340,
+      "vatCent": 13555,
+      "grossCent": 84895,
+      "payments": [
+        {
+          "date": "2025-10-02",
+          "amountCent": 84895
+        }
+      ],
+      "deliveryDate": "2025-09-12"
+    },
+    {
+      "id": "A-09",
+      "kind": "invoice",
+      "number": "RE-2025-0007",
+      "issueDate": "2025-11-03",
+      "customer": {
+        "name": "Nordlicht Logistik GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Migration Rechenzentrum, Festpreis",
+          "quantity": 1,
+          "unitPriceCent": 420000,
+          "vatRate": 19
+        }
+      ],
+      "netCent": 420000,
+      "vatCent": 79800,
+      "grossCent": 499800,
+      "payments": [
+        {
+          "date": "2025-11-20",
+          "amountCent": 499800
+        }
+      ],
+      "deliveryDate": "2025-10-31"
+    },
+    {
+      "id": "A-10",
+      "kind": "invoice",
+      "number": "RE-2025-0008",
+      "issueDate": "2025-12-15",
+      "customer": {
+        "name": "Müller Maschinenbau GmbH",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "IT-Beratung Dezember 2025",
+          "quantity": 1,
+          "unitPriceCent": 150000,
+          "vatRate": 19
+        }
+      ],
+      "netCent": 150000,
+      "vatCent": 28500,
+      "grossCent": 178500,
+      "payments": [
+        {
+          "date": "2026-01-12",
+          "amountCent": 178500
+        }
+      ],
+      "deliveryDate": "2025-12-12",
+      "note": "Erst im Folgejahr bezahlt: 2025 weder EÜR noch UStVA."
+    },
+    {
+      "id": "A-11",
+      "kind": "expense",
+      "issueDate": "2025-01-05",
+      "vendor": {
+        "name": "Funknetz AG",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Mobilfunk Januar",
+          "quantity": 1,
+          "unitPriceCent": 3360,
+          "vatRate": 19,
+          "euerKz": "280"
+        }
+      ],
+      "netCent": 3360,
+      "vatCent": 638,
+      "grossCent": 3998,
+      "payments": [
+        {
+          "date": "2025-01-05",
+          "amountCent": 3998
+        }
+      ]
+    },
+    {
+      "id": "A-12",
+      "kind": "expense",
+      "issueDate": "2025-02-05",
+      "vendor": {
+        "name": "Funknetz AG",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Mobilfunk Februar",
+          "quantity": 1,
+          "unitPriceCent": 3360,
+          "vatRate": 19,
+          "euerKz": "280"
+        }
+      ],
+      "netCent": 3360,
+      "vatCent": 638,
+      "grossCent": 3998,
+      "payments": [
+        {
+          "date": "2025-02-05",
+          "amountCent": 3998
+        }
+      ]
+    },
+    {
+      "id": "A-13",
+      "kind": "expense",
+      "issueDate": "2025-03-05",
+      "vendor": {
+        "name": "Funknetz AG",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Mobilfunk März",
+          "quantity": 1,
+          "unitPriceCent": 3360,
+          "vatRate": 19,
+          "euerKz": "280"
+        }
+      ],
+      "netCent": 3360,
+      "vatCent": 638,
+      "grossCent": 3998,
+      "payments": [
+        {
+          "date": "2025-03-05",
+          "amountCent": 3998
+        }
+      ]
+    },
+    {
+      "id": "A-14",
+      "kind": "expense",
+      "issueDate": "2025-02-18",
+      "vendor": {
+        "name": "Fachbuchhandlung Lehmann",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Fachbuch Kubernetes in der Praxis",
+          "quantity": 1,
+          "unitPriceCent": 4664,
+          "vatRate": 7,
+          "euerKz": "229"
+        }
+      ],
+      "netCent": 4664,
+      "vatCent": 326,
+      "grossCent": 4990,
+      "payments": [
+        {
+          "date": "2025-02-18",
+          "amountCent": 4990
+        }
+      ]
+    },
+    {
+      "id": "A-15",
+      "kind": "expense",
+      "issueDate": "2025-03-10",
+      "vendor": {
+        "name": "CloudTools Ltd., Dublin",
+        "country": "IE"
+      },
+      "reverseCharge": "intra_eu",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Jahreslizenz Monitoring-Software 2025 (Vorauszahlung)",
+          "quantity": 1,
+          "unitPriceCent": 36000,
+          "vatRate": 0,
+          "euerKz": "228"
+        }
+      ],
+      "netCent": 36000,
+      "vatCent": 0,
+      "grossCent": 36000,
+      "payments": [
+        {
+          "date": "2025-03-10",
+          "amountCent": 36000
+        }
+      ],
+      "note": "§ 13b Abs. 1 UStG; vor Ausführung bezahlt, Steuer entsteht mit Ablauf des Zahlungs-VAZ (§ 13b Abs. 4 Satz 2 UStG)."
+    },
+    {
+      "id": "A-16",
+      "kind": "expense",
+      "issueDate": "2025-04-24",
+      "vendor": {
+        "name": "Restaurant Seeblick",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Bewirtung Geschäftsessen Projektstart (Bewirtungsbeleg mit Anlass und Teilnehmern)",
+          "quantity": 1,
+          "unitPriceCent": 8550,
+          "vatRate": 19,
+          "euerKz": "175/165",
+          "restriction": "bewirtung"
+        }
+      ],
+      "netCent": 8550,
+      "vatCent": 1625,
+      "grossCent": 10175,
+      "payments": [
+        {
+          "date": "2025-04-24",
+          "amountCent": 10175
+        }
+      ]
+    },
+    {
+      "id": "A-17",
+      "kind": "expense",
+      "issueDate": "2025-05-14",
+      "vendor": {
+        "name": "Technikhaus Schmidt",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Notebook (Anlagegut)",
+          "quantity": 1,
+          "unitPriceCent": 184500,
+          "vatRate": 19,
+          "euerKz": "AV"
+        }
+      ],
+      "netCent": 184500,
+      "vatCent": 35055,
+      "grossCent": 219555,
+      "payments": [
+        {
+          "date": "2025-05-14",
+          "amountCent": 219555
+        }
+      ],
+      "asset": {
+        "name": "Notebook",
+        "group": "office",
+        "method": "linear",
+        "acquiredOn": "2025-05-14",
+        "costCent": 184500,
+        "includedVatCent": 0,
+        "usefulLifeYears": 3
+      }
+    },
+    {
+      "id": "A-18",
+      "kind": "expense",
+      "issueDate": "2025-08-19",
+      "vendor": {
+        "name": "Büromöbel Krause",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Bürostuhl (GWG)",
+          "quantity": 1,
+          "unitPriceCent": 69900,
+          "vatRate": 19,
+          "euerKz": "132"
+        }
+      ],
+      "netCent": 69900,
+      "vatCent": 13281,
+      "grossCent": 83181,
+      "payments": [
+        {
+          "date": "2025-08-19",
+          "amountCent": 83181
+        }
+      ],
+      "asset": {
+        "name": "Bürostuhl",
+        "group": "office",
+        "method": "gwg",
+        "acquiredOn": "2025-08-19",
+        "costCent": 69900,
+        "includedVatCent": 0,
+        "usefulLifeYears": null
+      }
+    },
+    {
+      "id": "A-19",
+      "kind": "expense",
+      "issueDate": "2025-09-03",
+      "vendor": {
+        "name": "Druckerei Weber",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Werbeflyer 2.000 Stück",
+          "quantity": 1,
+          "unitPriceCent": 40000,
+          "vatRate": 19,
+          "euerKz": "224"
+        }
+      ],
+      "netCent": 40000,
+      "vatCent": 7600,
+      "grossCent": 47600,
+      "payments": [
+        {
+          "date": "2025-09-08",
+          "amountCent": 46648
+        }
+      ],
+      "discount": {
+        "date": "2025-09-08",
+        "amountCent": 952
+      },
+      "note": "2 % Skonto: gezahlt 466,48 €, Rest 9,52 € als erhaltener Skonto ausgebucht."
+    },
+    {
+      "id": "A-20",
+      "kind": "expense",
+      "issueDate": "2025-10-16",
+      "vendor": {
+        "name": "Hotel am Hafen",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Übernachtung 15./16.10.2025 Hamburg, ohne Frühstück",
+          "quantity": 1,
+          "unitPriceCent": 11215,
+          "vatRate": 7,
+          "euerKz": "221"
+        }
+      ],
+      "netCent": 11215,
+      "vatCent": 785,
+      "grossCent": 12000,
+      "payments": [
+        {
+          "date": "2025-10-16",
+          "amountCent": 12000
+        }
+      ]
+    },
+    {
+      "id": "A-21",
+      "kind": "expense",
+      "issueDate": "2025-12-04",
+      "vendor": {
+        "name": "Weinhandlung Vogel",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "goods",
+      "items": [
+        {
+          "description": "Präsentkorb für Kunden (Geschenk über 50 €, Empfänger notiert)",
+          "quantity": 1,
+          "unitPriceCent": 7500,
+          "vatRate": 19,
+          "euerKz": "164",
+          "restriction": "gift_over_50"
+        }
+      ],
+      "netCent": 7500,
+      "vatCent": 1425,
+      "grossCent": 8925,
+      "payments": [
+        {
+          "date": "2025-12-04",
+          "amountCent": 8925
+        }
+      ]
+    },
+    {
+      "id": "A-22",
+      "kind": "expense",
+      "issueDate": "2025-12-18",
+      "vendor": {
+        "name": "Steuerbüro Hansen",
+        "country": "DE"
+      },
+      "reverseCharge": "none",
+      "supplyKind": "services",
+      "items": [
+        {
+          "description": "Beratung Dezember 2025",
+          "quantity": 1,
+          "unitPriceCent": 30000,
+          "vatRate": 19,
+          "euerKz": "194"
+        }
+      ],
+      "netCent": 30000,
+      "vatCent": 5700,
+      "grossCent": 35700,
+      "payments": [
+        {
+          "date": "2026-01-08",
+          "amountCent": 35700
+        }
+      ],
+      "note": "Leistung und Rechnung im Dezember 2025, bezahlt im Januar 2026."
+    },
+    {
+      "id": "A-23",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-01-08",
+      "amountCent": 61240,
+      "taxType": "vat",
+      "periodYear": 2024,
+      "periodQuarter": 4,
+      "booksInPriorYear": true,
+      "note": "USt-Vorauszahlung Q4/2024, fällig Fr 10.01.2025, gezahlt Mi 08.01.2025."
+    },
+    {
+      "id": "A-24",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-04-10",
+      "amountCent": 65913,
+      "taxType": "vat",
+      "periodYear": 2025,
+      "periodQuarter": 1,
+      "booksInPriorYear": false
+    },
+    {
+      "id": "A-25",
+      "kind": "transaction",
+      "type": "tax_refund",
+      "paidAt": "2025-06-17",
+      "amountCent": 8430,
+      "taxType": "vat",
+      "periodYear": 2024,
+      "periodQuarter": null,
+      "booksInPriorYear": false,
+      "note": "Erstattung aus der Umsatzsteuererklärung 2024."
+    },
+    {
+      "id": "A-26",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-07-10",
+      "amountCent": 4589,
+      "taxType": "vat",
+      "periodYear": 2025,
+      "periodQuarter": 2,
+      "booksInPriorYear": false
+    },
+    {
+      "id": "A-27",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-10-10",
+      "amountCent": 22605,
+      "taxType": "vat",
+      "periodYear": 2025,
+      "periodQuarter": 3,
+      "booksInPriorYear": false
+    },
+    {
+      "id": "A-28",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2026-01-12",
+      "amountCent": 86862,
+      "taxType": "vat",
+      "periodYear": 2025,
+      "periodQuarter": 4,
+      "booksInPriorYear": false,
+      "note": "Fällig Mo 12.01.2026 (10.01.2026 ist ein Samstag, § 108 Abs. 3 AO), gezahlt 12.01.2026: außerhalb der zehn Tage, gehört zu 2026."
+    },
+    {
+      "id": "A-29",
+      "kind": "transaction",
+      "type": "private_withdrawal",
+      "paidAt": "2025-03-31",
+      "amountCent": 150000
+    },
+    {
+      "id": "A-30",
+      "kind": "transaction",
+      "type": "private_deposit",
+      "paidAt": "2025-07-01",
+      "amountCent": 80000
+    },
+    {
+      "id": "A-31",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-03-10",
+      "amountCent": 45000,
+      "taxType": "income_tax",
+      "periodYear": 2025,
+      "periodQuarter": 1,
+      "booksInPriorYear": false,
+      "paidFromPrivateAccount": true,
+      "note": "ESt-Vorauszahlung vom privaten Girokonto."
+    },
+    {
+      "id": "A-32",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-06-10",
+      "amountCent": 45000,
+      "taxType": "income_tax",
+      "periodYear": 2025,
+      "periodQuarter": 2,
+      "booksInPriorYear": false,
+      "paidFromPrivateAccount": true,
+      "note": "ESt-Vorauszahlung vom privaten Girokonto."
+    },
+    {
+      "id": "A-33",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-09-10",
+      "amountCent": 45000,
+      "taxType": "income_tax",
+      "periodYear": 2025,
+      "periodQuarter": 3,
+      "booksInPriorYear": false,
+      "paidFromPrivateAccount": true,
+      "note": "ESt-Vorauszahlung vom privaten Girokonto."
+    },
+    {
+      "id": "A-34",
+      "kind": "transaction",
+      "type": "tax_payment",
+      "paidAt": "2025-12-10",
+      "amountCent": 45000,
+      "taxType": "income_tax",
+      "periodYear": 2025,
+      "periodQuarter": 4,
+      "booksInPriorYear": false,
+      "paidFromPrivateAccount": true,
+      "note": "ESt-Vorauszahlung vom privaten Girokonto."
+    },
+    {
+      "id": "A-35",
+      "kind": "flat_rate",
+      "type": "home_office_day",
+      "entryDate": "2025-12-31",
+      "quantity": 180,
+      "amountCent": 108000,
+      "note": "180 Tage überwiegend in der Wohnung gearbeitet, kein Arbeitszimmer."
+    },
+    {
+      "id": "A-36",
+      "kind": "flat_rate",
+      "type": "meals_partial",
+      "entryDate": "2025-06-05",
+      "quantity": 1,
+      "amountCent": 1400,
+      "note": "Tagesreise Leipzig, mehr als 8 Stunden abwesend, Bahn vom Kunden bezahlt."
+    },
+    {
+      "id": "A-37",
+      "kind": "flat_rate",
+      "type": "meals_partial",
+      "entryDate": "2025-10-16",
+      "quantity": 2,
+      "amountCent": 2800,
+      "note": "Reise Hamburg 15./16.10.2025: An- und Abreisetag."
+    },
+    {
+      "id": "A-38",
+      "kind": "flat_rate",
+      "type": "private_car_trips",
+      "entryDate": "2025-10-16",
+      "quantity": 580,
+      "amountCent": 17400,
+      "note": "Hamburg hin und zurück 580 km mit dem Privatwagen × 0,30 €."
+    }
+  ],
+  "expected": {
+    "euerGeneral": {
+      "103": 3,
+      "104": 1,
+      "120": 2
+    },
+    "euer": {
+      "103": 315000,
+      "112": 1349090,
+      "122": 150000,
+      "123": 97400,
+      "130": 41000,
+      "132": 69900,
+      "140": 246128,
+      "141": 8430,
+      "147": 17400,
+      "159": 1918648,
+      "163": 108000,
+      "164": 8925,
+      "165": 2565,
+      "171": 4200,
+      "175": 5985,
+      "185": 60434,
+      "186": 93107,
+      "199": 501185,
+      "219": 1417463,
+      "221": 11215,
+      "224": 39200,
+      "228": 36000,
+      "229": 4664,
+      "280": 10080,
+      "290": 1417463,
+      "293": 1417463
+    },
+    "aveur": [
+      {
+        "zeile": 50,
+        "kz": "412",
+        "cents": 184500
+      },
+      {
+        "zeile": 52,
+        "kz": "414",
+        "cents": 41000
+      },
+      {
+        "zeile": 54,
+        "kz": "416",
+        "cents": 143500
+      },
+      {
+        "zeile": 63,
+        "kz": "490",
+        "cents": 41000
+      }
+    ],
+    "ustva": {
+      "Q1": {
+        "46": 360,
+        "47": 6840,
+        "66": 2240,
+        "67": 6840,
+        "81": 3587,
+        "83": 65913,
+        "81_steuer": 68153,
+        "zeile37": 74993,
+        "zeile45": 65913
+      },
+      "Q2": {
+        "21": 3150,
+        "66": 36680,
+        "81": 2000,
+        "83": 4589,
+        "86": 467,
+        "81_steuer": 38000,
+        "86_steuer": 3269,
+        "zeile37": 41269,
+        "zeile45": 4589
+      },
+      "Q3": {
+        "66": 20729,
+        "81": 2140,
+        "83": 22605,
+        "86": 382,
+        "81_steuer": 40660,
+        "86_steuer": 2674,
+        "zeile37": 43334,
+        "zeile45": 22605
+      },
+      "Q4": {
+        "66": 6485,
+        "81": 4913,
+        "83": 86862,
+        "81_steuer": 93347,
+        "zeile37": 93347,
+        "zeile45": 86862
+      }
+    },
+    "vatReturn": {
+      "133": 2,
+      "177": 12640,
+      "275": 850,
+      "320": 66134,
+      "467": 6840,
+      "721": 3150,
+      "816": 179976,
+      "820": 7,
+      "846": 360,
+      "847": 6840,
+      "177_steuer": 240160,
+      "275_steuer": 5950,
+      "zeile37": 246110,
+      "zeile68": 6840,
+      "zeile87": 72974,
+      "zeile103": 246110,
+      "zeile107": 6840,
+      "zeile108": 252950,
+      "zeile109": 72974,
+      "zeile111": 179976,
+      "zeile116": 179976,
+      "zeile119": 179969
+    },
+    "zm": {
+      "Q2": [
+        {
+          "country": "AT",
+          "vatId": "U12345675",
+          "amountEuro": 3150,
+          "kind": "S"
+        }
+      ]
+    }
+  },
+  "alternatives": [
+    {
+      "path": "euer.123",
+      "value": 80000,
+      "assumption": "Nur die Geldeinlage zählt als Einlage, die Nutzungseinlage des Privatwagens (Kz 147) nicht."
+    },
+    {
+      "path": "euer.123",
+      "value": 209600,
+      "assumption": "Auch Tagespauschale (1.080,00) und Verpflegungspauschalen (42,00) zählen als Aufwandseinlage."
+    },
+    {
+      "path": "euer.122",
+      "value": 330000,
+      "assumption": "ESt-Vorauszahlungen (4 × 450,00) vom betrieblichen Konto gezahlt: Geldentnahme."
+    },
+    {
+      "path": "euer.112",
+      "value": 1399090,
+      "assumption": "Erstattung aus der Stornorechnung A-07 als Betriebsausgabe statt als Minderung der Einnahmen; dann 140 = 2.556,28, 183 = 595,00, 159 = 19.781,48, 199 = 5.606,85, Gewinn unverändert."
+    },
+    {
+      "path": "euer.228",
+      "value": 0,
+      "assumption": "Software-Abonnement als übrige Betriebsausgabe (Kz 183 = 360,00) statt laufende EDV-Kosten."
+    },
+    {
+      "path": "ustva.*.81_steuer",
+      "value": null,
+      "assumption": "Steuer als Summe der Steuer aus den Belegen statt Satz × volle Euro: Q1 681,63, Q2 380,00, Q3 406,60, Q4 933,55; 86_steuer Q2 32,71, Q3 26,79; 83 Q1 659,23, Q2 45,91, Q3 226,10, Q4 868,70; USt-Erklärung 177_steuer 2.401,78, 816 = Vorauszahlungssoll = 1.799,94, 820 = 0,00."
+    },
+    {
+      "path": "aveur",
+      "value": null,
+      "assumption": "Notebook unter „Andere“ (Kz 422, 424, 426) statt „Büroausstattung“; 490 und Kz 130 unverändert."
+    },
+    {
+      "path": "ustva.*.81",
+      "value": null,
+      "assumption": "Bemessungsgrundlagen kaufmännisch auf volle Euro gerundet statt Cent abgeschnitten: Q1 Kz 81 3.588, Steuer 681,72, Zeile 37 750,12, Kz 83 659,32; Q3 Kz 86 383, Steuer 26,81, Zeile 37 433,41, Kz 83 226,12; Q2 und Q4 unverändert. USt-Erklärung: Kz 177 12.641, Steuer 2.401,79, Zeile 37 und 103 2.461,29, Zeile 108 2.529,69, Zeile 111/116 und Kz 816 1.799,95, Vorauszahlungssoll 1.799,95, Kz 820 0,00."
+    }
+  ]
+}

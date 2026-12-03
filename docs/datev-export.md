@@ -67,10 +67,22 @@ Steuerberater kann sie beim Import problemlos auf eigene Konten umbuchen.
 | Aufwand mit 19 % Vorsteuer | 3400 | 5400 |
 | Aufwand mit 7 % Vorsteuer | 3300 | 5300 |
 | Aufwand ohne Vorsteuerabzug (0 %, z. B. Kleinunternehmer-Lieferant) | 3200 | 5200 |
-| § 13b: sonstige Leistung eines Unternehmers aus dem EU-Ausland | 3123 | 5923 |
-| § 13b: Leistung eines Unternehmers aus dem Drittland | 3125 | 5925 |
+| § 13b: sonstige Leistung eines Unternehmers aus dem EU-Ausland, 19 % | 3123 | 5923 |
+| § 13b: sonstige Leistung eines Unternehmers aus dem EU-Ausland, 7 % | 3113 | 5913 |
+| § 13b: Leistung eines Unternehmers aus dem Drittland, 19 % | 3125 | 5925 |
+| § 13b: Leistung eines Unternehmers aus dem Drittland, 7 % | 3115 | 5915 |
 | Innergemeinschaftlicher Erwerb 19 % (§ 1a UStG) | 3425 | 5425 |
-| dieselben als Kleinunternehmer, ohne Vorsteuer | 3143, 3145, 3435 | 5943, 5945, 5435 |
+| Innergemeinschaftlicher Erwerb 7 % (§ 1a UStG) | 3420 | 5420 |
+| dieselben als Kleinunternehmer, ohne Vorsteuer, 19 % | 3143, 3145, 3435 | 5943, 5945, 5435 |
+| dieselben als Kleinunternehmer, ohne Vorsteuer, 7 % | 3133, 3135, 3430 | 5933, 5935, 5430 |
+
+Bei Reverse-Charge-Bezügen und Erwerben wählt jede Position ihren Steuersatz (19 % oder 7 %, Standard 19 %)
+selbst; die Ausgabe wird dann pro Konto in einer Zeile gebucht, eine Ausgabe mit beiden Sätzen also in zwei
+Zeilen. Die Konten stammen aus dem DATEV-Kontenrahmen SKR 03 und SKR 04 für 2026 (Art.-Nr. 11174 und 11175,
+Stand 1.1.2026): „Sonstige Leistungen eines im anderen EU-Land ansässigen Unternehmers 7 % Vorsteuer und 7 %
+Umsatzsteuer“ (3113/5913), „Leistungen eines im Ausland ansässigen Unternehmers 7 % Vorsteuer und 7 %
+Umsatzsteuer“ (3115/5915), „Innergemeinschaftlicher Erwerb 7 % Vorsteuer und 7 % Umsatzsteuer“ (3420/5420) und die
+Konten „ohne Vorsteuer und 7 % Umsatzsteuer“ (3133, 3135, 3430 bzw. 5933, 5935, 5430).
 
 Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 
@@ -78,12 +90,16 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 2. Das Konto der gewählten **Ausgaben-Kategorie** für den gewählten Kontenrahmen
    (die mitgelieferten Kategorien tragen SKR03- und SKR04-Konten; Konten und
    eigene Kategorien legst du unter Einstellungen → Ausgabenkategorien fest).
+   **Nicht bei Reverse Charge und Erwerb:** Das Aufwandskonto einer Kategorie bucht ohne die
+   Steuerbuchungen, deshalb gilt dort nur Schritt 1 (ein Konto, das dem der Kategorie
+   gleicht, zählt nicht als eingetragen) und sonst Schritt 3. Die Kategorie liefert dabei
+   weiter die Kennzahl der Anlage EÜR.
 3. Das Standardkonto aus der Tabelle oben, nach USt-Satz bzw. Reverse Charge.
    Ausgaben, deren Rechnungsdatum in die Zeit als Kleinunternehmer fällt
    (Einstellungen → Steuern), gehen auf das Konto ohne Vorsteuerabzug: Ohne
    Vorsteuerabzug ist der Bruttobetrag der Aufwand. Reverse-Charge-Bezüge und
    innergemeinschaftliche Erwerbe gehen dann auf das Konto „ohne Vorsteuer und
-   19 % Umsatzsteuer“: Die Steuer schuldet der Kleinunternehmer, abziehen kann
+   19 % bzw. 7 % Umsatzsteuer“: Die Steuer schuldet der Kleinunternehmer, abziehen kann
    er sie nicht. Bis 0.27.0-rc.8 gingen alle § 13b-Bezüge auf 3123/5923, auch die
    aus dem Drittland und die eines Kleinunternehmers.
 

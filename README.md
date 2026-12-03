@@ -110,7 +110,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026) von der Einkunftsart bis zum steuerpflichtigen Gewinn (Kz 219), zum Abtippen in ELSTER, mit Abgabevermerk; Export als CSV
 - **Umsatzsteuererklärung** in der Ordnung des Vordrucks USt 2 A (2025/2026) zum Abtippen in ELSTER, mit Abschlusszahlung und Abgabevermerk
 - **Zusammenfassende Meldung** je Quartal oder Monat aus den EU-Reverse-Charge-Rechnungen (USt-IdNr., Summe, Lieferung oder sonstige Leistung) zum Abtippen in ELSTER oder im BZSt-Online-Portal, mit Termin, Abgabevermerk und den Zeilen einer Berichtigung
-- **Jahresabschluss**: Prüfliste vor der Anlage EÜR (offene Kontoumsätze, Salden der Kontoauszüge, Entwürfe, Ausgaben ohne Beleg, Voranmeldungen, ZM, Hinweise der EÜR, Abgaben) und Jahresarchiv als ZIP mit Anlage EÜR, Voranmeldungen, Umsatzsteuererklärung, ZM, Belegen, Übermittlungsprotokollen und SHA-256-Prüfsummen
+- **Jahresabschluss**: Prüfliste vor der Anlage EÜR (offene Kontoumsätze, Salden der Kontoauszüge, Entwürfe, Ausgaben ohne Beleg, Voranmeldungen, ZM, Hinweise der EÜR, Abgaben) und Jahresarchiv als ZIP mit Anlage EÜR, Voranmeldungen, Umsatzsteuererklärung, ZM, Belegen, Übermittlungsprotokollen, einer vorausgefüllten Verfahrensdokumentation (Fassung vom Tag der Archiverstellung; die ergänzte und unterschriebene Fassung bewahrst du gesondert auf) und SHA-256-Prüfsummen; dazu der Export für die Betriebsprüfung (Datenüberlassung Z3: `index.xml` und CSV-Tabellen im Beschreibungsstandard der Finanzverwaltung)
 - **Zeiterfassung** mit Projekten je Kunde, Timer oder Handeingabe und Abrechnung der Zeiten als Rechnungsentwurf; „Offene Zeiten abrechnen“ rechnet alle noch nicht abgerechneten Einträge der aktuellen Ansicht in einem Schritt ab
 - **Mahnungen** als eigene Dokumentenklasse mit Nummernkreis `MA-…`, Eskalations-Strip pro Rechnung; Mahnungen und wiederkehrende Rechnungen sind Reiter im Bereich Rechnungen
 - **Bulk-Aktionen** in Rechnungen-, Angebote- und Ausgaben-Listen
@@ -124,7 +124,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - Nebenberuf: marginale ESt-Berechnung wenn `other_income_annual_cent` gesetzt ist
 
 ### Übersicht & Workflow
-- **Übersicht** mit Aufgabenliste (überfällige Rechnungen, fällige und geänderte Umsatzsteuer-Voranmeldungen, fällige wiederkehrende Rechnungen, ablaufende Angebote, Wiedervorlagen, nicht abgerechnete Zeiten, Entwürfe) und dem Gewinn des Zeitraums mit Vorjahresvergleich
+- **Übersicht** mit Aufgabenliste (überfällige Rechnungen, fällige und geänderte Umsatzsteuer-Voranmeldungen, Termine für Zusammenfassende Meldung, Steuervorauszahlungen, Anlage EÜR und Umsatzsteuererklärung mit den Feiertagen des Finanzamts-Landes, fällige wiederkehrende Rechnungen, ablaufende Angebote, Wiedervorlagen, nicht abgerechnete Zeiten, Entwürfe) und dem Gewinn des Zeitraums mit Vorjahresvergleich
 - Zeitraum-Switcher (Jahr / Quartal / Monat / Custom) mit YoY-Kontext
 - **Globale Suche** (`Cmd/Ctrl+K`) über alle Entities inkl. Item-Beschreibungen
 - **Erwartete Eingänge** der nächsten 30 Tage, pro Woche dargestellt (offene Posten + überfällige + wiederkehrend)
@@ -134,10 +134,10 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Wiederkehrende Rechnungen** (monatlich / quartalsweise / jährlich) — explizit per Klick erzeugen, kein stilles Background-Cron
 
 ### Daten gehören dir
-- **GoBD-Unterstützung:** unveränderliches **Änderungsprotokoll** (Datenbank-Trigger, alte und neue Werte), **Rechnungssiegel** als SHA-256-Hash-Kette und **Integritätsprüfung** unter Einstellungen → Daten und Backup; Rechnungen mit Nummer lassen sich nur per Stornorechnung korrigieren. Keine Zertifizierung und keine qualifizierte Signatur — Grenzen in [`COMPLIANCE.md`](./COMPLIANCE.md), Vorlage in [`docs/verfahrensdokumentation.md`](./docs/verfahrensdokumentation.md)
+- **GoBD-Unterstützung:** unveränderliches **Änderungsprotokoll** (Datenbank-Trigger, alte und neue Werte), **Rechnungssiegel** als SHA-256-Hash-Kette und **Integritätsprüfung** unter Einstellungen → Daten und Backup; Rechnungen mit Nummer lassen sich nur per Stornorechnung korrigieren. Keine Zertifizierung und keine qualifizierte Signatur — Grenzen in [`COMPLIANCE.md`](./COMPLIANCE.md), **Verfahrensdokumentation** vorausgefüllt als Markdown erzeugt (Gliederung in [`docs/verfahrensdokumentation.md`](./docs/verfahrensdokumentation.md))
 - **Backup** als verschlüsseltes ZIP (AES-256-GCM + Argon2id) oder unverschlüsselt
 - **Auto-Backup** mit konfigurierbarem Intervall (rotierender Wochen-Snapshot)
-- **Granularer Restore** (Kunden / Rechnungen+PDFs / Settings unabhängig)
+- **Restore** komplett oder nur der Kunden; Rechnungen, Ausgaben, Bank, Meldungen und Einstellungen nur vollständig, weil sie steuerlich zusammenhängen
 - **Sandbox-Modus** mit separater DB zum Ausprobieren
 - **Mandanten:** mehrere getrennte Datenbanken, wählbar unten links in der Sidebar
 - **Auto-Update** Ed25519-signiert via GitHub Releases, wahlweise im stabilen Kanal oder im **Beta-Kanal** (Release Candidates)

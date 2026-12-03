@@ -45,6 +45,7 @@ const ROWS = [
   row("84", 0),
   row("85", 0, false),
   row("89", 0),
+  row("93", 0),
   row("61", 0, false),
   row("66", 12_345, false),
   row("67", 9_500, false),
@@ -163,6 +164,12 @@ describe("ustvaFiledValues", () => {
     expect(ustvaFiledValues(report(rows), COMPUTED)?.kennzahlen).toEqual({ "81": 100_000, "89": 0, "61": 19 });
   });
 
+  it("keeps an Erwerb at 7 % in 93 beside its Vorsteuer in 61, without adding 89", () => {
+    const rows = [row("81", 100_000), row("89", 0), row("93", 20_000), row("61", 1_400, false)];
+
+    expect(ustvaFiledValues(report(rows), COMPUTED)?.kennzahlen).toEqual({ "81": 100_000, "93": 20_000, "61": 1_400 });
+  });
+
   it("files a Kleinunternehmer's Erwerb in 89 without a 61", () => {
     const rows = [row("89", 50_000), row("61", 0, false)];
 
@@ -215,6 +222,17 @@ describe("buildUstvaXml with an innergemeinschaftlicher Erwerb", () => {
     expect(kennzahlen).toEqual(["09", "61", "66", "81", "83", "86", "89"]);
     expect(xml).toContain("<Kz89>200</Kz89>");
     expect(xml).toContain("<Kz61>38.00</Kz61>");
+  });
+});
+
+describe("buildUstvaXml with an innergemeinschaftlicher Erwerb at 7 %", () => {
+  it("writes 93 as whole euros after 89, before the Kennzahlen of later rows", () => {
+    const rows = [row("81", 100_000), row("89", 20_000), row("93", 30_000), row("61", 5_100, false), row("66", 500, false)];
+    const xml = buildUstvaXml({ report: report(rows), summary: COMPUTED, settings: SETTINGS, isCorrection: false, createdOn: CREATED });
+    const kennzahlen = [...xml.matchAll(/<Kz(\d+)>/g)].map((match) => match[1]);
+
+    expect(kennzahlen).toEqual(["09", "61", "66", "81", "83", "89", "93"]);
+    expect(xml).toContain("<Kz93>300</Kz93>");
   });
 });
 

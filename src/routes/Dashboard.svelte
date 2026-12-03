@@ -102,6 +102,8 @@
           changedEuerYears: overviewData.changedEuerYears,
           changedVatReturnYears: overviewData.changedVatReturnYears,
           specialPrepayment: overviewData.specialPrepayment,
+          taxPrepayments: overviewData.taxPrepayments,
+          annualReturns: overviewData.annualReturns,
           zm: overviewData.zm,
         })
       : [],

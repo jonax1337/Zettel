@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { FollowUpItem } from "$lib/dashboard/queries";
+import type { UnfiledAnnualReturn } from "$lib/reports/annual-return-status";
 import type { VatPeriod } from "$lib/reports/vat-period";
+import type { UnpaidTaxPrepayment } from "$lib/tax/prepayments";
 import type { ZmPeriod } from "$lib/reports/zm";
 import { toUnix } from "$lib/utils/date";
+import { centsToEur } from "$lib/utils/money";
 import { buildTodoItems, type TodoSources } from "./todo";
 
 const NOW = toUnix(new Date(2026, 10, 27, 12));
@@ -25,6 +28,8 @@ const NOTHING: TodoSources = {
   changedEuerYears: [],
   changedVatReturnYears: [],
   specialPrepayment: null,
+  taxPrepayments: [],
+  annualReturns: [],
   zm: { unfiled: [], changed: [], filed: [] },
 };
 
@@ -345,4 +350,100 @@ describe("Zusammenfassende Meldungen", () => {
     });
     expect(item.detail).toContain("innerhalb eines Monats");
   });
+
+  describe("Steuervorauszahlungen", () => {
+    const prepayment = (dueDate: number, quarter = 4): UnpaidTaxPrepayment => ({
+      tax: "income_tax",
+      year: 2026,
+      quarter,
+      dueDate,
+      expectedCent: 123_400,
+    });
+
+    it("shows one coming due within 14 days, with the amount of the last one and a prefilled Vorgang", () => {
+      const [item] = todo({ taxPrepayments: [prepayment(midnight(12, 10))] });
+      expect(item).toMatchObject({
+        urgency: "due",
+        title: "ESt-Vorauszahlung 4. Quartal 2026 bis 10.12.2026 zahlen",
+        action: {
+          kind: "link",
+          label: "Zahlung erfassen",
+          href: "/transactions/new?prepayment=income_tax&year=2026&quarter=4&amount=123400",
+        },
+      });
+      expect(item.detail).toContain(`Voraussichtlich ${centsToEur(123_400)}`);
+    });
+
+    it("shows it from 14 days before its date, not earlier, and on the day itself", () => {
+      expect(todo({ taxPrepayments: [prepayment(midnight(12, 11))] })).toHaveLength(1); // in 14 days
+      expect(todo({ taxPrepayments: [prepayment(midnight(12, 12))] })).toEqual([]); // in 15 days
+      expect(todo({ taxPrepayments: [prepayment(midnight(11, 27))] })[0]).toMatchObject({ urgency: "due" });
+    });
+
+    it("says no payment is recorded the day after its date", () => {
+      const [item] = todo({ taxPrepayments: [prepayment(midnight(11, 26), 3)] });
+      expect(item).toMatchObject({
+        urgency: "late",
+        title: "ESt-Vorauszahlung 3. Quartal 2026: keine Zahlung erfasst (fällig am 26.11.2026)",
+      });
+      expect(item.detail).toContain("Schon gezahlt?");
+    });
+
+    it("puts several without a recorded payment into one item that opens the oldest", () => {
+      const items = todo({ taxPrepayments: [prepayment(midnight(6, 10), 2), prepayment(midnight(9, 10), 3)] });
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        urgency: "late",
+        title: "2 Steuervorauszahlungen ohne erfasste Zahlung",
+        action: { href: "/transactions/new?prepayment=income_tax&year=2026&quarter=2&amount=123400" },
+      });
+      expect(items[0].detail).toContain("ESt-Vorauszahlung 2. Quartal 2026, ESt-Vorauszahlung 3. Quartal 2026");
+    });
+
+    it("stays quiet when nothing is unpaid", () => {
+      expect(todo({ taxPrepayments: [] })).toEqual([]);
+    });
+  });
+
+  describe("annual returns", () => {
+    const euer = (dueDate: number): UnfiledAnnualReturn => ({ kind: "euer", year: 2025, dueDate });
+
+    it("asks for the Anlage EÜR with its date and the note on Steuerberatung, calm while it is far away, and opens the report", () => {
+      const [item] = todo({ annualReturns: [euer(midnight(12, 31))] });
+      expect(item).toMatchObject({
+        urgency: "calm",
+        title: "Anlage EÜR 2025 bis 31.12.2026 abgeben (Frist ohne Steuerberatung)",
+        action: { kind: "link", label: "Öffnen", href: "/reports/euer?year=2025" },
+      });
+      expect(item.detail).toContain("Dieselbe Frist gilt für die Einkommensteuererklärung.");
+      expect(item.detail).toContain("§ 149 Abs. 3 AO");
+    });
+
+    it("turns urgent within 30 days of the date", () => {
+      expect(todo({ annualReturns: [euer(midnight(12, 27))] })[0].urgency).toBe("due"); // in 30 days
+      expect(todo({ annualReturns: [euer(midnight(12, 28))] })[0].urgency).toBe("calm"); // in 31 days
+    });
+
+    it("never turns late: after the date it says nothing is recorded and names both deadlines", () => {
+      const [item] = todo({ annualReturns: [euer(midnight(11, 26))] });
+      expect(item).toMatchObject({ urgency: "due", title: "Anlage EÜR 2025 noch nicht als abgegeben vermerkt" });
+      expect(item.detail).toContain("Die Frist ohne Steuerberatung war der 26.11.2026");
+      expect(item.detail).toContain("mit Steuerberatung gilt ein späterer Termin (§ 149 Abs. 3 AO)");
+      expect(item.detail).toContain("vermerke die Abgabe");
+    });
+
+    it("asks for the Umsatzsteuererklärung separately, the same way, and opens its report", () => {
+      const items = todo({ annualReturns: [euer(midnight(11, 26)), { kind: "vat_return", year: 2025, dueDate: midnight(11, 26) }] });
+      expect(items.map((i) => i.title)).toEqual([
+        "Anlage EÜR 2025 noch nicht als abgegeben vermerkt",
+        "Umsatzsteuererklärung 2025 noch nicht als abgegeben vermerkt",
+      ]);
+      expect(items[1]).toMatchObject({ urgency: "due", action: { href: "/reports/vat-return?year=2025" } });
+      expect(items[1].detail).not.toContain("Einkommensteuererklärung");
+      expect(todo({ annualReturns: [{ kind: "vat_return", year: 2025, dueDate: midnight(12, 31) }] })[0].title).toBe(
+        "Umsatzsteuererklärung 2025 bis 31.12.2026 abgeben (Frist ohne Steuerberatung)",
+      );
+    });
+  });
+
 });

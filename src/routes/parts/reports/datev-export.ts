@@ -39,6 +39,25 @@ export function resolveItemAccounts<I extends CategorizedItem>(
 }
 
 /**
+ * The items of a reverse-charge expense or Erwerb: their category gives the Kennzahl of the Anlage EÜR but no
+ * account, since the Aufwandskonto of the category books without the tax postings; the DATEV export takes the
+ * reverse-charge account instead. An account typed in on the item still wins. One that equals the category's
+ * account (also the copy v0.22.0 wrote, see below) cannot be told from the category and does not count.
+ */
+export function resolveReverseChargeItemAccounts<I extends CategorizedItem>(
+  items: I[],
+  categoriesById: Map<number, ExpenseCategory>,
+  skr: Skr,
+): (I & { euerKz: string | null })[] {
+  return items.map((item) => {
+    const category = item.categoryId ? categoriesById.get(item.categoryId) : undefined;
+    if (!category) return { ...item, euerKz: null };
+    const isCategoryAccount = [accountForSkr(category, "SKR03"), accountForSkr(category, skr)].includes(item.datevAccount);
+    return { ...item, datevAccount: isCategoryAccount ? null : item.datevAccount, euerKz: category.euerKz };
+  });
+}
+
+/**
  * Since v0.22.0 the expense form wrote the category's SKR03 account into every categorized item,
  * so a stored SKR03 account of the category is a leftover hint, not an entry. With SKR04 it must
  * not override the category's SKR04 account.

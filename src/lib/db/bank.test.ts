@@ -402,7 +402,7 @@ describe("createExpenseFromTemplate", () => {
       notes: null,
       pdfPath: null,
       active: true,
-      items: [{ description: "Miete", category: null, datevAccount: null, quantity: 1, unit: "Monat", unitPrice: 10_000, vatRate: 19 }],
+      items: [{ description: "Miete", category: null, datevAccount: null, quantity: 1, unit: "Monat", unitPrice: 10_000, vatRate: 19, reverseChargeRate: 19 }],
       ...overrides,
     });
   const rentBooking = (overrides: Partial<Booking> = {}) =>

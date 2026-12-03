@@ -159,6 +159,32 @@ describe("describeAuditEntry", () => {
     ).toBe(`Mahnung geändert: Gebühr ${eur(0)} → ${eur(500)}`);
   });
 
+  it("describes offers with the offer status and the offer number as is", () => {
+    expect(describeEur(entry({ tableName: "offers", action: "insert", newValues: { id: 3 } }))).toBe("Angebot angelegt");
+    expect(describeEur(entry({ tableName: "offers", action: "delete", oldValues: { id: 3 } }))).toBe("Angebot gelöscht");
+    expect(
+      describeEur(
+        entry({
+          tableName: "offers",
+          action: "update",
+          oldValues: { status: "sent", number: "AN-0001", total: 100 },
+          newValues: { status: "accepted", number: "AN-0002", total: 200 },
+        }),
+      ),
+    ).toBe(`Angebot geändert: Status Versendet → Angenommen, Nummer AN-0001 → AN-0002, Gesamt ${eur(100)} → ${eur(200)}`);
+  });
+
+  it("describes offer items like invoice items", () => {
+    expect(
+      describeEur(entry({ tableName: "offer_items", action: "insert", newValues: { description: "Beratung" } })),
+    ).toBe("Position hinzugefügt: Beratung");
+    expect(
+      describeEur(
+        entry({ tableName: "offer_items", action: "update", oldValues: { unit_price: 100 }, newValues: { unit_price: 200 } }),
+      ),
+    ).toBe(`Position geändert: Einzelpreis ${eur(100)} → ${eur(200)}`);
+  });
+
   it("describes a freed time entry", () => {
     expect(
       describeEur(

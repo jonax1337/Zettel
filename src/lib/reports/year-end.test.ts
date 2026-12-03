@@ -7,6 +7,23 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
   ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
 }));
 
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async (command: string) => (command === "is_sandbox" ? false : "/docs")),
+}));
+
+const procedureDoc = vi.hoisted(() => ({ failure: null as Error | null }));
+vi.mock("./procedure-doc-load", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./procedure-doc-load")>();
+  return {
+    ...original,
+    loadProcedureDoc: async (generatedAt: Date) => {
+      if (procedureDoc.failure) throw procedureDoc.failure;
+      return original.loadProcedureDoc(generatedAt);
+    },
+  };
+});
+
+import { PROCEDURE_DOC_ARCHIVE_NOTE } from "./procedure-doc";
 import { loadYearArchive } from "./year-archive";
 import { loadYearEndFacts } from "./year-end";
 
@@ -24,7 +41,8 @@ function invoice(status: string, issuedAt: number, pdfPath: string | null = null
   seq += 1;
   const { lastInsertRowid } = db()
     .prepare("INSERT INTO invoices (number, customer_id, issue_date, due_date, status, total, pdf_path) VALUES (?, 1, ?, ?, ?, 100, ?)")
-    .run(`RE-${seq}`, issuedAt, issuedAt, status, pdfPath);
+    // A draft has not been issued a number yet; one that has a number is a reopened invoice.
+    .run(status === "draft" ? `DRAFT-${seq}` : `RE-${seq}`, issuedAt, issuedAt, status, pdfPath);
   if (paidAt !== undefined) {
     db().prepare("INSERT INTO invoice_payments (invoice_id, paid_at, amount_cent) VALUES (?, ?, 100)").run(Number(lastInsertRowid), paidAt);
   }
@@ -50,6 +68,7 @@ function transaction(kind: string, paidAt: number, pdfPath: string | null = null
 }
 
 beforeEach(() => {
+  procedureDoc.failure = null;
   sqlite.current = migratedDatabase();
   db().prepare("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Kunde')").run();
   db().prepare("INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Lieferant')").run();
@@ -165,9 +184,26 @@ describe("loadYearArchive", () => {
       "UStVA/UStVA_2025-Q2.csv",
       "UStVA/UStVA_2025-Q3.csv",
       "UStVA/UStVA_2025-Q4.csv",
+      "Verfahrensdokumentation.md",
     ]);
+    expect(archive.texts.at(-1)?.content).toContain("# Verfahrensdokumentation nach GoBD");
+    expect(archive.texts[0].content).toContain(PROCEDURE_DOC_ARCHIVE_NOTE);
     expect(archive.texts[0].content).toContain("Jahresarchiv 2025 aus Zettel, erstellt am 30.11.2026.");
     expect(archive.texts[0].content).toContain("Die Belege der Vorgänge, die in der Anlage EÜR 2025 zählen");
+  });
+
+  it("leaves out the Verfahrensdokumentation and says so when it cannot be generated", async () => {
+    procedureDoc.failure = new Error("generator broke");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    invoice("sent", at(YEAR, 2, 1), "/docs/Rechnungen/issued.pdf");
+
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+
+    expect(archive.texts.map((t) => t.name)).not.toContain("Verfahrensdokumentation.md");
+    expect(archive.texts.map((t) => t.name)).toContain("Anlage-EUER_2025.csv");
+    expect(archive.files).toEqual(["/docs/Rechnungen/issued.pdf"]);
+    expect(archive.texts[0].content).toContain("Verfahrensdokumentation.md fehlt");
+    expect(archive.texts[0].content).not.toContain(PROCEDURE_DOC_ARCHIVE_NOTE);
   });
 
   it("takes the Beleg of an expense from the year before whose Skonto falls in the year", async () => {

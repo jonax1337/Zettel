@@ -1,6 +1,6 @@
 import { DEFAULT_CURRENCY } from "$lib/db/doc-queries";
 import type { ExpenseItemInput } from "$lib/db/expenses";
-import type { Expense, ExpenseCategory, Vendor } from "$lib/db/schema";
+import type { CatalogItem, Expense, ExpenseCategory, Vendor } from "$lib/db/schema";
 import type {
   ExtractedInvoice,
   ExtractedLineItem,
@@ -11,6 +11,7 @@ import { nowUnix, toIsoDate } from "$lib/utils/date";
 import { computeLineTotal } from "$lib/utils/totals";
 import { DEFAULT_UNIT } from "$lib/utils/units";
 import { centsToPriceText, commitPriceText } from "../entity/format";
+import { reverseChargeRateFor, type ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { STANDARD_VAT_RATE } from "$lib/utils/vat";
 
 type ReverseChargeType = Expense["reverseChargeType"];
@@ -39,6 +40,7 @@ type StoredExpenseItem = {
   unit: string;
   unitPrice: number;
   vatRate: number;
+  reverseChargeRate: ReverseChargeRate;
 };
 
 const LUMP_SUM_UNIT = "Pauschal";
@@ -53,6 +55,7 @@ export function emptyItemRow(overrides: Partial<ExpenseItemRow> = {}): ExpenseIt
     unit: DEFAULT_UNIT,
     unitPrice: 0,
     vatRate: STANDARD_VAT_RATE,
+    reverseChargeRate: STANDARD_VAT_RATE,
     priceText: "",
     ...overrides,
   };
@@ -62,6 +65,20 @@ export function emptyItemRow(overrides: Partial<ExpenseItemRow> = {}): ExpenseIt
  * The price field commits on blur only; Enter submits first, so pending text must be
  * parsed before the form is validated or saved.
  */
+/** A catalog entry as a position; with reverse charge it keeps the 7 % the entry is invoiced at as the rate owed. */
+export function catalogItemRow(catalogItem: CatalogItem, category: string | null, reverseCharge: boolean): ExpenseItemRow {
+  return emptyItemRow({
+    description: catalogItem.name + (catalogItem.descriptionDe ? ` — ${catalogItem.descriptionDe}` : ""),
+    category,
+    datevAccount: catalogItem.defaultDatevAccount ?? null,
+    unit: catalogItem.unit,
+    unitPrice: catalogItem.defaultUnitPrice,
+    vatRate: reverseCharge ? 0 : catalogItem.defaultVatRate,
+    reverseChargeRate: reverseChargeRateFor(catalogItem.defaultVatRate),
+    priceText: centsToPriceText(catalogItem.defaultUnitPrice),
+  });
+}
+
 export function commitPendingPrices(items: ExpenseItemRow[]): void {
   for (const item of items) commitPriceText(item);
 }
@@ -76,6 +93,7 @@ export function itemRowFromStored(item: StoredExpenseItem): ExpenseItemRow {
     unit: item.unit,
     unitPrice: item.unitPrice,
     vatRate: item.vatRate,
+    reverseChargeRate: item.reverseChargeRate,
     priceText: centsToPriceText(item.unitPrice),
   };
 }
@@ -117,11 +135,11 @@ export const EXPENSE_VAT_TREATMENT_ITEMS: { value: ExpenseVatTreatment; label: s
 export const EXPENSE_VAT_TREATMENT_HINTS: Record<ExpenseVatTreatment, string> = {
   invoiced: "Eine normale Rechnung mit ausgewiesener Umsatzsteuer, oder ohne, etwa von einem Kleinunternehmer.",
   reverse_charge_eu:
-    "Der Lieferant berechnet keine Umsatzsteuer, du schuldest sie (Voranmeldung Kennzahl 46 und 47).",
+    "Der Lieferant berechnet keine Umsatzsteuer, du schuldest sie (Voranmeldung Kennzahl 46 und 47). Den Steuersatz wählst du je Position.",
   reverse_charge_third_country:
-    "Der Lieferant sitzt außerhalb der EU und berechnet keine Umsatzsteuer, du schuldest sie (Kennzahl 84 und 85).",
+    "Der Lieferant sitzt außerhalb der EU und berechnet keine Umsatzsteuer, du schuldest sie (Kennzahl 84 und 85). Den Steuersatz wählst du je Position.",
   eu_acquisition:
-    "Ware von einem EU-Lieferanten ohne Umsatzsteuer: Du schuldest die Erwerbsteuer (Kennzahl 89) und ziehst sie als Vorsteuer ab (61). " +
+    "Ware von einem EU-Lieferanten ohne Umsatzsteuer: Du schuldest die Erwerbsteuer (Kennzahl 89 zu 19 %, 93 zu 7 %) und ziehst sie als Vorsteuer ab (61). " +
     "Als Kleinunternehmer nur mit deiner USt-IdNr. oder über der Erwerbsschwelle von 12.500 €, dann ohne Abzug.",
 };
 
@@ -131,10 +149,20 @@ export function vatTreatmentOf(form: Pick<ExpenseFormState, "reverseChargeType" 
   return "invoiced";
 }
 
+/**
+ * Switching to reverse charge keeps the rate an invoiced position had (the table then shows the rate
+ * the user owes). A position already at 0 % keeps the reverse-charge rate it has.
+ */
 export function applyVatTreatment(
-  form: Pick<ExpenseFormState, "reverseChargeType" | "supplyKind">,
+  form: Pick<ExpenseFormState, "reverseChargeType" | "supplyKind" | "items">,
   treatment: ExpenseVatTreatment,
 ): void {
+  const entersReverseCharge = !isReverseCharge(form) && TREATMENT_COLUMNS[treatment].reverseChargeType !== "none";
+  if (entersReverseCharge) {
+    for (const item of form.items) {
+      if (item.vatRate !== 0) item.reverseChargeRate = reverseChargeRateFor(item.vatRate);
+    }
+  }
   Object.assign(form, TREATMENT_COLUMNS[treatment]);
 }
 
@@ -148,6 +176,7 @@ export function itemInputFromRow(row: ExpenseItemRow): ExpenseItemInput {
     unit: row.unit,
     unitPrice: row.unitPrice,
     vatRate: row.vatRate,
+    reverseChargeRate: row.reverseChargeRate,
   };
 }
 

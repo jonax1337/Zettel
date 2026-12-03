@@ -1,12 +1,23 @@
-import { STANDARD_VAT_RATE } from "$lib/utils/vat";
+import { REDUCED_VAT_RATE, STANDARD_VAT_RATE } from "$lib/utils/vat";
 
 /**
- * Rate of the tax the recipient owes on § 13b purchases. Reverse-charge expense items are stored without a
- * VAT rate, so the standard rate applies; purchases at the reduced rate are not told apart.
+ * Rates of the tax the recipient owes on § 13b purchases and an innergemeinschaftlicher Erwerb, per position.
+ * The supplier invoices none, so the rate is no part of the invoice: the user picks it, 19 % by default.
  */
-export const REVERSE_CHARGE_VAT_RATE = STANDARD_VAT_RATE;
+export const REVERSE_CHARGE_RATES = [STANDARD_VAT_RATE, REDUCED_VAT_RATE] as const;
+export type ReverseChargeRate = (typeof REVERSE_CHARGE_RATES)[number];
 
-/** Tax owed on a § 13b net amount (cents). */
-export function reverseChargeTaxCent(netCent: number): number {
-  return Math.round((netCent * REVERSE_CHARGE_VAT_RATE) / 100);
+export const REVERSE_CHARGE_RATE_ITEMS = REVERSE_CHARGE_RATES.map((rate) => ({
+  value: String(rate),
+  label: `${rate} %`,
+}));
+
+/** The reverse-charge rate a position invoiced at `vatRate` would have: 7 % stays, everything else is 19 %. */
+export function reverseChargeRateFor(vatRate: number): ReverseChargeRate {
+  return vatRate === REDUCED_VAT_RATE ? REDUCED_VAT_RATE : STANDARD_VAT_RATE;
+}
+
+/** Tax owed on a § 13b net amount (cents) at the rate the recipient applies. */
+export function reverseChargeTaxCent(netCent: number, rate: ReverseChargeRate): number {
+  return Math.round((netCent * rate) / 100);
 }

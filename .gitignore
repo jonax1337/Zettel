@@ -52,3 +52,6 @@ tools/jre/
 pnpm-workspace.yaml
 cli/dist/
 cli/build/
+
+# Audicon's DTD of the Beschreibungsstandard may be placed here to validate index.xml locally; it is not ours to redistribute.
+sidecar/tests/fixtures/gdpdu-*.dtd

@@ -37,6 +37,12 @@ export function draftPlaceholder(): string {
   return `${DRAFT_PREFIX}${random}`;
 }
 
+/**
+ * SQL condition on an invoice number column (qualify it, `i.number`): the invoice has been issued a real
+ * number, so it is not a never-numbered draft. GLOB is case-sensitive like `isDraftNumber`.
+ */
+export const hasRealNumberSql = (numberColumn: string) => `${numberColumn} NOT GLOB '${DRAFT_PREFIX}*'`;
+
 export function isDraftNumber(n: string | null | undefined): boolean {
   return !!n && n.startsWith(DRAFT_PREFIX);
 }

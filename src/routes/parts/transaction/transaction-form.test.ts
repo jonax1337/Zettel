@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Transaction } from "$lib/db/schema";
 import { fromIsoDate } from "$lib/utils/date";
-import { emptyTransactionForm, formFromTransaction, inputFromForm } from "./transaction-form";
+import {
+  emptyTransactionForm,
+  formForPrepayment,
+  formFromTransaction,
+  inputFromForm,
+  prepaymentPrefillFromQuery,
+} from "./transaction-form";
 
 describe("transaction form", () => {
   it("starts as a bank expense without VAT, dated today, for the current year", () => {
@@ -55,5 +61,48 @@ describe("transaction form", () => {
       notes: "",
       pdfPath: "/docs/Vorgaenge/2026/bon.jpg",
     });
+  });
+});
+
+describe("prepayment prefill", () => {
+  const query = { tax: "income_tax", year: 2026, quarter: 1, amountCent: 123_400 };
+
+  it("reads a Vorauszahlung from the query", () => {
+    expect(prepaymentPrefillFromQuery(query)).toEqual({ tax: "income_tax", year: 2026, quarter: 1, amountCent: 123_400 });
+    expect(prepaymentPrefillFromQuery({ ...query, tax: "trade_tax", quarter: 4 })).toMatchObject({ tax: "trade_tax", quarter: 4 });
+  });
+
+  it("ignores a query without a valid tax, year or quarter", () => {
+    expect(prepaymentPrefillFromQuery({ ...query, tax: null })).toBeNull();
+    expect(prepaymentPrefillFromQuery({ ...query, tax: "vat" })).toBeNull();
+    expect(prepaymentPrefillFromQuery({ ...query, year: null })).toBeNull();
+    expect(prepaymentPrefillFromQuery({ ...query, quarter: null })).toBeNull();
+    expect(prepaymentPrefillFromQuery({ ...query, quarter: 0 })).toBeNull();
+    expect(prepaymentPrefillFromQuery({ ...query, quarter: 5 })).toBeNull();
+  });
+
+  it("drops an amount that is missing or not positive and keeps the rest", () => {
+    expect(prepaymentPrefillFromQuery({ ...query, amountCent: null })).toMatchObject({ amountCent: null });
+    expect(prepaymentPrefillFromQuery({ ...query, amountCent: 0 })).toMatchObject({ amountCent: null });
+    expect(prepaymentPrefillFromQuery({ ...query, amountCent: -5 })).toMatchObject({ amountCent: null });
+  });
+
+  it("fills a tax payment for the quarter, dated as the form was", () => {
+    const form = formForPrepayment(emptyTransactionForm("2026-11-29"), { tax: "income_tax", year: 2026, quarter: 1, amountCent: 123_400 });
+    expect(inputFromForm(form)).toMatchObject({
+      kind: "tax_payment",
+      taxType: "income_tax",
+      periodYear: 2026,
+      periodQuarter: 1,
+      amountCent: 123_400,
+      paidAt: fromIsoDate("2026-11-29"),
+      description: "ESt-Vorauszahlung 1. Quartal 2026",
+    });
+  });
+
+  it("leaves the amount empty without one", () => {
+    const form = formForPrepayment(emptyTransactionForm("2026-11-29"), { tax: "trade_tax", year: 2026, quarter: 2, amountCent: null });
+    expect(form.amountText).toBe("");
+    expect(form.description).toBe("GewSt-Vorauszahlung 2. Quartal 2026");
   });
 });

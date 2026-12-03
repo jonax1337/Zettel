@@ -47,6 +47,7 @@
   import { createSheetLoader } from "./invoice/detail/sheet-loader.svelte";
   import SheetFallback from "./invoice/detail/SheetFallback.svelte";
   import { type OfferActionId, planOfferActions } from "./offer/offer-actions";
+  import OfferHistory from "./offer/OfferHistory.svelte";
   import { OFFER_STATUS } from "./offer/status";
   import { formatMoney } from "$lib/utils/currency";
 
@@ -447,6 +448,7 @@
         <FilesPanel pdfPath={lastPdfPath} versions={[]} generating={actions.generating} />
       {/if}
       <DocumentFactsCard facts={offerFacts(offer)} />
+      <OfferHistory {offer} />
     </aside>
   </div>
 

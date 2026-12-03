@@ -127,6 +127,12 @@ fn build_migrations() -> Vec<Migration> {
             "v0.27_expense_discounts",
             "0048_v0.27_expense_discounts"
         ),
+        (50, "v0.28_audit_offers", "0049_v0.28_audit_offers"),
+        (
+            51,
+            "v0.28_reverse_charge_rate",
+            "0050_v0.28_reverse_charge_rate"
+        ),
     ]
 }
 

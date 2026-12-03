@@ -330,7 +330,7 @@ describe("a cleared quantity field", () => {
     pdfPath: null,
     items,
   });
-  const expenseItem = { ...POSITIONS[0], category: null, datevAccount: null };
+  const expenseItem = { ...POSITIONS[0], category: null, datevAccount: null, reverseChargeRate: 19 as const };
 
   const rowCount = (table: string) => rows<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)[0].n;
 
@@ -477,7 +477,7 @@ describe("saved quantities", () => {
       reverseChargeType: "none",
       supplyKind: "services",
       pdfPath: null,
-      items: [{ ...position, category: null, datevAccount: null }],
+      items: [{ ...position, category: null, datevAccount: null, reverseChargeRate: 19 }],
     });
 
     expect(storedQuantities("expense_items")).toEqual([STORED_QUANTITY]);
