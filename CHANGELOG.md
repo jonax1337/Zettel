@@ -6,6 +6,8 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.27.1]
+
 ### Changed
 - **Icons von Phosphor.** Alle Icons der App kommen jetzt aus [Phosphor Icons](https://phosphoricons.com) im Gewicht „regular“. Der aktive Eintrag der Seitenleiste und die gewählte Darstellung unter Einstellungen → Darstellung zeigen ihr Icon gefüllt.
 
