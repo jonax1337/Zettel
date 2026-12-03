@@ -175,8 +175,12 @@ export const AUDIT_LOG_TABLES = [...Object.keys(LOGGED_TABLES), RESTORE_TABLE];
 /** The numbers of the customers and vendors the delivery holds. */
 export type DeliveredParties = { customers: ReadonlySet<string>; vendors: ReadonlySet<string> };
 
-/** What the delivery holds, and the deleted rows whose entries it keeps (a deleted customer or vendor is personal data and stays out). */
-export type Delivery = { ids: DeliveredIds; removed: Partial<DeliveredIds>; parties: DeliveredParties };
+/**
+ * What the delivery holds, and the deleted rows whose entries it keeps (a deleted customer or vendor is personal
+ * data and stays out). A later change to a delivered row counts up to the export; an entry about a deleted row or a
+ * restore counts only before `yearEnd`, so a row deleted years later does not turn up in this year's delivery.
+ */
+export type Delivery = { ids: DeliveredIds; removed: Partial<DeliveredIds>; parties: DeliveredParties; yearEnd: number };
 
 /**
  * Document snapshots are JSON texts inside the values. They are shown as objects with only the number, name and
@@ -249,12 +253,14 @@ function entryWithShownValues(entry: AuditLogRow, shown: readonly string[], part
 }
 
 /** The columns to show of an entry, or null when the delivery does not hold the entry. */
-function shownColumnsOf(entry: AuditLogRow, { ids: delivered, removed }: Delivery): readonly string[] | null {
-  if (entry.table_name === RESTORE_TABLE) return entry.action === "restore" ? RESTORE_SHOWN : null;
+function shownColumnsOf(entry: AuditLogRow, { ids: delivered, removed, yearEnd }: Delivery): readonly string[] | null {
+  const inYear = entry.changed_at < yearEnd;
+  if (entry.table_name === RESTORE_TABLE) return entry.action === "restore" && inYear ? RESTORE_SHOWN : null;
   const table = LOGGED_TABLES[entry.table_name];
   if (!table) return null;
   const id = table.by === "parent" ? entry.parent_id : entry.row_id;
-  const isAboutDeliveredRow = id !== null && (delivered[table.of].has(id) || removed[table.of]?.has(id) === true);
+  if (id === null) return null;
+  const isAboutDeliveredRow = delivered[table.of].has(id) || (inYear && removed[table.of]?.has(id) === true);
   return isAboutDeliveredRow ? table.shown : null;
 }
 

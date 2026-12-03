@@ -609,6 +609,22 @@ describe("the change log of the delivery", () => {
     expect(marksOf(writtenEntries(records))).toEqual(["first", "last", "after"]);
   });
 
+  it("keeps entries about a deleted row and a restore only from the year, later changes to a delivered row up to the export", async () => {
+    const { mixed } = await seedYear();
+    const deletedLater = 9_999;
+    logEntry(at(YEAR, 6, 1), "invoices", deletedLater, { number: "deleted row in the year" }, { action: "update", old: { number: "RE-ALT" } });
+    logEntry(at(YEAR + 1, 2, 1), "invoices", deletedLater, { number: "deleted row later" }, { action: "update", old: { number: "RE-ALT" } });
+    logEntry(at(YEAR + 1, 2, 2), "invoices", deletedLater, {}, { action: "delete", old: { number: "RE-ALT" } });
+    logEntry(at(YEAR + 1, 3, 1), "invoices", mixed, { number: "delivered row later" });
+    logEntry(at(YEAR, 7, 1), "backup", 0, { sections: ["customers"] }, { action: "restore" });
+    logEntry(at(YEAR + 1, 7, 1), "backup", 1, { sections: ["customers"] }, { action: "restore" });
+    const { records } = await delivery();
+    const log = writtenEntries(records);
+
+    expect(marksOf(log)).toEqual(["deleted row in the year", "delivered row later"]);
+    expect(log.filter((entry) => text(entry["Tabelle"]) === "backup").map((entry) => entry["Datensatz-ID"])).toEqual(["0"]);
+  });
+
   it("holds only entries about delivered rows of delivered tables", async () => {
     const { mixed, draft, customerId, otherCustomerId, paidInYear } = await seedYear();
     const day = at(YEAR, 6, 1);

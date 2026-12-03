@@ -184,7 +184,7 @@ const loadBankBookings = (start: number, end: number) =>
     [start, end],
   );
 
-/** The entries from the first second of the year up to the export: a later change to a row of the year belongs to its delivery. */
+/** The entries from the first second of the year up to the export; `deliveredLogEntries` decides which later ones count. */
 const loadAuditLog = (start: number) =>
   select<AuditLogRow>(
     `SELECT id, changed_at, table_name, row_id, parent_id, action, old_values, new_values
@@ -283,7 +283,7 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     customers: new Set(customers.map((customer) => customer.customer_number)),
     vendors: new Set(vendors.map((vendor) => vendor.vendor_number)),
   };
-  const auditLog = deliveredLogEntries(loggedEntries, { ids, removed, parties });
+  const auditLog = deliveredLogEntries(loggedEntries, { ids, removed, parties, yearEnd: end });
   return {
     year,
     customers,
