@@ -3,11 +3,13 @@
  * Copies the part of ERiC that Zettel ships into tools/eric/, the folder the installer bundles as
  * `eric/` (tauri.bundle.conf.json) and debug builds load directly.
  *
- *   node scripts/prepare-eric.mjs <ERiC platform folder> <privacy notice PDF>
+ *   node scripts/prepare-eric.mjs <ERiC platform folder> <privacy notice PDF> [target folder]
  *
  * The platform folder is the unpacked `ERiC-<version>/<platform>` of the ERiC package, e.g.
  * `ERiC-44.3.6.0/Windows-x86_64`; the PDF is Anhang 2 of the ERiC licence. ERiC may ship inside
  * the installer but never into the repository (licence § 4), so tools/eric/ is ignored by git.
+ * A target folder other than tools/eric/ prepares the private bundle the release builds fetch
+ * (docs/elster-eric.md).
  * Keep PLUGINS in step with USTVA_XML_YEARS in src/lib/elster/ustva-xml.ts.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -19,9 +21,9 @@ const PLUGINS = ["commonData", "checkUStVA_2024", "checkUStVA_2025", "checkUStVA
 const PRIVACY_NOTICE = "ERiC-Datenschutzhinweise.pdf";
 const KEEP = new Set(["README.md"]);
 
-const [platformDir, privacyNotice] = process.argv.slice(2);
+const [platformDir, privacyNotice, targetArg] = process.argv.slice(2);
 if (!platformDir || !privacyNotice) {
-  console.error("Aufruf: node scripts/prepare-eric.mjs <ERiC-Plattformordner> <Datenschutzhinweise.pdf>");
+  console.error("Aufruf: node scripts/prepare-eric.mjs <ERiC-Plattformordner> <Datenschutzhinweise.pdf> [Zielordner]");
   process.exit(1);
 }
 
@@ -34,9 +36,10 @@ function layout(dir) {
   throw new Error(`Kein ERiC in ${dir} (erwartet dll/ericapi.dll oder lib/libericapi.so|dylib).`);
 }
 
-const target = resolve(dirname(fileURLToPath(import.meta.url)), "..", "tools", "eric");
+const target = targetArg ? resolve(targetArg) : resolve(dirname(fileURLToPath(import.meta.url)), "..", "tools", "eric");
 const { libDir, file } = layout(resolve(platformDir));
 
+mkdirSync(target, { recursive: true });
 for (const entry of readdirSync(target)) {
   if (!KEEP.has(entry)) rmSync(join(target, entry), { recursive: true, force: true });
 }

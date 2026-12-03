@@ -186,7 +186,7 @@ Ein Server ist nicht falsch, aber er gehört hinter 1.0.
 
 ## Braucht den Maintainer
 
-1. **ERiC für die offiziellen Builds:** Die Hersteller-ID ist vergeben (2026-12-03) und liegt als Secret `ERIC_HERSTELLER_ID` bei GitHub. Die CI hat aber kein ERiC: Es darf nicht ins Repository, und ein Download aus dem Entwicklerbereich braucht eine Anmeldung. Zu entscheiden ist, woher `build.yml` die Bibliotheken nimmt (etwa ein privater Speicher, den nur die CI liest); bis dahin fehlt den Installern der Versand.
+1. **ERiC aktuell halten:** Hersteller-ID (Secret `ERIC_HERSTELLER_ID`) und ERiC für die offiziellen Builds (privates Repository `zettel-eric`, Secret `ERIC_DEPLOY_KEY`) sind eingerichtet (2026-12-03). Neue ERiC-Releases (Mindestversion jedes Jahr im April, neue Steuerjahre im November) lädt nur der Maintainer herunter; danach `prepare-eric` je Plattform (`docs/elster-eric.md`).
 2. **ELSTER-Konto mit Zertifikatsdatei** für Tests (Aktivierung per Brief).
 3. **Vertagt:** Zertifikate für Windows und Apple (7.1) und die Gegenrechnung durch eine Steuerberatung (5.6). Beides kostet Geld und muss vor 1.0 entschieden sein.
 4. **Zielgruppe** (letzte Arbeitsannahme oben) bestätigen.

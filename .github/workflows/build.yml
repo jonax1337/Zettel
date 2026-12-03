@@ -84,9 +84,11 @@ jobs:
           - os: windows-latest
             rust-target: x86_64-pc-windows-msvc
             artifact-name: zettel-windows-x86_64
+            eric-platform: windows-x86_64
           - os: macos-15
             rust-target: aarch64-apple-darwin
             artifact-name: zettel-macos-arm64
+            eric-platform: macos-universal
           # macOS Intel (macos-13) bewusst deaktiviert: GitHub-Actions-Free-Tier
           # liefert Intel-Runner derzeit nur mit 1h+ Queue-Zeit. Apple-Silicon
           # deckt 2025+ den Großteil der Zielgruppe. Wieder reinholen via
@@ -95,8 +97,13 @@ jobs:
           - os: ubuntu-22.04
             rust-target: x86_64-unknown-linux-gnu
             artifact-name: zettel-linux-x86_64
+            eric-platform: linux-x86_64
 
     runs-on: ${{ matrix.os }}
+
+    env:
+      # Only whether both are set, never their values.
+      HAS_ERIC: ${{ secrets.ERIC_DEPLOY_KEY != '' && secrets.ERIC_HERSTELLER_ID != '' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -192,6 +199,39 @@ jobs:
       - name: Build jlink-minimized JRE
         shell: bash
         run: tools/build-jre.sh
+
+      # ---------- ERiC (filing with ELSTER) ----------
+      # ERiC may ship inside the installer but not in this public repository
+      # (licence § 4). The minimal set per platform lives in a private repository
+      # that only these builds read, with a read-only deploy key (docs/elster-eric.md).
+      # Without the secrets (forks, Dependabot) the installers hide ELSTER filing;
+      # a tag build fails instead.
+
+      - name: Fetch ERiC (private)
+        if: env.HAS_ERIC == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: jonax1337/zettel-eric
+          ssh-key: ${{ secrets.ERIC_DEPLOY_KEY }}
+          path: .eric-bundle
+          persist-credentials: false
+
+      - name: Put ERiC into tools/eric
+        if: env.HAS_ERIC == 'true'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.eric-platform }}
+        run: |
+          set -euo pipefail
+          cp -R ".eric-bundle/${PLATFORM}/." tools/eric/
+          rm -rf .eric-bundle
+          ls -la tools/eric tools/eric/plugins
+
+      - name: Tag builds need ERiC
+        if: github.ref_type == 'tag' && env.HAS_ERIC != 'true'
+        run: |
+          echo "::error::ERIC_DEPLOY_KEY oder ERIC_HERSTELLER_ID fehlt: ein Release ohne ERiC kann nicht an ELSTER senden."
+          exit 1
 
       # ---------- Build frontend + Tauri ----------
 

@@ -128,7 +128,7 @@ Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Rei
 - Kein React, kein SvelteKit, kein styled-components.
 - Money niemals als float.
 - Kein Tesseract und kein anderes mitgeliefertes OCR; Texterkennung für Belege nur über das Betriebssystem (Roadmap 2.4).
-- ERiC (ELSTER-Bibliothek) und Material aus seinem Doku-Paket (Schemas, Beispiele, Finanzamtsliste) nie ins Repo: Der Lizenzvertrag erlaubt die Auslieferung im Installer, aber keine Unterlizenz (`docs/roadmap-1.0.md`, Abschnitt ELSTER). Die Hersteller-ID kommt als Build-Secret (`ERIC_HERSTELLER_ID`), nicht in Code, Tests, Doku oder Commits. Lokal liegt ERiC gitignored in `tools/eric/` (`scripts/prepare-eric.mjs`); Debug-Builds senden immer mit Testmerker.
+- ERiC (ELSTER-Bibliothek) und Material aus seinem Doku-Paket (Schemas, Beispiele, Finanzamtsliste) nie ins Repo: Der Lizenzvertrag erlaubt die Auslieferung im Installer, aber keine Unterlizenz (`docs/roadmap-1.0.md`, Abschnitt ELSTER). Die Hersteller-ID kommt als Build-Secret (`ERIC_HERSTELLER_ID`), nicht in Code, Tests, Doku oder Commits. Lokal liegt ERiC gitignored in `tools/eric/` (`scripts/prepare-eric.mjs`), die Release-Builds holen es aus dem privaten Repo `jonax1337/zettel-eric` (Deploy-Key-Secret `ERIC_DEPLOY_KEY`); Debug-Builds senden immer mit Testmerker.
 - Kein SMTP; Versand nur per Übergabe an das Mail-Programm (`mail.rs`).
 - Die DTD des Beschreibungsstandards (`gdpdu-01-09-2004.dtd`) nie committen oder in den Export legen.
 - Inhalt einer geshippten Migration niemals nachträglich ändern.

@@ -26,7 +26,9 @@ ERiC liegt nicht im Repository: Der Lizenzvertrag erlaubt die Auslieferung mit d
 node scripts/prepare-eric.mjs <ERiC-<version>/<Plattform>> <Anhang2-DSGVO-Informationen.pdf>
 ```
 
-Das Skript kopiert Kern (`ericapi`, `ericxerces`, `eSigner`), die Plugins `commonData` und `checkUStVA_2024` bis `_2026` und die Datenschutzhinweise nach `tools/eric/` (unter Windows rund 35 MB statt 1,6 GB). `tauri.bundle.conf.json` bündelt den Ordner als `eric/`; Debug-Builds laden ihn direkt, dort überschreibt `ZETTEL_ERIC_DIR` den Ort (Release-Builds laden nur aus dem Installationsordner). Fehlt ERiC, zeigt Zettel den Versand nicht an. Die CI hat derzeit kein ERiC.
+Das Skript kopiert Kern (`ericapi`, `ericxerces`, `eSigner`), die Plugins `commonData` und `checkUStVA_2024` bis `_2026` und die Datenschutzhinweise nach `tools/eric/` (unter Windows rund 35 MB statt 1,6 GB). `tauri.bundle.conf.json` bündelt den Ordner als `eric/`; Debug-Builds laden ihn direkt, dort überschreibt `ZETTEL_ERIC_DIR` den Ort (Release-Builds laden nur aus dem Installationsordner). Fehlt ERiC, zeigt Zettel den Versand nicht an.
+
+**Release-Builds** (`build.yml`) holen den Minimalsatz je Plattform (`windows-x86_64`, `linux-x86_64`, `macos-universal`) aus dem privaten Repository `jonax1337/zettel-eric`, mit einem schreibgeschützten Deploy-Key im Secret `ERIC_DEPLOY_KEY`. Ohne dieses Secret oder ohne `ERIC_HERSTELLER_ID` (Forks, Dependabot) entstehen Installer ohne Versand; ein Tag-Build bricht ab. Neue ERiC-Version: `prepare-eric` je Plattform mit dem dritten Argument (Zielordner) in einen Klon von `zettel-eric` laufen lassen und dort committen.
 
 ## Tests
 
@@ -43,4 +45,4 @@ ZETTEL_ERIC_CASES=<Ordner> ZETTEL_ERIC_DIR=<ERiC> ERIC_HERSTELLER_ID=<ID> cargo 
 ## Jährliche Pflege
 
 - Neues UStVA-Jahr: Plugin in `PLUGINS` (`scripts/prepare-eric.mjs`) und `USTVA_XML_YEARS` zusammen anheben.
-- ERiC-Mindestversion: Die Steuerverwaltung hebt sie jedes Jahr im April an; ein neues ERiC-Release heißt neues `prepare-eric` und neuer Build.
+- ERiC-Mindestversion: Die Steuerverwaltung hebt sie jedes Jahr im April an; ein neues ERiC-Release heißt neues `prepare-eric` (lokal und in `zettel-eric`) und neuer Build.
