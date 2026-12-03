@@ -32,9 +32,17 @@ export function specialPrepaymentOf(baseCent: number): number {
 }
 
 export async function loadSpecialPrepaymentProposal(year: number): Promise<SpecialPrepaymentProposal> {
-  const previousYear = await loadUstvaPeriods(vatPeriodsOfYear(year - 1, "month"));
+  const [previousYear, settings] = await Promise.all([
+    loadUstvaPeriods(vatPeriodsOfYear(year - 1, "month")),
+    loadSettings(),
+  ]);
   const baseCent = previousYear.reduce((total, { summary }) => total + payableOf(summary), 0);
-  return { year, baseCent, amountCent: specialPrepaymentOf(baseCent), dueDate: specialPrepaymentDueDate(year) };
+  return {
+    year,
+    baseCent,
+    amountCent: specialPrepaymentOf(baseCent),
+    dueDate: specialPrepaymentDueDate(year, settings.taxOfficeState),
+  };
 }
 
 export type DueSpecialPrepayment = { year: number; dueDate: number };
@@ -44,5 +52,5 @@ export async function loadDueSpecialPrepayment(now: number): Promise<DueSpecialP
   const year = new Date(now * 1000).getFullYear();
   const [settings, filings] = await Promise.all([loadSettings(), listAnnualFilings("vat_special_prepayment", year)]);
   if (!owesSpecialPrepayment(settings) || filings.length > 0) return null;
-  return { year, dueDate: specialPrepaymentDueDate(year) };
+  return { year, dueDate: specialPrepaymentDueDate(year, settings.taxOfficeState) };
 }

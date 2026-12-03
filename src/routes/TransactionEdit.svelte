@@ -42,7 +42,7 @@
   import { Trash2 } from "$lib/brand-icons";
   import { formatDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { centsToEur } from "$lib/utils/money";
-  import { intQueryParam } from "./invoice/route-query";
+  import { intQueryParam, queryParam } from "./invoice/route-query";
   import { transactionFormFromBooking } from "./parts/bank/bank-view";
   import { VAT_RATE_ITEMS } from "$lib/utils/vat";
   import { createEntityForm } from "./parts/entity/entity-form.svelte";
@@ -51,7 +51,9 @@
   import {
     emptyTransactionForm,
     formFromTransaction,
+    formForPrepayment,
     inputFromForm,
+    prepaymentPrefillFromQuery,
     WHOLE_YEAR,
     type TransactionFormState,
   } from "./parts/transaction/transaction-form";
@@ -70,7 +72,19 @@
 
   // Copied into the document folder only on save, so abandoning the form leaves no stray file.
   let pendingReceiptSource = $state<string | null>(null);
-  let form = $state<TransactionFormState>(emptyTransactionForm(toIsoDate(nowUnix())));
+  // The to-do list links here with a Vorauszahlung to record; set up front so the form starts out unchanged.
+  const prepayment = untrack(() =>
+    mode === "new"
+      ? prepaymentPrefillFromQuery({
+          tax: queryParam(router.querystring, "prepayment"),
+          year: intQueryParam(router.querystring, "year"),
+          quarter: intQueryParam(router.querystring, "quarter"),
+          amountCent: intQueryParam(router.querystring, "amount"),
+        })
+      : null,
+  );
+  const blankForm = emptyTransactionForm(toIsoDate(nowUnix()));
+  let form = $state<TransactionFormState>(prepayment ? formForPrepayment(blankForm, prepayment) : blankForm);
   let existing = $state<Transaction | null>(null);
   let categories = $state<ExpenseCategory[]>([]);
   let periods = $state<KleinunternehmerPeriod[]>([]);

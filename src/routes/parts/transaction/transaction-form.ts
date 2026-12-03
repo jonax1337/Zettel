@@ -2,6 +2,7 @@ import type { PaymentMethod, TaxType, Transaction, TransactionKind } from "$lib/
 import { fromIsoDate, toIsoDate } from "$lib/utils/date";
 import { eurStringToCents } from "$lib/utils/money";
 import type { TransactionInput } from "$lib/transactions/rules";
+import { PREPAYMENT_TAXES, prepaymentLabel, QUARTERS, type PrepaymentTax } from "$lib/tax/prepayments";
 import { centsToPriceText } from "../entity/format";
 
 /** Text fields as the inputs hold them; `inputFromForm` turns them into a `TransactionInput`. */
@@ -44,6 +45,35 @@ export function emptyTransactionForm(todayIso: string): TransactionFormState {
     description: "",
     notes: "",
     pdfPath: null,
+  };
+}
+
+/** A Vorauszahlung to record, as the to-do list passes it in the query of the new-Vorgang route. */
+export type PrepaymentPrefill = { tax: PrepaymentTax; year: number; quarter: number; amountCent: number | null };
+
+/** The prefill the query describes; null when the tax, year or quarter is missing or invalid. A bad amount only drops the amount. */
+export function prepaymentPrefillFromQuery(query: {
+  tax: string | null;
+  year: number | null;
+  quarter: number | null;
+  amountCent: number | null;
+}): PrepaymentPrefill | null {
+  const { tax, year, quarter, amountCent } = query;
+  const knownTax = PREPAYMENT_TAXES.find((candidate) => candidate === tax);
+  if (knownTax === undefined || year === null || quarter === null || !QUARTERS.includes(quarter)) return null;
+  return { tax: knownTax, year, quarter, amountCent: amountCent !== null && amountCent > 0 ? amountCent : null };
+}
+
+/** The form of a Steuerzahlung for the Vorauszahlung, paid today unless the form says otherwise. */
+export function formForPrepayment(base: TransactionFormState, { tax, year, quarter, amountCent }: PrepaymentPrefill): TransactionFormState {
+  return {
+    ...base,
+    kind: "tax_payment",
+    taxType: tax,
+    periodYear: String(year),
+    periodQuarter: String(quarter),
+    amountText: amountCent === null ? base.amountText : centsToPriceText(amountCent),
+    description: prepaymentLabel(tax, year, quarter),
   };
 }
 

@@ -63,7 +63,13 @@
     return picked ?? periods.filter(hasEnded).at(-1) ?? periods[0];
   }
 
-  type PageData = { periods: ZmPeriod[]; report: ZmReport; filings: ZmFiling[]; ownVatId: string | null };
+  type PageData = {
+    periods: ZmPeriod[];
+    report: ZmReport;
+    filings: ZmFiling[];
+    ownVatId: string | null;
+    taxOfficeState: string;
+  };
   const zm = createQueryState<PageData | null>(null, async () => {
     const year = Number.parseInt(yearStr, 10);
     const month = pickedMonth;
@@ -76,6 +82,7 @@
       report: buildZmReport(period, invoices),
       filings: await listZmFilings(period),
       ownVatId: settings.vatId?.trim() || null,
+      taxOfficeState: settings.taxOfficeState,
     };
   });
   $effect(() => {
@@ -177,7 +184,7 @@
 
   <QueryBoundary query={zm}>
     {#if zm.data}
-      {@const { report, filings, ownVatId, periods } = zm.data}
+      {@const { report, filings, ownVatId, periods, taxOfficeState } = zm.data}
       {@const period = report.period}
       {#if periods.some((p) => p.lastMonth - p.firstMonth !== 2)}
         <Notice>
@@ -205,7 +212,7 @@
         <Stat label="Sonstige Leistungen" value={euros(sumOf(report.lines, "S"))} hint="vgl. UStVA Kennzahl 21" />
         <Stat
           label="Abzugeben bis"
-          value={formatDate(zmDueDate(period))}
+          value={formatDate(zmDueDate(period, taxOfficeState))}
           hint={report.lines.length > 0 ? `${report.lines.length} Meldezeilen` : "keine Meldezeilen"}
         />
       </StatRow>

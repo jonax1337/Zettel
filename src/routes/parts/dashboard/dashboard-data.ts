@@ -24,6 +24,8 @@ import {
   type TopCustomerRow,
 } from "$lib/dashboard/queries";
 import { loadKleinunternehmerTurnover } from "$lib/dashboard/kleinunternehmer-turnover";
+import { loadUnfiledAnnualReturns, type UnfiledAnnualReturn } from "$lib/reports/annual-return-status";
+import { loadUnpaidTaxPrepayments } from "$lib/reports/tax-prepayment-status";
 import { loadVatReturnStatus, type VatReturnStatus } from "$lib/reports/vat-return-status";
 import { loadChangedEuerYears } from "$lib/reports/euer-filing";
 import { loadChangedVatReturnYears } from "$lib/reports/vat-annual";
@@ -33,6 +35,7 @@ import { countOpenBankBookings } from "$lib/db/bank";
 import { listInbox } from "$lib/inbox";
 import type { ExpectedPayments } from "$lib/dashboard/weeks";
 import type { KleinunternehmerTurnover } from "$lib/tax/kleinunternehmer-limits";
+import type { UnpaidTaxPrepayment } from "$lib/tax/prepayments";
 import { listCustomers } from "$lib/db/queries";
 import { expireDueOffers, openOffersStats } from "$lib/db/offers";
 import { dueRecurring, type RecurringListRow } from "$lib/db/recurring";
@@ -72,6 +75,8 @@ export type OverviewData = {
   changedEuerYears: number[];
   changedVatReturnYears: number[];
   specialPrepayment: DueSpecialPrepayment | null;
+  taxPrepayments: UnpaidTaxPrepayment[];
+  annualReturns: UnfiledAnnualReturn[];
   zm: ZmStatus;
 };
 
@@ -116,6 +121,8 @@ export async function loadOverviewData(): Promise<OverviewData> {
     changedEuerYears,
     changedVatReturnYears,
     specialPrepayment,
+    taxPrepayments,
+    annualReturns,
     zm,
   ] = await Promise.all([
     listCustomers(),
@@ -137,6 +144,8 @@ export async function loadOverviewData(): Promise<OverviewData> {
     loadChangedEuerYears(),
     loadChangedVatReturnYears(),
     loadDueSpecialPrepayment(now),
+    loadUnpaidTaxPrepayments(now),
+    loadUnfiledAnnualReturns(now),
     loadZmStatus(now),
   ]);
   return {
@@ -158,6 +167,8 @@ export async function loadOverviewData(): Promise<OverviewData> {
     changedEuerYears,
     changedVatReturnYears,
     specialPrepayment,
+    taxPrepayments,
+    annualReturns,
     zm,
   };
 }
