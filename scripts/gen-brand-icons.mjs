@@ -1,0 +1,172 @@
+// Generates src/lib/brand-icons/nodes.ts from @phosphor-icons/core.
+// Usage: node scripts/gen-brand-icons.mjs [--check]
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Export names stay those the app imports (originally Lucide's); the value is the Phosphor glyph.
+const PHOSPHOR_BY_EXPORT = {
+  AlertCircle: "warning-circle",
+  AlertTriangle: "warning",
+  Archive: "archive",
+  ArchiveRestore: "box-arrow-up",
+  ArrowDown: "arrow-down",
+  ArrowLeft: "arrow-left",
+  ArrowRight: "arrow-right",
+  ArrowUp: "arrow-up",
+  ArrowUpDown: "arrows-down-up",
+  Ban: "prohibit",
+  BarChart3: "chart-bar",
+  Bell: "bell",
+  Building2: "buildings",
+  Calendar: "calendar-dots",
+  CalendarRange: "calendar-blank",
+  Check: "check",
+  CheckCircle2: "check-circle",
+  ChevronDown: "caret-down",
+  ChevronLeft: "caret-left",
+  ChevronRight: "caret-right",
+  ChevronUp: "caret-up",
+  ChevronsUpDown: "caret-up-down",
+  Clock: "clock",
+  Copy: "copy",
+  Database: "database",
+  Download: "download-simple",
+  FileDown: "file-arrow-down",
+  FileInput: "receipt",
+  FilePlus2: "file-plus",
+  FileQuestion: "file-dashed",
+  FileSearch: "file-magnifying-glass",
+  FileSignature: "note-pencil",
+  FileSpreadsheet: "file-csv",
+  FileText: "file-text",
+  FileUp: "file-arrow-up",
+  FileWarning: "seal-warning",
+  FlaskConical: "flask",
+  FolderOpen: "folder-open",
+  GripVertical: "dots-six-vertical",
+  History: "clock-counter-clockwise",
+  Hourglass: "hourglass",
+  Image: "image",
+  Info: "info",
+  Landmark: "bank",
+  LayoutDashboard: "squares-four",
+  Loader2: "circle-notch",
+  Minus: "minus",
+  Monitor: "monitor",
+  MonitorCog: "desktop",
+  Moon: "moon",
+  MoreHorizontal: "dots-three",
+  Package: "package",
+  Palette: "palette",
+  Pencil: "pencil-simple",
+  Plus: "plus",
+  Power: "power",
+  PowerOff: "plugs",
+  RefreshCw: "arrows-clockwise",
+  Repeat: "repeat",
+  Scale: "scales",
+  Search: "magnifying-glass",
+  Send: "paper-plane-tilt",
+  Settings: "gear-six",
+  Shield: "shield",
+  ShieldAlert: "shield-warning",
+  ShieldCheck: "shield-check",
+  ShieldX: "shield-slash",
+  Sparkles: "sparkle",
+  Square: "square",
+  Sun: "sun",
+  Trash2: "trash",
+  TrendingDown: "trend-down",
+  TrendingUp: "trend-up",
+  Trophy: "trophy",
+  Truck: "truck",
+  Undo2: "arrow-u-up-left",
+  Upload: "upload-simple",
+  UserPlus: "user-plus",
+  Users: "users",
+  Wallet: "wallet",
+  X: "x",
+  XCircle: "x-circle",
+};
+
+// Regular is the default; fill draws an active state. Every icon needs both, so a glyph without
+// a fill file fails the generator instead of leaving a silent gap.
+const WEIGHTS = ["regular", "fill"];
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const iconsDir = join(root, "src/lib/brand-icons");
+const coreDir = join(root, "node_modules/@phosphor-icons/core");
+const coreVersion = JSON.parse(readFileSync(join(coreDir, "package.json"), "utf8")).version;
+
+const SVG_ROOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor">';
+const PATH = /^<path d="([^"]+)"\/>/;
+
+function readPaths(weight, glyph) {
+  const file = weight === "regular" ? glyph : `${glyph}-${weight}`;
+  const path = join(coreDir, "assets", weight, `${file}.svg`);
+  if (!existsSync(path)) throw new Error(`${glyph}: no ${weight} variant in @phosphor-icons/core`);
+  const svg = readFileSync(path, "utf8").trim();
+  if (!svg.startsWith(SVG_ROOT) || !svg.endsWith("</svg>")) {
+    throw new Error(`${weight}/${file}.svg: unexpected root element`);
+  }
+  let body = svg.slice(SVG_ROOT.length, -"</svg>".length);
+  const paths = [];
+  while (body) {
+    const match = PATH.exec(body);
+    if (!match) throw new Error(`${weight}/${file}.svg: unsupported markup at "${body.slice(0, 40)}"`);
+    paths.push(match[1]);
+    body = body.slice(match[0].length);
+  }
+  return paths;
+}
+
+function exportedIconNames() {
+  const index = readFileSync(join(iconsDir, "index.ts"), "utf8");
+  return [...index.matchAll(/export \{ default as (\w+) \}/g)].map((m) => m[1]);
+}
+
+function assertMappingMatchesExports() {
+  const exported = exportedIconNames();
+  const mapped = Object.keys(PHOSPHOR_BY_EXPORT);
+  const unmapped = exported.filter((name) => !(name in PHOSPHOR_BY_EXPORT));
+  const unused = mapped.filter((name) => !exported.includes(name));
+  if (unmapped.length || unused.length) {
+    throw new Error(`mapping out of sync. unmapped: [${unmapped}] unused: [${unused}]`);
+  }
+  const byGlyph = new Map();
+  for (const [name, glyph] of Object.entries(PHOSPHOR_BY_EXPORT)) {
+    if (byGlyph.has(glyph)) throw new Error(`${name} and ${byGlyph.get(glyph)} both map to ${glyph}`);
+    byGlyph.set(glyph, name);
+  }
+}
+
+function render() {
+  assertMappingMatchesExports();
+  const license = readFileSync(join(coreDir, "LICENSE"), "utf8").trim().split(/\r?\n/);
+  const lines = [
+    `// Generated by scripts/gen-brand-icons.mjs from @phosphor-icons/core ${coreVersion}. Do not edit.`,
+    "//",
+    ...license.map((line) => (line ? `// ${line}` : "//")),
+    "",
+    'import type { IconPaths } from "./types";',
+  ];
+  for (const [name, glyph] of Object.entries(PHOSPHOR_BY_EXPORT)) {
+    const paths = Object.fromEntries(WEIGHTS.map((weight) => [weight, readPaths(weight, glyph)]));
+    lines.push("", `export const ${name}Node: IconPaths = ${JSON.stringify(paths)};`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+const target = join(iconsDir, "nodes.ts");
+const output = render();
+if (process.argv.includes("--check")) {
+  if (readFileSync(target, "utf8") !== output) {
+    console.error("nodes.ts is stale: run node scripts/gen-brand-icons.mjs");
+    process.exit(1);
+  }
+  console.log(`brand icons up to date (${Object.keys(PHOSPHOR_BY_EXPORT).length} icons)`);
+} else {
+  writeFileSync(target, output);
+  console.log(`wrote ${target}`);
+}
