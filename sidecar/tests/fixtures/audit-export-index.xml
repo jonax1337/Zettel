@@ -1125,11 +1125,11 @@
     <Table>
       <URL>Aenderungsprotokoll.csv</URL>
       <Name>Änderungsprotokoll</Name>
-      <Description>Änderungsprotokoll (GoBD): ab 1.1.2025 bis zum Export zu gelieferten Zeilen; aus dem Jahr auch zu gelöschten Belegen, Vorgängen, Anlagen, Bankumsätzen und zu Teil-Wiederherstellungen. Ohne E-Mail, Telefon, Notiz, Pfad. Werte als JSON, &quot; und ; ersetzt.</Description>
+      <Description>Änderungsprotokoll (GoBD): ab 1.1.2025 bis zum Export zu gelieferten Zeilen und Teil-Wiederherstellungen; aus dem Jahr auch zu gelöschten Belegen, Vorgängen, Anlagen, Bankumsätzen und -konten. Ohne E-Mail, Telefon, Notiz, Pfad. JSON, &quot; und ; ersetzt.</Description>
       <Validity>
         <Range>
           <From>01.01.2025</From>
-          <To>31.12.2025</To>
+          <To>02.01.2026</To>
         </Range>
         <Format>DD.MM.YYYY</Format>
       </Validity>

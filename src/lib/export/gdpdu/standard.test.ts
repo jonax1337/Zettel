@@ -107,6 +107,7 @@ describe("buildIndexXml", () => {
     mediaName: "Medium",
     from: local(2025, 1, 1),
     to: local(2025, 12, 31),
+    exportedAt: local(2026, 1, 2),
   };
   const described = renderTable(
     {
@@ -169,5 +170,12 @@ describe("buildIndexXml", () => {
   it("gives the validity of the table as dates in the declared format", () => {
     expect(xml).toContain("<From>01.01.2025</From>");
     expect(xml).toContain("<To>31.12.2025</To>");
+  });
+
+  it("ends the validity of a table whose rows run up to the export on the day of the export", () => {
+    const untilExport = buildIndexXml([{ ...described, validUntilExport: true }], options);
+
+    expect(untilExport).toContain("<To>02.01.2026</To>");
+    expect(untilExport).not.toContain("<To>31.12.2025</To>");
   });
 });

@@ -640,8 +640,9 @@ function bankBookingTable(year: number): TableSpec<AuditBankBooking> {
 function auditLogTable(year: number): TableSpec<AuditLogRow> {
   return {
     file: "Aenderungsprotokoll.csv",
+    validUntilExport: true,
     name: "Änderungsprotokoll",
-    description: `Änderungsprotokoll (GoBD): ab 1.1.${year} bis zum Export zu gelieferten Zeilen; aus dem Jahr auch zu gelöschten Belegen, Vorgängen, Anlagen, Bankumsätzen und zu Teil-Wiederherstellungen. Ohne E-Mail, Telefon, Notiz, Pfad. Werte als JSON, " und ; ersetzt.`,
+    description: `Änderungsprotokoll (GoBD): ab 1.1.${year} bis zum Export zu gelieferten Zeilen und Teil-Wiederherstellungen; aus dem Jahr auch zu gelöschten Belegen, Vorgängen, Anlagen, Bankumsätzen und -konten. Ohne E-Mail, Telefon, Notiz, Pfad. JSON, " und ; ersetzt.`,
     columns: [
       key("Protokoll-ID", INTEGER, (r) => r.id),
       col("Datum", DATE, (r) => r.changed_at),

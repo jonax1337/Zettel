@@ -4,8 +4,8 @@
  * Skonto) in the year. An invoice is a draft while it carries the DRAFT-… placeholder; that also holds for
  * a discarded draft, which is only marked cancelled, whereas a reopened invoice keeps its real number and
  * stays in. Payments, Skonti and bank bookings (not the ones marked as no business transaction) are those
- * dated in the year, the change log those entries of the year that are about delivered rows or about rows of
- * the financial tables deleted since. Because every
+ * dated in the year. The change log holds the entries from the start of the year up to the export about delivered
+ * rows, and those of the year about rows of the financial tables deleted since (see `deliveredLogEntries`). Because every
  * payment belongs to a document of the selection, no row points to a document that is not in the delivery;
  * the Kunden and Lieferanten are the ones those documents use.
  */
@@ -14,7 +14,7 @@ import { periodForYear } from "$lib/dashboard/period";
 import { loadReportAssets } from "$lib/db/assets";
 import { select } from "$lib/db/client";
 import { hasRealNumberSql, isDraftNumber } from "$lib/utils/invoice-number";
-import { AUDIT_LOG_TABLES, deliveredLogEntries, type AuditLogRow, type DeliveredIds } from "./audit-log";
+import { AUDIT_LOG_TABLES, deliveredLogEntries, type AuditLogRow, type DeliveredIds, type DocumentParties } from "./audit-log";
 import type {
   AuditAsset,
   AuditBankBooking,
@@ -213,25 +213,55 @@ async function loadDeletedRows(table: string): Promise<DeletedValues> {
 const idsWhere = (rows: DeletedValues, isDelivered: (values: Record<string, unknown>) => boolean): Set<number> =>
   new Set([...rows].filter(([, values]) => isDelivered(values)).map(([id]) => id));
 
+/** The parties named in the last values of deleted rows, by row id. */
+const partiesIn = (rows: DeletedValues, partyKey: string): Map<number, number> =>
+  new Map([...rows].flatMap(([id, values]) => (typeof values[partyKey] === "number" ? [[id, values[partyKey]] as const] : [])));
+
+type Removed = {
+  ids: Partial<DeliveredIds>;
+  parties: DocumentParties;
+  /** The account of each deleted delivered booking, and the deleted accounts. */
+  accountOfBooking: Map<number, unknown>;
+  deletedAccounts: number[];
+};
+
 /**
  * The deleted rows of the financial tables whose entries the delivery keeps, without what it never held: a draft
- * was never a Beleg, a booking marked as no business transaction is not delivered, and a bank account only counts
- * when one of its delivered bookings was deleted with it.
+ * was never a Beleg, and a booking marked as no business transaction is not delivered. With them the customer or
+ * vendor of each deleted document, whose snapshot its entries may show.
  */
-async function loadRemoved(): Promise<Partial<DeliveredIds>> {
+async function loadRemoved(): Promise<Removed> {
   const [invoices, expenses, transactions, assets, bookings, accounts] = await Promise.all(
     ["invoices", "expenses", "transactions", "assets", "bank_transactions", "bank_accounts"].map(loadDeletedRows),
   );
   const bankBookings = idsWhere(bookings, (values) => values.ignored !== 1);
-  const accountsOfBookings = new Set([...bankBookings].map((id) => bookings.get(id)?.account_id));
   return {
-    invoices: idsWhere(invoices, (values) => !isDraftNumber(String(values.number))),
-    expenses: idsWhere(expenses, (values) => values.status !== "draft"),
-    transactions: new Set(transactions.keys()),
-    assets: new Set(assets.keys()),
-    bankBookings,
-    bankAccounts: new Set([...accounts.keys()].filter((id) => accountsOfBookings.has(id))),
+    ids: {
+      invoices: idsWhere(invoices, (values) => !isDraftNumber(String(values.number))),
+      expenses: idsWhere(expenses, (values) => values.status !== "draft"),
+      transactions: new Set(transactions.keys()),
+      assets: new Set(assets.keys()),
+      bankBookings,
+    },
+    parties: { invoices: partiesIn(invoices, "customer_id"), expenses: partiesIn(expenses, "vendor_id") },
+    accountOfBooking: new Map([...bankBookings].map((id) => [id, bookings.get(id)?.account_id])),
+    deletedAccounts: [...accounts.keys()],
   };
+}
+
+/**
+ * A deleted bank account counts when the change log of the year names one of its deleted delivered bookings, so an
+ * account whose bookings of the year were all private stays out.
+ */
+function removedAccounts(removed: Removed, entries: readonly AuditLogRow[], yearEnd: number): Set<number> {
+  const named = new Set(
+    entries.flatMap((entry) =>
+      entry.table_name === "bank_transactions" && entry.changed_at < yearEnd && removed.accountOfBooking.has(entry.row_id)
+        ? [removed.accountOfBooking.get(entry.row_id)]
+        : [],
+    ),
+  );
+  return new Set(removed.deletedAccounts.filter((id) => named.has(id)));
 }
 
 export async function loadAuditData(year: number): Promise<AuditData> {
@@ -280,10 +310,11 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     vendors: idsOf(vendors),
   } satisfies DeliveredIds;
   const parties = {
-    customers: new Set(customers.map((customer) => customer.customer_number)),
-    vendors: new Set(vendors.map((vendor) => vendor.vendor_number)),
+    invoices: new Map([...removed.parties.invoices, ...invoiceRows.map((invoice) => [invoice.id, invoice.customer_id] as const)]),
+    expenses: new Map([...removed.parties.expenses, ...expenseRows.map((expense) => [expense.id, expense.vendor_id] as const)]),
   };
-  const auditLog = deliveredLogEntries(loggedEntries, { ids, removed, parties, yearEnd: end });
+  const removedIds = { ...removed.ids, bankAccounts: removedAccounts(removed, loggedEntries, end) };
+  const auditLog = deliveredLogEntries(loggedEntries, { ids, removed: removedIds, parties, yearEnd: end });
   return {
     year,
     customers,

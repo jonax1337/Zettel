@@ -28,7 +28,7 @@ function readmeText(year: number, createdAt: Date): string {
     "- Datum als TT.MM.JJJJ, Uhrzeit als HH:MM:SS.",
     "- Text steht in Anführungszeichen. Der Standard kennt kein Maskierungszeichen: Anführungszeichen im Text sind durch Apostrophe, Semikolons durch Kommas, Zeilenumbrüche und Tabulatoren durch Leerzeichen ersetzt.",
     "- Status (etwa einer Rechnung) ist der Stand zum Zeitpunkt des Exports.",
-    "- Das Änderungsprotokoll enthält nur die Einträge des Jahres zu den gelieferten Belegen und Stammdaten, ohne E-Mail, Telefon, Notizen und Dateipfade.",
+    "- Das Änderungsprotokoll enthält die Einträge vom 1. Januar bis zum Export zu den gelieferten Zeilen und zu Teil-Wiederherstellungen, dazu die des Jahres zu seither gelöschten Belegen, ohne E-Mail, Telefon, Notizen und Dateipfade. Kunden und Lieferanten, die nicht geliefert werden, nennt es nur mit ihrer ID.",
     "",
     "Die DTD:",
     `${INDEX_FILE_NAME} verweist auf ${DTD_FILE_NAME}. Diese Datei gehört zum Beschreibungsstandard (Audicon GmbH) und liegt nicht bei. Verlangt die Prüfsoftware sie, lege sie in denselben Ordner wie ${INDEX_FILE_NAME}.`,
@@ -55,6 +55,7 @@ export function buildAuditExport(data: AuditData, supplier: AuditSupplier, creat
       from: start,
       // `end` is exclusive: the last second of the year.
       to: end - 1,
+      exportedAt: Math.floor(createdAt.getTime() / 1000),
     },
   );
   return [

@@ -14,7 +14,7 @@ import { addExpenseDiscount } from "$lib/db/expense-discounts";
 import { addExpensePayment, payExpenseInFull } from "$lib/db/expense-payments";
 import { createExpense, deleteExpense } from "$lib/db/expenses";
 import { addPayment } from "$lib/db/invoice-payments";
-import { cancelInvoice, createCreditNoteFromInvoice, createInvoice, deleteInvoice, issueInvoice, reopenDraft } from "$lib/db/invoices";
+import { cancelInvoice, createCreditNoteFromInvoice, createInvoice, deleteInvoice, issueInvoice, reopenDraft, updateInvoice } from "$lib/db/invoices";
 import { wipeTables } from "$lib/db/danger";
 import { createCustomer, createVendor, deleteCustomer } from "$lib/db/queries";
 import { createTransaction, deleteTransaction } from "$lib/db/transactions";
@@ -609,7 +609,7 @@ describe("the change log of the delivery", () => {
     expect(marksOf(writtenEntries(records))).toEqual(["first", "last", "after"]);
   });
 
-  it("keeps entries about a deleted row and a restore only from the year, later changes to a delivered row up to the export", async () => {
+  it("keeps entries about a deleted row only from the year, later changes to delivered rows and restores up to the export", async () => {
     const { mixed } = await seedYear();
     const deletedLater = 9_999;
     logEntry(at(YEAR, 6, 1), "invoices", deletedLater, { number: "deleted row in the year" }, { action: "update", old: { number: "RE-ALT" } });
@@ -622,7 +622,7 @@ describe("the change log of the delivery", () => {
     const log = writtenEntries(records);
 
     expect(marksOf(log)).toEqual(["deleted row in the year", "delivered row later"]);
-    expect(log.filter((entry) => text(entry["Tabelle"]) === "backup").map((entry) => entry["Datensatz-ID"])).toEqual(["0"]);
+    expect(log.filter((entry) => text(entry["Tabelle"]) === "backup").map((entry) => entry["Datensatz-ID"])).toEqual(["0", "1"]);
   });
 
   it("holds only entries about delivered rows of delivered tables", async () => {
@@ -729,6 +729,73 @@ describe("the change log of the delivery", () => {
       `{'customer_id':${otherCustomerId}}`,
       `{'customer_id':${customerId},'customer_snapshot':{'customerNumber':'${customerNumberOf(customerId)}','name':'Kunde ${customerId}','city':'Berlin'}}`,
     ]);
+  });
+
+  it("tells whose snapshot it is by the customer's id, not by the number, which a deleted customer can pass on", async () => {
+    const { mixed, customerId, otherCustomerId } = await seedYear();
+    const formerHolder = JSON.stringify({ customerNumber: customerNumberOf(customerId), name: "Alte Person", city: "Altstadt" });
+    logEntry(at(YEAR, 6, 1), "invoices", mixed, { customer_id: otherCustomerId, customer_snapshot: formerHolder });
+    const { records } = await delivery();
+
+    const [entry] = writtenEntries(records);
+
+    expect(text(entry["Neue Werte"])).toBe(`{'customer_id':${otherCustomerId}}`);
+  });
+
+  it("follows the customer back through updates that change only the snapshot", async () => {
+    const { mixed, customerId, otherCustomerId } = await seedYear();
+    const snapshotOf = (name: string) => JSON.stringify({ name });
+    const day = at(YEAR, 6, 1);
+    const update = (after: object, before: object) => logEntry(day, "invoices", mixed, after, { action: "update", old: before });
+    logEntry(day, "invoices", mixed, { customer_id: otherCustomerId, customer_snapshot: snapshotOf("früher 1") });
+    update({ customer_snapshot: snapshotOf("früher 2") }, { customer_snapshot: snapshotOf("früher 1") });
+    update({ customer_id: customerId, customer_snapshot: snapshotOf("heute 1") }, { customer_id: otherCustomerId, customer_snapshot: snapshotOf("früher 2") });
+    update({ customer_snapshot: snapshotOf("heute 2") }, { customer_snapshot: snapshotOf("heute 1") });
+    const { records } = await delivery();
+
+    const shown = writtenEntries(records).map((entry) => [text(entry["Alte Werte"]), text(entry["Neue Werte"])]);
+
+    expect(shown).toEqual([
+      ["", `{'customer_id':${otherCustomerId}}`],
+      [`{'customer_id':${otherCustomerId}}`, `{'customer_id':${customerId},'customer_snapshot':{'name':'heute 1'}}`],
+      ["{'customer_snapshot':{'name':'heute 1'}}", "{'customer_snapshot':{'name':'heute 2'}}"],
+    ]);
+  });
+
+  it("shows the vendor snapshot of an expense only for a delivered vendor", async () => {
+    const { paidInYear } = await seedYear();
+    const [vendor] = rows<{ id: number }>("SELECT vendor_id AS id FROM expenses WHERE id = ?", paidInYear);
+    const [otherVendor] = rows<{ id: number }>("SELECT id FROM vendors WHERE name = 'Ohne Ausgabe'");
+    const snapshotOf = (name: string) => JSON.stringify({ vendorNumber: "L-9", name, phone: "030 1" });
+    logEntry(
+      at(YEAR, 6, 1),
+      "expenses",
+      paidInYear,
+      { vendor_id: vendor.id, vendor_snapshot: snapshotOf("Papierladen") },
+      { action: "update", old: { vendor_id: otherVendor.id, vendor_snapshot: snapshotOf("Alter Lieferant") } },
+    );
+    const { records } = await delivery();
+
+    const [entry] = writtenEntries(records);
+
+    expect([text(entry["Alte Werte"]), text(entry["Neue Werte"])]).toEqual([
+      `{'vendor_id':${otherVendor.id}}`,
+      `{'vendor_id':${vendor.id},'vendor_snapshot':{'vendorNumber':'L-9','name':'Papierladen'}}`,
+    ]);
+  });
+
+  it("names none of the rows the seed wrote that the delivery does not hold, though their entries fall after the year", async () => {
+    const { draft, otherCustomerId } = await seedYear();
+    const [privateBooking] = rows<{ id: number }>("SELECT id FROM bank_transactions WHERE amount_cent = -999");
+    const [dayAfter] = rows<{ id: number }>("SELECT id FROM invoices WHERE issue_date = ?", at(YEAR + 1, 1, 1));
+    const { records } = await delivery();
+
+    const named = new Set(records("Aenderungsprotokoll.csv").map((entry) => `${text(entry["Tabelle"])}:${entry["Datensatz-ID"]}`));
+
+    for (const row of [`invoices:${draft}`, `invoices:${dayAfter.id}`, `customers:${otherCustomerId}`, `bank_transactions:${privateBooking.id}`]) {
+      expect(named).not.toContain(row);
+    }
+    expect(named.size).toBeGreaterThan(0);
   });
 
   it("leaves out a snapshot it cannot read instead of failing the export", async () => {
@@ -880,6 +947,35 @@ describe("the change log of rows that were deleted", () => {
     expect((await logOf("customers")).map((entry) => entry["Datensatz-ID"])).not.toContain(String(goneCustomer));
   });
 
+  it("hides the address of a deleted customer whose number a new customer got, though a draft named it", async () => {
+    const kept = await createCustomer({ ...base, name: "Bleibt", leitwegId: null, receivesXrechnung: false, followUpDate: null });
+    const gone = await createCustomer({ ...base, name: "Alte Person", leitwegId: null, receivesXrechnung: false, followUpDate: null });
+    const input = (customerId: number) => ({
+      customerId,
+      issueDate: at(THIS_YEAR, 3, 1),
+      deliveryDate: null,
+      dueDate: at(THIS_YEAR, 3, 1),
+      notes: null,
+      paymentTerms: null,
+      reverseChargeType: "none" as const,
+      supplyKind: "services" as const,
+      items: [{ description: "Beratung", quantity: 1, unit: "h", unitPrice: 10_000, vatRate: 19 }],
+    });
+    const switched = await createInvoice(input(gone));
+    await updateInvoice(switched, input(kept));
+    await issueInvoice(switched, at(THIS_YEAR, 3, 1));
+    const goneNumber = customerNumberOf(gone);
+    await deleteCustomer(gone);
+    const fresh = await createCustomer({ ...base, name: "Neue Firma", leitwegId: null, receivesXrechnung: false, followUpDate: null });
+    expect(customerNumberOf(fresh)).toBe(goneNumber);
+    await issueInvoice(await createInvoice(input(fresh)), at(THIS_YEAR, 4, 1));
+
+    const values = (await logOf("invoices")).flatMap((entry) => [text(entry["Alte Werte"]), text(entry["Neue Werte"])]);
+
+    expect(values.some((value) => value.includes("Neue Firma"))).toBe(true);
+    expect(values.filter((value) => value.includes("Alte Person"))).toEqual([]);
+  });
+
   it("delivers the entries of an invoice with a number that Daten löschen removed, with those of its positions", async () => {
     const { customerId } = await parties();
     const id = await createInvoice({
@@ -914,18 +1010,27 @@ describe("the change log of rows that were deleted", () => {
       transactionId,
       accountIban,
     });
-    await importBankBookings([booking("business", "DE02120300000000202051"), booking("private", "DE02500105170137075030")], "camt053");
+    await importBankBookings(
+      [
+        booking("business", "DE02120300000000202051"),
+        booking("private", "DE02500105170137075030"),
+        { ...booking("next-year", "DE12500105170648489890"), valutaDate: `${THIS_YEAR + 1}-01-02` },
+      ],
+      "camt053",
+    );
     const idOf = (transactionId: string) =>
       rows<{ id: number; account_id: number }>("SELECT id, account_id FROM bank_transactions WHERE bank_reference = ? OR booking_key LIKE ?", transactionId, `%${transactionId}%`)[0];
     const business = idOf("business");
     const personal = idOf("private");
+    // Booked next year, but imported now: its entries are of this year, and so are those of its account.
+    const nextYear = idOf("next-year");
     await setBankBookingIgnored(personal.id, true, "privat");
     await wipeTables(["bank"]);
 
     const ids = (entries: CsvRecord[]) => new Set(entries.map((entry) => entry["Datensatz-ID"]));
 
-    expect(ids(await logOf("bank_transactions"))).toEqual(new Set([String(business.id)]));
-    expect(ids(await logOf("bank_accounts"))).toEqual(new Set([String(business.account_id)]));
+    expect(ids(await logOf("bank_transactions"))).toEqual(new Set([String(business.id), String(nextYear.id)]));
+    expect(ids(await logOf("bank_accounts"))).toEqual(new Set([String(business.account_id), String(nextYear.account_id)]));
   });
 
   it("delivers the entry a partial restore leaves, with the sections it replaced", async () => {
