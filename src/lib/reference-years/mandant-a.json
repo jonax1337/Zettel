@@ -128,7 +128,7 @@
       "supplyKind": "services",
       "items": [
         {
-          "description": "Schulung Kubernetes (Tage)",
+          "description": "Architekturberatung Kubernetes-Plattform (Tage, remote)",
           "quantity": 3,
           "unitPriceCent": 105000,
           "vatRate": 0
@@ -1050,6 +1050,11 @@
       "path": "aveur",
       "value": null,
       "assumption": "Notebook unter „Andere“ (Kz 420, 422, 424, 426) statt „Büroausstattung“; 490 und Kz 130 unverändert."
+    },
+    {
+      "path": "ustva.*.81",
+      "value": null,
+      "assumption": "Bemessungsgrundlagen kaufmännisch auf volle Euro gerundet statt Cent abgeschnitten: Q1 Kz 81 3.588, Steuer 681,72, Zeile 37 750,12, Kz 83 659,32; Q3 Kz 86 383, Steuer 26,81, Zeile 37 433,41, Kz 83 226,12; Q2 und Q4 unverändert. USt-Erklärung: Kz 177 12.641, Steuer 2.401,79, Zeile 37 und 103 2.461,29, Zeile 108 2.529,69, Zeile 111/116 und Kz 816 1.799,95, Vorauszahlungssoll 1.799,95, Kz 820 0,00."
     }
   ]
 }

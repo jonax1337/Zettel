@@ -320,6 +320,16 @@
       "type": "private_withdrawal",
       "paidAt": "2025-06-30",
       "amountCent": 100000
+    },
+    {
+      "id": "B-12",
+      "kind": "private_use",
+      "entryDate": "2025-12-31",
+      "assetEventId": "B-07",
+      "privateSharePercent": 20,
+      "costBasisCent": 40000,
+      "amountCent": 8000,
+      "note": "Nutzungsentnahme: 20 % private Nutzung des Notebooks, bewertet mit den anteiligen Selbstkosten (AfA 2025 400,00 €, keine weiteren Kosten). Nicht umsatzsteuerbar, weil das Notebook nicht zum Vorsteuerabzug berechtigt hat (§ 3 Abs. 9a Nr. 1 UStG); daher auch kein Teil des Gesamtumsatzes."
     }
   ],
   "expected": {
@@ -329,18 +339,19 @@
       "120": 2
     },
     "euer": {
+      "108": 8000,
       "111": 824528,
-      "122": 100000,
+      "122": 108000,
       "130": 40000,
-      "159": 824528,
+      "159": 832528,
       "186": 4560,
       "199": 92970,
-      "219": 731558,
+      "219": 739558,
       "224": 17850,
       "228": 24000,
       "229": 6560,
-      "290": 731558,
-      "293": 731558
+      "290": 739558,
+      "293": 739558
     },
     "aveur": [
       {
@@ -414,6 +425,11 @@
       "path": "aveur",
       "value": null,
       "assumption": "Notebook unter „Andere“ (Kz 420 ff.) statt „Büroausstattung“; 490 und Kz 130 unverändert."
+    },
+    {
+      "path": "euer.122",
+      "value": 100000,
+      "assumption": "Nur die Geldentnahme zählt als Entnahme in Zeile 106, die Nutzungsentnahme des Notebooks (Kz 108) nicht."
     }
   ]
 }

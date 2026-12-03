@@ -4,16 +4,6 @@ Stand 2026-12-03. Diese Datei ist die Referenz für das 1.0-Kriterium aus `docs/
 
 Keine Steuerberatung: Wo das Recht oder der Vordruck keine eindeutige Antwort gibt, steht **Annahme:** mit Grund und dem Wert der Gegenposition (in der JSON unter `alternatives`). Ein Abgleich, der dort abweicht, ist eine Entscheidungsfrage, kein Rechenfehler.
 
-## Quellen
-
-| Kürzel | Quelle |
-|---|---|
-| [EÜR] | BMF-Schreiben vom 29.08.2025, IV C 6 - S 2142/00023/010/001: Vordruck Anlage EÜR 2025, Anlage AVEÜR 2025 und „Anleitung zur Anlage EÜR 2025“ (Version 1.9.1.1), bundesfinanzministerium.de. Zeilen und Kennzahlen sind am Vordruck abgelesen. |
-| [USt 1 A] | Vordruck „Umsatzsteuer-Voranmeldung 2025“ (USt 1 A, Stand Dezember 2024) und „Anleitung zur Umsatzsteuer-Voranmeldung 2025“ (USt 1 E); gelesen in der Kopie der IHK Nordschwarzwald, weil die BMF-Adresse nicht mehr erreichbar war. |
-| [USt 2 A] | Vordruck „Umsatzsteuererklärung 2025“ (USt 2 A) und Anleitung USt 2 E, BMF-Schreiben vom 09.12.2024, III C 3 - S 7344/19/10002 :007; gelesen in einer Kopie des BMF-Schreibens samt Anlagen (umsatzsteuer-erklaerung.taxpool.net), weil die BMF-Adresse nicht mehr erreichbar war. |
-| [UStG] | §§ 13b, 15, 17, 18, 18a, 18b, 19, 20 UStG in der Fassung für 2025 (gesetze-im-internet.de). |
-| [EStG] | §§ 7, 9b, 11 EStG (gesetze-im-internet.de); § 4 Abs. 5 EStG über die Anleitung [EÜR]. |
-
 ## Schema der JSON-Dateien
 
 ```text
@@ -39,7 +29,7 @@ Keine Steuerberatung: Wo das Recht oder der Vordruck keine eindeutige Antwort gi
 
 **Schlüssel.**
 - `"<Kz>"` ist die Kennzahl des Vordrucks. Felder ohne Kennzahl heißen `"zeileNN"` (Zeile des Vordrucks) oder, für die Steuerspalte neben einer Bemessungsgrundlage ohne eigene Kennzahl, `"<Kz>_steuer"` (z. B. `81_steuer`).
-- Die Anlage EÜR 2025 vergibt drei Kennzahlen doppelt: 103 (Zeile 8 Einkunftsart, Zeile 16 Betriebseinnahmen), 120 (Zeile 11 Grundstücke, Zeile 103 Auflösung von Rücklagen) und 123 (Zeile 87 Gewinnzuschlag, Zeile 107 Einlagen). In `euerGeneral` stehen die Zeilen 8, 9 und 11, in `euer` die Beträge: `103` ist Zeile 16, `123` ist Zeile 107. Zeile 87 und 103 bleiben bei beiden Mandanten leer.
+- Die Anlage EÜR 2025 vergibt vier Kennzahlen doppelt: 103 (Zeile 8 Einkunftsart, Zeile 16 Betriebseinnahmen), 111 (Zeile 10 Betrieb beendet, Zeile 12 Betriebseinnahmen als Kleinunternehmer), 120 (Zeile 11 Grundstücke, Zeile 103 Auflösung von Rücklagen) und 123 (Zeile 87 Gewinnzuschlag, Zeile 107 Einlagen). In `euerGeneral` stehen die Zeilen 8, 9 und 11, in `euer` die Beträge: `103` ist Zeile 16, `111` ist Zeile 12, `123` ist Zeile 107. Die Zeilen 10, 87 und 103 bleiben bei beiden Mandanten leer.
 - Ein fehlender Schlüssel heißt: Feld bleibt leer. Die Anleitungen verlangen, nicht betroffene Felder nicht auszufüllen, auch nicht mit 0 ([EÜR] Einleitung, [USt 1 A] „So werden die Vordrucke ausgefüllt“). Ausnahmen sind die Felder, die der Vordruck „in jedem Fall“ verlangt (Kz 83, Kz 816, Kz 820); sie stehen auch mit 0 da.
 - `ustva` nennt nur Quartale, für die eine Voranmeldung abzugeben ist; `zm` nur Quartale mit meldepflichtigen Umsätzen.
 - `alternatives[].path` zeigt auf ein Feld in `expected` (`*` für alle Quartale); `value` ist der Wert bei der anderen Lesart oder `null`, wenn die Lesart mehrere Felder ändert (dann nennt `assumption` sie alle).
@@ -56,9 +46,19 @@ Keine Steuerberatung: Wo das Recht oder der Vordruck keine eindeutige Antwort gi
 
 `items[].euerKz` ist die Kennzahl, in die der Betrag nach Vordruck gehört: `AV` heißt Anlagegut (Abschreibung über das Anlageverzeichnis), `175/165` heißt Bewirtung (70 % in Kz 175, 30 % in Kz 165). `restriction` markiert Bewirtung (`bewirtung`) und Geschenke über 50 € (`gift_over_50`). In Zettel entspricht das der Wahl einer Ausgabenkategorie, deren EÜR-Zeile diese Kennzahl ist.
 
+## Quellen
+
+| Kürzel | Quelle |
+|---|---|
+| [EÜR] | BMF-Schreiben vom 29.08.2025, IV C 6 - S 2142/00023/010/001: Vordruck Anlage EÜR 2025, Anlage AVEÜR 2025 und „Anleitung zur Anlage EÜR 2025“ (Version 1.9.1.1), bundesfinanzministerium.de. Zeilen und Kennzahlen sind am Vordruck abgelesen. |
+| [USt 1 A] | Vordruck „Umsatzsteuer-Voranmeldung 2025“ (USt 1 A, Stand Dezember 2024) und „Anleitung zur Umsatzsteuer-Voranmeldung 2025“ (USt 1 E); gelesen in der Kopie der IHK Nordschwarzwald, weil die BMF-Adresse nicht mehr erreichbar war. |
+| [USt 2 A] | Vordruck „Umsatzsteuererklärung 2025“ (USt 2 A) und Anleitung USt 2 E, BMF-Schreiben vom 09.12.2024, III C 3 - S 7344/19/10002 :007; gelesen in einer Kopie des BMF-Schreibens samt Anlagen (umsatzsteuer-erklaerung.taxpool.net), weil die BMF-Adresse nicht mehr erreichbar war. |
+| [UStG] | §§ 13b, 15, 17, 18, 18a, 18b, 19, 20 UStG in der Fassung für 2025 (gesetze-im-internet.de). |
+| [EStG] | §§ 7, 9b, 11 EStG (gesetze-im-internet.de); § 4 Abs. 5 EStG über die Anleitung [EÜR]. |
+
 ## Rechenregeln, die für beide Mandanten gelten
 
-1. **Bemessungsgrundlagen in vollen Euro, Cent fallen weg.** Die Anleitungen sagen: „Bemessungsgrundlagen sind stets Nettobeträge (ohne Umsatzsteuer), die in vollen Euro (ohne Centbeträge) anzugeben sind“ ([USt 1 A] Zeilen 13 bis 16, gleichlautend [USt 2 A] Zeilen 22 bis 31). „Ohne Centbeträge“ wird hier als Abschneiden gelesen: 3.587,50 € → 3.587. Abgeschnitten wird die Summe des Zeitraums, nicht jeder Beleg. Steuer- und Vorsteuerbeträge stehen mit Cent ([USt 1 A] S. 1, [USt 2 A] S. 1).
+1. **Bemessungsgrundlagen in vollen Euro.** Die Anleitungen sagen: „Bemessungsgrundlagen sind stets Nettobeträge (ohne Umsatzsteuer), die in vollen Euro (ohne Centbeträge) anzugeben sind“ ([USt 1 A] Zeilen 13 bis 16, gleichlautend [USt 2 A] Zeilen 22 bis 31). **Annahme:** „Ohne Centbeträge“ heißt, die Cent fallen weg (3.587,50 € → 3.587), weil der Wortlaut nur das Weglassen nennt und keine Rundung. Gegenposition: kaufmännisch runden (3.587,50 € → 3.588); das ändert bei Mandant A Q1 (Kz 81 3.588, Kz 83 659,32), Q3 (Kz 86 383, Kz 83 226,12) und die Jahreserklärung (Kz 177 12.641, Kz 816 1.799,95, Kz 820 0,00), Werte unter `alternatives`. Bei Mandant B ändert sich nichts. Abgeschnitten wird die Summe des Zeitraums, nicht jeder Beleg. Steuer- und Vorsteuerbeträge stehen mit Cent ([USt 1 A] S. 1, [USt 2 A] S. 1).
 2. **Steuer zu Kz 81 und 86 (und 177, 275).** Der Vordruck gibt der Steuerspalte dieser Zeilen keine eigene Kennzahl, anders als 36, 47, 85 oder 98. **Annahme:** Die Steuer ist Steuersatz × volle Euro der Bemessungsgrundlage (Q1: 3.587 × 19 % = 681,53 €), so wie sie aus der übermittelten Bemessungsgrundlage folgt. Gegenposition: Summe der in den Belegen ausgewiesenen Steuer (Q1: 681,63 €; § 14c Abs. 1 UStG lässt ausgewiesene Steuer geschuldet sein). Die Werte der Gegenposition stehen in den `alternatives` von Mandant A.
 3. **Umsatzsteuer je Rechnung kaufmännisch auf Cent gerundet**, Vorsteuer ist die in der einzelnen Eingangsrechnung ausgewiesene Steuer (§ 15 Abs. 1 Satz 1 Nr. 1 UStG: „die gesetzlich geschuldete Steuer“ aus einer Rechnung nach §§ 14, 14a). Drei Monatsrechnungen zu je 6,38 € Vorsteuer ergeben 19,14 €, nicht 19 % von 100,80 € = 19,15 €.
 4. **Ist-Versteuerung (Mandant A):** Die Umsatzsteuer auf eigene Umsätze entsteht mit Ablauf des Voranmeldungszeitraums der Vereinnahmung (§ 13 Abs. 1 Nr. 1 Buchst. b, § 20 UStG). Aus einer Zahlung wird die Steuer mit Satz/(100 + Satz) herausgerechnet und auf Cent gerundet, der Rest ist Entgelt. Die Vorsteuer hängt nicht an der Zahlung, sondern an Leistung und Rechnung (§ 15 Abs. 1 Satz 1 Nr. 1 UStG). Kz 21 und die ZM folgen der Ausführung der Leistung (§ 18b Satz 3, § 18a Abs. 8 UStG), nicht der Zahlung.
@@ -68,7 +68,7 @@ Keine Steuerberatung: Wo das Recht oder der Vordruck keine eindeutige Antwort gi
 
 ## Mandant A: Regelbesteuerung, Ist-Versteuerung
 
-**Sachverhalt.** Freiberuflicher IT-Berater (Einkünfte aus selbständiger Arbeit, § 18 Abs. 1 Nr. 1 EStG; Anlage EÜR Zeile 8: 3). Gesamtumsatz 2024 38.000 € (über 25.000 €, also keine Kleinunternehmerregelung), Umsatzsteuer 2024 2.950 €. Daraus: Voranmeldungszeitraum ist das Kalendervierteljahr (§ 18 Abs. 2 Satz 1 und 2 UStG: monatlich erst über 9.000 €). Das Finanzamt hat die Besteuerung nach vereinnahmten Entgelten gestattet (§ 20 Satz 1 Nr. 1 und Nr. 3 UStG). Keine Dauerfristverlängerung. USt-IdNr. DE123456788 (Prüfziffer gültig, fiktiv).
+**Sachverhalt.** Diplom-Informatiker, beratend und als Fachautor tätig; das Finanzamt erkennt die Tätigkeit als freiberuflich an (Einkünfte aus selbständiger Arbeit, § 18 Abs. 1 Nr. 1 EStG: schriftstellerisch und ingenieurähnlich; Anlage EÜR Zeile 8: 3). Gesamtumsatz 2024 38.000 € (über 25.000 €, also keine Kleinunternehmerregelung), Umsatzsteuer 2024 2.950 €. Daraus: Voranmeldungszeitraum ist das Kalendervierteljahr (§ 18 Abs. 2 Satz 1 und 2 UStG: monatlich erst über 9.000 €). Das Finanzamt hat die Besteuerung nach vereinnahmten Entgelten gestattet (§ 20 Satz 1 Nr. 1 und Nr. 3 UStG). Keine Dauerfristverlängerung. USt-IdNr. DE123456788 (Prüfziffer gültig, fiktiv).
 
 **Zettel-Einstellungen.** Rechtsform Freiberufler; Kleinunternehmer: nein, von Anfang an; Versteuerung nach vereinnahmten Entgelten (`vat_accounting = cash`); Voranmeldung vierteljährlich; Dauerfristverlängerung aus.
 
@@ -81,7 +81,7 @@ Beträge in Euro. Bei Rechnungen „netto / USt / brutto“; die Zahlungen sind 
 | A-01 | 12.12.2024 | Rechnung RE-2024-0012, Beratung November 2024 | Müller Maschinenbau GmbH | 2.400,00 | 19 % | 456,00 | 2.856,00 | 14.01.2025 voll | Rechnung mit Datum 2024 ausstellen, Zahlung 14.01.2025 |
 | A-02 | 10.02.2025 | Rechnung, 12,5 h × 95,00 | Müller Maschinenbau GmbH | 1.187,50 | 19 % | 225,63 | 1.413,13 | 03.03.2025 voll | Menge 12,5; USt 225,625 → 225,63 |
 | A-03 | 20.03.2025 | Rechnung, Fachartikel mit Einräumung der Nutzungsrechte (§ 12 Abs. 2 Nr. 7 Buchst. c UStG) | Fachverlag Brandt KG | 850,00 | 7 % | 59,50 | 909,50 | 15.04.2025: 500,00; 10.07.2025: 409,50 | zwei Zahlungen, Status zwischendurch teilbezahlt |
-| A-04 | 02.06.2025 | Rechnung, Schulung 3 Tage × 1.050,00, Leistungszeitraum 01.–31.05.2025 | Alpenblick Software GmbH, AT, ATU12345675 | 3.150,00 | RC | 0,00 | 3.150,00 | 08.07.2025 voll | Reverse Charge EU (`intra_eu`), sonstige Leistung, Leistungszeitraum Mai |
+| A-04 | 02.06.2025 | Rechnung, Architekturberatung (remote) 3 Tage × 1.050,00, Leistungszeitraum 01.–31.05.2025; Ort der Leistung beim Empfänger in Österreich (§ 3a Abs. 2 UStG) | Alpenblick Software GmbH, AT, ATU12345675 | 3.150,00 | RC | 0,00 | 3.150,00 | 08.07.2025 voll | Reverse Charge EU (`intra_eu`), sonstige Leistung, Leistungszeitraum Mai |
 | A-05 | 12.05.2025 | Rechnung, Entwicklung Schnittstelle | Nordlicht Logistik GmbH | 2.000,00 | 19 % | 380,00 | 2.380,00 | 30.05.2025 voll | |
 | A-06 | 21.07.2025 | Rechnung, 22 h × 120,00 | Nordlicht Logistik GmbH | 2.640,00 | 19 % | 501,60 | 3.141,60 | 04.08.2025 voll | |
 | A-07 | 05.08.2025 | Stornorechnung zu A-05 über einen Teil (Teilstorno) | Nordlicht Logistik GmbH | −500,00 | 19 % | −95,00 | −595,00 | Erstattung 12.08.2025: 595,00 | Stornorechnung aus A-05, Position auf −500,00 netto; Erstattung als Zahlung auf die Stornorechnung |
@@ -118,7 +118,7 @@ Zum Sachverhalt gehören außerdem: A-17 wird linear über die Nutzungsdauer von
 
 ### Anlage EÜR 2025
 
-Allgemeine Angaben: Zeile 8 Einkunftsart Kz 103 = 3 (selbständige Arbeit), Zeile 9 Kz 104 = 1, Zeile 11 Kz 120 = 2 (keine Grundstücke entnommen oder veräußert).
+Allgemeine Angaben: Zeile 8 Einkunftsart Kz 103 = 3 (selbständige Arbeit), Zeile 9 Betriebsinhaber Kz 104 = 1 (steuerpflichtige Person; [EÜR] Zeile 9: „Grundsätzlich ist hier der Wert ‚1‘ einzutragen“), Zeile 11 Kz 120 = 2 (keine Grundstücke entnommen oder veräußert).
 
 | Zeile | Kz | Betrag | Herleitung | Quelle |
 |---:|---:|---:|---|---|
@@ -294,8 +294,11 @@ Q1, Q3 und Q4: keine Meldung, weil keine meldepflichtigen Umsätze ausgeführt w
 | B-09 | 16.06.2025 | Visitenkarten und Flyer | Druckerei Weber | 150,00 | 19 % | 28,50 | 178,50 | 16.06.2025 | EÜR-Zeile 54 (Kz 224) |
 | B-10 | 10.07.2025 | Zahlung der Voranmeldung Q2/2025 | Finanzamt | | | | 45,60 | 10.07.2025 | Vorgang Steuerzahlung, USt, 2025 Q2 |
 | B-11 | 30.06.2025 | Privatentnahme | – | | | | 1.000,00 | 30.06.2025 | Vorgang Privatentnahme, Bank |
+| B-12 | 31.12.2025 | Private Nutzung des Notebooks B-07 zu 20 % (Nutzungsentnahme) | – | | | | 80,00 | – | keine passende Eingabe in Zettel gefunden (siehe unten) |
 
-Die „private Nutzung“ aus dem Auftrag ist hier eine Geldentnahme (B-11). Sie ist kein Umsatz und zählt nicht zum Gesamtumsatz; eine Nutzungsentnahme (Kz 108) kommt nicht vor.
+B-12 ist eine Nutzungsentnahme: Das Notebook gehört zu 80 % betrieblich genutzt ganz zum Betriebsvermögen, der private Anteil wird mit den Selbstkosten bewertet ([EÜR] Zeile 21: „Bei Aufwandsentnahmen sind die entstandenen Selbstkosten (Gesamtaufwendungen) anzusetzen“). Selbstkosten 2025 sind die AfA von 400,00 € (weitere Kosten fallen nicht an), privat 20 % = 80,00 €. Umsatzsteuerlich ist die Nutzung nicht steuerbar: § 3 Abs. 9a Nr. 1 UStG erfasst nur die Verwendung eines Gegenstands, „der zum vollen oder teilweisen Vorsteuerabzug berechtigt hat“, und als Kleinunternehmerin hatte B keinen Vorsteuerabzug. Deshalb gehört B-12 weder zum Gesamtumsatz noch in Kz 236, und es fällt keine Umsatzsteuer an (Zeile 17 bleibt leer). Die Geldentnahme B-11 ist ebenfalls kein Umsatz.
+
+In Zettel fand sich dafür keine Eingabe: `schema.ts` kennt Nutzungsentnahmen nur für den Firmenwagen (`flat_rates.type = company_car_private_use`), Anlagegüter haben kein Feld für einen privaten Anteil. Der Abgleich zeigt hier also eine Lücke, keinen Rechenfehler.
 
 ### Gesamtumsatz nach § 19 Abs. 2 UStG
 
@@ -309,22 +312,23 @@ Gesamtumsatz ist „die nach vereinnahmten Entgelten berechnete Summe der vom Un
 
 ### Anlage EÜR 2025
 
-Allgemeine Angaben: Zeile 8 Kz 103 = 2 (Gewerbebetrieb), Zeile 9 Kz 104 = 1, Zeile 11 Kz 120 = 2.
+Allgemeine Angaben: Zeile 8 Kz 103 = 2 (Gewerbebetrieb), Zeile 9 Betriebsinhaber Kz 104 = 1, Zeile 11 Kz 120 = 2.
 
 | Zeile | Kz | Betrag | Herleitung | Quelle |
 |---:|---:|---:|---|---|
 | 12 | 111 | 8.245,28 | vereinnahmt: B-01 + B-02 + B-03 + B-04 | [EÜR] Zeile 12 |
-| 23 | 159 | 8.245,28 | | Vordruck |
+| 21 | 108 | 80,00 | B-12: 20 % von 400,00 | [EÜR] Zeile 21 |
+| 23 | 159 | 8.325,28 | 8.245,28 + 80,00 | Vordruck |
 | 33 | 130 | 400,00 | AfA Notebook aus AVEÜR Zeile 63 | [EÜR] Zeile 33 |
 | 50 | 228 | 240,00 | B-08 (Annahme B2) | [EÜR] Zeile 50 |
 | 51 | 229 | 65,60 | B-05 35,70 + B-06 29,90, brutto | [EÜR] Einleitung zu Zeilen 24 bis 75 („Kleinunternehmer geben den Bruttobetrag an“) |
 | 54 | 224 | 178,50 | B-09 brutto | wie oben |
 | 58 | 186 | 45,60 | B-10: an das Finanzamt gezahlte § 13b-Steuer, für Kleinunternehmer nicht als Vorsteuer abziehbar | [EÜR] Zeile 58; § 19 Abs. 1 UStG |
 | 75 | 199 | 929,70 | 400,00 + 240,00 + 65,60 + 178,50 + 45,60 | Vordruck |
-| 92 | 290 | 7.315,58 | 8.245,28 − 929,70 | Vordruck |
-| 95 | 293 | 7.315,58 | | Vordruck |
-| 97 | 219 | 7.315,58 | | Vordruck |
-| 106 | 122 | 1.000,00 | B-11 | Vordruck |
+| 92 | 290 | 7.395,58 | 8.325,28 − 929,70 | Vordruck |
+| 95 | 293 | 7.395,58 | | Vordruck |
+| 97 | 219 | 7.395,58 | | Vordruck |
+| 106 | 122 | 1.080,00 | B-11 1.000,00 + Nutzungsentnahme B-12 80,00 (Annahme B4) | Vordruck Zeile 106: „Entnahmen einschließlich Sach-, Leistungs- und Nutzungsentnahmen“ |
 
 ### Anlage AVEÜR 2025
 
@@ -377,6 +381,8 @@ Keine: Mandant B erbringt keine Leistungen an Unternehmer im übrigen Gemeinscha
 - **B1 Kz 48 in der Voranmeldung:** Die Anleitung zur Voranmeldung zählt „Umsätze nach § 19 Absatz 1 UStG als Kleinunternehmer“ zu Zeile 23 (Kz 48) und verlangt dort den Gesamtbetrag im Zeitraum der Leistungsausführung ([USt 1 A] Zeile 23). Anders als die Jahreserklärung (Zeile 48) sagt sie nicht ausdrücklich, dass ein Kleinunternehmer, der nur wegen § 13b anmeldet, sie angeben muss. Angenommen wird: ja, 640. Gegenposition: Kz 48 leer.
 - **B2 Software-Jahreslizenz (B-08):** Kz 228 wie bei A3; Gegenposition Kz 183 240,00.
 - **B3 AVEÜR-Gruppe:** wie A6.
+- **B4 Entnahmen (Kz 122):** Geldentnahme 1.000,00 plus Nutzungsentnahme 80,00, weil Zeile 106 Nutzungsentnahmen ausdrücklich einschließt (Gegenstück zu A4). Gegenposition: nur die Geldentnahme, 1.000,00.
+- **B5 Privatanteil des Notebooks:** 20 % ist Sachverhalt (geschätzt aus der Nutzung), keine Rechenfrage; die AfA in Kz 130 bleibt voll, der private Anteil kommt über Kz 108 zurück.
 
 ## Cent-Fallen
 
@@ -395,6 +401,6 @@ Keine: Mandant B erbringt keine Leistungen an Unternehmer im übrigen Gemeinscha
 
 ## Prüfung
 
-Die Zahlen wurden zweimal gerechnet: von Hand (Tabellen oben, Werte unter `expected`) und ein zweites Mal mit einem eigenständigen Skript, das allein aus `events` und den Rechenregeln dieser Datei alle Werte unter `expected` neu bildet (Zuflüsse, Abflüsse, Quartalszuordnung, Abschneiden, Steuer, Vorauszahlungssoll, ZM, AVEÜR). Beide Rechnungen stimmen für beide Mandanten in jedem Feld überein. Das Skript liegt nicht im Repository; es nutzt keine Zeile von Zettels Code.
+Die Zahlen wurden zweimal gerechnet: von Hand (Tabellen oben, Werte unter `expected`) und ein zweites Mal mit einem eigenständigen Skript, das allein aus `events` und den Rechenregeln dieser Datei die Werte unter `expected` neu bildet: `euerGeneral`, `euer`, `aveur`, `ustva`, `vatReturn`, `zm` und den Gesamtumsatz 2025 von Mandant B (nicht nachgerechnet sind die Vorjahreswerte, sie sind Sachverhalt). Beide Rechnungen stimmen für beide Mandanten in jedem dieser Felder überein; dasselbe Skript liefert die Werte der Gegenposition „kaufmännisch runden“ in `alternatives`. Das Skript liegt nicht im Repository; es nutzt keine Zeile von Zettels Code.
 
 Für den Abgleich mit Zettel: Ein Unterschied in einem Feld, das unter `alternatives` steht, ist zuerst darauf zu prüfen, ob Zettel die Gegenposition rechnet; erst sonst ist es ein Fehler.
