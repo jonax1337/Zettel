@@ -21,9 +21,17 @@ import { loadSettings } from "$lib/db/queries";
 import { latestAnnualFilings, type AnnualFiledValues } from "$lib/db/annual-filings";
 import { CSV_LINE_BREAK, escapeCsvField, UTF8_BOM } from "$lib/utils/csv";
 import { sameAnnualFiledValues } from "./euer-filing";
-import { REVERSE_CHARGE_VAT_RATE } from "$lib/tax/reverse-charge";
 import { formatDate } from "$lib/utils/date";
-import { loadUstvaPeriods, loadVatFigures, payableOf, truncateToWholeEuros, type VatAccounting, type VatFigures } from "./ustva";
+import {
+  acquisitionTaxCent,
+  acquisitionTaxSumCent,
+  loadUstvaPeriods,
+  loadVatFigures,
+  payableOf,
+  truncateToWholeEuros,
+  type VatAccounting,
+  type VatFigures,
+} from "./ustva";
 import { vatPeriodKind, vatPeriodsOfYear } from "./vat-period";
 
 export const VAT_RETURN_YEARS = [2025, 2026] as const;
@@ -44,6 +52,7 @@ type LineKey =
   | "intraEuSupplies"
   | "exports"
   | "euAcquisition19"
+  | "euAcquisition7"
   | "euAcquisitionTaxSum"
   | "reverseChargeEu"
   | "reverseChargeOther"
@@ -68,7 +77,7 @@ type LineKey =
 const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
   2025: {
     switchDate: 16, accounting: 19, supplies19: 22, withdrawals19: 23, privateUse19: 24, supplies7: 25,
-    suppliesTaxSum: 37, intraEuSupplies: 38, exports: 41, euAcquisition19: 51, euAcquisitionTaxSum: 56,
+    suppliesTaxSum: 37, intraEuSupplies: 38, exports: 41, euAcquisition19: 51, euAcquisition7: 52, euAcquisitionTaxSum: 56,
     reverseChargeEu: 65, reverseChargeOther: 67, reverseChargeTaxSum: 68, nonTaxableEuServices: 74,
     otherNonTaxable: 75, inputVat: 79, inputVatEuAcquisition: 80, inputVatReverseCharge: 83, inputVatSum: 87,
     suppliesTax: 103, euAcquisitionTax: 104, reverseChargeTax: 107, subtotal: 108, deductible: 109,
@@ -76,7 +85,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
   },
   2026: {
     switchDate: 18, accounting: 21, supplies19: 24, withdrawals19: 25, privateUse19: 26, supplies7: 27,
-    suppliesTaxSum: 41, intraEuSupplies: 42, exports: 45, euAcquisition19: 57, euAcquisitionTaxSum: 62,
+    suppliesTaxSum: 41, intraEuSupplies: 42, exports: 45, euAcquisition19: 57, euAcquisition7: 58, euAcquisitionTaxSum: 62,
     reverseChargeEu: 71, reverseChargeOther: 73, reverseChargeTaxSum: 74, nonTaxableEuServices: 80,
     otherNonTaxable: 81, inputVat: 85, inputVatEuAcquisition: 86, inputVatReverseCharge: 89, inputVatSum: 93,
     suppliesTax: 109, euAcquisitionTax: 110, reverseChargeTax: 113, subtotal: 114, deductible: 115,
@@ -169,10 +178,11 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     taxAt(STANDARD_RATE, supplies19) + taxAt(STANDARD_RATE, withdrawals19) + taxAt(STANDARD_RATE, privateUse19) +
     taxAt(REDUCED_RATE, supplies7);
   const { purchases } = figures;
-  const euAcquisition = base(purchases.netEuAcquisition);
-  const euAcquisitionTax = taxAt(REVERSE_CHARGE_VAT_RATE, euAcquisition);
+  const euAcquisition19 = base(purchases.netEuAcquisition[STANDARD_RATE]);
+  const euAcquisition7 = base(purchases.netEuAcquisition[REDUCED_RATE]);
+  const euAcquisitionTax = acquisitionTaxSumCent(purchases.netEuAcquisition);
   const reverseChargeTax = purchases.taxIntraEu + purchases.taxThirdCountry;
-  const inputVatEuAcquisition = taxAt(REVERSE_CHARGE_VAT_RATE, base(purchases.netDeductibleEuAcquisition));
+  const inputVatEuAcquisition = acquisitionTaxSumCent(purchases.netDeductibleEuAcquisition);
   const deductible = figures.inputVat + inputVatEuAcquisition + purchases.deductibleTax;
   const subtotal = suppliesTax + euAcquisitionTax + reverseChargeTax;
   const remainingCent = subtotal - deductible;
@@ -206,8 +216,8 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     entry("exports", "752", "Ausfuhrlieferungen (§ 4 Nr. 1 Buchst. a UStG)", base(figures.outgoing.netExportGoods), null),
   ];
   const acquisitions: VatReturnLine[] = [
-    entry("euAcquisition19", "781", "Innergemeinschaftliche Erwerbe zu 19 %", euAcquisition, euAcquisitionTax,
-      "Erwerbe zu 7 % kennt Zettel nicht, weil Reverse-Charge-Posten keinen eigenen Satz tragen."),
+    entry("euAcquisition19", "781", "Innergemeinschaftliche Erwerbe zu 19 %", euAcquisition19, acquisitionTaxCent(euAcquisition19, STANDARD_RATE)),
+    entry("euAcquisition7", "793", "Innergemeinschaftliche Erwerbe zu 7 %", euAcquisition7, acquisitionTaxCent(euAcquisition7, REDUCED_RATE)),
     sum("euAcquisitionTaxSum", "Summe der Steuer", euAcquisitionTax),
   ];
   const reverseCharge: VatReturnLine[] = [
@@ -288,7 +298,7 @@ function owedFiguresOnly(figures: VatFigures): VatFigures {
 /** Tax the recipient owes on purchases: on § 13b services and an innergemeinschaftlicher Erwerb. */
 function recipientTaxCent(figures: VatFigures): number {
   const { purchases } = figures;
-  return purchases.taxIntraEu + purchases.taxThirdCountry + taxAt(REVERSE_CHARGE_VAT_RATE, truncateToWholeEuros(purchases.netEuAcquisition));
+  return purchases.taxIntraEu + purchases.taxThirdCountry + acquisitionTaxSumCent(purchases.netEuAcquisition);
 }
 
 export async function loadVatAnnualReturn(year: number): Promise<VatAnnualReturn> {

@@ -333,11 +333,15 @@
       </p>
       <p>
         Kontenmapping {skr}: Debitor {accounts.debitor}, Kreditor {accounts.kreditor}, Erlöse 19 % {accounts.revenue19}
-        und 7 % {accounts.revenue7}, Aufwand 19 % {accounts.expense19} und 7 % {accounts.expense7}, § 13b-Aufwand
-        {accounts.expenseReverseChargeEu} (EU) und {accounts.expenseReverseChargeThirdCountry} (Drittland),
-        innergemeinschaftlicher Erwerb {accounts.expenseEuAcquisition}; als Kleinunternehmer ohne Vorsteuer
-        {accounts.expenseReverseChargeEuNoInputVat}, {accounts.expenseReverseChargeThirdCountryNoInputVat} und
-        {accounts.expenseEuAcquisitionNoInputVat}. Vorgänge: Bank {accounts.bank}, Kasse {accounts.cash}, Privatentnahmen
+        und 7 % {accounts.revenue7}, Aufwand 19 % {accounts.expense19} und 7 % {accounts.expense7}, § 13b-Aufwand zu 19 %
+        {accounts.expenseReverseChargeEu[19]} (EU) und {accounts.expenseReverseChargeThirdCountry[19]} (Drittland), zu 7 %
+        {accounts.expenseReverseChargeEu[7]} und {accounts.expenseReverseChargeThirdCountry[7]},
+        innergemeinschaftlicher Erwerb {accounts.expenseEuAcquisition[19]} (19 %) und
+        {accounts.expenseEuAcquisition[7]} (7 %); als Kleinunternehmer ohne Vorsteuer
+        {accounts.expenseReverseChargeEuNoInputVat[19]}, {accounts.expenseReverseChargeThirdCountryNoInputVat[19]} und
+        {accounts.expenseEuAcquisitionNoInputVat[19]} (19 %), {accounts.expenseReverseChargeEuNoInputVat[7]},
+        {accounts.expenseReverseChargeThirdCountryNoInputVat[7]} und {accounts.expenseEuAcquisitionNoInputVat[7]}
+        (7 %). Vorgänge: Bank {accounts.bank}, Kasse {accounts.cash}, Privatentnahmen
         {accounts.privateWithdrawal}, Privateinlagen {accounts.privateDeposit}, Privatsteuern {accounts.privateTaxes},
         Umsatzsteuer-Vorauszahlungen {accounts.vatPrepayment}, Gewerbesteuer {accounts.tradeTax}. Nicht abziehbare
         Bewirtung {accounts.entertainmentNondeductible}. Skonto auf Ausgaben: Kreditor an Erhaltene Skonti

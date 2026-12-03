@@ -6,6 +6,7 @@
   import { Trash2 } from "$lib/brand-icons";
   import { commitPriceText } from "../entity/format";
   import { VAT_RATE_ITEMS } from "$lib/utils/vat";
+  import { REVERSE_CHARGE_RATES, REVERSE_CHARGE_RATE_ITEMS } from "$lib/tax/reverse-charge";
   import { applyCategory, categoryChoices, type ExpenseItemRow } from "./expense-form";
 
   type Props = {
@@ -44,6 +45,11 @@
   const carriesArchivedCategory = (item: ExpenseItemRow) =>
     curatedCategories.some((c) => c.id === item.categoryId && c.archived);
 
+  function setReverseChargeRate(item: ExpenseItemRow, value: string) {
+    const rate = REVERSE_CHARGE_RATES.find((r) => String(r) === value);
+    if (rate) item.reverseChargeRate = rate;
+  }
+
   function removeItem(idx: number) {
     items = items.filter((_, i) => i !== idx);
   }
@@ -57,9 +63,7 @@
       <th class="w-28 @3xl:w-40">Kategorie</th>
       <th class="w-[4.25rem] @3xl:w-20">Menge</th>
       <th class="w-[4.75rem] @3xl:w-24"><span class="@3xl:hidden">Preis</span><span class="hidden @3xl:inline">Einzelpreis</span></th>
-      {#if !reverseCharge}
-        <th class="w-16 @3xl:w-24">USt</th>
-      {/if}
+      <th class="w-16 @3xl:w-24">USt</th>
       <th class="w-24 text-right @3xl:w-28">Summe</th>
       <th class="w-10"></th>
     </tr>
@@ -122,8 +126,16 @@
             class="px-2 text-right @3xl:px-3"
           />
         </td>
-        {#if !reverseCharge}
-          <td class="py-1.5">
+        <td class="py-1.5">
+          {#if reverseCharge}
+            <Select
+              bind:value={() => String(item.reverseChargeRate), (v) => setReverseChargeRate(item, v)}
+              items={REVERSE_CHARGE_RATE_ITEMS}
+              disabled={!editable}
+              aria-label="Steuersatz der Position {idx + 1}, den du schuldest"
+              class="px-2 @3xl:px-3"
+            />
+          {:else}
             <Select
               bind:value={() => String(item.vatRate), (v) => (item.vatRate = Number.parseInt(v, 10))}
               items={VAT_RATE_ITEMS}
@@ -131,8 +143,8 @@
               aria-label="USt der Position {idx + 1}"
               class="px-2 @3xl:px-3"
             />
-          </td>
-        {/if}
+          {/if}
+        </td>
         <td class="whitespace-nowrap text-right font-semibold tabular-nums">
           {centsToEur(computeLineTotal(item))}
         </td>

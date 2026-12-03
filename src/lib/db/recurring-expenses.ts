@@ -9,6 +9,7 @@ import {
 } from "./expenses";
 import { addInterval, DUE_SOON_DAYS } from "./recurring";
 import type { Expense, RecurringExpense, RecurringExpenseItem, RecurringInterval } from "./schema";
+import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { addDaysUnix, nowUnix, SECONDS_PER_DAY } from "$lib/utils/date";
 import { assertQuantities, roundQuantity } from "$lib/utils/totals";
 
@@ -44,6 +45,7 @@ type RecurringExpenseItemRow = {
   unit: string;
   unit_price: number;
   vat_rate: number;
+  reverse_charge_rate: ReverseChargeRate;
 };
 
 function mapRecurringExpense(r: RecurringExpenseRow): RecurringExpense {
@@ -79,6 +81,7 @@ function mapItem(r: RecurringExpenseItemRow): RecurringExpenseItem {
     unit: r.unit,
     unitPrice: r.unit_price,
     vatRate: r.vat_rate,
+    reverseChargeRate: r.reverse_charge_rate,
   };
 }
 
@@ -94,6 +97,7 @@ function toItemInput(it: StoredItem): ExpenseItemInput {
     unit: it.unit,
     unitPrice: it.unitPrice,
     vatRate: it.vatRate,
+    reverseChargeRate: it.reverseChargeRate,
   };
 }
 
@@ -188,8 +192,8 @@ async function writeItems(recurringId: number, items: ExpenseItemInput[]): Promi
     await execute(
       `INSERT INTO recurring_expense_items
         (recurring_id, position, description, category, category_id, datev_account,
-         quantity, unit, unit_price, vat_rate)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         quantity, unit, unit_price, vat_rate, reverse_charge_rate)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         recurringId,
         index + 1,
@@ -201,6 +205,7 @@ async function writeItems(recurringId: number, items: ExpenseItemInput[]): Promi
         it.unit,
         it.unitPrice,
         it.vatRate,
+        it.reverseChargeRate,
       ],
     );
   }

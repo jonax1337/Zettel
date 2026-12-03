@@ -345,6 +345,7 @@ describe("item rows", () => {
       unit: "Stk",
       unitPrice: 990,
       vatRate: 19,
+      reverseChargeRate: 19,
     });
     expect(row.priceText).toBe("9,90");
     expect(itemInputFromRow(row)).toEqual({
@@ -356,12 +357,31 @@ describe("item rows", () => {
       unit: "Stk",
       unitPrice: 990,
       vatRate: 19,
+      reverseChargeRate: 19,
     });
   });
 
-  it("starts with the standard VAT rate", () => {
+  it("starts with the standard VAT rate, also as the rate a reverse-charge position owes", () => {
     expect(emptyItemRow().vatRate).toBe(19);
     expect(emptyItemRow({ vatRate: 0 }).vatRate).toBe(0);
+    expect(emptyItemRow().reverseChargeRate).toBe(19);
+  });
+
+  it("carries the rate of a reverse-charge position from storage to saving", () => {
+    const row = itemRowFromStored({
+      description: "Lizenz",
+      category: null,
+      categoryId: null,
+      datevAccount: null,
+      quantity: 1,
+      unit: "Stk",
+      unitPrice: 990,
+      vatRate: 0,
+      reverseChargeRate: 7,
+    });
+
+    expect(row.reverseChargeRate).toBe(7);
+    expect(itemInputFromRow(row)).toMatchObject({ vatRate: 0, reverseChargeRate: 7 });
   });
 });
 

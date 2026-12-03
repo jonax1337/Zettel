@@ -11,12 +11,17 @@ import { nowUnix, toIsoDate } from "$lib/utils/date";
 import { computeLineTotal } from "$lib/utils/totals";
 import { DEFAULT_UNIT } from "$lib/utils/units";
 import { centsToPriceText, commitPriceText } from "../entity/format";
+import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { STANDARD_VAT_RATE } from "$lib/utils/vat";
 
 type ReverseChargeType = Expense["reverseChargeType"];
 type SupplyKind = Expense["supplyKind"];
 
-export type ExpenseItemRow = ExpenseItemInput & { priceText: string };
+export type ExpenseItemRow = ExpenseItemInput & {
+  priceText: string;
+  /** The rate of a reverse-charge position, which the table shows instead of the invoiced rate. */
+  reverseChargeRate: ReverseChargeRate;
+};
 
 export type ExpenseFormState = {
   vendorId: string;
@@ -39,6 +44,7 @@ type StoredExpenseItem = {
   unit: string;
   unitPrice: number;
   vatRate: number;
+  reverseChargeRate: ReverseChargeRate;
 };
 
 const LUMP_SUM_UNIT = "Pauschal";
@@ -53,6 +59,7 @@ export function emptyItemRow(overrides: Partial<ExpenseItemRow> = {}): ExpenseIt
     unit: DEFAULT_UNIT,
     unitPrice: 0,
     vatRate: STANDARD_VAT_RATE,
+    reverseChargeRate: STANDARD_VAT_RATE,
     priceText: "",
     ...overrides,
   };
@@ -76,6 +83,7 @@ export function itemRowFromStored(item: StoredExpenseItem): ExpenseItemRow {
     unit: item.unit,
     unitPrice: item.unitPrice,
     vatRate: item.vatRate,
+    reverseChargeRate: item.reverseChargeRate,
     priceText: centsToPriceText(item.unitPrice),
   };
 }
@@ -117,11 +125,11 @@ export const EXPENSE_VAT_TREATMENT_ITEMS: { value: ExpenseVatTreatment; label: s
 export const EXPENSE_VAT_TREATMENT_HINTS: Record<ExpenseVatTreatment, string> = {
   invoiced: "Eine normale Rechnung mit ausgewiesener Umsatzsteuer, oder ohne, etwa von einem Kleinunternehmer.",
   reverse_charge_eu:
-    "Der Lieferant berechnet keine Umsatzsteuer, du schuldest sie (Voranmeldung Kennzahl 46 und 47).",
+    "Der Lieferant berechnet keine Umsatzsteuer, du schuldest sie (Voranmeldung Kennzahl 46 und 47). Den Steuersatz wählst du je Position.",
   reverse_charge_third_country:
-    "Der Lieferant sitzt außerhalb der EU und berechnet keine Umsatzsteuer, du schuldest sie (Kennzahl 84 und 85).",
+    "Der Lieferant sitzt außerhalb der EU und berechnet keine Umsatzsteuer, du schuldest sie (Kennzahl 84 und 85). Den Steuersatz wählst du je Position.",
   eu_acquisition:
-    "Ware von einem EU-Lieferanten ohne Umsatzsteuer: Du schuldest die Erwerbsteuer (Kennzahl 89) und ziehst sie als Vorsteuer ab (61). " +
+    "Ware von einem EU-Lieferanten ohne Umsatzsteuer: Du schuldest die Erwerbsteuer (Kennzahl 89 zu 19 %, 93 zu 7 %) und ziehst sie als Vorsteuer ab (61). " +
     "Als Kleinunternehmer nur mit deiner USt-IdNr. oder über der Erwerbsschwelle von 12.500 €, dann ohne Abzug.",
 };
 
@@ -148,6 +156,7 @@ export function itemInputFromRow(row: ExpenseItemRow): ExpenseItemInput {
     unit: row.unit,
     unitPrice: row.unitPrice,
     vatRate: row.vatRate,
+    reverseChargeRate: row.reverseChargeRate,
   };
 }
 

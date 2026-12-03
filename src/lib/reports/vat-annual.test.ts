@@ -38,7 +38,14 @@ function seedInvoice(issuedAt: number, rate: number, net: number): void {
     .run(Number(lastInsertRowid), rate, net);
 }
 
-function seedExpense(issuedAt: number, net: number, vat: number, reverseCharge: "none" | "intra_eu" | "third_country" = "none", goods = false): void {
+function seedExpense(
+  issuedAt: number,
+  net: number,
+  vat: number,
+  reverseCharge: "none" | "intra_eu" | "third_country" = "none",
+  goods = false,
+  reverseChargeRate = 19,
+): void {
   const { lastInsertRowid } = db()
     .prepare(
       `INSERT INTO expenses (internal_number, vendor_id, issue_date, status, subtotal, vat_amount, total, currency,
@@ -47,8 +54,10 @@ function seedExpense(issuedAt: number, net: number, vat: number, reverseCharge: 
     )
     .run(issuedAt, net, vat, net + vat, reverseCharge === "none" ? 0 : 1, reverseCharge, goods ? "goods" : "services");
   db()
-    .prepare("INSERT INTO expense_items (expense_id, position, description, vat_rate, line_total) VALUES (?, 0, 'Posten', 19, ?)")
-    .run(Number(lastInsertRowid), net);
+    .prepare(
+      "INSERT INTO expense_items (expense_id, position, description, vat_rate, line_total, reverse_charge_rate) VALUES (?, 0, 'Posten', 19, ?, ?)",
+    )
+    .run(Number(lastInsertRowid), net, reverseChargeRate);
 }
 
 function lineOf(ret: VatAnnualReturn, kz: string): VatReturnLine {
@@ -93,6 +102,35 @@ describe("loadVatAnnualReturn under Regelbesteuerung", () => {
     expect(ret.prepaymentsCent).toBe(185_000);
     expect(ret.balanceCent).toBe(19);
     expect(lineOf(ret, "820")).toMatchObject({ line: 120, amountCent: 19, label: "Noch an die Finanzkasse zu entrichten (Abschlusszahlung)" });
+  });
+
+  it("puts an Erwerb at 7 % in 793 on line 52 of the 2025 form and taxes § 13b purchases at their own rate", async () => {
+    seedExpense(at(6, 1), 20_000, 0, "intra_eu", true);
+    seedExpense(at(6, 2), 30_050, 0, "intra_eu", true, 7);
+    seedExpense(at(4, 1), 50_000, 0, "intra_eu", false, 7);
+    seedExpense(at(4, 2), 10_000, 0, "third_country");
+
+    const ret = await loadVatAnnualReturn(YEAR);
+    if (ret.kind !== "return") throw new Error("expected a return");
+
+    expect(lineOf(ret, "781")).toMatchObject({ line: 51, baseCent: 20_000, amountCent: 3_800 });
+    // 300,50 EUR truncate to 300 EUR; 7 % of that is 21 EUR.
+    expect(lineOf(ret, "793")).toMatchObject({ line: 52, baseCent: 30_000, amountCent: 2_100 });
+    expect(lineOf(ret, "846")).toMatchObject({ baseCent: 50_000, amountCent: 3_500, taxKz: "847" });
+    expect(lineOf(ret, "877")).toMatchObject({ baseCent: 10_000, amountCent: 1_900, taxKz: "878" });
+    expect(lineOf(ret, "761").amountCent).toBe(3_800 + 2_100);
+    expect(lineOf(ret, "467").amountCent).toBe(3_500 + 1_900);
+    // Umsatzsteuer 3.800 + 2.100 + 3.500 + 1.900, all of it deducted again as Vorsteuer.
+    expect(ret.remainingCent).toBe(0);
+  });
+
+  it("puts an Erwerb at 7 % on line 58 of the 2026 form", async () => {
+    seedExpense(at(6, 1, 2026), 30_000, 0, "intra_eu", true, 7);
+
+    const ret = await loadVatAnnualReturn(2026);
+
+    expect(lineOf(ret, "793")).toMatchObject({ line: 58, baseCent: 30_000, amountCent: 2_100 });
+    expect(lineOf(ret, "781")).toMatchObject({ line: 57, baseCent: 0 });
   });
 
   it("puts withdrawals of fixed assets in 178 and the private use of the company car in 179, apart from 177", async () => {
@@ -156,6 +194,16 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     expect(ret).toMatchObject({ kind: "return", kleinunternehmerOnly: true, remainingCent: 9_500, prepaymentsCent: 9_500, balanceCent: 0 });
     expect(lineOf(ret, "177").baseCent).toBe(0);
     expect(lineOf(ret, "467").amountCent).toBe(0);
+  });
+
+  it("declares the tax on an Erwerb at 7 % without deducting it", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    seedExpense(at(4, 1), 50_000, 0, "intra_eu", true, 7);
+    const ret = await loadVatAnnualReturn(YEAR);
+
+    expect(ret).toMatchObject({ kind: "return", kleinunternehmerOnly: true, remainingCent: 3_500 });
+    expect(lineOf(ret, "793")).toMatchObject({ baseCent: 50_000, amountCent: 3_500 });
+    expect(lineOf(ret, "761").amountCent).toBe(0);
   });
 
   it("names the day of the switch to Regelbesteuerung and the missing Kennzahl 236", async () => {

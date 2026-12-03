@@ -43,6 +43,7 @@ const RENT_ITEM = {
   unit: "Monat",
   unitPrice: 85_000,
   vatRate: 19,
+  reverseChargeRate: 19 as const,
 };
 
 const template = (overrides: Partial<RecurringExpenseFormInput> = {}): RecurringExpenseFormInput => ({

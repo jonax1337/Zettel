@@ -11,6 +11,7 @@ import type {
 } from "./schema";
 import { parseSnapshot } from "./snapshot-json";
 import { buildVendorSnapshot } from "./snapshots";
+import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { nowUnix } from "$lib/utils/date";
 import { assertQuantities, computeTotals as computeTotalsPure, type Totals } from "$lib/utils/totals";
 
@@ -54,6 +55,7 @@ type ExpenseItemRow = {
   unit_price: number;
   vat_rate: number;
   line_total: number;
+  reverse_charge_rate: ReverseChargeRate;
 };
 
 function mapExpense(r: ExpenseRow): Expense {
@@ -99,6 +101,7 @@ function mapItem(r: ExpenseItemRow): ExpenseItem {
     unitPrice: r.unit_price,
     vatRate: r.vat_rate,
     lineTotal: r.line_total,
+    reverseChargeRate: r.reverse_charge_rate,
   };
 }
 
@@ -116,6 +119,8 @@ export type ExpenseItemInput = {
   unit: string;
   unitPrice: number; // cents
   vatRate: number; // percent
+  /** Rate the recipient owes on a reverse-charge position. Ignored without reverse charge. */
+  reverseChargeRate: ReverseChargeRate;
 };
 
 export type ExpenseFormInput = {
@@ -253,6 +258,7 @@ function writeItems(expenseId: number, items: ExpenseItemInput[]): Promise<void>
     category: item.category,
     category_id: item.categoryId ?? null,
     datev_account: item.datevAccount,
+    reverse_charge_rate: item.reverseChargeRate,
   }));
 }
 
