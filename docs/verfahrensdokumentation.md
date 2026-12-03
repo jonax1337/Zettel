@@ -96,7 +96,8 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.4 Änderungsprotokoll (Audit-Log)
 
-- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben mit ihren Zahlungen und Skonti, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten, Kontoumsätzen und Kontoauszug-Salden in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
+- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Angeboten, Positionen, Zahlungen, Mahnungen, Ausgaben mit ihren Zahlungen und Skonti, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten, Kontoumsätzen und Kontoauszug-Salden in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
+- Nicht protokolliert werden die Vorlagen wiederkehrender Rechnungen und Ausgaben (Vorlagen, keine Belege; die daraus erzeugten Rechnungen und Ausgaben stehen im Protokoll) und die Zeiterfassung (Vorstufe der Abrechnung: danach halten die Rechnung und ihr Siegel die abgerechneten Werte fest, und das Freigeben von Zeiteinträgen einer stornierten Rechnung trägt Zettel selbst ins Protokoll ein). Änderungen an Angeboten stehen erst ab Version 0.28 im Protokoll.
 - Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`cli/zettel.py`) vollständig.
 - Die Tabelle ist **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen von Protokollzeilen (Schutz vor Versehen und Fehlern der App, nicht vor gezielten Eingriffen in die Datenbank, siehe 3.5).
 - Daten löschen („Gefahrenbereich“) entfernt das Protokoll nicht; gelöschte ausgestellte Rechnungen bleiben darin sichtbar.

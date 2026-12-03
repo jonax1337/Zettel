@@ -1,11 +1,12 @@
-/** German text for the entries of an invoice's change history (`audit_log`). */
+/** German text for the entries of an invoice's or offer's change history (`audit_log`). */
 import type { AuditEntry, AuditValues } from "$lib/db/audit";
 import { formatMoney } from "$lib/utils/currency";
 import { formatDate } from "$lib/utils/date";
 import { displayInvoiceNumber } from "$lib/utils/invoice-number";
+import { OFFER_STATUS_LABEL } from "../offer/status";
 import { INVOICE_STATUS_LABEL } from "./status";
 
-type ValueKind = "text" | "money" | "eur" | "date" | "status" | "number" | "validation" | "event";
+type ValueKind = "text" | "money" | "eur" | "date" | "status" | "offer_status" | "number" | "validation" | "event";
 
 const VALIDATION_LABEL: Record<string, string> = {
   valid: "gültig",
@@ -57,6 +58,36 @@ const INVOICE_COLUMNS: Record<string, ColumnSpec> = {
   last_validation_status: { label: "Validierungsstatus", kind: "validation" },
   last_validated_at: date("Validiert am"),
   last_validation_findings_count: text("Validierungsbefunde"),
+};
+
+const OFFER_COLUMNS: Record<string, ColumnSpec> = {
+  number: text("Nummer"),
+  customer_id: text("Kunde"),
+  customer_snapshot: event("Kundendaten eingefroren"),
+  issue_date: date("Angebotsdatum"),
+  valid_until: date("Gültig bis"),
+  status: { label: "Status", kind: "offer_status" },
+  subtotal: money("Netto"),
+  vat_amount: money("USt"),
+  total: money("Gesamt"),
+  notes: event("Notizen geändert"),
+  intro_text: event("Einleitung geändert"),
+  pdf_path: event("PDF erzeugt"),
+  converted_invoice_id: text("In Rechnung umgewandelt"),
+  sent_at: date("Versendet am"),
+  accepted_at: date("Angenommen am"),
+  rejected_at: date("Abgelehnt am"),
+  currency: text("Währung"),
+  exchange_rate: text("Wechselkurs"),
+  service_period_start: date("Leistungszeitraum von"),
+  service_period_end: date("Leistungszeitraum bis"),
+  skonto_percent: text("Skonto (%)"),
+  skonto_days: text("Skonto (Tage)"),
+  pdf_language: text("PDF-Sprache"),
+  supply_kind: text("Art der Leistung"),
+  is_kleinunternehmer: text("Kleinunternehmer"),
+  is_reverse_charge: text("Reverse-Charge"),
+  reverse_charge_type: text("Reverse-Charge-Art"),
 };
 
 const ITEM_COLUMNS: Record<string, ColumnSpec> = {
@@ -116,6 +147,8 @@ function formatValue(spec: ColumnSpec, value: unknown, currency: string): string
       return formatDate(Number(value));
     case "status":
       return INVOICE_STATUS_LABEL[value as keyof typeof INVOICE_STATUS_LABEL] ?? String(value);
+    case "offer_status":
+      return OFFER_STATUS_LABEL[value as keyof typeof OFFER_STATUS_LABEL] ?? String(value);
     case "number":
       return displayInvoiceNumber({ number: String(value), status: "draft" });
     case "validation":
@@ -147,6 +180,20 @@ const TABLES: Record<string, TableSpec> = {
     inserted: "Zahlung erfasst",
     updated: "Zahlung geändert",
     deleted: "Zahlung gelöscht",
+  },
+  offers: {
+    columns: OFFER_COLUMNS,
+    subject: () => "",
+    inserted: "Angebot angelegt",
+    updated: "Angebot geändert",
+    deleted: "Angebot gelöscht",
+  },
+  offer_items: {
+    columns: ITEM_COLUMNS,
+    subject: (values) => (values.description ? String(values.description) : ""),
+    inserted: "Position hinzugefügt",
+    updated: "Position geändert",
+    deleted: "Position entfernt",
   },
   reminders: {
     columns: REMINDER_COLUMNS,
@@ -183,14 +230,14 @@ function withDetail(headline: string, detail: string): string {
   return detail ? `${headline}: ${detail}` : headline;
 }
 
-/** Amounts are in the invoice's currency unless the entry itself records a currency change. */
-export function describeAuditEntry(entry: AuditEntry, invoiceCurrency: string): string {
+/** Amounts are in the document's currency unless the entry itself records a currency change. */
+export function describeAuditEntry(entry: AuditEntry, documentCurrency: string): string {
   if (entry.action === "restore") return "Teilwiederherstellung aus Backup";
   const table = TABLES[entry.tableName];
   if (!table) return `${entry.tableName}: ${entry.action}`;
 
   const values = (entry.action === "delete" ? entry.oldValues : entry.newValues) ?? {};
-  const currency = typeof values.currency === "string" ? values.currency : invoiceCurrency;
+  const currency = typeof values.currency === "string" ? values.currency : documentCurrency;
   switch (entry.action) {
     case "insert":
       return withDetail(table.inserted, table.subject(values, currency));
