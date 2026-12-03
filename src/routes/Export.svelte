@@ -27,6 +27,7 @@
     fiscalYearStart,
     transactionCategoryAccount,
     resolveItemAccounts,
+    resolveReverseChargeItemAccounts,
     withAssetAccount,
   } from "./parts/reports/datev-export";
   import {
@@ -92,7 +93,11 @@
     const expenses = rawExpenses.map((expense) => ({
       ...expense,
       items: withAssetAccount(
-        resolveItemAccounts(expense.items, categoriesById, skr),
+        (expense.expense.isReverseCharge ? resolveReverseChargeItemAccounts : resolveItemAccounts)(
+          expense.items,
+          categoriesById,
+          skr,
+        ),
         allAssets.filter((asset) => asset.expenseId === expense.expense.id),
         accounts,
       ),

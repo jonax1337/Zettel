@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Vendor } from "$lib/db/schema";
+import type { CatalogItem, Vendor } from "$lib/db/schema";
 import type { ExtractedInvoice, ExtractedText } from "$lib/sidecar/extract";
 import { fromIsoDate } from "$lib/utils/date";
 import { computeLineTotal } from "$lib/utils/totals";
@@ -14,6 +14,7 @@ import {
   emptyExpenseForm,
   emptyItemRow,
   applyVatTreatment,
+  catalogItemRow,
   EXPENSE_VAT_TREATMENT_ITEMS,
   isReverseCharge,
   itemInputFromRow,
@@ -385,6 +386,30 @@ describe("item rows", () => {
   });
 });
 
+describe("catalogItemRow", () => {
+  const software = {
+    name: "Lizenz",
+    descriptionDe: "",
+    defaultDatevAccount: null,
+    unit: "Stk",
+    defaultUnitPrice: 5000,
+    defaultVatRate: 7,
+  } as CatalogItem;
+
+  it("keeps the 7 % of the entry as the rate owed in reverse-charge mode, with the position at 0 %", () => {
+    const row = catalogItemRow(software, null, true);
+    expect([row.vatRate, row.reverseChargeRate]).toEqual([0, 7]);
+  });
+
+  it("books the rate of the entry as invoiced outside reverse charge", () => {
+    expect(catalogItemRow(software, null, false).vatRate).toBe(7);
+  });
+
+  it("takes 19 % as the rate owed for any rate other than 7 %", () => {
+    expect(catalogItemRow({ ...software, defaultVatRate: 0 }, null, true).reverseChargeRate).toBe(19);
+  });
+});
+
 describe("vatTreatmentOf", () => {
   it("round-trips every choice through the two stored columns", () => {
     for (const { value } of EXPENSE_VAT_TREATMENT_ITEMS) {
@@ -402,5 +427,28 @@ describe("vatTreatmentOf", () => {
     expect([form.reverseChargeType, form.supplyKind]).toEqual(["third_country", "services"]);
     applyVatTreatment(form, "invoiced");
     expect([form.reverseChargeType, form.supplyKind]).toEqual(["none", "services"]);
+  });
+
+  it("carries the invoiced 7 % rate of a position over when switching to reverse charge, any other rate becomes 19 %", () => {
+    const form = emptyExpenseForm();
+    form.items = [emptyItemRow({ vatRate: 7 }), emptyItemRow({ vatRate: 19 })];
+    applyVatTreatment(form, "reverse_charge_eu");
+    expect(form.items.map((item) => item.reverseChargeRate)).toEqual([7, 19]);
+  });
+
+  it("keeps the reverse-charge rate of a position at 0 % when switching to reverse charge", () => {
+    const form = emptyExpenseForm();
+    form.items = [emptyItemRow({ vatRate: 0, reverseChargeRate: 7 })];
+    applyVatTreatment(form, "eu_acquisition");
+    expect(form.items[0].reverseChargeRate).toBe(7);
+  });
+
+  it("keeps the rates of the positions when the kind of reverse charge changes", () => {
+    const form = emptyExpenseForm();
+    form.items = [emptyItemRow({ vatRate: 0, reverseChargeRate: 7 })];
+    applyVatTreatment(form, "reverse_charge_eu");
+    form.items[0].vatRate = 19;
+    applyVatTreatment(form, "reverse_charge_third_country");
+    expect(form.items[0].reverseChargeRate).toBe(7);
   });
 });

@@ -1,6 +1,6 @@
 import { DEFAULT_CURRENCY } from "$lib/db/doc-queries";
 import type { ExpenseItemInput } from "$lib/db/expenses";
-import type { Expense, ExpenseCategory, Vendor } from "$lib/db/schema";
+import type { CatalogItem, Expense, ExpenseCategory, Vendor } from "$lib/db/schema";
 import type {
   ExtractedInvoice,
   ExtractedLineItem,
@@ -11,17 +11,13 @@ import { nowUnix, toIsoDate } from "$lib/utils/date";
 import { computeLineTotal } from "$lib/utils/totals";
 import { DEFAULT_UNIT } from "$lib/utils/units";
 import { centsToPriceText, commitPriceText } from "../entity/format";
-import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
+import { reverseChargeRateFor, type ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { STANDARD_VAT_RATE } from "$lib/utils/vat";
 
 type ReverseChargeType = Expense["reverseChargeType"];
 type SupplyKind = Expense["supplyKind"];
 
-export type ExpenseItemRow = ExpenseItemInput & {
-  priceText: string;
-  /** The rate of a reverse-charge position, which the table shows instead of the invoiced rate. */
-  reverseChargeRate: ReverseChargeRate;
-};
+export type ExpenseItemRow = ExpenseItemInput & { priceText: string };
 
 export type ExpenseFormState = {
   vendorId: string;
@@ -69,6 +65,20 @@ export function emptyItemRow(overrides: Partial<ExpenseItemRow> = {}): ExpenseIt
  * The price field commits on blur only; Enter submits first, so pending text must be
  * parsed before the form is validated or saved.
  */
+/** A catalog entry as a position; with reverse charge it keeps the 7 % the entry is invoiced at as the rate owed. */
+export function catalogItemRow(catalogItem: CatalogItem, category: string | null, reverseCharge: boolean): ExpenseItemRow {
+  return emptyItemRow({
+    description: catalogItem.name + (catalogItem.descriptionDe ? ` — ${catalogItem.descriptionDe}` : ""),
+    category,
+    datevAccount: catalogItem.defaultDatevAccount ?? null,
+    unit: catalogItem.unit,
+    unitPrice: catalogItem.defaultUnitPrice,
+    vatRate: reverseCharge ? 0 : catalogItem.defaultVatRate,
+    reverseChargeRate: reverseChargeRateFor(catalogItem.defaultVatRate),
+    priceText: centsToPriceText(catalogItem.defaultUnitPrice),
+  });
+}
+
 export function commitPendingPrices(items: ExpenseItemRow[]): void {
   for (const item of items) commitPriceText(item);
 }
@@ -139,10 +149,20 @@ export function vatTreatmentOf(form: Pick<ExpenseFormState, "reverseChargeType" 
   return "invoiced";
 }
 
+/**
+ * Switching to reverse charge keeps the rate an invoiced position had (the table then shows the rate
+ * the user owes). A position already at 0 % keeps the reverse-charge rate it has.
+ */
 export function applyVatTreatment(
-  form: Pick<ExpenseFormState, "reverseChargeType" | "supplyKind">,
+  form: Pick<ExpenseFormState, "reverseChargeType" | "supplyKind" | "items">,
   treatment: ExpenseVatTreatment,
 ): void {
+  const entersReverseCharge = !isReverseCharge(form) && TREATMENT_COLUMNS[treatment].reverseChargeType !== "none";
+  if (entersReverseCharge) {
+    for (const item of form.items) {
+      if (item.vatRate !== 0) item.reverseChargeRate = reverseChargeRateFor(item.vatRate);
+    }
+  }
   Object.assign(form, TREATMENT_COLUMNS[treatment]);
 }
 

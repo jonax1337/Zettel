@@ -90,6 +90,10 @@ Welches Aufwandskonto ein Posten bekommt, entscheidet diese Reihenfolge:
 2. Das Konto der gewählten **Ausgaben-Kategorie** für den gewählten Kontenrahmen
    (die mitgelieferten Kategorien tragen SKR03- und SKR04-Konten; Konten und
    eigene Kategorien legst du unter Einstellungen → Ausgabenkategorien fest).
+   **Nicht bei Reverse Charge und Erwerb:** Das Aufwandskonto einer Kategorie bucht ohne die
+   Steuerbuchungen, deshalb gilt dort nur Schritt 1 (ein Konto, das dem der Kategorie
+   gleicht, zählt nicht als eingetragen) und sonst Schritt 3. Die Kategorie liefert dabei
+   weiter die Kennzahl der Anlage EÜR.
 3. Das Standardkonto aus der Tabelle oben, nach USt-Satz bzw. Reverse Charge.
    Ausgaben, deren Rechnungsdatum in die Zeit als Kleinunternehmer fällt
    (Einstellungen → Steuern), gehen auf das Konto ohne Vorsteuerabzug: Ohne

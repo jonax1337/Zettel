@@ -298,6 +298,26 @@ describe("reverse-charge purchases at 19 % and 7 % on a migrated database", () =
     expect(amountsOf(report)["47"]).toBe(191 + 70);
   });
 
+  it("ignores a stored reverse-charge rate on an expense with invoiced VAT", async () => {
+    seedExpense("EX-INVOICED", 100_000, 19_000);
+    db().exec("UPDATE expense_items SET reverse_charge_rate = 7");
+    const { report, summary } = await loadUstvaPeriod(quarter);
+    const amounts = amountsOf(report);
+
+    expect(["46", "47", "84", "85", "89", "93", "61", "67"].map((kz) => amounts[kz])).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(amounts["66"]).toBe(19_000);
+    expect(summary).toEqual({ kind: "computed", outputVatCent: 0, inputVatCent: 19_000, payableCent: -19_000 });
+  });
+
+  it("takes a negative § 13b position at 7 % back at its own rate", async () => {
+    seedReverseChargeExpense("EX-RC", [{ net: 100_000, rate: 7 }]);
+    seedReverseChargeExpense("EX-RC-CREDIT", [{ net: -40_000, rate: 7 }], { day: 12 });
+    const { report } = await loadUstvaPeriod(quarter);
+    const amounts = amountsOf(report);
+
+    expect([amounts["46"], amounts["47"], amounts["67"]]).toEqual([60_000, 4_200, 4_200]);
+  });
+
   it("declares an Erwerb at 7 % in 93, deducts its tax in 61 and owes it in the summary", async () => {
     seedReverseChargeExpense("EX-IGE7", [{ net: 100_050, rate: 7 }], { goods: true });
     const { report, summary } = await loadUstvaPeriod(quarter);

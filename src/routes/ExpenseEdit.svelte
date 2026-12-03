@@ -45,7 +45,6 @@
   } from "$lib/ui";
   import { Package, Plus, Repeat, Trash2, X } from "$lib/brand-icons";
   import { fetchEditTarget, parseId } from "./parts/entity/edit-target";
-  import { centsToPriceText } from "./parts/entity/format";
   import { vatRateForNewItem } from "$lib/utils/vat";
   import ExpenseItemsTable from "./parts/expense/ExpenseItemsTable.svelte";
   import ExpenseAssets from "./parts/expense/ExpenseAssets.svelte";
@@ -69,6 +68,7 @@
     emptyExpenseForm,
     emptyItemRow,
     applyVatTreatment,
+    catalogItemRow,
     EXPENSE_VAT_TREATMENT_HINTS,
     EXPENSE_VAT_TREATMENT_ITEMS,
     isReverseCharge,
@@ -302,17 +302,7 @@
   }
 
   function addFromCatalog(catalogItem: CatalogItem) {
-    form.items.push(
-      emptyItemRow({
-        description: catalogItem.name + (catalogItem.descriptionDe ? ` — ${catalogItem.descriptionDe}` : ""),
-        category: selectedVendor?.defaultCategory ?? null,
-        datevAccount: catalogItem.defaultDatevAccount ?? null,
-        unit: catalogItem.unit,
-        unitPrice: catalogItem.defaultUnitPrice,
-        vatRate: reverseCharge ? 0 : catalogItem.defaultVatRate,
-        priceText: centsToPriceText(catalogItem.defaultUnitPrice),
-      }),
-    );
+    form.items.push(catalogItemRow(catalogItem, selectedVendor?.defaultCategory ?? null, reverseCharge));
   }
 
   function applyReadOutcome(outcome: DocumentReadOutcome) {
