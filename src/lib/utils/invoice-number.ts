@@ -37,6 +37,9 @@ export function draftPlaceholder(): string {
   return `${DRAFT_PREFIX}${random}`;
 }
 
+/** SQL condition on `invoices.number`: the invoice has been issued a real number, so it is not a never-numbered draft. */
+export const HAS_REAL_NUMBER_SQL = `number NOT LIKE '${DRAFT_PREFIX}%'`;
+
 export function isDraftNumber(n: string | null | undefined): boolean {
   return !!n && n.startsWith(DRAFT_PREFIX);
 }
