@@ -232,8 +232,17 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     const ret = await loadVatAnnualReturn(2024);
     if (ret.kind !== "return") throw new Error("expected a return");
 
-    expect(ret.hints.join(" ")).not.toContain("236");
-    expect(ret.hints.join(" ")).toContain("wo der Vordruck 2024 sie verlangt, steht in seiner Anleitung");
+    expect(ret.hints.join(" ")).not.toContain("Kennzahl 236 (Zeile");
+    expect(ret.hints.join(" ")).toContain("Deine Umsätze als Kleinunternehmer:in trägt Zettel nicht ein; in den Vordrucken 2025 und 2026 gehören sie in Kennzahl 236, für 2024 sagt es die Anleitung.");
+  });
+
+  it("names no line for the Wechseljahr of a year whose form Zettel does not know", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(2027, 6, 1))}, 0)`);
+    seedInvoice(at(8, 1, 2027), 19, 100_000);
+    const ret = await loadVatAnnualReturn(2027);
+
+    expect(ret.kind === "return" && ret.hints.join(" ")).toContain("Die Umsätze aus der Zeit als Kleinunternehmer:in trägt Zettel nicht ein; in den Vordrucken 2025 und 2026 gehören sie in Kennzahl 236, für 2027 sagt es die Anleitung.");
   });
 
   it("says nothing about § 19 Umsätze under Regelbesteuerung", async () => {
@@ -241,7 +250,7 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     const ret = await loadVatAnnualReturn(YEAR);
     if (ret.kind !== "return") throw new Error("expected a return");
 
-    expect(ret.hints.join(" ")).not.toContain("§ 19");
+    expect(ret.hints.filter((hint) => hint.includes("§ 19") || hint.includes("Kleinunternehmer"))).toEqual([]);
   });
 
   it("keeps the Besteuerungsart (Kz 133) in a year partly under § 19", async () => {

@@ -241,6 +241,26 @@ describe("summarizeUstva on a migrated database", () => {
     expect(summary).toEqual({ kind: "computed", outputVatCent: 5_700, inputVatCent: 3_800, payableCent: 1_900 });
   });
 
+  it.each([
+    ["ends", 1, 0],
+    ["begins", 0, 1],
+  ])("marks a quarter in which the Kleinunternehmer status %s as partly under § 19, not the quarter before", async (_, before, after) => {
+    db().exec(`UPDATE kleinunternehmer_periods SET is_kleinunternehmer = ${before}`);
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${inQuarter(15) - 12 * 3600}, ${after})`);
+
+    expect((await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER })).partlyKleinunternehmer).toBe(true);
+    expect((await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER - 1 })).partlyKleinunternehmer).toBe(false);
+  });
+
+  it("does not mark a quarter whose first day starts the new status", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    const firstDay = Math.floor(new Date(YEAR, (QUARTER - 1) * 3, 1).getTime() / 1000);
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${firstDay}, 0)`);
+
+    expect((await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER })).partlyKleinunternehmer).toBe(false);
+    expect((await loadUstvaPeriod({ year: YEAR, kind: "quarter", index: QUARTER - 1 })).partlyKleinunternehmer).toBe(false);
+  });
+
   it("computes a quarter in which the Kleinunternehmer status ends, with input VAT only from after the switch", async () => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${inQuarter(15) - 12 * 3600}, 0)`);

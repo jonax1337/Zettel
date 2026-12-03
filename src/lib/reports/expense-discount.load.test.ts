@@ -17,6 +17,7 @@ import { EUER_KZ } from "./euer-form";
 import { loadUstvaPeriod } from "./ustva";
 import { loadVatAnnualReturn } from "./vat-annual";
 import { loadVatReturnStatusOfYears } from "./vat-return-status";
+import { manualEntryHint } from "../../routes/parts/reports/ustva-view";
 import type { VatPeriod } from "./vat-period";
 
 const YEAR = 2026;
@@ -134,7 +135,8 @@ describe("a Skonto after the switch to the Kleinunternehmer rule", () => {
     expect(annual).toMatchObject({ kleinunternehmerOnly: true, remainingCent: 38, prepaymentsCent: 38, balanceCent: 0 });
     expect(annual.sections.flatMap((s) => s.lines).find((line) => line.kz === "320")!.amountCent).toBe(-38);
     // § 18 Abs. 4a UStG asks for the § 19 Umsätze only in a return for tax on purchases.
-    expect(annual.hints.join(" ")).not.toContain("236");
+    expect(annual.hints.filter((hint) => hint.includes("Kleinunternehmer:in"))).toEqual([]);
+    expect(manualEntryHint(await loadUstvaPeriod(month(1)))).toBeNull();
   });
 
   it("files nothing for the year without the discount", async () => {

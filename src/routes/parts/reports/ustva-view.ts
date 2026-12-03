@@ -29,5 +29,5 @@ export function manualEntryHint({ report, summary, partlyKleinunternehmer }: Loa
   const filesForPurchases = summary.kind === "kleinunternehmerOwing" && recipientTaxOf(report) !== 0;
   if (!filesForPurchases && !partlyKleinunternehmer) return null;
   const supplies = filesForPurchases ? "deine Umsätze als Kleinunternehmer:in" : "die Umsätze aus der Zeit als Kleinunternehmer:in";
-  return `Nach der Anleitung zur Voranmeldung gehören ${supplies} als steuerfreie Umsätze nach § 19 Abs. 1 UStG in Kennzahl 48, in vollen Euro nach dem Zeitpunkt der Leistung. Die füllt Zettel nicht aus; trag sie in Mein ELSTER von Hand ein.`;
+  return `Nach der Anleitung zur Voranmeldung gehören die nach § 19 Abs. 1 UStG steuerfreien Umsätze in Kennzahl 48 (hier ${supplies}), in vollen Euro nach dem Zeitpunkt der Leistung. Die füllt Zettel nicht aus; trag sie in Mein ELSTER von Hand ein.`;
 }

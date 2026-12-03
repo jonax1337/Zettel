@@ -54,14 +54,20 @@ describe("manualEntryHint", () => {
   const computed: UstvaSummary = { kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent: 0 };
 
   it.each([
-    ["§ 13b tax", "47"],
-    ["an Erwerb", "89"],
+    ["§ 13b tax from the EU", "47"],
+    ["§ 13b tax from a third country", "85"],
+    ["an Erwerb at 19 %", "89"],
+    ["an Erwerb at 7 %", "93"],
   ])("names Kennzahl 48 for a Kleinunternehmer who files the period for %s", (_, kz) => {
-    expect(manualEntryHint(loaded(owing(4_560), { [kz]: 4_560 }))).toContain("deine Umsätze als Kleinunternehmer:in als steuerfreie Umsätze nach § 19 Abs. 1 UStG in Kennzahl 48");
+    expect(manualEntryHint(loaded(owing(4_560), { [kz]: 4_560 }))).toContain("in Kennzahl 48 (hier deine Umsätze als Kleinunternehmer:in)");
+  });
+
+  it("names Kennzahl 48 for a period with both § 13b tax and a Skonto", () => {
+    expect(manualEntryHint(loaded(owing(9_462), { "47": 9_500, "66": -38 }))).toContain("Kennzahl 48");
   });
 
   it("names Kennzahl 48 for the Umsätze before or after a change of status within the period", () => {
-    expect(manualEntryHint(loaded(computed, {}, true))).toContain("die Umsätze aus der Zeit als Kleinunternehmer:in");
+    expect(manualEntryHint(loaded(computed, {}, true))).toContain("in Kennzahl 48 (hier die Umsätze aus der Zeit als Kleinunternehmer:in)");
   });
 
   it.each([

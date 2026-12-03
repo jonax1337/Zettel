@@ -256,11 +256,11 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     { ...entry("balance", "820", balanceCent < 0 ? "Erstattungsanspruch" : "Noch an die Finanzkasse zu entrichten (Abschlusszahlung)", null, balanceCent), kind: "sum" },
   ];
 
-  // Kennzahl 236 exists since the Vordruck 2025; for another year Zettel cannot name the field.
+  // Kennzahl 236 is in the Vordrucke 2025 and 2026; the Vordruck 2024 has Kennzahlen 238/239 instead, later ones Zettel does not know yet.
   const manualSupplies = (supplies: string) =>
     formYear
-      ? `${supplies} sind nach § 19 Abs. 1 UStG steuerfrei und gehören in Kennzahl 236 (Zeile ${lineOf("smallBusinessSupplies")}), in vollen Euro. Die trägt Zettel noch nicht ein; trag sie in Mein ELSTER von Hand ein.`
-      : `${supplies} trägt Zettel nicht ein; wo der Vordruck ${year} sie verlangt, steht in seiner Anleitung.`;
+      ? `${supplies} sind nach § 19 Abs. 1 UStG steuerfrei und gehören in Kennzahl 236 (Zeile ${lineOf("smallBusinessSupplies")}), in vollen Euro nach dem Zeitpunkt der Leistung. Die trägt Zettel noch nicht ein; trag sie in Mein ELSTER von Hand ein.`
+      : `${supplies} trägt Zettel nicht ein; in den Vordrucken 2025 und 2026 gehören sie in Kennzahl 236, für ${year} sagt es die Anleitung.`;
   // § 18 Abs. 4a UStG asks a Kleinunternehmer for a return for tax on purchases, not for a Skonto that takes back Vorsteuer.
   const filesForPurchases = input.kleinunternehmerOnly && recipientTaxCent(input.figures) !== 0;
   const hints = [
