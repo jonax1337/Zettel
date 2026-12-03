@@ -25,6 +25,15 @@ export function payableLabel(payableCent: number, running: boolean): string {
  * the status changed in. A Kleinunternehmer whose only figure is Vorsteuer a Skonto takes back (§ 17 UStG) files under
  * no rule that asks for them.
  */
+/**
+ * Why Zettel cannot send this Voranmeldung itself: a Kennzahl the user has to add by hand
+ * cannot be added to a direct send. The XML upload to Mein ELSTER still works.
+ */
+export function directFilingBlock(loaded: LoadedUstva): string | null {
+  if (manualEntryHint(loaded) === null) return null;
+  return "Direkt aus Zettel senden geht für diesen Zeitraum deshalb nicht; lade die XML-Datei in Mein ELSTER hoch und ergänze Kennzahl 48 dort.";
+}
+
 export function manualEntryHint({ report, summary, partlyKleinunternehmer }: LoadedUstva): string | null {
   const filesForPurchases = summary.kind === "kleinunternehmerOwing" && recipientTaxOf(report) !== 0;
   if (!filesForPurchases && !partlyKleinunternehmer) return null;

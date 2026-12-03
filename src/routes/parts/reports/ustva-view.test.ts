@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LoadedUstva, UstvaReport, UstvaRow, UstvaSummary } from "$lib/reports/ustva";
-import { isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./ustva-view";
+import { directFilingBlock, isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./ustva-view";
 
 const quarter4: UstvaReport = { period: { year: 2026, kind: "quarter", index: 4 }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
 const at = (year: number, month: number, day: number) => Math.floor(new Date(year, month - 1, day, 12).getTime() / 1000);
@@ -76,5 +76,10 @@ describe("manualEntryHint", () => {
     ["Regelbesteuerung throughout", loaded(computed)],
   ])("says nothing for %s", (_, period) => {
     expect(manualEntryHint(period)).toBeNull();
+  });
+
+  it("blocks a direct send to ELSTER exactly when Kennzahl 48 needs hand entry", () => {
+    expect(directFilingBlock(loaded(computed, {}, true))).toContain("Kennzahl 48");
+    expect(directFilingBlock(loaded(computed))).toBeNull();
   });
 });
