@@ -51,6 +51,7 @@ type LineKey =
   | "suppliesTaxSum"
   | "intraEuSupplies"
   | "exports"
+  | "smallBusinessSupplies"
   | "euAcquisition19"
   | "euAcquisition7"
   | "euAcquisitionTaxSum"
@@ -77,7 +78,7 @@ type LineKey =
 const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
   2025: {
     switchDate: 16, accounting: 19, supplies19: 22, withdrawals19: 23, privateUse19: 24, supplies7: 25,
-    suppliesTaxSum: 37, intraEuSupplies: 38, exports: 41, euAcquisition19: 51, euAcquisition7: 52, euAcquisitionTaxSum: 56,
+    suppliesTaxSum: 37, intraEuSupplies: 38, exports: 41, smallBusinessSupplies: 48, euAcquisition19: 51, euAcquisition7: 52, euAcquisitionTaxSum: 56,
     reverseChargeEu: 65, reverseChargeOther: 67, reverseChargeTaxSum: 68, nonTaxableEuServices: 74,
     otherNonTaxable: 75, inputVat: 79, inputVatEuAcquisition: 80, inputVatReverseCharge: 83, inputVatSum: 87,
     suppliesTax: 103, euAcquisitionTax: 104, reverseChargeTax: 107, subtotal: 108, deductible: 109,
@@ -85,7 +86,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
   },
   2026: {
     switchDate: 18, accounting: 21, supplies19: 24, withdrawals19: 25, privateUse19: 26, supplies7: 27,
-    suppliesTaxSum: 41, intraEuSupplies: 42, exports: 45, euAcquisition19: 57, euAcquisition7: 58, euAcquisitionTaxSum: 62,
+    suppliesTaxSum: 41, intraEuSupplies: 42, exports: 45, smallBusinessSupplies: 53, euAcquisition19: 57, euAcquisition7: 58, euAcquisitionTaxSum: 62,
     reverseChargeEu: 71, reverseChargeOther: 73, reverseChargeTaxSum: 74, nonTaxableEuServices: 80,
     otherNonTaxable: 81, inputVat: 85, inputVatEuAcquisition: 86, inputVatReverseCharge: 89, inputVatSum: 93,
     suppliesTax: 109, euAcquisitionTax: 110, reverseChargeTax: 113, subtotal: 114, deductible: 115,
@@ -255,10 +256,16 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     { ...entry("balance", "820", balanceCent < 0 ? "Erstattungsanspruch" : "Noch an die Finanzkasse zu entrichten (Abschlusszahlung)", null, balanceCent), kind: "sum" },
   ];
 
+  const kz236 = formYear ? `Kennzahl 236 (Zeile ${lineOf("smallBusinessSupplies")})` : "Kennzahl 236";
   const hints = [
     ...(formYear === null ? [`Für ${year} kennt Zettel die Zeilen des Vordrucks nicht; die Kennzahlen stimmen trotzdem.`] : []),
+    ...(input.kleinunternehmerOnly
+      ? [
+          `Deine Umsätze als Kleinunternehmer sind nach § 19 Abs. 1 UStG steuerfrei und gehören in ${kz236}, in vollen Euro nach dem Zeitpunkt der Leistung. Die trägt Zettel noch nicht ein; trag sie in Mein ELSTER von Hand ein. Einen Anhalt gibt der Umsatz als Kleinunternehmer:in auf der Übersicht (im Folgejahr dort als „Vorjahr“, solange du Kleinunternehmer:in bleibst); er zählt nach Zahlungseingang.`,
+        ]
+      : []),
     ...(input.partlyKleinunternehmer && !input.kleinunternehmerOnly
-      ? ["Umsätze aus der Zeit als Kleinunternehmer gehören als steuerfreie Umsätze nach § 19 Abs. 1 UStG in Kennzahl 236; die trägt Zettel noch nicht ein."]
+      ? [`Umsätze aus der Zeit als Kleinunternehmer gehören als steuerfreie Umsätze nach § 19 Abs. 1 UStG in ${kz236}; die trägt Zettel noch nicht ein.`]
       : []),
   ];
   return {
