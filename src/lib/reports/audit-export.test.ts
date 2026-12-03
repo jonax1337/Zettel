@@ -798,6 +798,43 @@ describe("the change log of the delivery", () => {
     expect(named.size).toBeGreaterThan(0);
   });
 
+  it("follows the customer back through an entry dated before the year, as after a clock set back", async () => {
+    const { mixed, customerId } = await seedYear();
+    const snapshotOf = (name: string) => JSON.stringify({ name });
+    logEntry(at(YEAR, 6, 1), "invoices", mixed, { customer_snapshot: snapshotOf("Geheim 2") }, { action: "update", old: { customer_snapshot: snapshotOf("Geheim 1") } });
+    logEntry(at(YEAR - 1, 12, 1), "invoices", mixed, { customer_id: customerId }, { action: "update", old: { customer_id: 9_999 } });
+    const { records } = await delivery();
+
+    expect(writtenEntries(records)).toEqual([]);
+  });
+
+  it("reads past unreadable values of an entry the delivery does not hold", async () => {
+    const { draft } = await seedYear();
+    db()
+      .prepare("INSERT INTO audit_log (changed_at, table_name, row_id, action, old_values, new_values) VALUES (?, 'invoices', ?, 'update', '{kaputt', '[]')")
+      .run(at(YEAR, 6, 1), draft);
+    const { records } = await delivery();
+
+    expect(writtenEntries(records)).toEqual([]);
+  });
+
+  it("leaves out a deleted account whose deleted bookings the log of the year does not deliver", async () => {
+    await seedYear();
+    const [account, booking] = [9_001, 9_002];
+    const bookingValues = { account_id: account, booked_on: at(YEAR - 1, 6, 1), amount_cent: -1_000, ignored: 0 };
+    logEntry(at(YEAR - 1, 6, 1), "bank_accounts", account, { name: "Konto" });
+    logEntry(at(YEAR - 1, 6, 1), "bank_transactions", booking, bookingValues);
+    logEntry(at(YEAR, 5, 1), "bank_accounts", account, { name: "Konto neu" }, { action: "update", old: { name: "Konto" } });
+    // Marked as no business transaction and back: only a hidden column changed, so the delivery shows nothing of it.
+    logEntry(at(YEAR, 5, 2), "bank_transactions", booking, { ignored: 1 }, { action: "update", old: { ignored: 0 } });
+    logEntry(at(YEAR, 5, 3), "bank_transactions", booking, { ignored: 0 }, { action: "update", old: { ignored: 1 } });
+    logEntry(at(YEAR + 1, 1, 5), "bank_transactions", booking, {}, { action: "delete", old: bookingValues });
+    logEntry(at(YEAR + 1, 1, 5), "bank_accounts", account, {}, { action: "delete", old: { name: "Konto neu" } });
+    const { records } = await delivery();
+
+    expect(writtenEntries(records)).toEqual([]);
+  });
+
   it("leaves out a snapshot it cannot read instead of failing the export", async () => {
     const { mixed } = await seedYear();
     logEntry(at(YEAR, 6, 1), "invoices", mixed, { number: "RE-X", customer_snapshot: "{kaputt" });

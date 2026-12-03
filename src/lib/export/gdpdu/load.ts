@@ -185,11 +185,13 @@ const loadBankBookings = (start: number, end: number) =>
   );
 
 /** The entries from the first second of the year up to the export; `deliveredLogEntries` decides which later ones count. */
+/** The entries from the first one of the year on, also later ones dated earlier (see `deliveredLogEntries`). */
 const loadAuditLog = (start: number) =>
   select<AuditLogRow>(
     `SELECT id, changed_at, table_name, row_id, parent_id, action, old_values, new_values
      FROM audit_log
-     WHERE changed_at >= ? AND table_name IN (${AUDIT_LOG_TABLES.map(() => "?").join(", ")})
+     WHERE id >= (SELECT MIN(id) FROM audit_log WHERE changed_at >= ?)
+       AND table_name IN (${AUDIT_LOG_TABLES.map(() => "?").join(", ")})
      ORDER BY id`,
     [start, ...AUDIT_LOG_TABLES],
   );
@@ -250,18 +252,16 @@ async function loadRemoved(): Promise<Removed> {
 }
 
 /**
- * A deleted bank account counts when the change log of the year names one of its deleted delivered bookings, so an
- * account whose bookings of the year were all private stays out.
+ * A deleted bank account stays in the change log only when the log delivers an entry about one of its deleted
+ * bookings, so an account whose bookings of the year were all private, or changed only in hidden columns, stays out.
  */
-function removedAccounts(removed: Removed, entries: readonly AuditLogRow[], yearEnd: number): Set<number> {
+function withoutUnnamedAccounts(entries: AuditLogRow[], removed: Removed, delivered: ReadonlySet<number>): AuditLogRow[] {
   const named = new Set(
     entries.flatMap((entry) =>
-      entry.table_name === "bank_transactions" && entry.changed_at < yearEnd && removed.accountOfBooking.has(entry.row_id)
-        ? [removed.accountOfBooking.get(entry.row_id)]
-        : [],
+      entry.table_name === "bank_transactions" && removed.accountOfBooking.has(entry.row_id) ? [removed.accountOfBooking.get(entry.row_id)] : [],
     ),
   );
-  return new Set(removed.deletedAccounts.filter((id) => named.has(id)));
+  return entries.filter((entry) => entry.table_name !== "bank_accounts" || delivered.has(entry.row_id) || named.has(entry.row_id));
 }
 
 export async function loadAuditData(year: number): Promise<AuditData> {
@@ -313,8 +313,9 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     invoices: new Map([...removed.parties.invoices, ...invoiceRows.map((invoice) => [invoice.id, invoice.customer_id] as const)]),
     expenses: new Map([...removed.parties.expenses, ...expenseRows.map((expense) => [expense.id, expense.vendor_id] as const)]),
   };
-  const removedIds = { ...removed.ids, bankAccounts: removedAccounts(removed, loggedEntries, end) };
-  const auditLog = deliveredLogEntries(loggedEntries, { ids, removed: removedIds, parties, yearEnd: end });
+  const withDeletedAccounts = { ...removed.ids, bankAccounts: new Set(removed.deletedAccounts) };
+  const entries = deliveredLogEntries(loggedEntries, { ids, removed: withDeletedAccounts, parties, yearStart: start, yearEnd: end });
+  const auditLog = withoutUnnamedAccounts(entries, removed, ids.bankAccounts);
   return {
     year,
     customers,
