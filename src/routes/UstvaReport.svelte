@@ -25,6 +25,7 @@
     remainingPayableCent,
     ustvaToCsv,
     VAT_ACCOUNTING_LABELS,
+    type LoadedUstva,
     type UstvaReport,
     type UstvaSummary,
   } from "$lib/reports/ustva";
@@ -102,7 +103,7 @@
   });
 
   type SpecialPrepayment = { proposal: SpecialPrepaymentProposal; filings: AnnualFiling[] };
-  type PageData = { report: UstvaReport; summary: UstvaSummary; filings: VatFiling[]; specialPrepayment: SpecialPrepayment | null };
+  type PageData = LoadedUstva & { filings: VatFiling[]; specialPrepayment: SpecialPrepayment | null };
 
   /** Shown while the settings call for one, or when one was announced for the year anyway. */
   async function loadSpecialPrepayment(companySettings: Settings, year: number): Promise<SpecialPrepayment | null> {
@@ -223,7 +224,7 @@
       {@const { report, summary, filings } = ustva.data}
       {@const running = isUstvaPeriodRunning(report, nowUnix())}
       {@const noun = vatPeriodNoun(report.period)}
-      {@const manualHint = manualEntryHint(summary)}
+      {@const manualHint = manualEntryHint(ustva.data)}
       {#if summary.kind === "computed"}
         <StatRow>
           <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47, 85 und 89" />
