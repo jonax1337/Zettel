@@ -1,6 +1,6 @@
 {
   "name": "zettel",
-  "version": "0.27.0",
+  "version": "0.27.1",
   "description": "Offline-first invoice generator with ZUGFeRD/Factur-X support",
   "type": "module",
   "scripts": {
@@ -32,6 +32,7 @@
     "tailwind-variants": "^4.0.2"
   },
   "devDependencies": {
+    "@phosphor-icons/core": "2.1.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.12.6",

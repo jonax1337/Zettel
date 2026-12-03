@@ -1,4 +1,4 @@
-export type { IconProps, IconNode } from "./types";
+export type { IconProps, IconPaths, IconWeight } from "./types";
 
 export { default as AlertCircle } from "./AlertCircle.svelte";
 export { default as AlertTriangle } from "./AlertTriangle.svelte";
