@@ -162,7 +162,7 @@
 
 <FormSection level={3}
   title="Backup und Wiederherstellung"
-  description="Sichert die Datenbank und alle PDFs (Rechnungen, Angebote, Mahnungen, Ausgaben) in eine ZIP-Datei. Wiederhergestellte Backups werden beim nächsten App-Start eingespielt."
+  description="Sichert die Datenbank und alle PDFs (Rechnungen, Angebote, Mahnungen, Ausgaben) in eine ZIP-Datei. Eine vollständige Wiederherstellung wird beim nächsten App-Start eingespielt, „Nur Kunden“ sofort."
 >
   {#if restartPending}
     <div class="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-status-warn-bg px-3.5 py-2.5 text-sm text-status-warn">
@@ -193,7 +193,7 @@
       <Download class="size-4" />
       {backupBusy ? "Sichere…" : "Backup erstellen"}
     </Button>
-    <Button type="button" variant="outline" onclick={onPickRestore} disabled={restoreBusy}>
+    <Button type="button" variant="outline" onclick={onPickRestore} disabled={restoreBusy || restartPending}>
       <Upload class="size-4" />
       Backup auswählen…
     </Button>
@@ -268,7 +268,7 @@
 <ConfirmDialog
   bind:open={confirmPartialRestoreOpen}
   title="Kunden wiederherstellen?"
-  description={`Die Kunden werden durch den Stand aus dem Backup ersetzt — Änderungen an Kunden seit dem Backup gehen verloren. Vorher wird automatisch ein Sicherheits-Backup im Backup-Ordner angelegt.\n\nQuelle: ${pendingRestoreZip ?? ""}`}
+  description={`Die Kunden werden durch den Stand aus dem Backup ersetzt — Änderungen an Kunden seit dem Backup gehen verloren, und Kunden, die nach dem Backup angelegt wurden und auf die nichts verweist, werden entfernt. Vorher wird automatisch ein Sicherheits-Backup im Backup-Ordner angelegt.\n\nQuelle: ${pendingRestoreZip ?? ""}`}
   confirmLabel="Wiederherstellen"
   cancelLabel="Abbrechen"
   onConfirm={onConfirmPartialRestore}
