@@ -36,7 +36,7 @@ function differsFromFiling(loaded: LoadedUstva, filing: UstvaFiledValues): boole
 }
 
 /** The date of the first issued invoice, expense, Vorgang or Pauschale; null while there is none. */
-async function firstRecordedDay(): Promise<number | null> {
+export async function firstRecordedDay(): Promise<number | null> {
   const [row] = await select<{ first: number | null }>(
     `SELECT MIN(day) AS first FROM (
        SELECT MIN(issue_date) AS day FROM invoices WHERE status IN ('sent','partial','paid')
@@ -87,7 +87,7 @@ export async function loadVatReturnStatusOfYears(years: number[], now: number): 
     if (filing) {
       if (figures && differsFromFiling(figures, filing)) changed.push(period);
     } else if (!exempt && (figures === undefined || needsReturn(figures))) {
-      unfiled.push({ period, dueDate: vatReturnDueDate(period, settings.vatDeadlineExtension) });
+      unfiled.push({ period, dueDate: vatReturnDueDate(period, settings.vatDeadlineExtension, settings.taxOfficeState) });
     }
   }
   return { unfiled, changed };

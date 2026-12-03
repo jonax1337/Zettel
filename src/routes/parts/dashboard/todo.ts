@@ -13,10 +13,12 @@ import {
   type KleinunternehmerTurnover,
 } from "$lib/tax/kleinunternehmer-limits";
 import type { VatReturnStatus } from "$lib/reports/vat-return-status";
+import type { UnfiledAnnualReturn } from "$lib/reports/annual-return-status";
 import type { DueSpecialPrepayment } from "$lib/reports/vat-special-prepayment";
 import { vatPeriodLabel, type VatPeriod } from "$lib/reports/vat-period";
 import { zmPeriodLabel, type ZmPeriod } from "$lib/reports/zm";
 import type { ZmStatus } from "$lib/reports/zm-status";
+import { prepaymentLabel, type UnpaidTaxPrepayment } from "$lib/tax/prepayments";
 import { formatDuration } from "$lib/time/duration";
 import { formatDate, SECONDS_PER_DAY, startOfDayUnix } from "$lib/utils/date";
 import { centsToEur } from "$lib/utils/money";
@@ -63,6 +65,10 @@ export type TodoSources = {
   changedVatReturnYears: number[];
   /** This year's Sondervorauszahlung while it is owed and not recorded. */
   specialPrepayment: DueSpecialPrepayment | null;
+  /** Unpaid Vorauszahlungen of Einkommen- and Gewerbesteuer, for the taxes the user has recorded some for. */
+  taxPrepayments: UnpaidTaxPrepayment[];
+  /** The Anlage EÜR and Umsatzsteuererklärung of the previous year that have no filing record. */
+  annualReturns: UnfiledAnnualReturn[];
   zm: ZmStatus;
 };
 
@@ -301,6 +307,79 @@ function dueSpecialPrepayment({ specialPrepayment, now }: TodoSources): TodoItem
   }];
 }
 
+/** A Vorauszahlung shows up this many days before its due date. */
+const PREPAYMENT_LEAD_DAYS = 14;
+
+const RECORD_PAYMENT_HINT = "Schon gezahlt? Dann erfasse die Zahlung als Vorgang.";
+
+function prepaymentAction(label: string, { tax, year, quarter, expectedCent }: UnpaidTaxPrepayment): TodoAction {
+  return {
+    kind: "link",
+    label,
+    href: `/transactions/new?prepayment=${tax}&year=${year}&quarter=${quarter}&amount=${expectedCent}`,
+  };
+}
+
+/** Vorauszahlungen of taxes the user pays them for: each one coming due, the late ones together when there are several. */
+function duePrepayments({ taxPrepayments, now }: TodoSources): TodoItem[] {
+  const late = taxPrepayments.filter((p) => daysUntilDue(p.dueDate, now) < 0);
+  const coming = taxPrepayments.filter((p) => {
+    const daysUntil = daysUntilDue(p.dueDate, now);
+    return daysUntil >= 0 && daysUntil <= PREPAYMENT_LEAD_DAYS;
+  });
+  const items: TodoItem[] = coming.map((p) => ({
+    id: `tax-prepayment-${p.tax}-${p.year}-${p.quarter}`,
+    urgency: "due",
+    title: `${prepaymentLabel(p.tax, p.year, p.quarter)} bis ${formatDate(p.dueDate)} zahlen`,
+    detail: `Voraussichtlich ${centsToEur(p.expectedCent)}, wie die letzte. ${RECORD_PAYMENT_HINT}`,
+    action: prepaymentAction("Zahlung erfassen", p),
+  }));
+  if (late.length === 1) {
+    const [p] = late;
+    items.push({
+      id: `tax-prepayment-${p.tax}-${p.year}-${p.quarter}`,
+      urgency: "late",
+      title: `${prepaymentLabel(p.tax, p.year, p.quarter)} war am ${formatDate(p.dueDate)} fällig`,
+      detail: `Voraussichtlich ${centsToEur(p.expectedCent)}, wie die letzte. ${RECORD_PAYMENT_HINT}`,
+      action: prepaymentAction("Zahlung erfassen", p),
+    });
+  } else if (late.length > 1) {
+    items.push({
+      id: "tax-prepayments-late",
+      urgency: "late",
+      title: `${late.length} Steuervorauszahlungen sind überfällig`,
+      detail: `${late.map((p) => prepaymentLabel(p.tax, p.year, p.quarter)).join(", ")}. ${RECORD_PAYMENT_HINT}`,
+      action: prepaymentAction("Zahlung erfassen", late[0]),
+    });
+  }
+  return items;
+}
+
+/** The annual returns turn urgent this many days before their due date. */
+const ANNUAL_RETURN_SOON_DAYS = 30;
+
+const RECORD_ANNUAL_HINT = "Mit Steuerberatung gilt eine längere Frist. Schon abgegeben? Dann vermerke die Abgabe im Bericht.";
+const SAME_DEADLINE_HINT = "Dieselbe Frist gilt für die Einkommensteuererklärung. ";
+
+/** The Anlage EÜR and Umsatzsteuererklärung of the previous year until they are recorded as filed (§ 149 Abs. 2 Satz 1 AO). */
+function unfiledAnnualReturns({ annualReturns, now }: TodoSources): TodoItem[] {
+  return annualReturns.map(({ kind, year, dueDate }) => {
+    const daysUntil = daysUntilDue(dueDate, now);
+    const label = kind === "euer" ? "Anlage EÜR" : "Umsatzsteuererklärung";
+    return {
+      id: `annual-return-${kind}-${year}`,
+      urgency: daysUntil < 0 ? "late" : daysUntil <= ANNUAL_RETURN_SOON_DAYS ? "due" : "calm",
+      title: daysUntil < 0 ? `${label} ${year} war am ${formatDate(dueDate)} fällig` : `${label} ${year} bis ${formatDate(dueDate)} abgeben`,
+      detail: (kind === "euer" ? SAME_DEADLINE_HINT : "") + RECORD_ANNUAL_HINT,
+      action: {
+        kind: "link",
+        label: "Öffnen",
+        href: kind === "euer" ? `/reports/euer?year=${year}` : `/reports/vat-return?year=${year}`,
+      },
+    };
+  });
+}
+
 /** A filed Umsatzsteuererklärung whose figures changed afterwards: a corrected one is due (§ 153 AO). */
 function changedVatReturnFilings({ changedVatReturnYears }: TodoSources): TodoItem[] {
   return changedVatReturnYears.map((year) => ({
@@ -435,6 +514,8 @@ export function buildTodoItems(sources: TodoSources): TodoItem[] {
     ...unfiledVatReturns(sources),
     ...unfiledZm(sources),
     ...dueSpecialPrepayment(sources),
+    ...duePrepayments(sources),
+    ...unfiledAnnualReturns(sources),
     ...kleinunternehmerLimit(sources),
     ...dueTemplates(sources),
     ...dueExpenseTemplates(sources),

@@ -62,7 +62,10 @@
           Für E-Rechnungen nach EN 16931 (BR-CO-26) brauchst du mindestens eine der beiden Angaben.
           Kleinunternehmer:innen geben die Steuernummer an. Die USt-IdNr. brauchst du für Reverse-Charge-Rechnungen.
         </p>
-        <Field label="Bundesland des Finanzamts" hint={elsterTaxNumberHint(s)}>
+        <Field
+          label="Bundesland des Finanzamts"
+          hint={`${elsterTaxNumberHint(s)} Das Land bestimmt auch die Feiertage, die Fristen verschieben.`}
+        >
           <Select items={federalStateItems} bind:value={s.taxOfficeState} placeholder="Wählen…" />
         </Field>
         <KleinunternehmerStatusField onchange={(value) => (isKleinunternehmer = value)} />

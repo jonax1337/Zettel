@@ -1,6 +1,7 @@
 import { containsPattern, execute, insert, select, toSqlBool } from "./client";
 import { isKleinunternehmerAt, kleinunternehmerAtSql, listKleinunternehmerPeriods } from "./kleinunternehmer";
 import type { Transaction, TransactionKind } from "./schema";
+import type { PrepaymentTax, RecordedPrepayment } from "$lib/tax/prepayments";
 import {
   normalizeTransactionInput,
   transactionErrors,
@@ -196,4 +197,28 @@ export async function sumTaxPaidForPeriodYear(year: number, cutoff: number): Pro
   const paid = { vat: 0, income_tax: 0, trade_tax: 0 };
   for (const r of rows) paid[r.tax_type] = r.paid;
   return paid;
+}
+
+/** The Vorauszahlungen of income and trade tax recorded for the years from `fromYear` on: tax payments that name a quarter. */
+export async function listRecordedPrepayments(fromYear: number): Promise<RecordedPrepayment[]> {
+  const rows = await select<{
+    tax_type: PrepaymentTax;
+    period_year: number;
+    period_quarter: number;
+    paid_at: number;
+    amount_cent: number;
+  }>(
+    `SELECT tax_type, period_year, period_quarter, paid_at, amount_cent
+     FROM transactions
+     WHERE kind = 'tax_payment' AND tax_type IN ('income_tax', 'trade_tax')
+       AND period_quarter IS NOT NULL AND period_year >= ?`,
+    [fromYear],
+  );
+  return rows.map((r) => ({
+    tax: r.tax_type,
+    year: r.period_year,
+    quarter: r.period_quarter,
+    paidAt: r.paid_at,
+    amountCent: r.amount_cent,
+  }));
 }

@@ -124,7 +124,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - Nebenberuf: marginale ESt-Berechnung wenn `other_income_annual_cent` gesetzt ist
 
 ### Übersicht & Workflow
-- **Übersicht** mit Aufgabenliste (überfällige Rechnungen, fällige und geänderte Umsatzsteuer-Voranmeldungen, fällige wiederkehrende Rechnungen, ablaufende Angebote, Wiedervorlagen, nicht abgerechnete Zeiten, Entwürfe) und dem Gewinn des Zeitraums mit Vorjahresvergleich
+- **Übersicht** mit Aufgabenliste (überfällige Rechnungen, fällige und geänderte Umsatzsteuer-Voranmeldungen, Termine für Zusammenfassende Meldung, Steuervorauszahlungen, Anlage EÜR und Umsatzsteuererklärung mit den Feiertagen des Finanzamts-Landes, fällige wiederkehrende Rechnungen, ablaufende Angebote, Wiedervorlagen, nicht abgerechnete Zeiten, Entwürfe) und dem Gewinn des Zeitraums mit Vorjahresvergleich
 - Zeitraum-Switcher (Jahr / Quartal / Monat / Custom) mit YoY-Kontext
 - **Globale Suche** (`Cmd/Ctrl+K`) über alle Entities inkl. Item-Beschreibungen
 - **Erwartete Eingänge** der nächsten 30 Tage, pro Woche dargestellt (offene Posten + überfällige + wiederkehrend)
