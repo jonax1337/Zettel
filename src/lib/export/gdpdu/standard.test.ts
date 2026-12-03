@@ -72,10 +72,10 @@ describe("renderTable", () => {
     expect(csv.split("\r\n")[1]).toBe('2;"";;');
   });
 
-  it("keeps the encapsulator and the record layout out of values", () => {
+  it("keeps the encapsulator, the delimiter and the record layout out of values", () => {
     const { csv } = renderTable(SPEC, [{ id: 3, name: 'Sagt "Hallo";\r\n\tnoch\u0000mal', amount: 0, day: null }]);
 
-    expect(csv.split("\r\n")).toEqual(["Probe-ID;Name;Betrag;Datum", `3;"Sagt 'Hallo'; noch mal";0,00;`, ""]);
+    expect(csv.split("\r\n")).toEqual(["Probe-ID;Name;Betrag;Datum", `3;"Sagt 'Hallo', noch mal";0,00;`, ""]);
   });
 
   it("refuses a key column after a plain column, as the DTD wants all keys first", () => {

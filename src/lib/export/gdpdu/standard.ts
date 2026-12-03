@@ -76,11 +76,15 @@ export type RenderedTable = { description: TableDescription; csv: string };
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
 
 /**
- * The standard defines no escape for the text encapsulator, so none appears inside a value: a double
- * quote becomes an apostrophe, line breaks and tabs a blank. Semicolons are safe inside the quotes.
+ * The standard defines no escape for the text encapsulator or the column delimiter, so neither appears
+ * inside a value: a double quote becomes an apostrophe, a semicolon a comma, line breaks and tabs a
+ * blank. (Quoting alone would keep a semicolon apart from the columns, but not every reader honors it.)
  */
 function csvText(value: string): string {
-  const safe = value.replace(CONTROL_CHARACTERS, " ").replaceAll(CSV_TEXT_ENCAPSULATOR, "'");
+  const safe = value
+    .replace(CONTROL_CHARACTERS, " ")
+    .replaceAll(CSV_TEXT_ENCAPSULATOR, "'")
+    .replaceAll(CSV_COLUMN_DELIMITER, ",");
   return `${CSV_TEXT_ENCAPSULATOR}${safe}${CSV_TEXT_ENCAPSULATOR}`;
 }
 

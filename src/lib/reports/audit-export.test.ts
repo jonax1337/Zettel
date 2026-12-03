@@ -9,12 +9,12 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 
 import type { Booking } from "$lib/bank/match";
 import { createAsset } from "$lib/db/assets";
-import { importBankBookings } from "$lib/db/bank";
+import { importBankBookings, setBankBookingIgnored } from "$lib/db/bank";
 import { addExpenseDiscount } from "$lib/db/expense-discounts";
 import { addExpensePayment, payExpenseInFull } from "$lib/db/expense-payments";
 import { createExpense } from "$lib/db/expenses";
 import { addPayment } from "$lib/db/invoice-payments";
-import { cancelInvoice, createCreditNoteFromInvoice, createInvoice, issueInvoice } from "$lib/db/invoices";
+import { cancelInvoice, createCreditNoteFromInvoice, createInvoice, issueInvoice, reopenDraft } from "$lib/db/invoices";
 import { createCustomer, createVendor } from "$lib/db/queries";
 import { createTransaction } from "$lib/db/transactions";
 import { loadAuditData } from "$lib/export/gdpdu/load";
@@ -25,6 +25,11 @@ import { buildAuditExport, loadAuditExport } from "./audit-export";
 const YEAR = 2025;
 const db = () => sqlite.current!;
 const at = (year: number, month: number, day: number) => Math.floor(new Date(year, month - 1, day).getTime() / 1000);
+/**
+ * Noon of a local day. SQLite's localtime, which selects the Vorgänge of a year, ignores the IANA name in the
+ * TZ=Europe/Berlin the test config sets when it runs on Windows, so a local midnight would fall on the day before.
+ */
+const noon = (year: number, month: number, day: number) => at(year, month, day) + 12 * 3600;
 const rows = <T>(query: string, ...bindings: (string | number)[]) => db().prepare(query).all(...bindings) as T[];
 
 const TABLE_FILES = [
@@ -97,17 +102,22 @@ function conforms(column: ColumnDescription, field: string): boolean {
 // --- a year of data, written through the db layer ---
 
 const CUSTOMER_NAME = 'Müller "Bau"; GmbH';
+const ASSET_CATEGORY = "Anlagegut (wird abgeschrieben)";
+const INVOICE_LINE = 'Beratung; "Teil 1"\nZeile 2';
+
+type Ymd = [number, number, number];
+type Line = [quantity: number, unitPrice: number, vatRate: number];
 
 async function seed() {
   db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0");
 
   const base = { contactPerson: null, street: "Hauptstr. 1", postalCode: "10115", city: "Berlin", country: "DE", email: null, phone: null, vatId: null, notes: null };
   const customerId = await createCustomer({ ...base, name: CUSTOMER_NAME, vatId: "DE123456789", leitwegId: null, receivesXrechnung: false, followUpDate: null });
-  await createCustomer({ ...base, name: "Ohne Rechnung", leitwegId: null, receivesXrechnung: false, followUpDate: null });
+  const otherCustomerId = await createCustomer({ ...base, name: "Ohne Rechnung", leitwegId: null, receivesXrechnung: false, followUpDate: null });
   const vendorId = await createVendor({ ...base, name: "Papierladen", bankName: null, bankIban: "DE02120300000000202051", bankBic: null, defaultCategory: null });
   await createVendor({ ...base, name: "Ohne Ausgabe", bankName: null, bankIban: null, bankBic: null, defaultCategory: null });
 
-  const invoice = async (issue: [number, number, number], items: [number, number, number][], issued = true) => {
+  const invoice = async (issue: Ymd, lines: Line[], issued = true, extra: Partial<Parameters<typeof createInvoice>[0]> = {}) => {
     const id = await createInvoice({
       customerId,
       issueDate: at(...issue),
@@ -117,31 +127,60 @@ async function seed() {
       paymentTerms: null,
       reverseChargeType: "none",
       supplyKind: "services",
-      items: items.map(([quantity, unitPrice, vatRate]) => ({ description: "Beratung", quantity, unit: "h", unitPrice, vatRate })),
+      items: lines.map(([quantity, unitPrice, vatRate]) => ({ description: "Beratung", quantity, unit: "h", unitPrice, vatRate })),
+      ...extra,
     });
     if (issued) await issueInvoice(id, at(...issue));
     return id;
   };
+  const creditNoteOn = async (originalId: number, issue: Ymd) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(issue[0], issue[1] - 1, issue[2], 12));
+    const id = await createCreditNoteFromInvoice(originalId);
+    vi.useRealTimers();
+    await issueInvoice(id, at(...issue));
+    return id;
+  };
+  const pay = (invoiceId: number, paidAt: Ymd, amountCent: number, eurAmountCent?: number) =>
+    addPayment({ invoiceId, paidAt: at(...paidAt), amountCent, eurAmountCent });
+
+  // Issued the year before, paid in three parts around the turn of the year: only the middle one is in the year.
+  const priorYear = await invoice([YEAR - 1, 12, 20], [[1, 10_000, 19]]);
+  await pay(priorYear, [YEAR - 1, 12, 31], 2_000);
+  await pay(priorYear, [YEAR, 1, 1], 4_000);
+  await pay(priorYear, [YEAR + 1, 1, 1], 5_900);
+
+  // First and last day of the year; the first has a text that has to be cleaned for the CSV.
+  await invoice([YEAR, 1, 1], [], true, {
+    items: [{ description: INVOICE_LINE, longDescription: "Lang; text", quantity: 1, unit: "h", unitPrice: 10_000, vatRate: 19 }],
+  });
+  const lastDay = await invoice([YEAR, 12, 31], [[1, 10_000, 19]]);
+  await pay(lastDay, [YEAR, 12, 31], 1_000);
+  await pay(lastDay, [YEAR + 1, 1, 1], 10_900);
+  await invoice([YEAR - 1, 12, 31], [[1, 10_000, 19]]); // the day before, unpaid
+  await invoice([YEAR + 1, 1, 1], [[1, 10_000, 19]]); // the day after
 
   // 100,00 at 19 % and 2 x 50,00 at 7 %: 226,00 gross, one payment in the year, then a credit note.
   const mixed = await invoice([YEAR, 3, 10], [[1, 10_000, 19], [2, 5_000, 7]]);
-  await addPayment({ invoiceId: mixed, paidAt: at(YEAR, 4, 1), amountCent: 5_000 });
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(YEAR, 5, 15, 12));
-  const creditNote = await createCreditNoteFromInvoice(mixed);
-  vi.useRealTimers();
-  await issueInvoice(creditNote, at(YEAR, 6, 15));
+  await pay(mixed, [YEAR, 4, 1], 5_000);
+  const creditNote = await creditNoteOn(mixed, [YEAR, 6, 15]);
 
-  // Issued the year before, paid in two parts: only the first payment is in the year.
-  const priorYear = await invoice([YEAR - 1, 12, 20], [[1, 10_000, 19]]);
-  await addPayment({ invoiceId: priorYear, paidAt: at(YEAR, 1, 10), amountCent: 6_000 });
-  await addPayment({ invoiceId: priorYear, paidAt: at(YEAR + 1, 2, 1), amountCent: 5_900 });
+  // A credit note of the year whose original was issued the year before and is not in the delivery.
+  const foreignOriginal = await invoice([YEAR - 1, 11, 10], [[1, 10_000, 19]]);
+  const creditNoteOfOtherYear = await creditNoteOn(foreignOriginal, [YEAR, 2, 1]);
 
-  await invoice([YEAR + 1, 1, 5], [[1, 10_000, 19]]); // next year
-  await invoice([YEAR, 5, 2], [[1, 10_000, 19]], false); // draft
+  // 119,00 USD at 1,0850: 60,00 USD paid, worth 55,30 EUR.
+  const foreign = await invoice([YEAR, 7, 1], [[1, 10_000, 19]], true, { currency: "USD", exchangeRate: "1.0850", eurTotalCent: 10_968 });
+  await pay(foreign, [YEAR, 7, 20], 6_000, 5_530);
+
+  // Reopened for editing: a draft again, but it keeps its number.
+  const reopened = await invoice([YEAR, 8, 1], [[1, 10_000, 19]]);
+  await reopenDraft(reopened);
+
+  const draft = await invoice([YEAR, 5, 2], [[1, 10_000, 19]], false);
   await cancelInvoice(await invoice([YEAR, 5, 3], [[1, 10_000, 19]], false)); // discarded draft: cancelled, still without a number
 
-  const expense = (issue: [number, number, number], unitPrice = 10_000) =>
+  const expense = (issue: Ymd, categoryId = 1, description = "Papier") =>
     createExpense({
       number: "R-1",
       vendorId,
@@ -151,7 +190,7 @@ async function seed() {
       reverseChargeType: "none",
       supplyKind: "services",
       pdfPath: null,
-      items: [{ description: "Papier", category: null, categoryId: 1, datevAccount: null, quantity: 1, unit: "Stk", unitPrice, vatRate: 19 }],
+      items: [{ description, category: null, categoryId, datevAccount: null, quantity: 1, unit: "Stk", unitPrice: 10_000, vatRate: 19 }],
     });
 
   const paidInYear = await expense([YEAR, 2, 3]);
@@ -164,6 +203,8 @@ async function seed() {
   await payExpenseInFull(paidNextYear, at(YEAR + 1, 1, 4));
   const earlier = await expense([YEAR - 1, 6, 1]);
   await payExpenseInFull(earlier, at(YEAR - 1, 7, 1));
+  const [assetCategory] = rows<{ id: number }>("SELECT id FROM expense_categories WHERE name = ?", ASSET_CATEGORY);
+  await expense([YEAR, 4, 4], assetCategory.id, "Notebook");
 
   const asset = (name: string, acquiredOn: number) =>
     createAsset({
@@ -206,17 +247,22 @@ async function seed() {
       pdfPath: null,
       ...extra,
     });
-  await transaction(at(YEAR, 3, 4), "Parken; Tag 1");
-  await transaction(at(YEAR + 1, 3, 4), "Nächstes Jahr");
-  await transaction(at(YEAR + 1, 1, 8), "USt Q4", {
-    kind: "tax_payment",
-    taxType: "vat",
-    periodYear: YEAR,
+  const priorYearVat = (periodYear: number) => ({
+    kind: "tax_payment" as const,
+    taxType: "vat" as const,
+    periodYear,
     periodQuarter: 4,
     booksInPriorYear: true,
     categoryId: null,
     vatRate: 0,
   });
+  await transaction(noon(YEAR, 1, 1), "Neujahr");
+  await transaction(noon(YEAR, 3, 4), "Parken; Tag 1");
+  await transaction(noon(YEAR, 12, 31), "Silvester");
+  await transaction(noon(YEAR + 1, 1, 1), "Nächstes Jahr");
+  // Paid in the first ten days of January and counted for the year before.
+  await transaction(noon(YEAR + 1, 1, 8), "USt Q4", priorYearVat(YEAR));
+  await transaction(noon(YEAR, 1, 5), "USt Q4 Vorjahr", priorYearVat(YEAR - 1));
 
   const booking = (valutaDate: string, transactionId: string, amountCent: number): Booking => ({
     valutaDate,
@@ -228,19 +274,30 @@ async function seed() {
     transactionId,
     accountIban: "DE02120300000000202051",
   });
-  await importBankBookings([booking("2025-03-02", "a", 5_000), booking("2025-12-31", "b", -1_190), booking("2026-01-01", "c", 100)], "camt053");
+  await importBankBookings(
+    [booking("2025-03-02", "a", 5_000), booking("2025-12-31", "b", -1_190), booking("2026-01-01", "c", 100), booking("2025-06-01", "private", -999)],
+    "camt053",
+  );
+  const [privateBooking] = rows<{ id: number }>("SELECT id FROM bank_transactions WHERE amount_cent = -999");
+  await setBankBookingIgnored(privateBooking.id, true, "privat");
 
-  // The log is append-only, so a row of the year is written directly; the triggers stamp the real clock.
-  for (const [changedAt, id] of [[at(YEAR - 1, 12, 31), 1], [at(YEAR, 1, 1), 2], [at(YEAR, 12, 31), 3], [at(YEAR + 1, 1, 1), 4]]) {
-    db().prepare("INSERT INTO audit_log (changed_at, table_name, row_id, action, new_values) VALUES (?, 'invoices', ?, 'insert', '{\"a\":1}')").run(changedAt, id);
-  }
-  return { mixed, creditNote, priorYear };
+  return { customerId, otherCustomerId, mixed, creditNote, creditNoteOfOtherYear, priorYear, draft, paidInYear, reopened };
+}
+
+/**
+ * The log is append-only, and its triggers stamp the real clock, so entries of the test year are written
+ * directly (a plain INSERT is allowed) in the shape the triggers write.
+ */
+function logEntry(changedAt: number, table: string, rowId: number, values: object, options: { parentId?: number; action?: string; old?: object } = {}) {
+  db()
+    .prepare("INSERT INTO audit_log (changed_at, table_name, row_id, parent_id, action, old_values, new_values) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(changedAt, table, rowId, options.parentId ?? null, options.action ?? "insert", options.old ? JSON.stringify(options.old) : null, JSON.stringify(values));
 }
 
 const values = (records: CsvRecord[], column: string) => records.map((record) => record[column]);
 
-async function delivery() {
-  const data = await loadAuditData(YEAR);
+async function delivery(year = YEAR) {
+  const data = await loadAuditData(year);
   const tables = auditTables(data);
   const byFile = new Map(tables.map((table) => [table.description.file, table]));
   const records = (file: string) => parse(byFile.get(file)!.csv);
@@ -255,8 +312,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const byDate = (records: CsvRecord[], date: string) => records.find((record) => record["Rechnungsdatum"] === date)!;
+const belegColumns = (names: string[], record: CsvRecord) => names.map((name) => text(record[`${name} (Beleg)`]));
+
 describe("what a year of the Datenüberlassung holds", () => {
-  it("takes the invoices issued or paid in the year, with credit notes, and no draft or other year", async () => {
+  it("takes the invoices with a number issued or paid in the year, from the first to the last day, and no draft", async () => {
     await seed();
     const { records } = await delivery();
 
@@ -264,21 +324,37 @@ describe("what a year of the Datenüberlassung holds", () => {
 
     expect(invoices.map((i) => [text(i["Art"]), i["Rechnungsdatum"], text(i["Status"])])).toEqual([
       ["Rechnung", "20.12.2024", "Bezahlt"],
+      ["Rechnung", "01.01.2025", "Versendet"],
+      ["Stornorechnung", "01.02.2025", "Versendet"],
       ["Rechnung", "10.03.2025", "Bezahlt"],
       ["Stornorechnung", "15.06.2025", "Versendet"],
+      ["Rechnung", "01.07.2025", "Teilbezahlt"],
+      ["Rechnung", "01.08.2025", "Entwurf"],
+      ["Rechnung", "31.12.2025", "Bezahlt"],
     ]);
+  });
+
+  it("takes an invoice that was reopened and keeps its real number, with its positions", async () => {
+    const { reopened } = await seed();
+    const { records } = await delivery();
+
+    const row = byDate(records("Rechnungen.csv"), "01.08.2025");
+
+    expect(row["Rechnungs-ID"]).toBe(String(reopened));
+    expect(text(row["Rechnungsnummer"])).toMatch(/^RE-/);
+    expect(records("Rechnungspositionen.csv").some((p) => p["Rechnungs-ID"] === String(reopened))).toBe(true);
   });
 
   it("writes the amounts of an invoice exactly and the customer as it was on the document", async () => {
     await seed();
     const { records } = await delivery();
 
-    const mixed = records("Rechnungen.csv").find((i) => i["Rechnungsdatum"] === "10.03.2025")!;
+    const mixed = byDate(records("Rechnungen.csv"), "10.03.2025");
 
     expect(mixed).toMatchObject({ Netto: "200,00", Umsatzsteuer: "26,00", Brutto: "226,00" });
-    expect(["Kundennummer", "Kunde", "Straße", "PLZ", "Ort", "Land", "USt-IdNr."].map((name) => text(mixed[`${name} (Beleg)`]))).toEqual([
+    expect(belegColumns(["Kundennummer", "Kunde", "Straße", "PLZ", "Ort", "Land", "USt-IdNr."], mixed)).toEqual([
       "K-0001",
-      "Müller 'Bau'; GmbH",
+      "Müller 'Bau', GmbH",
       "Hauptstr. 1",
       "10115",
       "Berlin",
@@ -292,31 +368,44 @@ describe("what a year of the Datenüberlassung holds", () => {
     const { records } = await delivery();
     const invoices = records("Rechnungen.csv");
 
-    const creditNote = invoices.find((i) => i["Art"] === '"Stornorechnung"')!;
-    const original = invoices.find((i) => i["Rechnungsdatum"] === "10.03.2025")!;
+    const creditNote = byDate(invoices, "15.06.2025");
+    const original = byDate(invoices, "10.03.2025");
 
     expect(creditNote["Korrigierte Rechnungs-ID"]).toBe(original["Rechnungs-ID"]);
     expect(creditNote["Korrigierte Rechnungsnummer"]).toBe(original["Rechnungsnummer"]);
     expect(creditNote["Brutto"]).toBe("-226,00");
   });
 
-  it("splits net and tax per rate from the positions", async () => {
+  it("names the original of a credit note, though the original is of the year before and not in the delivery", async () => {
+    const { creditNoteOfOtherYear } = await seed();
+    const { records } = await delivery();
+    const invoices = records("Rechnungen.csv");
+
+    const creditNote = byDate(invoices, "01.02.2025");
+
+    expect(creditNote["Rechnungs-ID"]).toBe(String(creditNoteOfOtherYear));
+    expect(text(creditNote["Korrigierte Rechnungsnummer"])).toMatch(/^RE-/);
+    expect(values(invoices, "Rechnungs-ID")).not.toContain(creditNote["Korrigierte Rechnungs-ID"]);
+    expect(creditNote["Brutto"]).toBe("-119,00");
+  });
+
+  it("splits net and tax per rate from the positions, in the currency of the invoice", async () => {
     await seed();
     const { records } = await delivery();
-    const original = records("Rechnungen.csv").find((i) => i["Rechnungsdatum"] === "10.03.2025")!;
+    const invoices = records("Rechnungen.csv");
+    const rates = (date: string) => records("Rechnungssteuersaetze.csv").filter((r) => r["Rechnungs-ID"] === byDate(invoices, date)["Rechnungs-ID"]);
 
-    const rates = records("Rechnungssteuersaetze.csv").filter((r) => r["Rechnungs-ID"] === original["Rechnungs-ID"]);
-
-    expect(rates.map((r) => [r["Steuersatz"], r["Netto"], r["Umsatzsteuer"], r["Brutto"]])).toEqual([
-      ["7", "100,00", "7,00", "107,00"],
-      ["19", "100,00", "19,00", "119,00"],
+    expect(rates("10.03.2025").map((r) => [r["Steuersatz"], text(r["Währung"]), r["Netto"], r["Umsatzsteuer"], r["Brutto"]])).toEqual([
+      ["7", "EUR", "100,00", "7,00", "107,00"],
+      ["19", "EUR", "100,00", "19,00", "119,00"],
     ]);
+    expect(rates("01.07.2025").map((r) => [text(r["Währung"]), r["Netto"], r["Brutto"]])).toEqual([["USD", "100,00", "119,00"]]);
   });
 
   it("writes the rates of a credit note negative, like its totals, and its positions as on the document", async () => {
     await seed();
     const { records } = await delivery();
-    const creditNote = records("Rechnungen.csv").find((i) => text(i["Art"]) === "Stornorechnung")!;
+    const creditNote = byDate(records("Rechnungen.csv"), "15.06.2025");
 
     const rates = records("Rechnungssteuersaetze.csv").filter((r) => r["Rechnungs-ID"] === creditNote["Rechnungs-ID"]);
     const positions = records("Rechnungspositionen.csv").filter((r) => r["Rechnungs-ID"] === creditNote["Rechnungs-ID"]);
@@ -328,15 +417,32 @@ describe("what a year of the Datenüberlassung holds", () => {
     expect(positions.map((p) => p["Nettobetrag"])).toEqual(["100,00", "100,00"]);
   });
 
-  it("takes only the payments of the year, also on an invoice of the year before", async () => {
+  it("writes an invoice in a foreign currency with its rate and EUR amount, and its payment in both currencies", async () => {
+    await seed();
+    const { records } = await delivery();
+    const invoices = records("Rechnungen.csv");
+
+    const foreign = byDate(invoices, "01.07.2025");
+    const payment = records("Zahlungseingaenge.csv").find((p) => p["Rechnungs-ID"] === foreign["Rechnungs-ID"])!;
+
+    expect(foreign).toMatchObject({ Brutto: "119,00", Wechselkurs: "1,08500000", "Brutto in EUR": "109,68" });
+    expect(text(foreign["Währung"])).toBe("USD");
+    expect(payment).toMatchObject({ Betrag: "60,00", "Betrag in EUR": "55,30" });
+    expect(text(payment["Währung"])).toBe("USD");
+    expect(byDate(invoices, "10.03.2025")["Wechselkurs"]).toBe("");
+  });
+
+  it("takes only the payments of the year, from its first to its last day, and fills the EUR amount of EUR payments", async () => {
     await seed();
     const { records } = await delivery();
 
     const payments = records("Zahlungseingaenge.csv");
 
-    expect(payments.map((p) => [p["Zahlungsdatum"], p["Betrag"]])).toEqual([
-      ["10.01.2025", "60,00"],
-      ["01.04.2025", "50,00"],
+    expect(payments.map((p) => [p["Zahlungsdatum"], p["Betrag"], p["Betrag in EUR"]])).toEqual([
+      ["01.01.2025", "40,00", "40,00"],
+      ["01.04.2025", "50,00", "50,00"],
+      ["20.07.2025", "60,00", "55,30"],
+      ["31.12.2025", "10,00", "10,00"],
     ]);
   });
 
@@ -344,7 +450,7 @@ describe("what a year of the Datenüberlassung holds", () => {
     await seed();
     const { records } = await delivery();
 
-    expect(records("Ausgaben.csv").map((e) => e["Belegdatum"])).toEqual(["05.11.2024", "03.02.2025", "30.12.2025"]);
+    expect(records("Ausgaben.csv").map((e) => e["Belegdatum"])).toEqual(["05.11.2024", "03.02.2025", "04.04.2025", "30.12.2025"]);
     expect(records("Ausgabenzahlungen.csv").map((p) => [p["Zahlungsdatum"], p["Betrag"]])).toEqual([
       ["10.02.2025", "116,62"],
       ["01.03.2025", "119,00"],
@@ -352,14 +458,16 @@ describe("what a year of the Datenüberlassung holds", () => {
     expect(records("Skonti.csv").map((d) => [d["Skontodatum"], d["Betrag"]])).toEqual([["12.02.2025", "2,38"]]);
   });
 
-  it("names the category and the Kennzahl of an expense position", async () => {
+  it("names the category of an expense position and its EÜR-Zuordnung, AV for an asset", async () => {
     await seed();
     const { records } = await delivery();
+    const positions = records("Ausgabenpositionen.csv");
 
-    const [position] = records("Ausgabenpositionen.csv");
+    const notebook = positions.find((p) => text(p["Beschreibung"]) === "Notebook")!;
+    const paper = positions.find((p) => text(p["Beschreibung"]) === "Papier")!;
 
-    expect(position["Kategorie"]).not.toBe('""');
-    expect(position["Kz EÜR"]).toMatch(/^"\d{3}"$/);
+    expect([text(notebook["Kategorie"]), text(notebook["EÜR-Zuordnung"])]).toEqual([ASSET_CATEGORY, "AV"]);
+    expect(text(paper["EÜR-Zuordnung"])).toMatch(/^\d{3}$/);
   });
 
   it("writes the vendor as it was on the expense", async () => {
@@ -368,7 +476,7 @@ describe("what a year of the Datenüberlassung holds", () => {
 
     const [expense] = records("Ausgaben.csv");
 
-    expect(["Lieferantennummer", "Lieferant", "Straße", "PLZ", "Ort", "Land", "USt-IdNr."].map((name) => text(expense[`${name} (Beleg)`]))).toEqual([
+    expect(belegColumns(["Lieferantennummer", "Lieferant", "Straße", "PLZ", "Ort", "Land", "USt-IdNr."], expense)).toEqual([
       "L-0001",
       "Papierladen",
       "Hauptstr. 1",
@@ -383,7 +491,7 @@ describe("what a year of the Datenüberlassung holds", () => {
     await seed();
     const { records } = await delivery();
 
-    expect(records("Kunden.csv").map((c) => text(c["Name"]))).toEqual(["Müller 'Bau'; GmbH"]);
+    expect(records("Kunden.csv").map((c) => text(c["Name"]))).toEqual(["Müller 'Bau', GmbH"]);
     expect(records("Lieferanten.csv").map((v) => text(v["Name"]))).toEqual(["Papierladen"]);
   });
 
@@ -398,20 +506,35 @@ describe("what a year of the Datenüberlassung holds", () => {
     expect(assets[0]["AfA"]).toMatch(/^\d+,\d{2}$/);
   });
 
-  it("takes the Vorgänge that count in the EÜR of the year, a payment of the first ten days of the next year included", async () => {
+  it("takes the Vorgänge that count in the EÜR of the year, from its first to its last day", async () => {
     await seed();
     const { records } = await delivery();
 
     const transactions = records("Vorgaenge.csv");
 
     expect(transactions.map((t) => [t["Zahlungsdatum"], text(t["Zählt im Vorjahr"])])).toEqual([
+      ["01.01.2025", "nein"],
       ["04.03.2025", "nein"],
+      ["31.12.2025", "nein"],
       ["08.01.2026", "ja"],
     ]);
-    expect(text(transactions[0]["Gegenpartei"])).toBe("Park'haus");
+    expect(text(transactions[1]["Gegenpartei"])).toBe("Park'haus");
+    expect(text(transactions[1]["Beschreibung"])).toBe("Parken, Tag 1");
   });
 
-  it("takes the bank bookings dated in the year, the last day included", async () => {
+  it("leaves a payment of the first ten days that counts for the year before out, and delivers it with that year", async () => {
+    await seed();
+
+    const thisYear = (await delivery()).records("Vorgaenge.csv").map((t) => text(t["Beschreibung"]));
+    const yearBefore = (await delivery(YEAR - 1)).records("Vorgaenge.csv");
+
+    expect(thisYear).not.toContain("USt Q4 Vorjahr");
+    expect(yearBefore.map((t) => [text(t["Beschreibung"]), t["Zahlungsdatum"], text(t["Zählt im Vorjahr"])])).toEqual([
+      ["USt Q4 Vorjahr", "05.01.2025", "ja"],
+    ]);
+  });
+
+  it("takes the bank bookings dated in the year, the last day included, and not those marked as no business transaction", async () => {
     await seed();
     const { records } = await delivery();
 
@@ -423,17 +546,86 @@ describe("what a year of the Datenüberlassung holds", () => {
     ]);
   });
 
-  it("takes the log of the year from its first to its last second", async () => {
+  it("writes a semicolon, quotes and a line break in a text without breaking the record, and the long description", async () => {
     await seed();
     const { records } = await delivery();
+    const firstDay = byDate(records("Rechnungen.csv"), "01.01.2025");
 
-    const log = records("Aenderungsprotokoll.csv").filter((entry) => ["2", "3"].includes(entry["Datensatz-ID"]));
+    const [position] = records("Rechnungspositionen.csv").filter((p) => p["Rechnungs-ID"] === firstDay["Rechnungs-ID"]);
 
-    expect(log.map((entry) => [entry["Datensatz-ID"], entry["Datum"]])).toEqual([
-      ["2", "01.01.2025"],
-      ["3", "31.12.2025"],
-    ]);
-    expect(records("Aenderungsprotokoll.csv").some((entry) => entry["Datensatz-ID"] === "1" && entry["Datum"] === "31.12.2024")).toBe(false);
+    expect(text(position["Beschreibung"])).toBe("Beratung, 'Teil 1' Zeile 2");
+    expect(text(position["Langbeschreibung"])).toBe("Lang, text");
+  });
+});
+
+describe("the change log of the delivery", () => {
+  const marksOf = (records: CsvRecord[]) => records.flatMap((entry) => /'mark':'([\w ]+)'/.exec(entry["Neue Werte"])?.[1] ?? []);
+
+  it("holds the entries of the year, from its first to its last second", async () => {
+    const { mixed } = await seed();
+    logEntry(at(YEAR, 1, 1) - 1, "invoices", mixed, { mark: "before" });
+    logEntry(at(YEAR, 1, 1), "invoices", mixed, { mark: "first" });
+    logEntry(at(YEAR + 1, 1, 1) - 1, "invoices", mixed, { mark: "last" });
+    logEntry(at(YEAR + 1, 1, 1), "invoices", mixed, { mark: "after" });
+    const { records } = await delivery();
+
+    expect(marksOf(records("Aenderungsprotokoll.csv"))).toEqual(["first", "last"]);
+  });
+
+  it("holds only entries about delivered rows of delivered tables", async () => {
+    const { mixed, draft, customerId, otherCustomerId, paidInYear } = await seed();
+    const day = at(YEAR, 6, 1);
+    logEntry(day, "invoices", mixed, { mark: "invoice" });
+    logEntry(day, "invoices", draft, { mark: "draft" });
+    logEntry(day, "invoice_items", 1, { mark: "item of invoice" }, { parentId: mixed });
+    logEntry(day, "invoice_items", 2, { mark: "item of draft" }, { parentId: draft });
+    logEntry(day, "customers", customerId, { mark: "customer" });
+    logEntry(day, "customers", otherCustomerId, { mark: "other customer" });
+    logEntry(day, "expenses", paidInYear, { mark: "expense" });
+    logEntry(day, "settings", 1, { mark: "settings" });
+    logEntry(day, "offers", 1, { mark: "offer" });
+    logEntry(day, "flat_rates", 1, { mark: "flat rate" });
+    logEntry(day, "vat_filings", 1, { mark: "filing" });
+    const { records } = await delivery();
+    const log = records("Aenderungsprotokoll.csv");
+
+    expect(marksOf(log)).toEqual(["invoice", "item of invoice", "customer", "expense"]);
+    expect(new Set(log.map((entry) => text(entry["Tabelle"])))).toEqual(new Set(["invoices", "invoice_items", "customers", "expenses"]));
+  });
+
+  it("cuts contact data, notes and file paths from the values, also inside a customer snapshot", async () => {
+    const { mixed, customerId } = await seed();
+    const snapshot = JSON.stringify({ name: "Acme", city: "Berlin", email: "kunde@example.de", phone: "030 1", contactPerson: "Anna Kunde", notes: "n" });
+    logEntry(at(YEAR, 6, 1), "invoices", mixed, {
+      name: "Acme",
+      notes: "geheime Notiz",
+      notes_internal: "intern",
+      pdf_path: "C:/Users/jonas/Rechnung.pdf",
+      customer_snapshot: snapshot,
+    });
+    logEntry(at(YEAR, 6, 1), "customers", customerId, { name: "Acme", contact_person: "Anna Kunde", email: "kunde@example.de", phone: "030 1", notes: "n" });
+    const { records } = await delivery();
+
+    const [invoice, customer] = records("Aenderungsprotokoll.csv").filter((entry) => entry["Neue Werte"].includes("Acme"));
+
+    for (const forbidden of ["geheime", "intern", "pdf", "Users", "kunde@example.de", "030 1"]) {
+      expect(invoice["Neue Werte"], forbidden).not.toContain(forbidden);
+      expect(customer["Neue Werte"], forbidden).not.toContain(forbidden);
+    }
+    expect(invoice["Neue Werte"]).toContain("Berlin");
+    expect(invoice["Neue Werte"]).not.toContain("Anna");
+    expect(customer["Neue Werte"]).toContain("Anna Kunde");
+  });
+
+  it("leaves out an update that only changed fields that are cut", async () => {
+    const { customerId } = await seed();
+    logEntry(at(YEAR, 6, 1), "customers", customerId, { notes: "neu" }, { action: "update", old: { notes: "alt" } });
+    logEntry(at(YEAR, 6, 1), "customers", customerId, { name: "Neu" }, { action: "update", old: { name: "Alt" } });
+    const { records } = await delivery();
+
+    const updates = records("Aenderungsprotokoll.csv").map((entry) => [text(entry["Aktion"]), text(entry["Neue Werte"])]);
+
+    expect(updates).toEqual([["geändert", "{'name':'Neu'}"]]);
   });
 });
 

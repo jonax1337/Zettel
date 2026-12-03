@@ -1,15 +1,19 @@
 /**
  * Reads the rows of the Datenüberlassung for one tax year. The documents of a year are chosen as the
  * Jahresarchiv chooses their Belege: issued in the year or touched by a payment (an expense also by a
- * Skonto) in the year, drafts left out (also a discarded draft, which is only marked cancelled and keeps its
- * DRAFT-… placeholder instead of a number). Payments, Skonti, bank bookings and the change log are those
- * dated in the year. Because every payment belongs to a document of the selection, no row points to
- * a document that is not in the delivery; the Kunden and Lieferanten are the ones those documents use.
+ * Skonto) in the year. An invoice is a draft while it carries the DRAFT-… placeholder; that also holds for
+ * a discarded draft, which is only marked cancelled, whereas a reopened invoice keeps its real number and
+ * stays in. Payments, Skonti and bank bookings (not the ones marked as no business transaction) are those
+ * dated in the year, the change log those entries of the year that are about delivered rows. Because every
+ * payment belongs to a document of the selection, no row points to a document that is not in the delivery;
+ * the Kunden and Lieferanten are the ones those documents use.
  */
 import { assetYear } from "$lib/assets/depreciation";
 import { periodForYear } from "$lib/dashboard/period";
 import { loadReportAssets } from "$lib/db/assets";
 import { select } from "$lib/db/client";
+import { HAS_REAL_NUMBER_SQL } from "$lib/utils/invoice-number";
+import { AUDIT_LOG_TABLES, deliveredLogEntries, type AuditLogRow, type DeliveredIds } from "./audit-log";
 import type {
   AuditAsset,
   AuditBankBooking,
@@ -22,7 +26,6 @@ import type {
   AuditInvoice,
   AuditInvoiceItem,
   AuditInvoicePayment,
-  AuditLogEntry,
   AuditTransaction,
   AuditVendor,
 } from "./tables";
@@ -33,7 +36,7 @@ type Subquery = { sql: string; binds: number[] };
 function invoicesOfYear(start: number, end: number): Subquery {
   return {
     sql: `SELECT id FROM invoices
-          WHERE status <> 'draft' AND number NOT LIKE 'DRAFT-%'
+          WHERE ${HAS_REAL_NUMBER_SQL}
             AND ((issue_date >= ? AND issue_date < ?)
                  OR EXISTS (SELECT 1 FROM invoice_payments p WHERE p.invoice_id = invoices.id AND p.paid_at >= ? AND p.paid_at < ?))`,
     binds: [start, end, start, end],
@@ -86,7 +89,7 @@ const loadInvoices = (invoices: Subquery) =>
 
 const loadInvoiceItems = (invoices: Subquery) =>
   select<AuditInvoiceItem>(
-    `SELECT invoice_id, position, description, quantity, unit, unit_price, vat_rate, line_total,
+    `SELECT invoice_id, position, description, long_description, quantity, unit, unit_price, vat_rate, line_total,
             line_period_start, line_period_end
      FROM invoice_items
      WHERE invoice_id IN (${invoices.sql})
@@ -169,23 +172,25 @@ async function loadAssets(year: number): Promise<AuditAsset[]> {
 
 const loadBankBookings = (start: number, end: number) =>
   select<AuditBankBooking>(
-    `SELECT b.id, b.booking_key, a.iban AS account_iban, a.name AS account_name, b.booked_on, b.amount_cent, b.currency,
-            b.party_name, b.party_iban, b.purpose, b.bank_reference, b.source, b.ignored
+    `SELECT b.id, b.booking_key, b.account_id, a.iban AS account_iban, a.name AS account_name, b.booked_on, b.amount_cent, b.currency,
+            b.party_name, b.party_iban, b.purpose, b.bank_reference, b.source
      FROM bank_transactions b
      LEFT JOIN bank_accounts a ON a.id = b.account_id
-     WHERE b.booked_on >= ? AND b.booked_on < ?
+     WHERE b.booked_on >= ? AND b.booked_on < ? AND b.ignored = 0
      ORDER BY b.booked_on, b.id`,
     [start, end],
   );
 
 const loadAuditLog = (start: number, end: number) =>
-  select<AuditLogEntry>(
+  select<AuditLogRow>(
     `SELECT id, changed_at, table_name, row_id, parent_id, action, old_values, new_values
      FROM audit_log
-     WHERE changed_at >= ? AND changed_at < ?
+     WHERE changed_at >= ? AND changed_at < ? AND table_name IN (${AUDIT_LOG_TABLES.map(() => "?").join(", ")})
      ORDER BY id`,
-    [start, end],
+    [start, end, ...AUDIT_LOG_TABLES],
   );
+
+const idsOf = (rows: readonly { id: number }[]): Set<number> => new Set(rows.map((row) => row.id));
 
 export async function loadAuditData(year: number): Promise<AuditData> {
   const { start, end } = periodForYear(year);
@@ -204,7 +209,7 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     transactions,
     assets,
     bankBookings,
-    auditLog,
+    loggedEntries,
   ] = await Promise.all([
     loadCustomers(invoices),
     loadVendors(expenses),
@@ -220,6 +225,16 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     loadBankBookings(start, end),
     loadAuditLog(start, end),
   ]);
+  const auditLog = deliveredLogEntries(loggedEntries, {
+    invoices: idsOf(invoiceRows),
+    expenses: idsOf(expenseRows),
+    transactions: idsOf(transactions),
+    assets: idsOf(assets.map(({ asset }) => asset)),
+    bankBookings: idsOf(bankBookings),
+    bankAccounts: new Set(bankBookings.flatMap((booking) => (booking.account_id === null ? [] : [booking.account_id]))),
+    customers: idsOf(customers),
+    vendors: idsOf(vendors),
+  } satisfies DeliveredIds);
   return {
     year,
     customers,

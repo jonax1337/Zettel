@@ -21,6 +21,7 @@ import { parseSnapshot } from "$lib/db/snapshot-json";
 import { PAYMENT_METHOD_LABELS, TAX_TYPE_LABELS, TRANSACTION_KIND_LABELS } from "$lib/transactions/rules";
 import { parseExchangeRateScaled } from "$lib/utils/currency";
 import { lineVatCent } from "$lib/utils/totals";
+import type { AuditLogRow } from "./audit-log";
 import {
   DATE,
   INTEGER,
@@ -94,6 +95,7 @@ export type AuditInvoiceItem = {
   invoice_id: number;
   position: number;
   description: string;
+  long_description: string | null;
   quantity: number;
   unit: string;
   unit_price: number;
@@ -187,6 +189,7 @@ export type AuditAsset = { asset: ReportAsset; year: AssetYear };
 export type AuditBankBooking = {
   id: number;
   booking_key: string;
+  account_id: number | null;
   account_iban: string | null;
   account_name: string | null;
   booked_on: number;
@@ -197,18 +200,6 @@ export type AuditBankBooking = {
   purpose: string;
   bank_reference: string;
   source: string;
-  ignored: number;
-};
-
-export type AuditLogEntry = {
-  id: number;
-  changed_at: number;
-  table_name: string;
-  row_id: number;
-  parent_id: number | null;
-  action: AuditAction;
-  old_values: string | null;
-  new_values: string | null;
 };
 
 export type AuditData = {
@@ -225,7 +216,7 @@ export type AuditData = {
   transactions: AuditTransaction[];
   assets: AuditAsset[];
   bankBookings: AuditBankBooking[];
-  auditLog: AuditLogEntry[];
+  auditLog: AuditLogRow[];
 };
 
 // --- column helpers ---
@@ -359,7 +350,7 @@ function invoiceTable(year: number): TableSpec<AuditInvoice> {
   return {
     file: "Rechnungen.csv",
     name: INVOICE_TABLE,
-    description: `Ausgestellte Rechnungen und Stornorechnungen (ohne Entwürfe), die ${year} ausgestellt wurden oder auf die ${year} eine Zahlung einging. Beträge in der Rechnungswährung; EUR-Betrag mit dem bei Ausstellung eingefrorenen Kurs.`,
+    description: `Rechnungen und Stornorechnungen mit Nummer, die ${year} ausgestellt wurden oder auf die ${year} eine Zahlung einging, auch wieder geöffnete, keine Entwürfe ohne Nummer. Status: Stand beim Export. Beträge in Rechnungswährung, EUR-Betrag mit eingefrorenem Kurs.`,
     columns: [
       key("Rechnungs-ID", INTEGER, (r) => r.id),
       col("Kunden-ID", INTEGER, (r) => r.customer_id),
@@ -397,7 +388,7 @@ function invoiceTable(year: number): TableSpec<AuditInvoice> {
   };
 }
 
-export type InvoiceRate = { invoice_id: number; vat_rate: number; net: number; tax: number };
+export type InvoiceRate = { invoice_id: number; currency: string; vat_rate: number; net: number; tax: number };
 
 /** Net and tax per invoice and rate, summed from the positions with the tax rounded per position like on the document. */
 export function invoiceRates(invoices: readonly AuditInvoice[], items: readonly AuditInvoiceItem[]): InvoiceRate[] {
@@ -405,11 +396,12 @@ export function invoiceRates(invoices: readonly AuditInvoice[], items: readonly 
     invoices.filter((i) => i.is_kleinunternehmer === 1 || i.reverse_charge_type !== "none").map((i) => i.id),
   );
   // A credit note keeps its positions positive and negates its totals, so the rates follow the totals.
+  const currencies = new Map(invoices.map((i) => [i.id, i.currency]));
   const creditNotes = new Set(invoices.filter((i) => i.is_credit_note === 1).map((i) => i.id));
   const rates = new Map<string, InvoiceRate>();
   for (const item of items) {
     const mapKey = `${item.invoice_id}/${item.vat_rate}`;
-    const rate = rates.get(mapKey) ?? { invoice_id: item.invoice_id, vat_rate: item.vat_rate, net: 0, tax: 0 };
+    const rate = rates.get(mapKey) ?? { invoice_id: item.invoice_id, currency: currencies.get(item.invoice_id) ?? "", vat_rate: item.vat_rate, net: 0, tax: 0 };
     const sign = creditNotes.has(item.invoice_id) ? -1 : 1;
     rate.net += sign * item.line_total;
     rate.tax += taxFree.has(item.invoice_id) ? 0 : sign * lineVatCent(item.line_total, item.vat_rate);
@@ -423,10 +415,11 @@ function invoiceRateTable(): TableSpec<InvoiceRate> {
     file: "Rechnungssteuersaetze.csv",
     name: "Rechnungssteuersätze",
     description:
-      "Netto, Umsatzsteuer und Brutto je Steuersatz zu den Rechnungen. Aus den Positionen gerechnet, die Steuer je Position gerundet wie auf dem Beleg; bei Kleinunternehmer und Steuerschuldumkehr 0.",
+      "Netto, Umsatzsteuer und Brutto je Steuersatz zu den Rechnungen, in der Rechnungswährung. Aus den Positionen gerechnet, die Steuer je Position gerundet wie auf dem Beleg; bei Kleinunternehmer und Steuerschuldumkehr 0.",
     columns: [
       key("Rechnungs-ID", INTEGER, (r) => r.invoice_id),
       key("Steuersatz", INTEGER, (r) => r.vat_rate, "Prozent"),
+      col("Währung", TEXT, (r) => r.currency),
       col("Netto", MONEY, (r) => r.net),
       col("Umsatzsteuer", MONEY, (r) => r.tax),
       col("Brutto", MONEY, (r) => r.net + r.tax),
@@ -445,6 +438,7 @@ function invoiceItemTable(): TableSpec<AuditInvoiceItem> {
       key("Rechnungs-ID", INTEGER, (r) => r.invoice_id),
       key("Position", INTEGER, (r) => r.position),
       col("Beschreibung", TEXT, (r) => r.description),
+      col("Langbeschreibung", TEXT, (r) => r.long_description),
       col("Menge", QUANTITY, (r) => scaled(r.quantity, 10_000)),
       col("Einheit", TEXT, (r) => r.unit),
       col("Einzelpreis", MONEY, (r) => r.unit_price),
@@ -461,7 +455,7 @@ function invoicePaymentTable(year: number): TableSpec<AuditInvoicePayment> {
   return {
     file: "Zahlungseingaenge.csv",
     name: "Zahlungseingänge",
-    description: `Zahlungen auf Rechnungen mit Zahlungsdatum ${year}, auch auf Rechnungen anderer Jahre. Betrag in der Rechnungswährung, bei Fremdwährung zusätzlich in EUR. Der Bankumsatz-Schlüssel nennt den Buchungsschlüssel in den Bankumsätzen.`,
+    description: `Zahlungen auf Rechnungen mit Zahlungsdatum ${year}, auch auf Rechnungen anderer Jahre. Betrag in der Rechnungswährung und in EUR. Der Bankumsatz-Schlüssel nennt den Buchungsschlüssel in den Bankumsätzen.`,
     columns: [
       key("Zahlungs-ID", INTEGER, (r) => r.id),
       col("Rechnungs-ID", INTEGER, (r) => r.invoice_id),
@@ -469,7 +463,7 @@ function invoicePaymentTable(year: number): TableSpec<AuditInvoicePayment> {
       col("Zahlungsdatum", DATE, (r) => r.paid_at),
       col("Betrag", MONEY, (r) => r.amount_cent),
       col("Währung", TEXT, (r) => r.currency),
-      col("Betrag in EUR", MONEY, (r) => r.eur_amount_cent),
+      col("Betrag in EUR", MONEY, (r) => r.eur_amount_cent ?? (r.currency === "EUR" ? r.amount_cent : null), "Bei Zahlungen in EUR der Betrag selbst, sonst der erfasste EUR-Wert; leer, wenn keiner erfasst ist."),
       col("Erfasst durch", TEXT, (r) => labelOf(PAYMENT_SOURCE_TEXT, r.source)),
       col("Bankumsatz-Schlüssel", TEXT, (r) => r.bank_transaction_id),
     ],
@@ -482,7 +476,7 @@ function expenseTable(year: number): TableSpec<AuditExpense> {
   return {
     file: "Ausgaben.csv",
     name: EXPENSE_TABLE,
-    description: `Eingangsrechnungen (ohne Entwürfe), die ${year} datiert sind oder auf die ${year} gezahlt oder Skonto gebucht wurde. Stornierte sind enthalten. Beträge in der Belegwährung. Die Zahlungen stehen in den Ausgabenzahlungen.`,
+    description: `Eingangsrechnungen (ohne Entwürfe), die ${year} datiert sind oder auf die ${year} gezahlt oder Skonto gebucht wurde. Stornierte sind enthalten. Status zum Zeitpunkt des Exports. Beträge in der Belegwährung. Zahlungen: Ausgabenzahlungen.`,
     columns: [
       key("Ausgaben-ID", INTEGER, (r) => r.id),
       col("Lieferanten-ID", INTEGER, (r) => r.vendor_id),
@@ -513,13 +507,13 @@ function expenseItemTable(): TableSpec<AuditExpenseItem> {
   return {
     file: "Ausgabenpositionen.csv",
     name: "Ausgabenpositionen",
-    description: "Positionen der Ausgaben dieser Lieferung mit Kategorie und Kennzahl der Anlage EÜR. Einzelpreis und Nettobetrag netto in der Belegwährung.",
+    description: "Positionen der Ausgaben dieser Lieferung mit Kategorie und EÜR-Zuordnung. Einzelpreis und Nettobetrag netto in der Belegwährung.",
     columns: [
       key("Ausgaben-ID", INTEGER, (r) => r.expense_id),
       key("Position", INTEGER, (r) => r.position),
       col("Beschreibung", TEXT, (r) => r.description),
       col("Kategorie", TEXT, (r) => r.category),
-      col("Kz EÜR", TEXT, (r) => r.euer_kz ?? "183", "Kennzahl der Anlage EÜR; 183 sind die übrigen Betriebsausgaben."),
+      col("EÜR-Zuordnung", TEXT, (r) => r.euer_kz ?? "183", "Kennzahl der Anlage EÜR (183: übrige Betriebsausgaben) oder AV für ein Anlagegut, das über die AfA zählt."),
       col("Konto DATEV", TEXT, (r) => r.datev_account),
       col("Menge", QUANTITY, (r) => scaled(r.quantity, 10_000)),
       col("Einheit", TEXT, (r) => r.unit),
@@ -622,7 +616,7 @@ function bankBookingTable(year: number): TableSpec<AuditBankBooking> {
   return {
     file: "Bankumsaetze.csv",
     name: "Bankumsätze",
-    description: `Eingelesene Kontoumsätze (CAMT.053 und MT940) mit Buchungsdatum ${year}, auch als privat ignorierte. Betrag mit Vorzeichen: positiv ist Geldeingang. Der Buchungsschlüssel verbindet sie mit Zahlungen und Vorgängen.`,
+    description: `Eingelesene Kontoumsätze (CAMT.053 und MT940) mit Buchungsdatum ${year}, ohne die als kein Betriebsvorgang markierten. Betrag mit Vorzeichen: positiv ist Geldeingang. Der Buchungsschlüssel verbindet sie mit Zahlungen und Vorgängen.`,
     columns: [
       key("Bankumsatz-ID", INTEGER, (r) => r.id),
       col("Buchungsschlüssel", TEXT, (r) => r.booking_key),
@@ -636,16 +630,15 @@ function bankBookingTable(year: number): TableSpec<AuditBankBooking> {
       col("Verwendungszweck", TEXT, (r) => r.purpose),
       col("Bankreferenz", TEXT, (r) => r.bank_reference),
       col("Quelle", TEXT, (r) => labelOf(BANK_SOURCE_TEXT, r.source)),
-      col("Ignoriert", TEXT, (r) => yesNo(r.ignored), "Als kein Betriebsvorgang markiert."),
     ],
   };
 }
 
-function auditLogTable(year: number): TableSpec<AuditLogEntry> {
+function auditLogTable(year: number): TableSpec<AuditLogRow> {
   return {
     file: "Aenderungsprotokoll.csv",
     name: "Änderungsprotokoll",
-    description: `Unveränderliches Änderungsprotokoll (GoBD): alle Änderungen mit Zeitpunkt ${year}. Alte und neue Werte als JSON-Text; Anführungszeichen sind durch Apostrophe ersetzt. Datensatz-ID und Tabelle nennen die geänderte Zeile.`,
+    description: `Änderungsprotokoll (GoBD): Änderungen ${year} an den gelieferten Belegen und Stammdaten, ohne Kontakt-, Notiz- und Pfadfelder. Werte als JSON-Text, " und ; ersetzt. Tabelle und Datensatz-ID nennen die Zeile.`,
     columns: [
       key("Protokoll-ID", INTEGER, (r) => r.id),
       col("Datum", DATE, (r) => r.changed_at),
