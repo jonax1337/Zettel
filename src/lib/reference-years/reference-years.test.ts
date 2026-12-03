@@ -49,46 +49,34 @@ const ADOPTED_ALTERNATIVES: { mandant: Mandant; path: string; matching: string; 
     reason:
       "Annahme A4: Zettel zählt jede Pauschale, deren Kosten privat getragen wurden, als Einlage in Kz 123 (flat-rates/effects.ts), also auch Tages- und Verpflegungspauschalen.",
   },
-  {
-    mandant: "B",
-    path: "ustva.Q2.48",
-    matching: "Kz 48",
-    reason: "Annahme B1: Die Voranmeldung eines Kleinunternehmers nennt in Zettel nur die Steuer, die er schuldet; Kz 48 hat sie nicht.",
-  },
 ];
 
-/**
- * Fields of the reference the test does not compare, with the reason. They are not gaps: the form
- * computes them from compared Kennzahlen, or they are facts outside the year's events.
- */
-const NOT_COMPARED: { mandant: Mandant; field: string; reason: string }[] = [
-  ...(["A", "B"] as const).flatMap((mandant) => [
-    {
-      mandant,
-      field: "ustva.*.81_steuer",
-      reason: "ELSTER rechnet die Steuer zu Kz 81 aus der Bemessungsgrundlage; Zettel zeigt die Summe der Umsatzsteuer (Zeile 37), die verglichen wird.",
-    },
-    { mandant, field: "ustva.*.86_steuer", reason: "Wie die Steuer zu Kz 81." },
-    {
-      mandant,
-      field: "vatReturn.zeile116",
-      reason: "Summenzeile des Vordrucks; Zettel zeigt Zeile 111 und Kz 816, die ohne Berichtigungen denselben Betrag haben.",
-    },
-  ]),
+type Skipped = { mandant: Mandant; field: string; reason: string };
+
+/** Fields the form computes from compared Kennzahlen and Zettel has no field for. They are not compared. */
+const COMPUTED_BY_THE_FORM: Skipped[] = (["A", "B"] as const).flatMap((mandant) => [
+  {
+    mandant,
+    field: "ustva.*.81_steuer",
+    reason: "ELSTER rechnet die Steuer zu Kz 81 aus der Bemessungsgrundlage; Zettel zeigt die Summe der Umsatzsteuer (Zeile 37), die verglichen wird.",
+  },
+  { mandant, field: "ustva.*.86_steuer", reason: "Wie die Steuer zu Kz 81." },
+]);
+
+/** Sum lines Zettel could show but leaves out. They are not compared; the test asserts Zettel does not show them. */
+const NOT_SHOWN: Skipped[] = [
+  ...(["A", "B"] as const).map((mandant) => ({
+    mandant,
+    field: "vatReturn.zeile116",
+    reason: "Summenzeile des Vordrucks; Zettel zeigt Zeile 111 und Kz 816, die ohne Berichtigungen denselben Betrag haben.",
+  })),
   {
     mandant: "B",
     field: "ustva.Q2.zeile37",
     reason: "Für einen Kleinunternehmer zeigt Zettel nur die Zahllast (Zeile 45, Kz 83), keine Summe der Umsatzsteuer.",
   },
-  {
-    mandant: "B",
-    field: "kleinunternehmer.gesamtumsatz2024Cent",
-    reason: "Der Vorjahresumsatz ist Sachverhalt; die Referenz enthält keine Belege von 2024.",
-  },
 ];
 
-/** Bemessungsgrundlagen in whole euros (docs/reference-years.md, „Einheiten“); Zettel keeps the cents of whole euros. */
-const WHOLE_EURO_KZ = new Set(["81", "86", "21", "46", "48", "177", "275", "721", "846", "236"]);
 const CENTS_PER_EURO = 100;
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 /** Kz 133 of the USt 2 A: 1 = vereinbarte, 2 = vereinnahmte Entgelte. */
@@ -144,7 +132,7 @@ function expectedValues(reference: ReferenceYear): Values {
       else values[field] = lowered;
     }
   }
-  for (const skipped of NOT_COMPARED.filter((s) => s.mandant === mandant)) {
+  for (const skipped of [...COMPUTED_BY_THE_FORM, ...NOT_SHOWN].filter((s) => s.mandant === mandant)) {
     for (const field of fieldsOf(skipped.field)) delete values[field];
   }
   return values;
@@ -216,24 +204,28 @@ async function zmValues(year: number): Promise<{ values: Values; problems: strin
   return { values, problems };
 }
 
-/** The Gesamtumsatz the overview watches, and what the limits of § 19 Abs. 1 UStG make of it. */
+/**
+ * The Gesamtumsatz of the year and the year before, as the overview shows them, and what the limits of
+ * § 19 Abs. 1 UStG make of them: the rule holds in the year if neither limit is exceeded.
+ */
 async function kleinunternehmerValues(year: number): Promise<Values> {
-  const turnoverCent = await loadGesamtumsatzCent(year);
+  const [turnoverCent, previousTurnoverCent] = await Promise.all([loadGesamtumsatzCent(year), loadGesamtumsatzCent(year - 1)]);
+  const withinLimits =
+    limitState(previousTurnoverCent, PRIOR_YEAR_LIMIT_CENT) !== "exceeded" && limitState(turnoverCent, CURRENT_YEAR_LIMIT_CENT) !== "exceeded";
   return {
+    [`kleinunternehmer.gesamtumsatz${year - 1}Cent`]: previousTurnoverCent,
     [`kleinunternehmer.gesamtumsatz${year}Cent`]: turnoverCent,
-    [`kleinunternehmer.staysKleinunternehmer${year}`]: limitState(turnoverCent, CURRENT_YEAR_LIMIT_CENT) !== "exceeded",
+    [`kleinunternehmer.staysKleinunternehmer${year}`]: withinLimits,
     [`kleinunternehmer.eligible${year + 1}`]: limitState(turnoverCent, PRIOR_YEAR_LIMIT_CENT) !== "exceeded",
   };
 }
 
 /**
  * Zettel's values in the shape of the reference. A field the reference leaves out must be empty: Zettel
- * shows it as 0 or not at all. Sum lines without a Kennzahl are compared where the reference names them.
+ * shows it as 0 or not at all, because its reports list every line of the form, empty ones with 0.
  */
 function comparable(actual: Values, expected: Values): Values {
-  return Object.fromEntries(
-    Object.entries(actual).filter(([key, value]) => key in expected || (value !== 0 && !/\.zeile\d+$/.test(key))),
-  );
+  return Object.fromEntries(Object.entries(actual).filter(([key, value]) => key in expected || value !== 0));
 }
 
 function pick(values: Values, form: string): Values {
@@ -298,8 +290,8 @@ describe.each(["A", "B"] as const)("Mandant %s, Referenzjahr 2025", (mandant) =>
     expect(pick(comparable(actual, expected), form)).toEqual(pick(expected, form));
   });
 
-  it("shows none of the fields it is not compared on", () => {
-    for (const skipped of NOT_COMPARED.filter((s) => s.mandant === mandant)) {
+  it("does not show the sum lines it leaves out", () => {
+    for (const skipped of NOT_SHOWN.filter((s) => s.mandant === mandant)) {
       for (const field of fieldsOf(skipped.field)) expect(actual).not.toHaveProperty([field]);
     }
   });

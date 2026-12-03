@@ -16,7 +16,9 @@ import { createCustomer, createVendor, loadSettings, saveSettings } from "$lib/d
 import type { AssetGroup, AssetMethod, FlatRateType, Settings, TaxType, TransactionKind } from "$lib/db/schema";
 import { createTransaction } from "$lib/db/transactions";
 import { FIXED_ASSET_KZ } from "$lib/reports/euer-form";
+import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { toUnix } from "$lib/utils/date";
+import { STANDARD_VAT_RATE } from "$lib/utils/vat";
 
 type ReverseCharge = "none" | "intra_eu";
 type SupplyKind = "goods" | "services";
@@ -46,11 +48,14 @@ export type InvoiceEvent = DocumentEvent & {
 /** Amounts and the refund carry the sign of the Beleg: negative. */
 export type CreditNoteEvent = DocumentEvent & { kind: "credit_note"; correctsEventId: string; items: Item[] };
 
-/** `euerKz` is the Kennzahl of the category; "AV" is the fixed-asset category, "175/165" the Bewirtung. */
+/**
+ * `euerKz` is the Kennzahl of the category; "AV" is the fixed-asset category, "175/165" the Bewirtung.
+ * `reverseChargeRate` is the rate of a § 13b purchase or Erwerb, 19 unless the item says 7.
+ */
 export type ExpenseEvent = DocumentEvent & {
   kind: "expense";
   vendor: Party;
-  items: (Item & { euerKz: string })[];
+  items: (Item & { euerKz: string; reverseChargeRate?: ReverseChargeRate })[];
   discount?: { date: string; amountCent: number };
   asset?: {
     name: string;
@@ -94,6 +99,8 @@ export type ReferenceYear = {
     vatFilingPeriod: Settings["vatFilingPeriod"];
     vatDeadlineExtension: boolean;
     vatId: string | null;
+    /** The Gesamtumsatz of the year before, which the § 19 check reads. */
+    previousYear: { gesamtumsatzCent: number };
   };
   events: ReferenceEvent[];
   expected: {
@@ -127,9 +134,15 @@ export const KNOWN_GAPS: KnownGap[] = [
   },
   {
     mandant: "B",
+    field: "ustva.Q2.48",
+    reason:
+      "Zettel füllt Kz 48 (Umsätze nach § 19 Abs. 1 UStG) in der Voranmeldung eines Kleinunternehmers nicht aus, auch wenn er sie wegen § 13b abgeben muss (§ 18 Abs. 4a UStG); die UStVA sagt das und verweist auf Mein ELSTER.",
+  },
+  {
+    mandant: "B",
     field: "vatReturn.236",
     reason:
-      "Zettel trägt die steuerfreien Umsätze nach § 19 Abs. 1 UStG (Kz 236) nicht in die Umsatzsteuererklärung ein; die Erklärung nennt das selbst als Hinweis, sobald ein Teil des Jahres unter § 19 fällt.",
+      "Zettel trägt die steuerfreien Umsätze nach § 19 Abs. 1 UStG (Kz 236, Zeile 48) nicht in die Umsatzsteuererklärung ein, weder im Wechseljahr noch in einem Jahr ganz unter § 19, für das die Erklärung wegen § 13b fällig ist; die Erklärung sagt das in beiden Fällen als Hinweis.",
   },
 ];
 
@@ -289,8 +302,7 @@ async function enterExpense(event: ExpenseEvent, parties: Parties, stored: Store
       unit: "Stk",
       unitPrice: item.unitPriceCent,
       vatRate: item.vatRate,
-      // Both reference years book their § 13b purchases at 19 %.
-      reverseChargeRate: 19,
+      reverseChargeRate: item.reverseChargeRate ?? STANDARD_VAT_RATE,
     });
   }
   const id = await createExpense({
@@ -337,6 +349,30 @@ async function enterExpense(event: ExpenseEvent, parties: Parties, stored: Store
     await addExpenseDiscount(id, day(event.discount.date));
     stored[`${event.id}.discount`] = (await getExpenseDiscount(id))?.amountCent ?? 0;
   }
+}
+
+/**
+ * The Gesamtumsatz of the year before, which a Kleinunternehmer's § 19 check reads from that year's payments: one
+ * other income without VAT on 31 December, the way a user who starts with Zettel in the new year can enter it.
+ */
+async function enterPreviousYearTurnover({ year, settings }: ReferenceYear): Promise<void> {
+  const previousYear = year - 1;
+  await createTransaction({
+    kind: "income",
+    paidAt: day(`${previousYear}-12-31`),
+    amountCent: settings.previousYear.gesamtumsatzCent,
+    vatRate: 0,
+    categoryId: null,
+    taxType: null,
+    periodYear: null,
+    periodQuarter: null,
+    booksInPriorYear: false,
+    paymentMethod: "bank",
+    counterparty: null,
+    description: `Gesamtumsatz ${previousYear}`,
+    notes: null,
+    pdfPath: null,
+  });
 }
 
 /** `paidFromPrivateAccount` has no field in Zettel: income tax stays out of the EÜR either way. */
@@ -390,6 +426,7 @@ function isKnownGap(mandant: Mandant, eventId: string): boolean {
  */
 export async function seedReferenceYear(reference: ReferenceYear): Promise<StoredTotals> {
   await applySettings(reference.settings);
+  if (reference.settings.kleinunternehmer) await enterPreviousYearTurnover(reference);
   const parties = new Parties();
   const invoiceIds = new Map<string, number>();
   const stored: StoredTotals = {};
