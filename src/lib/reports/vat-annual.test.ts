@@ -206,6 +206,14 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     expect(lineOf(ret, "761").amountCent).toBe(0);
   });
 
+  it("leaves the Besteuerungsart (Kz 133) empty for a year wholly under § 19", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    seedExpense(at(4, 1), 50_000, 0, "intra_eu");
+    const ret = await loadVatAnnualReturn(YEAR);
+    if (ret.kind !== "return") throw new Error("expected a return");
+    expect(ret.sections.flatMap((s) => s.lines).map((line) => line.kz)).not.toContain("133");
+  });
+
   it("names the day of the switch to Regelbesteuerung and the missing Kennzahl 236", async () => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(YEAR, 6, 1))}, 0)`);

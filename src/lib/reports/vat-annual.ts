@@ -196,10 +196,15 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     ...(input.switchedOn === null
       ? []
       : [{ ...entry("switchDate", "136", "Wechsel von der Kleinunternehmer-Regelung zur Regelbesteuerung", null, null), text: formatDate(input.switchedOn) }]),
-    {
-      ...entry("accounting", "133", "Die Steuer wurde berechnet nach", null, null),
-      text: vatAccounting === "cash" ? "vereinnahmten Entgelten" : "vereinbarten Entgelten",
-    },
+    // Zeile 19 stays empty for a year wholly under § 19 UStG (Anleitung zur Umsatzsteuererklärung, Zeile 19).
+    ...(input.kleinunternehmerOnly
+      ? []
+      : [
+          {
+            ...entry("accounting", "133", "Die Steuer wurde berechnet nach", null, null),
+            text: vatAccounting === "cash" ? "vereinnahmten Entgelten" : "vereinbarten Entgelten",
+          },
+        ]),
   ];
   const supplies: VatReturnLine[] = [
     entry("supplies19", "177", "Lieferungen und sonstige Leistungen zu 19 %", supplies19, taxAt(STANDARD_RATE, supplies19),
