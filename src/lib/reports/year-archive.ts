@@ -10,6 +10,7 @@ import { loadSettings } from "$lib/db/queries";
 import { ustvaXmlFileName } from "$lib/elster/ustva-xml";
 import { euerToCsv } from "./euer";
 import { buildEuerReport } from "./euer-load";
+import { loadProcedureDoc } from "./procedure-doc-load";
 import { loadUstvaPeriods, ustvaToCsv } from "./ustva";
 import { loadVatAnnualReturn, vatAnnualToCsv } from "./vat-annual";
 import { vatPeriodKind, vatPeriodsOfYear } from "./vat-period";
@@ -61,6 +62,7 @@ function contentsNote(year: number, createdAt: Date): string {
     `- Die Belege der Rechnungen und Ausgaben, die ${year} ausgestellt oder bezahlt wurden, in ihren Ordnern: PDFs, bei einer XRechnung auch die XML-Datei daneben, bei Ausgaben auch E-Rechnungen als XML und Fotos.`,
     `- Die Belege der Vorgänge, die in der Anlage EÜR ${year} zählen, im Ordner Vorgaenge.`,
     `- Die Übermittlungsprotokolle der Abgaben für ${year}.`,
+    "- Verfahrensdokumentation.md: die Verfahrensdokumentation (GoBD) in der Fassung vom Tag der Erstellung.",
     "",
     "Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei (prüfbar mit sha256sum -c).",
     "Fehlende-Dateien.txt gibt es nur, wenn ein Beleg nicht gefunden oder außerhalb des Dokumente-Ordners lag.",
@@ -84,12 +86,13 @@ function zmArchiveName({ period }: ZmReport): string {
 export async function loadYearArchive(year: number, createdAt: Date): Promise<YearArchive> {
   const { vatFilingPeriod } = await loadSettings();
   const periods = vatPeriodsOfYear(year, vatPeriodKind(vatFilingPeriod));
-  const [euer, ustvas, vatAnnualReturn, zms, files] = await Promise.all([
+  const [euer, ustvas, vatAnnualReturn, zms, files, procedureDoc] = await Promise.all([
     buildEuerReport(year),
     loadUstvaPeriods(periods),
     loadVatAnnualReturn(year),
     zmReportsOfYear(year),
     documentPaths(year),
+    loadProcedureDoc(createdAt),
   ]);
   return {
     texts: [
@@ -103,6 +106,7 @@ export async function loadYearArchive(year: number, createdAt: Date): Promise<Ye
         ? [{ name: `Umsatzsteuererklaerung_${year}.csv`, content: vatAnnualToCsv(vatAnnualReturn) }]
         : []),
       ...zms.map((report) => ({ name: zmArchiveName(report), content: zmToCsv(report) })),
+      { name: "Verfahrensdokumentation.md", content: procedureDoc },
     ],
     files,
   };

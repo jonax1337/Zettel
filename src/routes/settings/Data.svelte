@@ -3,6 +3,7 @@
   import BackupSection from "./BackupSection.svelte";
   import AutoBackupSection from "./AutoBackupSection.svelte";
   import IntegritySection from "./IntegritySection.svelte";
+  import ProcedureDocSection from "./ProcedureDocSection.svelte";
   import SandboxSection from "./SandboxSection.svelte";
   import CliSection from "./CliSection.svelte";
 </script>
@@ -14,6 +15,7 @@
   <BackupSection />
   <AutoBackupSection />
   <IntegritySection />
+  <ProcedureDocSection />
   <SandboxSection />
   <CliSection />
 </SettingsShell>

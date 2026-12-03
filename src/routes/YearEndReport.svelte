@@ -145,8 +145,8 @@
           Das Jahresarchiv ist eine ZIP-Datei mit der Anlage EÜR, den Voranmeldungen, der Umsatzsteuererklärung und den
           Zusammenfassenden Meldungen des Jahres als CSV, den PDFs der
           Rechnungen und Ausgaben, die {data.year} ausgestellt oder bezahlt wurden, den Belegen der Vorgänge, die in der Anlage EÜR
-          {data.year} zählen, und den Übermittlungsprotokollen der
-          Abgaben. Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei. Bewahre das Archiv getrennt vom Rechner auf;
+          {data.year} zählen, den Übermittlungsprotokollen der
+          Abgaben und der Verfahrensdokumentation (Markdown). Pruefsummen.sha256 nennt die SHA-256-Prüfsumme jeder Datei. Bewahre das Archiv getrennt vom Rechner auf;
           es ersetzt keine Datensicherung der Datenbank.
         </p>
       </div>

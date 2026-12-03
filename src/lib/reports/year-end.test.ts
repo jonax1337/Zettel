@@ -7,6 +7,8 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
   ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
 }));
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => "/docs") }));
+
 import { loadYearArchive } from "./year-archive";
 import { loadYearEndFacts } from "./year-end";
 
@@ -165,7 +167,10 @@ describe("loadYearArchive", () => {
       "UStVA/UStVA_2025-Q2.csv",
       "UStVA/UStVA_2025-Q3.csv",
       "UStVA/UStVA_2025-Q4.csv",
+      "Verfahrensdokumentation.md",
     ]);
+    expect(archive.texts.at(-1)?.content).toContain("# Verfahrensdokumentation nach GoBD");
+    expect(archive.texts[0].content).toContain("Verfahrensdokumentation.md");
     expect(archive.texts[0].content).toContain("Jahresarchiv 2025 aus Zettel, erstellt am 30.11.2026.");
     expect(archive.texts[0].content).toContain("Die Belege der Vorgänge, die in der Anlage EÜR 2025 zählen");
   });

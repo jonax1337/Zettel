@@ -1,32 +1,56 @@
-# Verfahrensdokumentation nach GoBD (Vorlage für Zettel)
+# Verfahrensdokumentation nach GoBD
 
-> **Hinweise zur Vorlage**
-> - Alles in `[eckigen Klammern]` ist von dir auszufüllen oder anzupassen, nicht zutreffende Abschnitte streichen.
+> **Hinweise**
+> - Dies ist die **Vorlage**. In Zettel erzeugt Einstellungen → Daten und Backup → „Verfahrensdokumentation erzeugen“ dieselbe Gliederung mit den Angaben vorausgefüllt, die Zettel aus Einstellungen und Daten kennt. Alles in `[eckigen Klammern]` ist von dir auszufüllen oder anzupassen, nicht zutreffende Abschnitte streichen.
 > - Zettel ist **nicht GoBD-zertifiziert**. Es gibt keine offizielle Zertifizierung von Buchhaltungssoftware durch die Finanzverwaltung. Zettel bietet technische Unterstützung (Änderungsprotokoll, Rechnungssiegel, Integritätsprüfung); die Ordnungsmäßigkeit hängt davon ab, wie du die Software einsetzt und organisierst.
-> - Diese Vorlage ist **keine Rechts- oder Steuerberatung**. Lass sie im Zweifel von deiner Steuerberatung prüfen.
+> - Diese Dokumentation ist **keine Rechts- oder Steuerberatung**. Lass sie im Zweifel von deiner Steuerberatung prüfen.
 
 ## 1. Allgemeine Beschreibung
 
-| | |
-|---|---|
-| Unternehmen / Inhaber | [Name, Rechtsform] |
+|  |  |
+| --- | --- |
+| Unternehmen / Inhaber | [Name] |
+| Rechtsform | [Rechtsform] |
 | Anschrift | [Straße, PLZ Ort] |
-| Steuernummer / USt-IdNr. | [Nummer] |
-| Besteuerung | [Kleinunternehmer (§ 19 UStG) / Regelbesteuerung, Soll- oder Istversteuerung] |
-| Gewinnermittlung | [EÜR / Bilanzierung] |
+| Steuernummer / USt-IdNr. | Steuernummer [Nummer]; USt-IdNr. [Nummer, falls vorhanden] |
+| Besteuerung | [Kleinunternehmer (§ 19 UStG) mit Zeiträumen / Regelbesteuerung, Soll- oder Istversteuerung; Voranmeldung monatlich oder vierteljährlich; mit oder ohne Dauerfristverlängerung] |
+| Einkunftsart | [Einkünfte aus selbständiger Arbeit / Gewerbebetrieb] |
+| Gewinnermittlung | Einnahmenüberschussrechnung (Anlage EÜR) |
 | Tätigkeit | [kurze Beschreibung der Leistungen] |
 | Verantwortlich für die Dokumentation | [Name] |
+| Stand dieser Fassung | [Datum] |
 | Gültig ab | [Datum] |
 
 **Eingesetzte Software**
 
 | Software | Zweck | Version | Einsatz seit |
-|---|---|---|---|
-| Zettel | Angebote, Rechnungen, Mahnungen, Ausgaben, Auswertungen | [Versionsnummer, z. B. 0.24.0] | [Datum] |
+| --- | --- | --- | --- |
+| Zettel | Angebote, Rechnungen, Mahnungen, Ausgaben, Auswertungen | [Versionsnummer] | [Datum] |
 | [Bank-Software / Online-Banking] | Zahlungseingänge, Kontoauszüge | [–] | [Datum] |
 | [Steuerberater-Schnittstelle, z. B. DATEV] | Übergabe der Buchungsdaten | [–] | [Datum] |
+| [weitere Software, z. B. Mail-Programm, Textverarbeitung, Mein ELSTER] | [Zweck] | [–] | [Datum] |
 
 Bei jedem Versionswechsel von Zettel die Tabelle und die Änderungshistorie (Abschnitt 6) ergänzen.
+
+**Genutzte Funktionen von Zettel**
+
+| Funktion | Genutzt | Datensätze |
+| --- | --- | --- |
+| Angebote | [ja / nein] | [Anzahl] |
+| Mahnungen | [ja / nein] | [Anzahl] |
+| Wiederkehrende Rechnungen | [ja / nein] | [Anzahl] |
+| Zeiterfassung | [ja / nein] | [Anzahl] |
+| Rechnungen und Ausgaben in Fremdwährung | [ja / nein] | [Anzahl] |
+| Bank-Abgleich (eingelesene Kontoumsätze) | [ja / nein] | [Anzahl] |
+| Saldenprüfung (eingelesene Kontoauszüge mit Salden) | [ja / nein] | [Anzahl] |
+| Skonto auf Ausgaben | [ja / nein] | [Anzahl] |
+| Wiederkehrende Ausgaben | [ja / nein] | [Anzahl] |
+| Vorgänge (sonstige Einnahmen und Ausgaben, Privat, Steuerzahlungen) | [ja / nein] | [Anzahl] |
+| Pauschalen | [ja / nein] | [Anzahl] |
+| Anlageverzeichnis (Anlagen und AfA) | [ja / nein] | [Anzahl] |
+| Abgabevermerke (UStVA, Anlage EÜR, Umsatzsteuererklärung, ZM) | [ja / nein] | [Anzahl] |
+
+Zettel trägt hier ein, was in den Daten vorkommt. Abschnitte zu Funktionen, die du nicht nutzt, kannst du streichen.
 
 ## 2. Anwenderdokumentation
 
@@ -34,23 +58,30 @@ Bei jedem Versionswechsel von Zettel die Tabelle und die Änderungshistorie (Abs
 
 1. **Angebot** (`AN-JJJJ-NNNN`): wird als PDF/A-3 erzeugt. Angebote können in eine Rechnung umgewandelt werden.
 2. **Rechnung als Entwurf**: Positionen, Kunde und Konditionen erfassen. Ein Entwurf trägt nur einen Platzhalter (`Entwurf #xxxx`) und noch keine Rechnungsnummer. Entwürfe dürfen frei geändert und gelöscht werden. „PDF-Vorschau“ zeigt einen Entwurf als PDF mit dem Aufdruck „ENTWURF“; sie ist kein Beleg (siehe 3.2).
-3. **Rechnung ausstellen** (Versand oder PDF-Erzeugung): Erst jetzt wird die fortlaufende Rechnungsnummer (`RE-JJJJ-NNNN`) vergeben, das PDF erzeugt und die Rechnung **versiegelt** (siehe 3.5). Ab hier ist sie nicht mehr änderbar, außer über „Zurück zu Entwurf“ (nur für versendete Rechnungen ohne erfasste Zahlung und ohne Stornorechnung; die Rechnung behält ihre Nummer, der Schritt wird versiegelt und protokolliert, siehe 3.3).
+3. **Rechnung ausstellen** (Versand oder PDF-Erzeugung): Erst jetzt wird die fortlaufende Rechnungsnummer vergeben, das PDF erzeugt und die Rechnung **versiegelt** (siehe 3.5). Ab hier ist sie nicht mehr änderbar, außer über „Zurück zu Entwurf“ (nur für versendete Rechnungen ohne erfasste Zahlung und ohne Stornorechnung; die Rechnung behält ihre Nummer, der Schritt wird versiegelt und protokolliert, siehe 3.3).
 4. **Versand**: [per E-Mail aus dem Mailprogramm / per Post / Download aus Zettel]. Zettel setzt den Versendet-Zeitpunkt beim Ausstellen, nicht erst, wenn die E-Mail im Mailprogramm tatsächlich abgeschickt wird (Zettel übergibt nur PDF und Empfänger an das Mailprogramm). [Wie du den tatsächlichen Versand nachweist, z. B. gesendete E-Mail im Mail-Archiv.]
 5. **Zahlung**: Zahlungseingänge werden je Rechnung erfasst (Datum, Betrag), von Hand oder aus dem Kontoauszug (2.3). Teilzahlungen sind möglich; die Rechnung gilt erst bei vollständiger Zahlung als bezahlt.
 6. **Mahnung** (`MA-JJJJ-NNNN`): bei Zahlungsverzug erzeugt Zettel eine Mahnung als PDF zur Rechnung.
 7. **Korrektur / Storno**: Fehler in einer ausgestellten Rechnung werden nicht durch Ändern, sondern durch eine **Stornorechnung** (Gutschrift mit Bezug auf die Originalrechnung) und eine neue Rechnung korrigiert. [Ergänzen: eigener Ablauf bei Stornos, z. B. Rücksprache mit dem Kunden.]
 
-Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CII-XML) für Behörden mit Leitweg-ID].
+Rechnungsformat: PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML (Profil EN 16931); für Behörden mit Leitweg-ID zusätzlich XRechnung (CII-XML). [Abweichungen, z. B. nur PDF ohne XML an Privatkunden]
+
+Weitere Wege zu einer Rechnung:
+
+- **Wiederkehrende Rechnungen**: Eine Vorlage (Kunde, Rhythmus, Positionen) erzeugt auf deinen Klick einen Rechnungsentwurf, nie von selbst. Die Rechnung entsteht erst beim Ausstellen wie oben. Die Vorlage selbst steht nicht im Änderungsprotokoll, die erzeugten Rechnungen schon.
+- **Zeiterfassung**: Die Abrechnung legt zuerst einen Rechnungsentwurf an und ordnet ihm die Zeiteinträge zu; ein Eintrag lässt sich nicht doppelt abrechnen. Einträge werden erst frei, wenn der Entwurf gelöscht oder verworfen wird. Zeiteinträge und Projekte stehen nicht im Änderungsprotokoll.
+- **Fremdwährung**: Eine Rechnung in Fremdwährung trägt Währung und Wechselkurs; Zettel speichert den Eurobetrag beim Ausstellen und ändert ihn danach nicht mehr. Auswertungen und der DATEV-Export nehmen diesen Wert.
 
 ### 2.2 Eingangsrechnungen und Ausgaben
 
 - Eingangsrechnungen werden als Ausgabe erfasst (Lieferant, Datum, Beträge, Positionen) und das Original importiert: PDF, E-Rechnung als XML oder Foto bzw. Scan. Zettel legt es unter `Eingangsrechnungen/<Lieferant>/` ab.
-- ZUGFeRD-/Factur-X-Rechnungen und reine XML-E-Rechnungen (XRechnung/CII, UBL) werden beim Import ausgelesen. Bei PDFs ohne XML, Fotos und Scans werden Datum, Betrag, Rechnungsnummer und Lieferant als Vorschlag erkannt (bei Fotos und Scans über die Texterkennung des Betriebssystems) und von dir geprüft.
-- Belege, die noch nicht erfasst sind, landen im Eingangsordner `Eingang/` unter dem Dokumente-Root, etwa vom Handy über einen synchronisierten Ordner. Die Ausgabenliste zeigt sie als „zu erfassen“; nach dem Erfassen verschiebt Zettel die Datei nach `Eingangsrechnungen/<Lieferant>/`, Fehlgriffe nach `Eingang/Aussortiert/`. [Wie Papierbelege digitalisiert werden, wer sie prüft und ob und wann Papieroriginale vernichtet werden.]
-- Regelmäßige Kosten (Miete, Abos) werden als **wiederkehrende Ausgabe** angelegt; Zettel erzeugt die einzelne Ausgabe nur auf deinen Klick oder beim Zuordnen des Kontoumsatzes, mit der Dauerrechnung oder dem Vertrag als Beleg.
+- ZUGFeRD-/Factur-X-Rechnungen und reine XML-E-Rechnungen (XRechnung/CII, UBL) werden beim Import ausgelesen. Bei PDFs ohne XML, Fotos und Scans werden Datum, Betrag, Rechnungsnummer und Lieferant als Vorschlag erkannt (bei Fotos und Scans über die Texterkennung des Betriebssystems, lokal) und von dir geprüft. Bei Gutschriften und Rechnungen in fremder Währung übernimmt Zettel die Beträge nicht.
+- Belege, die noch nicht erfasst sind, landen im Eingangsordner `Eingang/` unter dem Dokumente-Root, etwa vom Handy über einen synchronisierten Ordner. Die Ausgabenliste zeigt sie als „zu erfassen“; nach dem Erfassen verschiebt Zettel die Datei nach `Eingangsrechnungen/<Lieferant>/`, Fehlgriffe nach `Eingang/Aussortiert/`. Gelöscht wird nichts. [Wie Papierbelege digitalisiert werden, wer sie prüft und ob und wann Papieroriginale vernichtet werden.]
+- Regelmäßige Kosten (Miete, Abos) werden als **wiederkehrende Ausgabe** angelegt; Zettel erzeugt die einzelne Ausgabe nur auf deinen Klick oder beim Zuordnen des Kontoumsatzes, mit der Dauerrechnung oder dem Vertrag als Beleg. Die Vorlage steht nicht im Änderungsprotokoll, die erzeugten Ausgaben schon.
 - Der Originalbeleg ist maßgeblich, nicht die erfassten Felder; bei einer reinen XML-E-Rechnung ist das die XML-Datei.
 - Zahlungen werden je Ausgabe erfasst (Datum, Betrag, Bank oder bar), von Hand oder aus dem Kontoauszug (2.3). Teilzahlungen sind möglich; die Ausgabe gilt erst bei vollständiger Zahlung als bezahlt, und die Anlage EÜR zählt jede Zahlung an ihrem Tag. Eine Ausgabe mit Zahlungen ist nicht mehr änderbar, bis die Zahlungen entfernt sind.
 - Zieht ein Lieferant Skonto ab, wird der offene Rest einer teilbezahlten Ausgabe als **Skonto** ausgebucht (Datum, Betrag); die Ausgabe gilt dann als bezahlt. Der Skonto ist keine Zahlung: Die Anlage EÜR zählt weiter nur die Zahlungen, die Vorsteuer sinkt um seinen Steueranteil in der Voranmeldung des Skontodatums (§ 17 UStG). Solange ein Skonto besteht, lassen sich die Zahlungen der Ausgabe nicht ändern; bei Reverse Charge bucht Zettel keinen Skonto aus.
+- Bei einer Ausgabe wählst du, wie die Umsatzsteuer läuft: Steuer auf der Rechnung, § 13b UStG (Leistung aus der EU oder dem Drittland) oder innergemeinschaftlicher Erwerb. Zettel überträgt das in die Voranmeldung (2.4).
 - Prüfung und Freigabe: [wer, wann, z. B. wöchentlich].
 - Geld ohne Rechnung wird als **Vorgang** erfasst (Finanzen → Vorgänge): sonstige Einnahmen und Ausgaben ohne Kunden oder Lieferanten, Privatentnahmen und -einlagen, Zahlungen an das und Erstattungen vom Finanzamt, jeweils per Bank oder bar. Jeder Vorgang trägt eine Nummer `VG-…`, die auch im DATEV-Export als Belegfeld steht. Zu einem Vorgang lässt sich ein Beleg anhängen (PDF, E-Rechnung als XML oder Foto, z. B. Kassenbon oder Steuerbescheid): Zettel kopiert die Datei beim Speichern in `Vorgaenge/<Jahr der Zahlung>/` und überschreibt dort nie etwas; wird der Vorgang gelöscht oder der Beleg ersetzt oder entfernt, bleibt die Datei liegen. Der Jahresabschluss weist darauf hin, wenn sonstige Einnahmen oder Ausgaben eines Jahres keinen Beleg haben; Privatbewegungen und Steuerzahlungen brauchen keinen. [Wo Belege liegen, die nicht in Zettel hängen, z. B. Kontoauszug; wann ein Eigenbeleg angefertigt wird.]
 - Beträge ohne Beleg und ohne Zahlung vom Geschäftskonto werden als **Pauschale** erfasst (Vorgänge → Pauschalen): Homeoffice-Tagespauschale, Jahrespauschale fürs Arbeitszimmer, Verpflegungsmehraufwand, Fahrten mit dem Privatwagen, Entfernungspauschale sowie private Nutzung und Wege mit dem Firmenwagen. Zettel rechnet den Betrag aus Tagen, Monaten oder Kilometern mit den Sätzen des Jahres und speichert ihn; jede Pauschale trägt eine Nummer `PA-…`. Die Aufzeichnungen dazu liegen außerhalb von Zettel: [z. B. Kalender für Homeoffice-Tage, Reisekostenaufstellung, Fahrtenliste, Bruttolistenpreis aus dem Kaufvertrag].
@@ -63,11 +94,19 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 - Jede Zuordnung, jedes Lösen und jede Markierung erscheint im Änderungsprotokoll (3.4). Offene Umsätze nennt die Aufgabenliste der Übersicht.
 - Nicht zuordenbare Zahlungen: [Vorgehen, z. B. Rückfrage beim Kunden, Eigenbeleg].
 
-### 2.4 Auswertungen und Übergabe an die Steuerberatung
+### 2.4 Steuerauswertungen und Übergabe an die Steuerberatung
 
-- Umsatzsteuer-Voranmeldung, Einnahmen-/Ausgabenübersicht, DATEV-Export (Format 700): [Zeitpunkt, Empfänger, Übertragungsweg].
+- Zettel bereitet die Steuerangaben vor: Umsatzsteuer-Voranmeldung (UStVA, je Monat oder Quartal), Anlage EÜR, Umsatzsteuererklärung (Ausfüllhilfe) und Zusammenfassende Meldung (ZM) für innergemeinschaftliche Leistungen. Die Zahlen kommen aus den erfassten Rechnungen, Ausgaben, Vorgängen, Pauschalen und Anlagen; bei einem Wechsel der Besteuerung gilt je Beleg der Status zu seinem Datum (Kleinunternehmer-Zeiträume, Abschnitt 1).
+- Eine Dauerfristverlängerung verschiebt jede Voranmeldung um einen Monat. Wer monatlich abgibt, meldet dann bis 10. Februar eine Sondervorauszahlung an; Zettel schlägt den Betrag vor, die Anmeldung wird wie eine Voranmeldung vermerkt, die Dezember-Voranmeldung rechnet sie an.
+- Die Aufgabenliste der Übersicht nennt fällige Voranmeldungen, ZM und Berichtigungen mit Termin. Sie erinnert nur; die Abgabe löst Zettel nicht aus.
+- DATEV-Export (Format 700) und weitere Exporte: [Zeitpunkt, Empfänger, Übertragungsweg].
 - Die elektronische Übermittlung an das Finanzamt (ELSTER) erfolgt **außerhalb** von Zettel: in Mein ELSTER, für die Umsatzsteuer-Voranmeldung auf Wunsch per XML-Import aus Zettel.
-- Jede abgegebene Voranmeldung wird in Zettel vermerkt (UStVA → Abgabe vermerken): Datum, Weg, Transferticket, Übermittlungsprotokoll (PDF unter `Steuer/UStVA/<Jahr>/` im Dokumente-Ordner) und die abgegebenen Kennzahlen. Vermerke sind unveränderlich und stehen im Änderungsprotokoll; eine Berichtigung ist ein weiterer Vermerk. Für die Anlage EÜR und die Umsatzsteuererklärung gilt dasselbe (Abgabe vermerken im jeweiligen Bericht, Protokolle unter `Steuer/EUER/<Jahr>/` und `Steuer/USt/<Jahr>/`), ebenso für die Anmeldung der Sondervorauszahlung bei Dauerfristverlängerung (UStVA, Protokolle unter `Steuer/UStVA/<Jahr>/`) und für die Zusammenfassende Meldung (ZM, Protokolle unter `Steuer/ZM/<Jahr>/`). [Wer vermerkt, wann (z. B. am Tag der Abgabe).]
+- Jede abgegebene Voranmeldung wird in Zettel vermerkt (UStVA → Abgabe vermerken): Datum, Weg, Transferticket, Übermittlungsprotokoll (PDF unter `Steuer/UStVA/<Jahr>/` im Dokumente-Ordner) und die abgegebenen Kennzahlen. Vermerke sind unveränderlich und stehen im Änderungsprotokoll; eine Berichtigung ist ein weiterer Vermerk. Für die Anlage EÜR und die Umsatzsteuererklärung gilt dasselbe (Abgabe vermerken im jeweiligen Bericht, Protokolle unter `Steuer/EUER/<Jahr>/` und `Steuer/USt/<Jahr>/`), ebenso für die Anmeldung der Sondervorauszahlung (UStVA, Protokolle unter `Steuer/UStVA/<Jahr>/`) und für die ZM (Protokolle unter `Steuer/ZM/<Jahr>/`). Ändern sich die Werte eines Zeitraums nach der Abgabe, weisen Bericht und Aufgabenliste darauf hin. [Wer vermerkt, wann (z. B. am Tag der Abgabe).]
+
+### 2.5 Jahresabschluss und Jahresarchiv
+
+- Auswertungen → Jahresabschluss zeigt für ein Jahr, was vor der Anlage EÜR erledigt sein sollte: Kontoumsätze eingelesen und zugeordnet (mit Saldenprüfung), keine Entwürfe, jede Ausgabe mit Beleg, Voranmeldungen vermerkt und unverändert, keine Hinweise der Anlage EÜR, die Abgabe vermerkt. Offene Punkte sind zu klären oder zu begründen: [wer, Nachweis].
+- „Jahresarchiv speichern“ legt eine ZIP-Datei an: Anlage EÜR, Voranmeldungen, Umsatzsteuererklärung und ZM als CSV, die Belege der Rechnungen, Ausgaben und Vorgänge des Jahres, die Übermittlungsprotokolle, **diese Verfahrensdokumentation in der Fassung zum Zeitpunkt der Erstellung** und eine SHA-256-Prüfsumme je Datei. Das Archiv ist nach dem Speichern an einem getrennten Ort abzulegen: [Ablageort].
 
 ## 3. Technische Systemdokumentation
 
@@ -75,16 +114,27 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 - Zettel ist eine **lokale Desktop-Anwendung** (Windows / macOS / Linux). Es gibt keinen Server und keine Cloud; die Daten verlassen den Rechner nur durch Aktionen, die du auslöst (E-Mail-Versand, Backup in einen Cloud-Ordner, Export).
 - Daten liegen in einer **SQLite-Datenbank** im Anwendungsdatenordner (Windows: `%APPDATA%\digital.laux.zettel\`, macOS: `~/Library/Application Support/digital.laux.zettel/`, Linux: Datenbanken in `~/.config/digital.laux.zettel/`, übrige App-Daten wie `sandbox.flag`, `tenants.json` und `pending_restore/` in `~/.local/share/digital.laux.zettel/`).
-- Belege (PDF) liegen im Dokumentenordner `<Dokumente-Root>/{Rechnungen,Angebote,Mahnungen,Eingangsrechnungen,Vorgaenge,Backups}/`. Der Root ist `<Dokumente>/Zettel` (Standard), `<Dokumente>/Zettel-Sandbox` (Sandbox) bzw. `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>` (eigener Mandant); `<Dokumente>` ist der Ordner „Dokumente“ des Betriebssystems (unter Windows folgt er einer Umleitung nach OneDrive). [Tatsächlicher Pfad auf dem eingesetzten Rechner: ___]
+- Belege liegen im Dokumentenordner `<Dokumente-Root>/{Rechnungen,Angebote,Mahnungen,Eingangsrechnungen,Eingang,Vorgaenge,Steuer,Backups}/`. Der Root ist `<Dokumente>/Zettel` (Standard), `<Dokumente>/Zettel-Sandbox` (Sandbox) bzw. `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>` (eigener Mandant); `<Dokumente>` ist der Ordner „Dokumente“ des Betriebssystems (unter Windows folgt er einer Umleitung nach OneDrive). Tatsächlicher Pfad auf dem eingesetzten Rechner: [___] (die erzeugte Fassung trägt ihn ein).
 - Eingesetzter Rechner: [Gerät, Betriebssystem, Speicherort der Daten, Festplattenverschlüsselung ja/nein].
 
-### 3.2 Belegformate
+### 3.2 Belegformate und Nummern
 
 - Ausgangsrechnungen: PDF/A-3 mit eingebettetem maschinenlesbarem XML (ZUGFeRD/Factur-X, Profil EN 16931) oder XRechnung 3.0 (CII). Bei ZUGFeRD/Factur-X ist das PDF das archivierte Original. Bei XRechnung ist die `.xml` das Original, das PDF nur eine Darstellung; die versendete Datei bleibt aufbewahrt (ein späterer erneuter Export liest Leitweg-ID und E-Mail des Kunden aus den dann aktuellen Kundendaten und kann abweichen).
-- Eingehende reine XML-E-Rechnungen (z. B. XRechnung) kann Zettel prüfen, aber nicht als Ausgabe importieren; sie werden außerhalb von Zettel archiviert: [Ablageort].
+- Eingehende reine XML-E-Rechnungen (XRechnung, CII, UBL) liest Zettel beim Erfassen einer Ausgabe aus; die XML-Datei bleibt als Original unter `Eingangsrechnungen/<Lieferant>/`.
 - Die „PDF-Vorschau“ eines Entwurfs ist kein Beleg: kein XML, kein PDF/A, kein Zahlungs-QR-Code, keine Nummer, nicht archiviert und nicht im Änderungsprotokoll oder in der Siegelkette. Die Datei liegt im Cache-Ordner der App (Windows `%LOCALAPPDATA%\digital.laux.zettel\pdf-preview\`, macOS `~/Library/Caches/digital.laux.zettel/pdf-preview/`, Linux `~/.cache/digital.laux.zettel/pdf-preview/`), wird je Dokument überschrieben und beim Start und Beenden der App sowie bei „Daten löschen“ gelöscht.
 - Beträge werden als ganze Cent gespeichert (keine Rundungsfehler durch Fließkommazahlen).
-- Die Rechnungsnummern sind fortlaufend und lückenlos; Entwürfe verbrauchen keine Nummer.
+- Die Rechnungsnummern sind fortlaufend und lückenlos; Entwürfe verbrauchen keine Nummer. Eingestellte Nummernkreise:
+
+| Beleg | Format | Beispiel |
+| --- | --- | --- |
+| Rechnungen | `RE-{YYYY}-{NNNN}` | `RE-2026-0001` |
+| Angebote | `AN-{YYYY}-{NNNN}` | `AN-2026-0001` |
+| Ausgaben | `EX-{YYYY}-{NNNN}` | `EX-2026-0001` |
+| Mahnungen | `MA-{YYYY}-{NNNN}` | `MA-2026-0001` |
+| Lieferanten | `L-{NNNN}` | `L-0001` |
+| Kunden | `K-NNNN` (fest) | `K-0001` |
+| Vorgänge, Pauschalen, Anlagen | `VG-NNNN`, `PA-NNNN`, `AV-NNNN` (fest) | `VG-0001` |
+
 - Zettel kann erzeugte E-Rechnungen mit dem KoSIT-Validator prüfen (Auswertungen → „E-Rechnung prüfen“ bzw. „Validieren“ im Rechnungsdetail).
 
 ### 3.3 Unveränderbarkeit ausgestellter Rechnungen
@@ -96,9 +146,8 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.4 Änderungsprotokoll (Audit-Log)
 
-- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Angeboten, Positionen, Zahlungen, Mahnungen, Ausgaben mit ihren Zahlungen und Skonti, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten, Kontoumsätzen und Kontoauszug-Salden in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte.
-- Nicht protokolliert werden die Vorlagen wiederkehrender Rechnungen und Ausgaben (Vorlagen, keine Belege; die daraus erzeugten Rechnungen und Ausgaben stehen im Protokoll) und die Zeiterfassung (Vorstufe der Abrechnung: danach halten die Rechnung und ihr Siegel die abgerechneten Werte fest, und das Freigeben von Zeiteinträgen einer stornierten Rechnung trägt Zettel selbst ins Protokoll ein). Änderungen an Angeboten stehen erst ab Version 0.28 im Protokoll.
-- Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`cli/zettel.py`) vollständig.
+- Datenbank-Trigger schreiben jede Änderung (Anlegen, Ändern, Löschen) an Rechnungen, Positionen, Zahlungen, Mahnungen, Ausgaben mit ihren Zahlungen und Skonti, Kunden, Lieferanten, Einstellungen, Kleinunternehmer-Status, Ausgabenkategorien, Vorgängen, Pauschalen, Anlagen, Bankkonten, Kontoumsätzen und Kontoauszug-Salden in die Tabelle `audit_log`: Zeitpunkt, Tabelle, Datensatz, Aktion, alte und neue Werte. Nicht protokolliert werden Zeiteinträge und die Vorlagen für wiederkehrende Rechnungen und Ausgaben; die daraus erzeugten Rechnungen und Ausgaben stehen im Protokoll.
+- Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`zettel-cli`) vollständig.
 - Die Tabelle ist **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen von Protokollzeilen (Schutz vor Versehen und Fehlern der App, nicht vor gezielten Eingriffen in die Datenbank, siehe 3.5).
 - Daten löschen („Gefahrenbereich“) entfernt das Protokoll nicht; gelöschte ausgestellte Rechnungen bleiben darin sichtbar.
 - Eine Teil-Wiederherstellung aus einem Backup (4.3) wird als ein Eintrag `restore` protokolliert.
@@ -118,7 +167,8 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 3.7 Schnittstellen und Exporte
 
-- Export: DATEV-Buchungsstapel (CSV), UStVA-, Anlage-EÜR-, Umsatzsteuererklärungs- und ZM-Auswertung (CSV), UStVA als XML für Mein ELSTER, Änderungsprotokoll (CSV), XRechnung-XML, Backup-ZIP, Jahresarchiv (ZIP mit Auswertungen, Belegen und Übermittlungsprotokollen eines Jahres und einer SHA-256-Prüfsumme je Datei; Auswertungen → Jahresabschluss).
+- Export: DATEV-Buchungsstapel (CSV), UStVA-, Anlage-EÜR-, Umsatzsteuererklärungs- und ZM-Auswertung (CSV), UStVA als XML für Mein ELSTER, Änderungsprotokoll (CSV), XRechnung-XML, Backup-ZIP, Jahresarchiv (2.5) und diese Verfahrensdokumentation (Markdown; Einstellungen → Daten und Backup).
+- Kommandozeile: `zettel-cli` steuert dieselbe Datenbank ohne die App (Rechnungen, Angebote, Mahnungen, Kunden) und führt Siegel und Änderungsprotokoll nach denselben Regeln. [Falls genutzt: wofür, durch wen]
 - Versand per E-Mail: Zettel übergibt PDF und Empfänger an das lokale Mail-Programm (kein SMTP, keine Kopie der Nachricht in Zettel). Die versendete E-Mail archivierst du im Mail-Programm (Aufbewahrung siehe 4.2).
 - Maschinelle Auswertbarkeit für Betriebsprüfungen (Datenzugriff Z1–Z3): [Vorgehen, z. B. Export als CSV/DATEV und Herausgabe der PDF-Belege auf Datenträger].
 
@@ -126,9 +176,9 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 4.1 Datensicherung
 
-- Zettel erstellt auf Wunsch ein **Backup** (ZIP mit Datenbank-Snapshot, allen Beleg-PDFs und Manifest). [Automatisch alle ___ Tage / manuell jeweils ___.]
-- Backups können mit einem Passwort **verschlüsselt** werden (AES-256-GCM, Schlüsselableitung Argon2id). Es wird kein Passwort gespeichert; **ohne Passwort ist ein verschlüsseltes Backup unbrauchbar**. Passwort ablegen: [Passwortmanager / Tresor].
-- Speicherorte: lokal `<Dokumente-Root>/Backups/` (siehe 3.1) und zusätzlich [externe Festplatte / verschlüsselter Cloud-Ordner / NAS]. Mindestens eine Kopie liegt außerhalb des Rechners.
+- Zettel erstellt auf Wunsch ein **Backup** (ZIP mit Datenbank-Snapshot, den Belegen aus `Rechnungen`, `Angebote`, `Mahnungen`, `Eingangsrechnungen`, `Vorgaenge` und `Steuer` sowie Manifest). [Automatisch alle ___ Tage / manuell jeweils ___.] Das automatische Backup (Einstellungen → Daten und Backup) legt einen rotierenden Wochen-Snapshot `auto-<Wochentag>.zip` an, unverschlüsselt. Zusätzlich sind manuelle Backups möglich.
+- Manuelle Backups können mit einem Passwort **verschlüsselt** werden (AES-256-GCM, Schlüsselableitung Argon2id). Es wird kein Passwort gespeichert; **ohne Passwort ist ein verschlüsseltes Backup unbrauchbar**. Passwort ablegen: [Passwortmanager / Tresor].
+- Speicherorte: lokal `<Dokumente-Root>/Backups/` (siehe 3.1), und zusätzlich [externe Festplatte / verschlüsselter Cloud-Ordner / NAS]. Mindestens eine Kopie liegt außerhalb des Rechners.
 - Prüfung: [vierteljährlich] ein Backup testweise wiederherstellen (am besten im Sandbox-Modus von Zettel) und die Integritätsprüfung durchführen.
 
 ### 4.2 Aufbewahrung
@@ -136,7 +186,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 *Keine Rechtsberatung — Fristen im Einzelfall mit Steuerberater abstimmen.*
 
 | Unterlagen | Frist |
-|---|---|
+| --- | --- |
 | Buchungsbelege, z. B. Ausgangs- und Eingangsrechnungen | 8 Jahre¹ |
 | Bücher, Aufzeichnungen (auch die Zettel-Datenbank und DATEV-Exporte), Jahresabschlüsse, Inventare, Verfahrensdokumentation | 10 Jahre |
 | Empfangene und abgesandte Handels- und Geschäftsbriefe (z. B. Angebote, Mahnungen, versendete E-Mails) | 6 Jahre |
@@ -144,7 +194,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 ¹ § 147 Abs. 3 AO in der Fassung des Bürokratieentlastungsgesetzes IV; gilt für Unterlagen, deren Aufbewahrungsfrist am 1.1.2025 noch nicht abgelaufen war.
 
 - Die Frist beginnt mit Ende des Kalenderjahres, in dem der Beleg entstanden ist. Sie läuft nicht ab, solange die Steuer, für die die Unterlagen von Bedeutung sind, noch festgesetzt werden kann, z. B. bei laufender Betriebsprüfung (Ablaufhemmung, § 147 Abs. 3 Satz 5 AO).
-- Die Verfahrensdokumentation wird so lange aufbewahrt wie die Unterlagen, auf die sie sich bezieht, auch in älteren Fassungen.
+- Die Verfahrensdokumentation wird so lange aufbewahrt wie die Unterlagen, auf die sie sich bezieht, auch in älteren Fassungen. Das Jahresarchiv (2.5) legt die jeweils gültige Fassung mit ab.
 - Während der Frist werden Daten und Belege **nicht gelöscht**. Die Funktion „Daten löschen“ in Zettel wird für Echtdaten nicht benutzt.
 - Lesbarkeit: Backups und PDF/A-Belege werden [jährlich] auf Lesbarkeit geprüft. Bei einem Datenträger- oder Systemwechsel werden Daten vollständig migriert.
 
@@ -159,7 +209,7 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 
 ### 4.4 Programmaktualisierungen
 
-- Zettel prüft auf Updates (signiert) und installiert sie nach Bestätigung. [Update-Kanal stabil / Beta.]
+- Zettel prüft auf Updates (signiert) und installiert sie nach Bestätigung. [Update-Kanal stabil / Beta].
 - Vor einem Update: aktuelles Backup erstellen. Nach einem Update: Version in Abschnitt 1 eintragen und die Integritätsprüfung ausführen.
 - Datenbank-Migrationen laufen automatisch beim Start. Wirkung auf die Dokumentation: siehe CHANGELOG.md.
 
@@ -168,21 +218,24 @@ Rechnungsformat: [PDF/A-3 mit eingebettetem ZUGFeRD/Factur-X-XML / XRechnung (CI
 ### 5.1 Regelmäßige Kontrollen
 
 | Kontrolle | Rhythmus | Verantwortlich | Nachweis |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Integritätsprüfung durchführen, Meldungen klären | [monatlich und vor jeder Übergabe an die Steuerberatung] | [Name] | [Notiz/Ablage] |
 | Letzten Prüfstand festhalten: Ergebnis der Integritätsprüfung (Anzahl Siegel/Rechnungen) und Siegel-Hash der zuletzt ausgestellten Rechnung (Rechnungsdetail → Änderungsverlauf, erste 12 Zeichen) notieren und getrennt vom Rechner ablegen | [monatlich] | [Name] | [Notiz/Ablage] |
 | Lückenlose Rechnungsnummern prüfen (Rechnungsliste) | [vierteljährlich] | [Name] | [Notiz/Ablage] |
 | Offene Posten und Zahlungseingänge abgleichen | [wöchentlich] | [Name] | [Notiz/Ablage] |
+| Kontoauszüge eingelesen, Saldenprüfung ohne Meldung | [monatlich] | [Name] | [Notiz/Ablage] |
+| Eingangsordner leer, Eingangsrechnungen vollständig erfasst | [monatlich] | [Name] | [Notiz/Ablage] |
+| Abgabevermerke der Voranmeldungen vollständig | [monatlich] | [Name] | [Notiz/Ablage] |
 | Backup erstellt und extern abgelegt | [wöchentlich] | [Name] | [Backup-Dateiname/Datum] |
 | Wiederherstellungstest | [vierteljährlich] | [Name] | [Protokoll] |
-| Erfassung der Eingangsrechnungen vollständig | [monatlich] | [Name] | [Notiz/Ablage] |
+| Jahresabschluss durchgehen, Jahresarchiv speichern und ablegen | [jährlich] | [Name] | [Archivdatei] |
 
 Auffälligkeiten (z. B. Meldung der Integritätsprüfung) werden mit Datum, Ursache und Maßnahme hier oder in [Ablageort] festgehalten.
 
 ### 5.2 Zugriffsschutz
 
 - Der Rechner ist durch [Anmeldepasswort / PIN / Biometrie] geschützt, die Bildschirmsperre aktiviert sich nach [Minuten]. Die Festplatte ist [verschlüsselt: BitLocker / FileVault / LUKS].
-- Zettel selbst kennt keine Benutzerverwaltung; der Zugriff auf die Daten entspricht dem Zugriff auf das Benutzerkonto des Betriebssystems. [Nur der Inhaber nutzt das Konto / weitere Personen: ___ mit eigenem Konto.]
+- Zettel selbst kennt keine Benutzerverwaltung; der Zugriff auf die Daten entspricht dem Zugriff auf das Benutzerkonto des Betriebssystems. [Nur der Inhaber nutzt das Konto / weitere Personen: ___ mit eigenem Konto].
 - Betriebssystem und Virenschutz werden aktuell gehalten: [Verfahren].
 - Backup-Passwörter und Zugänge werden getrennt vom Rechner aufbewahrt.
 
@@ -194,7 +247,7 @@ Auffälligkeiten (z. B. Meldung der Integritätsprüfung) werden mit Datum, Ursa
 ## 6. Änderungshistorie der Dokumentation
 
 | Datum | Version der Dokumentation | Änderung | Zettel-Version | Bearbeiter |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | [Datum] | 1.0 | Erstfassung | [Version] | [Name] |
 | [Datum] | [1.1] | [z. B. neues Backup-Ziel] | [Version] | [Name] |
 
