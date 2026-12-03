@@ -133,6 +133,8 @@ describe("a Skonto after the switch to the Kleinunternehmer rule", () => {
     if (annual.kind !== "return") throw new Error("expected a return");
     expect(annual).toMatchObject({ kleinunternehmerOnly: true, remainingCent: 38, prepaymentsCent: 38, balanceCent: 0 });
     expect(annual.sections.flatMap((s) => s.lines).find((line) => line.kz === "320")!.amountCent).toBe(-38);
+    // § 18 Abs. 4a UStG asks for the § 19 Umsätze only in a return for tax on purchases.
+    expect(annual.hints.join(" ")).not.toContain("236");
   });
 
   it("files nothing for the year without the discount", async () => {

@@ -1,5 +1,5 @@
 import { isRunning } from "$lib/dashboard/period";
-import type { UstvaReport, UstvaRow, UstvaSummary } from "$lib/reports/ustva";
+import { recipientTaxOf, type LoadedUstva, type UstvaReport, type UstvaRow } from "$lib/reports/ustva";
 import { vatPeriodSpan } from "$lib/reports/vat-period";
 
 export function isEmptyUstvaRow(row: UstvaRow): boolean {
@@ -20,11 +20,14 @@ export function payableLabel(payableCent: number, running: boolean): string {
 }
 
 /**
- * What a Kleinunternehmer who has to file the period (§ 18 Abs. 4a UStG) enters himself: Zettel does not fill
- * Kennzahl 48 with his Umsätze nach § 19 Abs. 1 UStG.
+ * What the user enters himself: Zettel does not fill Kennzahl 48 with the Umsätze nach § 19 Abs. 1 UStG. They belong
+ * in the Voranmeldung a Kleinunternehmer files for tax on purchases (§ 18 Abs. 4a UStG), and in the one of a period
+ * the status changed in. A Kleinunternehmer whose only figure is Vorsteuer a Skonto takes back (§ 17 UStG) files under
+ * no rule that asks for them.
  */
-export function manualEntryHint(summary: UstvaSummary): string | null {
-  return summary.kind === "kleinunternehmerOwing"
-    ? "Kennzahl 48 (Umsätze nach § 19 Abs. 1 UStG) füllt Zettel nicht aus. Trag die steuerfreien Umsätze des Zeitraums in Mein ELSTER von Hand ein, in vollen Euro nach dem Zeitpunkt der Leistung."
-    : null;
+export function manualEntryHint({ report, summary, partlyKleinunternehmer }: LoadedUstva): string | null {
+  const filesForPurchases = summary.kind === "kleinunternehmerOwing" && recipientTaxOf(report) !== 0;
+  if (!filesForPurchases && !partlyKleinunternehmer) return null;
+  const supplies = filesForPurchases ? "deine Umsätze als Kleinunternehmer:in" : "die Umsätze aus der Zeit als Kleinunternehmer:in";
+  return `Nach der Anleitung zur Voranmeldung gehören ${supplies} als steuerfreie Umsätze nach § 19 Abs. 1 UStG in Kennzahl 48, in vollen Euro nach dem Zeitpunkt der Leistung. Die füllt Zettel nicht aus; trag sie in Mein ELSTER von Hand ein.`;
 }

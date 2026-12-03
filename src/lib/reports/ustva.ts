@@ -46,6 +46,7 @@ import { latestAnnualFilings, type AnnualFiling } from "$lib/db/annual-filings";
 import { select } from "$lib/db/client";
 import {
   isKleinunternehmerThroughout,
+  isRegularThroughout,
   kleinunternehmerAtSql,
   listKleinunternehmerPeriods,
   type KleinunternehmerPeriod,
@@ -631,13 +632,7 @@ export function acquisitionTaxSumCent(netByRate: RateAmounts): number {
  * Vorsteuer in KZ 61) included. A Sondervorauszahlung (KZ 39) is not part of it.
  */
 export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean): UstvaSummary {
-  const recipientTaxCent =
-    amountOfKz(report, KZ_REVERSE_CHARGE_TAX_EU) +
-    amountOfKz(report, KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY) +
-    acquisitionTaxSumCent({
-      19: amountOfKz(report, KZ_EU_ACQUISITION[19]),
-      7: amountOfKz(report, KZ_EU_ACQUISITION[7]),
-    });
+  const recipientTaxCent = recipientTaxOf(report);
   if (isKleinunternehmer) {
     // Wholly under the rule, KZ 66 holds only the Vorsteuer Skonti take back from earlier expenses.
     const inputVatCorrectionCent = amountOfKz(report, KZ_INPUT_VAT);
@@ -658,7 +653,24 @@ export function summarizeUstva(report: UstvaReport, isKleinunternehmer: boolean)
   return { kind: "computed", outputVatCent, inputVatCent, payableCent: outputVatCent - inputVatCent };
 }
 
-export type LoadedUstva = { report: UstvaReport; summary: UstvaSummary };
+/** Tax the recipient owes in the period: on § 13b purchases (KZ 47, 85) and on innergemeinschaftliche Erwerbe (from KZ 89, 93). */
+export function recipientTaxOf(report: UstvaReport): number {
+  return (
+    amountOfKz(report, KZ_REVERSE_CHARGE_TAX_EU) +
+    amountOfKz(report, KZ_REVERSE_CHARGE_TAX_THIRD_COUNTRY) +
+    acquisitionTaxSumCent({
+      19: amountOfKz(report, KZ_EU_ACQUISITION[19]),
+      7: amountOfKz(report, KZ_EU_ACQUISITION[7]),
+    })
+  );
+}
+
+export type LoadedUstva = {
+  report: UstvaReport;
+  summary: UstvaSummary;
+  /** The Kleinunternehmer status changed within the period, so part of it fell under § 19 UStG. */
+  partlyKleinunternehmer: boolean;
+};
 
 async function loadUstvaUnder(
   period: VatPeriod,
@@ -668,7 +680,11 @@ async function loadUstvaUnder(
 ): Promise<LoadedUstva> {
   const report = await buildUstvaReport(period, vatAccounting, specialPrepayment);
   const kleinunternehmer = isKleinunternehmerThroughout(kleinunternehmerPeriods, report.dateFrom, report.dateTo);
-  return { report, summary: summarizeUstva(report, kleinunternehmer) };
+  return {
+    report,
+    summary: summarizeUstva(report, kleinunternehmer),
+    partlyKleinunternehmer: !kleinunternehmer && !isRegularThroughout(kleinunternehmerPeriods, report.dateFrom, report.dateTo),
+  };
 }
 
 /** The period's report with its summary, under the status that applied in the period. */

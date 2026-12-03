@@ -256,17 +256,21 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     { ...entry("balance", "820", balanceCent < 0 ? "Erstattungsanspruch" : "Noch an die Finanzkasse zu entrichten (Abschlusszahlung)", null, balanceCent), kind: "sum" },
   ];
 
-  const kz236 = formYear ? `Kennzahl 236 (Zeile ${lineOf("smallBusinessSupplies")})` : "Kennzahl 236";
+  // Kennzahl 236 exists since the Vordruck 2025; for another year Zettel cannot name the field.
+  const manualSupplies = (supplies: string) =>
+    formYear
+      ? `${supplies} sind nach § 19 Abs. 1 UStG steuerfrei und gehören in Kennzahl 236 (Zeile ${lineOf("smallBusinessSupplies")}), in vollen Euro. Die trägt Zettel noch nicht ein; trag sie in Mein ELSTER von Hand ein.`
+      : `${supplies} trägt Zettel nicht ein; wo der Vordruck ${year} sie verlangt, steht in seiner Anleitung.`;
+  // § 18 Abs. 4a UStG asks a Kleinunternehmer for a return for tax on purchases, not for a Skonto that takes back Vorsteuer.
+  const filesForPurchases = input.kleinunternehmerOnly && recipientTaxCent(input.figures) !== 0;
   const hints = [
     ...(formYear === null ? [`Für ${year} kennt Zettel die Zeilen des Vordrucks nicht; die Kennzahlen stimmen trotzdem.`] : []),
-    ...(input.kleinunternehmerOnly
+    ...(filesForPurchases
       ? [
-          `Deine Umsätze als Kleinunternehmer sind nach § 19 Abs. 1 UStG steuerfrei und gehören in ${kz236}, in vollen Euro nach dem Zeitpunkt der Leistung. Die trägt Zettel noch nicht ein; trag sie in Mein ELSTER von Hand ein. Einen Anhalt gibt der Umsatz als Kleinunternehmer:in auf der Übersicht (im Folgejahr dort als „Vorjahr“, solange du Kleinunternehmer:in bleibst); er zählt nach Zahlungseingang.`,
+          `${manualSupplies("Deine Umsätze als Kleinunternehmer:in")} Einen Anhalt gibt der Umsatz als Kleinunternehmer:in auf der Übersicht (im Folgejahr dort als „Vorjahr“, solange du Kleinunternehmer:in bleibst); er zählt nach Zahlungseingang.`,
         ]
       : []),
-    ...(input.partlyKleinunternehmer && !input.kleinunternehmerOnly
-      ? [`Umsätze aus der Zeit als Kleinunternehmer gehören als steuerfreie Umsätze nach § 19 Abs. 1 UStG in ${kz236}; die trägt Zettel noch nicht ein.`]
-      : []),
+    ...(input.partlyKleinunternehmer && !input.kleinunternehmerOnly ? [manualSupplies("Die Umsätze aus der Zeit als Kleinunternehmer:in")] : []),
   ];
   return {
     kind: "return",

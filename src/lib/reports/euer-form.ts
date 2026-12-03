@@ -448,7 +448,7 @@ export function euerGeneralRows(formYear: number, legalForm: LegalForm, landDisp
       amountCent: null,
       // Zettel keeps the books of one person; 2 and 3 are only for spouses filing jointly (Anleitung, Zeile 9).
       text: "1 = Steuerpflichtige Person",
-      hint: "1 = steuerpflichtige Person. Zusammen veranlagte Ehegatten, deren Betrieb nicht allein Person A gehört, tragen einen anderen Wert selbst ein.",
+      hint: "1 = steuerpflichtige Person. Zusammen veranlagte Ehegatten, die die Anlage EÜR unter derselben Steuernummer wie die Einkommensteuererklärung übermitteln und deren Betrieb nicht allein Person A gehört, tragen einen anderen Wert selbst ein.",
     },
     {
       line: lines.landDisposed,

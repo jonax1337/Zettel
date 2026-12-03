@@ -874,6 +874,8 @@ describe("Allgemeine Angaben", () => {
   it.each([2025, 2026])("names the taxpayer as the Betriebsinhaber in line 9 of %i", (year) => {
     const owner = report(year).general.find((row) => row.kz === "104");
     expect(owner).toMatchObject({ line: "9", text: "1 = Steuerpflichtige Person" });
+    // The Anleitung allows another value only to spouses filing the Anlage under the Steuernummer of their joint return.
+    expect(owner?.hint).toContain("unter derselben Steuernummer wie die Einkommensteuererklärung");
   });
 
   it("answers the land question from sales and withdrawals of land and buildings in the year", () => {

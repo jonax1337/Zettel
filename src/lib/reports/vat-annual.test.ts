@@ -226,6 +226,24 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     expect(ret.hints.join(" ")).toContain("Mein ELSTER von Hand");
   });
 
+  it("names no Kennzahl 236 for a year whose form Zettel does not know", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    seedExpense(at(4, 1, 2024), 50_000, 0, "intra_eu");
+    const ret = await loadVatAnnualReturn(2024);
+    if (ret.kind !== "return") throw new Error("expected a return");
+
+    expect(ret.hints.join(" ")).not.toContain("236");
+    expect(ret.hints.join(" ")).toContain("wo der Vordruck 2024 sie verlangt, steht in seiner Anleitung");
+  });
+
+  it("says nothing about § 19 Umsätze under Regelbesteuerung", async () => {
+    seedInvoice(at(2, 1), 19, 100_000);
+    const ret = await loadVatAnnualReturn(YEAR);
+    if (ret.kind !== "return") throw new Error("expected a return");
+
+    expect(ret.hints.join(" ")).not.toContain("§ 19");
+  });
+
   it("keeps the Besteuerungsart (Kz 133) in a year partly under § 19", async () => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(YEAR, 6, 1))}, 0)`);
@@ -240,6 +258,15 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     const ret = await loadVatAnnualReturn(YEAR);
     expect(lineOf(ret, "136")).toMatchObject({ line: 16, text: "1.7.2025" });
     expect(ret.kind === "return" && ret.hints.join(" ")).toContain("Kennzahl 236 (Zeile 48)");
+  });
+
+  it("names Zeile 53 for the Wechseljahr 2026", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(2026, 6, 1))}, 0)`);
+    seedInvoice(at(8, 1, 2026), 19, 100_000);
+    const ret = await loadVatAnnualReturn(2026);
+
+    expect(ret.kind === "return" && ret.hints.join(" ")).toContain("Die Umsätze aus der Zeit als Kleinunternehmer:in sind nach § 19 Abs. 1 UStG steuerfrei und gehören in Kennzahl 236 (Zeile 53)");
   });
 });
 

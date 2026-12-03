@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { UstvaReport, UstvaRow } from "$lib/reports/ustva";
+import type { LoadedUstva, UstvaReport, UstvaRow, UstvaSummary } from "$lib/reports/ustva";
 import { isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./ustva-view";
 
 const quarter4: UstvaReport = { period: { year: 2026, kind: "quarter", index: 4 }, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: [] };
@@ -41,14 +41,34 @@ describe("isEmptyUstvaRow", () => {
 });
 
 describe("manualEntryHint", () => {
-  it("names Kennzahl 48 for a Kleinunternehmer who has to file the period", () => {
-    expect(manualEntryHint({ kind: "kleinunternehmerOwing", payableCent: 4_560 })).toContain("Kennzahl 48");
+  /** A period whose Kennzahlen are zero except the given ones. */
+  const loaded = (summary: UstvaSummary, amounts: Record<string, number> = {}, partlyKleinunternehmer = false): LoadedUstva => ({
+    report: {
+      ...quarter4,
+      rows: ["47", "85", "89", "93", "66"].map((kz) => ({ kz, label: "", amount: amounts[kz] ?? 0, wholeEuros: false, computedFrom: "" })),
+    },
+    summary,
+    partlyKleinunternehmer,
+  });
+  const owing = (payableCent: number): UstvaSummary => ({ kind: "kleinunternehmerOwing", payableCent });
+  const computed: UstvaSummary = { kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent: 0 };
+
+  it.each([
+    ["§ 13b tax", "47"],
+    ["an Erwerb", "89"],
+  ])("names Kennzahl 48 for a Kleinunternehmer who files the period for %s", (_, kz) => {
+    expect(manualEntryHint(loaded(owing(4_560), { [kz]: 4_560 }))).toContain("deine Umsätze als Kleinunternehmer:in als steuerfreie Umsätze nach § 19 Abs. 1 UStG in Kennzahl 48");
+  });
+
+  it("names Kennzahl 48 for the Umsätze before or after a change of status within the period", () => {
+    expect(manualEntryHint(loaded(computed, {}, true))).toContain("die Umsätze aus der Zeit als Kleinunternehmer:in");
   });
 
   it.each([
-    ["a Kleinunternehmer without a Voranmeldung", { kind: "kleinunternehmer" } as const],
-    ["Regelbesteuerung", { kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent: 0 } as const],
-  ])("says nothing under %s", (_, summary) => {
-    expect(manualEntryHint(summary)).toBeNull();
+    ["a Kleinunternehmer without a Voranmeldung", loaded({ kind: "kleinunternehmer" })],
+    ["a Kleinunternehmer filing only for Vorsteuer a Skonto takes back (§ 17 UStG)", loaded(owing(38), { "66": -38 })],
+    ["Regelbesteuerung throughout", loaded(computed)],
+  ])("says nothing for %s", (_, period) => {
+    expect(manualEntryHint(period)).toBeNull();
   });
 });
