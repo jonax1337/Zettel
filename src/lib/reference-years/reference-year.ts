@@ -7,7 +7,7 @@ import { createAsset } from "$lib/db/assets";
 import { createCategory, listCategories } from "$lib/db/expense-categories";
 import { addExpenseDiscount, getExpenseDiscount } from "$lib/db/expense-discounts";
 import { addExpensePayment } from "$lib/db/expense-payments";
-import { createExpense, getExpense } from "$lib/db/expenses";
+import { createExpense, getExpense, type ExpenseItemInput } from "$lib/db/expenses";
 import { createFlatRate, getFlatRate } from "$lib/db/flat-rates";
 import { addPayment } from "$lib/db/invoice-payments";
 import { createCreditNoteFromInvoice, createInvoice, getInvoice, issueInvoice, updateInvoice } from "$lib/db/invoices";
@@ -277,7 +277,7 @@ async function enterInvoicePayments(invoiceId: number, payments: Payment[]): Pro
  * written off through that category; an asset for it as well would count the purchase twice.
  */
 async function enterExpense(event: ExpenseEvent, parties: Parties, stored: StoredTotals): Promise<void> {
-  const items = [];
+  const items: ExpenseItemInput[] = [];
   for (const item of event.items) {
     const category = await categoryFor(item.euerKz);
     items.push({
@@ -289,6 +289,8 @@ async function enterExpense(event: ExpenseEvent, parties: Parties, stored: Store
       unit: "Stk",
       unitPrice: item.unitPriceCent,
       vatRate: item.vatRate,
+      // Both reference years book their § 13b purchases at 19 %.
+      reverseChargeRate: 19,
     });
   }
   const id = await createExpense({
