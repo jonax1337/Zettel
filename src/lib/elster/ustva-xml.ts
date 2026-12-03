@@ -1,5 +1,6 @@
 /**
- * Umsatzsteuer-Voranmeldung als XML-Datei für den Import in Mein ELSTER.
+ * Umsatzsteuer-Voranmeldung als XML-Datei für den Import in Mein ELSTER und als Nutzdaten für den
+ * Versand über ERiC (`eric.ts`).
  *
  * Mein ELSTER nimmt beim Hochladen von Formulardaten nur den Nutzdatenteil ab
  * `<Anmeldungssteuern>`, im Zeichensatz ISO-8859-15, und übernimmt alles unter `Steuerfall`
@@ -77,6 +78,11 @@ export type UstvaXmlInput = {
   isCorrection: boolean;
   createdOn: Date;
 };
+
+/** The supplier's name as the data supplier of an ERiC transmission. */
+export function ustvaSupplierName(settings: Settings): string {
+  return supplierOf(settings).name;
+}
 
 /** The values a Voranmeldung of this report declares, or null when there is nothing to file. */
 export function ustvaFiledValues(report: UstvaReport, summary: UstvaSummary): UstvaFiledValues | null {
@@ -202,8 +208,20 @@ function kennzahlLines(report: UstvaReport, values: UstvaFiledValues, indent: nu
   });
 }
 
-/** The `<Anmeldungssteuern>` document as text; call `ustvaXmlProblems` first. */
-export function buildUstvaXml({ report, summary, settings, isCorrection, createdOn }: UstvaXmlInput): string {
+/** The `<Anmeldungssteuern>` document as text, for the upload in Mein ELSTER; call `ustvaXmlProblems` first. */
+export function buildUstvaXml(input: UstvaXmlInput): string {
+  return [`<?xml version="1.0" encoding="ISO-8859-15" standalone="no"?>`, ...anmeldungLines(input, PORTAL_IGNORED_MANUFACTURER_ID)].join("\n");
+}
+
+/**
+ * The `<Anmeldungssteuern>` element without XML declaration, as the Nutzdaten of an ERiC transmission;
+ * there Kennzahl 09 must name Zettel's own Hersteller-ID.
+ */
+export function buildUstvaPayload(input: UstvaXmlInput, manufacturerId: string): string {
+  return anmeldungLines(input, manufacturerId).join("\n");
+}
+
+function anmeldungLines({ report, summary, settings, isCorrection, createdOn }: UstvaXmlInput, manufacturerId: string): string[] {
   const problems = ustvaXmlProblems(report, summary, settings);
   const values = ustvaFiledValues(report, summary);
   const taxNumber = toElsterTaxNumber(settings.taxNumber, settings.taxOfficeState);
@@ -212,7 +230,6 @@ export function buildUstvaXml({ report, summary, settings, isCorrection, created
   }
   const { year } = report.period;
   return [
-    `<?xml version="1.0" encoding="ISO-8859-15" standalone="no"?>`,
     `<Anmeldungssteuern xmlns="http://finkonsens.de/elster/elsteranmeldung/ustva/v${year}" version="${year}">`,
     element(1, "Erstellungsdatum", yyyymmdd(createdOn)),
     "  <DatenLieferant>",
@@ -223,14 +240,14 @@ export function buildUstvaXml({ report, summary, settings, isCorrection, created
     element(3, "Jahr", String(year)),
     element(3, "Zeitraum", elsterZeitraum(report.period)),
     element(3, "Steuernummer", taxNumber.value),
-    element(3, "Kz09", PORTAL_IGNORED_MANUFACTURER_ID),
+    element(3, "Kz09", manufacturerId),
     ...(isCorrection ? [element(3, "Kz10", "1")] : []),
     ...kennzahlLines(report, values, 3),
     "    </Umsatzsteuervoranmeldung>",
     "  </Steuerfall>",
     "</Anmeldungssteuern>",
     "",
-  ].join("\n");
+  ];
 }
 
 /** Encodes text as ISO-8859-15; throws on a character the charset lacks. */

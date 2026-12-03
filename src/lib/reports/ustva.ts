@@ -3,7 +3,7 @@
  *
  * Liefert die ELSTER-Kennzahlen für die Umsatzsteuer-Voranmeldung eines Monats oder Quartals,
  * zum Eintragen in Mein ELSTER oder als XML-Datei für dessen Import (`$lib/elster/ustva-xml`).
- * Zettel sendet nichts selbst und ersetzt keine Steuerberatung — Werte muss der Anwender prüfen.
+ * Zettel ersetzt keine Steuerberatung — Werte muss der Anwender prüfen, auch vor dem Senden über ERiC.
  *
  * Berücksichtigte Kennzahlen:
  *  - 81: Lieferungen und Leistungen zu 19 % (Netto-Erlöse)

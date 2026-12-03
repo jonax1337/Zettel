@@ -1,9 +1,9 @@
 import type { ZmLine, ZmPeriod } from "$lib/reports/zm";
-import type { VatFilingChannel } from "./vat-filings";
+import type { ManualVatFilingChannel } from "./vat-filings";
 import { insert, select } from "./client";
 
 /** How the ZM reached the BZSt; there is no file upload for it yet. */
-export type ZmFilingChannel = Exclude<VatFilingChannel, "elster_upload"> | "bzst_portal";
+export type ZmFilingChannel = Exclude<ManualVatFilingChannel, "elster_upload"> | "bzst_portal";
 
 export const ZM_FILING_CHANNEL_LABELS: Record<ZmFilingChannel, string> = {
   elster_form: "Mein ELSTER, Formular ausgefüllt",

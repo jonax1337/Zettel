@@ -1,4 +1,4 @@
-import type { VatFilingChannel } from "./vat-filings";
+import type { ManualVatFilingChannel } from "./vat-filings";
 import { insert, select } from "./client";
 
 /**
@@ -8,7 +8,7 @@ import { insert, select } from "./client";
 export type AnnualReturnKind = "euer" | "vat_return" | "vat_special_prepayment";
 
 /** How the return reached the Finanzamt; Mein ELSTER takes no file upload for annual returns. */
-export type AnnualFilingChannel = Exclude<VatFilingChannel, "elster_upload">;
+export type AnnualFilingChannel = Exclude<ManualVatFilingChannel, "elster_upload">;
 
 export const ANNUAL_FILING_CHANNEL_LABELS: Record<AnnualFilingChannel, string> = {
   elster_form: "Mein ELSTER, Formular ausgefüllt",

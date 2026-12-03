@@ -1,0 +1,159 @@
+/**
+ * Direct filing with ELSTER through ERiC. Rust loads ERiC, wraps the Nutzdaten in the ElsterXML
+ * envelope with the Hersteller-ID and decides whether a send is a test (`src-tauri/src/eric`); this
+ * module builds the Nutzdaten and reads ERiC's answers.
+ */
+import { invoke } from "@tauri-apps/api/core";
+import type { NewVatFiling } from "$lib/db/vat-filings";
+import { buildUstvaPayload, ustvaFiledValues, ustvaSupplierName, type UstvaXmlInput } from "./ustva-xml";
+import { toElsterTaxNumber } from "./tax-number";
+
+export type EricStatus = {
+  available: boolean;
+  /** Why this build or installation cannot file through ERiC. */
+  problem: string | null;
+  manufacturerId: string | null;
+  /** Development builds send test cases that ELSTER accepts but never processes. */
+  testTransmission: boolean;
+  /** When the user acknowledged ERiC's privacy information (Unix seconds). */
+  consentedAt: number | null;
+  logDir: string | null;
+};
+
+export type EricSubmission = {
+  return: { kind: "ustva"; year: number };
+  payload: string;
+  taxOffice: string;
+  supplier: string;
+};
+
+export type EricResult = {
+  code: number;
+  message: string;
+  details: string;
+  serverResponse: string | null;
+  transferTicket: string | null;
+  /** Only for a send, judged by ELSTER's answer: a failed protocol print still means filed. */
+  delivery: EricDelivery | null;
+  protocolPath: string | null;
+  protocolError: string | null;
+  testTransmission: boolean;
+};
+
+/** `unknown`: the connection broke off, only Mein ELSTER tells whether the return arrived. */
+export type EricDelivery = "accepted" | "notAccepted" | "unknown";
+
+export type EricFinding = { kind: "error" | "hint"; field: string | null; text: string };
+
+/** ERiC's code for success. */
+const ERIC_OK = 0;
+const ERIC_HINTS_ONLY = 610_001_003;
+/** The first four digits of the 13-digit ELSTER tax number name the Finanzamt. */
+const TAX_OFFICE_DIGITS = 4;
+
+export function ericStatus(): Promise<EricStatus> {
+  return invoke<EricStatus>("eric_status");
+}
+
+/** Opens the tax administration's privacy information that ships with ERiC. */
+export function openEricPrivacyNotice(): Promise<void> {
+  return invoke("eric_open_privacy_notice");
+}
+
+export function recordEricConsent(): Promise<number> {
+  return invoke<number>("eric_record_consent");
+}
+
+export function validateWithEric(submission: EricSubmission): Promise<EricResult> {
+  return invoke<EricResult>("eric_validate", { submission });
+}
+
+export function sendWithEric(
+  submission: EricSubmission,
+  certificatePath: string,
+  pin: string,
+  protocolStem: string,
+): Promise<EricResult> {
+  return invoke<EricResult>("eric_send", { submission, certificatePath, pin, protocolStem });
+}
+
+/** The Voranmeldung as ERiC submission; call `ustvaXmlProblems` first. */
+export function ustvaSubmission(input: UstvaXmlInput, manufacturerId: string): EricSubmission {
+  const taxNumber = toElsterTaxNumber(input.settings.taxNumber, input.settings.taxOfficeState);
+  if (!taxNumber.ok) throw new Error(taxNumber.reason);
+  return {
+    return: { kind: "ustva", year: input.report.period.year },
+    payload: buildUstvaPayload(input, manufacturerId),
+    taxOffice: taxNumber.value.slice(0, TAX_OFFICE_DIGITS),
+    supplier: ustvaSupplierName(input.settings),
+  };
+}
+
+/** Validation passed: no error, possibly hints. */
+export function passedValidation(result: EricResult): boolean {
+  return result.code === ERIC_OK || result.code === ERIC_HINTS_ONLY;
+}
+
+const FINDING_BLOCK = /<(FehlerRegelpruefung|Hinweis)>([\s\S]*?)<\/\1>/g;
+
+/** Plausibility errors and hints from ERiC's return buffer. */
+export function ericFindings(details: string): EricFinding[] {
+  return [...details.matchAll(FINDING_BLOCK)].map(([, tag, body]) => ({
+    kind: tag === "Hinweis" ? "hint" : "error",
+    field: fieldLabel(lastStep(childText(body, "Feldidentifikator"))),
+    text: readableText(childText(body, "Text") ?? ""),
+  }));
+}
+
+/** The messages in ELSTER's answer to a send that report a problem (return code other than 0). */
+export function serverProblems(serverResponse: string | null): string[] {
+  if (!serverResponse) return [];
+  return [...serverResponse.matchAll(/<Rueckgabe>([\s\S]*?)<\/Rueckgabe>/g)]
+    .map(([, body]) => ({ code: childText(body, "Code"), text: childText(body, "Text") }))
+    .filter(({ code, text }) => code !== null && code !== "0" && text)
+    .map(({ text }) => text as string);
+}
+
+/** What a successful send records: the declared values, ELSTER's ticket and the stored protocol. */
+export function ericVatFiling(input: UstvaXmlInput, result: EricResult, filedAt: number): NewVatFiling {
+  const values = ustvaFiledValues(input.report, input.summary);
+  if (values === null) throw new Error("Für diesen Zeitraum ist keine Voranmeldung abzugeben.");
+  return {
+    ...values,
+    period: input.report.period,
+    filedAt,
+    channel: "eric",
+    transferTicket: result.transferTicket,
+    protocolPath: result.protocolPath,
+    note: null,
+  };
+}
+
+function childText(body: string, tag: string): string | null {
+  const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(body);
+  return match ? decodeEntities(match[1].trim()) : null;
+}
+
+/** "/Anmeldungssteuern[1]/Steuerfall[1]/Umsatzsteuervoranmeldung[1]/Kz46[1]" → "Kz46". */
+function lastStep(path: string | null): string | null {
+  return path?.split("/").at(-1)?.replace(/\[\d+\]$/, "") || null;
+}
+
+/** "Kz46" → "Kennzahl 46"; other elements keep their name. */
+function fieldLabel(element: string | null): string | null {
+  return element?.replace(/^Kz(\d+)$/, "Kennzahl $1") ?? null;
+}
+
+/** ERiC quotes fields as '$/Elster[1]/…/Kz46[1]$'; the text names them as "Kennzahl 46". */
+function readableText(text: string): string {
+  return text.replace(/'\$([^$']*)\$'/g, (_, path: string) => fieldLabel(lastStep(path)) ?? path);
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}

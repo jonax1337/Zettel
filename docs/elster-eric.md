@@ -1,0 +1,46 @@
+# Direktversand an ELSTER über ERiC
+
+Zettel sendet die Umsatzsteuer-Voranmeldung über ERiC, die C-Bibliothek der Steuerverwaltung (Roadmap, Abschnitt „ELSTER“, Stufe 2). Diese Seite beschreibt Aufbau, Build und Tests für Entwickler.
+
+## Aufbau
+
+- `src-tauri/src/eric/ffi.rs` lädt `ericapi` zur Laufzeit (Windows mit `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`, Linux und macOS mit `RTLD_GLOBAL`, Entwicklerhandbuch Kap. 4.2) und nutzt die Singlethread-API hinter einem Mutex. Pfade gehen unter Windows in der ANSI-Codepage an ERiC (Kap. 5.3.3.1). Das Zertifikat kommt als Bytes (`EricZertifikatOeffnenAusBytes`), das Protokoll-PDF über den PDF-Callback; beides vermeidet Pfade in der ANSI-Codepage für Dateien des Nutzers.
+- `src-tauri/src/eric/document.rs` baut den ElsterXML-Rahmen (TransferHeader, NutzdatenHeader) um die Nutzdaten. Hersteller-ID und Testmerker stehen nur dort.
+- `src/lib/elster/eric.ts` baut die Nutzdaten aus derselben Funktion wie die XML-Datei für Mein ELSTER (`buildUstvaPayload`) und liest die Antworten von ERiC und ELSTER.
+- `src/routes/parts/reports/EricSendDialog.svelte`: Datenschutzhinweise mit bestätigter Kenntnisnahme vor der ersten Nutzung (§ 5 des Lizenzvertrags): Die Bestätigung geht erst, nachdem die Hinweise geöffnet wurden (Command `eric_open_privacy_notice`, die Datei liegt außerhalb des Opener-Scopes), gespeichert als `eric-consent.json` im App-Datenordner; ohne sie lädt Zettel ERiC auch zum Prüfen nicht. Fehlt die Datei in der Installation, ist der Versand nicht verfügbar. Danach Zertifikatsdatei, PIN, Prüfen und Senden.
+- **Ob eine Abgabe angekommen ist**, entscheidet die Antwort von ELSTER (Transferticket und nur Rückgabecode 0), nicht der Code von ERiC: ERiC druckt das Protokoll erst nach der Annahme, ein Druckfehler heißt also trotzdem „abgegeben“. Bricht die Verbindung ab (Codes in `UNCERTAIN_TRANSFER_CODES`), sagt der Dialog, dass nur Mein ELSTER Auskunft gibt. Eine angenommene echte Sendung legt den Abgabevermerk (Weg `eric`) mit Transferticket und Protokoll unter `Steuer/UStVA/<Jahr>/` an; scheitert das Speichern des Vermerks, bleibt das Ergebnis im Dialog: Senden ist dann gesperrt, „Abgabe vermerken“ versucht es erneut, und schließen lässt sich der Dialog nur ausdrücklich ohne Vermerk.
+
+## Testmerker
+
+Debug-Builds senden immer mit Testmerker `700000004`: ELSTER nimmt den Fall an und verarbeitet ihn nicht, Zettel vermerkt keine Abgabe und speichert kein Protokoll. Nur ein Release-Build sendet ohne Testmerker. Mit den Test-Zertifikaten aus dem ERiC-Entwicklerbereich (PIN `123456`) lassen sich nur Fälle mit Testmerker senden.
+
+## Hersteller-ID
+
+Die ID kommt beim Kompilieren aus der Umgebungsvariable `ERIC_HERSTELLER_ID` (GitHub-Secret gleichen Namens für `build.yml`) und steht nie im Repository, in Tests oder Fixtures. Ohne ID zeigt Zettel den Versand nicht an.
+
+## ERiC beschaffen und bündeln
+
+ERiC liegt nicht im Repository: Der Lizenzvertrag erlaubt die Auslieferung mit dem Installer, aber keine Unterlizenz (§ 4). Herunterladen aus dem ELSTER-Entwicklerbereich, entpacken, dann:
+
+```
+node scripts/prepare-eric.mjs <ERiC-<version>/<Plattform>> <Anhang2-DSGVO-Informationen.pdf>
+```
+
+Das Skript kopiert Kern (`ericapi`, `ericxerces`, `eSigner`), die Plugins `commonData` und `checkUStVA_2024` bis `_2026` und die Datenschutzhinweise nach `tools/eric/` (unter Windows rund 35 MB statt 1,6 GB). `tauri.bundle.conf.json` bündelt den Ordner als `eric/`; Debug-Builds laden ihn direkt, dort überschreibt `ZETTEL_ERIC_DIR` den Ort (Release-Builds laden nur aus dem Installationsordner). Fehlt ERiC, zeigt Zettel den Versand nicht an. Die CI hat derzeit kein ERiC.
+
+## Tests
+
+- `pnpm test` und `cargo test` laufen ohne ERiC (Rahmen, Antworten, Abgabevermerk).
+- Abnahmetest gegen ERiC, nur lokal:
+
+```
+ZETTEL_ERIC_CASES=<Ordner> ERIC_HERSTELLER_ID=<ID> pnpm exec vitest run src/lib/elster/eric-cases
+ZETTEL_ERIC_CASES=<Ordner> ZETTEL_ERIC_DIR=<ERiC> ERIC_HERSTELLER_ID=<ID> cargo test --manifest-path src-tauri/Cargo.toml eric_accepts -- --ignored
+```
+
+  `ZETTEL_ERIC_CASES` muss außerhalb des Repositorys liegen: Die Dateien tragen die Hersteller-ID in Kennzahl 09. Der erste Schritt schreibt Voranmeldungen 2024 bis 2026 (Monat, Quartal, Berichtigung, § 13b, Erwerb, Kennzahl 39, Erstattung) und eine absichtlich fehlerhafte als Gegenprobe; der zweite lässt ERiC sie prüfen, ohne zu senden. ERiC prüft Form und Regeln (Pflichtfelder, Paare wie 46/47, Steuernummer), nicht, ob die Beträge stimmen.
+
+## Jährliche Pflege
+
+- Neues UStVA-Jahr: Plugin in `PLUGINS` (`scripts/prepare-eric.mjs`) und `USTVA_XML_YEARS` zusammen anheben.
+- ERiC-Mindestversion: Die Steuerverwaltung hebt sie jedes Jahr im April an; ein neues ERiC-Release heißt neues `prepare-eric` und neuer Build.

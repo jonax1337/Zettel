@@ -4,7 +4,8 @@
       "../sidecar/dist/zettel-sidecar": "sidecar",
       "../cli/dist": "cli",
       "../tools/kosit-validator": "kosit-validator",
-      "../tools/jre": "jre"
+      "../tools/jre": "jre",
+      "../tools/eric": "eric"
     },
     "linux": {
       "deb": {
