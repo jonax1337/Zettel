@@ -74,6 +74,11 @@ describe("unpaidTaxPrepayments", () => {
     expect(byTax).toEqual({ income_tax: 200_000, trade_tax: 40_000 });
   });
 
+  it("finds the most recent Vorauszahlung whatever order they are recorded in", () => {
+    const recorded = [paid("income_tax", 2026, 2, 250_000), paid("income_tax", 2025, 4, 150_000), paid("income_tax", 2026, 1, 200_000)];
+    expect(unpaidTaxPrepayments(recorded, 2026, "")[0].expectedCent).toBe(250_000);
+  });
+
   it("takes the later payment when two are recorded for the same quarter", () => {
     const recorded = [
       paid("income_tax", 2026, 1, 100_000, day(2026, 3, 10)),

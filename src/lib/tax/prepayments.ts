@@ -45,7 +45,7 @@ const slotOf = (year: number, quarter: number) => year * QUARTERS.length + quart
 /** The most recent by the quarter it is for, then by the day it was paid. */
 function mostRecent(prepayments: RecordedPrepayment[]): RecordedPrepayment {
   return prepayments.reduce((latest, p) =>
-    slotOf(p.year, p.quarter) - slotOf(latest.year, latest.quarter) || p.paidAt - latest.paidAt > 0 ? p : latest,
+    (slotOf(p.year, p.quarter) - slotOf(latest.year, latest.quarter) || p.paidAt - latest.paidAt) > 0 ? p : latest,
   );
 }
 
