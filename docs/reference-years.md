@@ -159,13 +159,12 @@ AfA: 1.845,00 € / 3 Jahre × 8/12 (Mai bis Dezember, § 7 Abs. 1 Satz 4 EStG) 
 
 | Zeile | Kz | Betrag | Inhalt |
 |---:|---:|---:|---|
-| 48 | 410 | 1.845,00 | Büroausstattung: Summe Anschaffungskosten (Annahme A6) |
-| 50 | 412 | 1.845,00 | Zugänge |
+| 50 | 412 | 1.845,00 | Büroausstattung: Summe Zugänge (Annahme A6) |
 | 52 | 414 | 410,00 | AfA |
 | 54 | 416 | 1.435,00 | Buchwert am Ende |
 | 63 | 490 | 410,00 | Summe AfA aller beweglichen Wirtschaftsgüter → Anlage EÜR Zeile 33 |
 
-Zeile 49 (Kz 411, Buchwert zu Beginn) bleibt leer: Es gab am 01.01.2025 kein Anlagegut.
+Zeile 48 (Kz 410, Summe Anschaffungskosten) und Zeile 49 (Kz 411, Buchwert zu Beginn) bleiben leer: Beide nennen nur Wirtschaftsgüter, die zu Beginn des Jahres vorhanden waren, und am 01.01.2025 gab es kein Anlagegut. Die Anleitung zur Anlage AVEÜR: „In den jeweiligen Zeilen ‚Summe Anschaffungs-/Herstellungskosten/Einlagewerte‘ sind die historischen Anschaffungs-/Herstellungskosten bzw. Einlagewerte der zu Beginn des Gewinnermittlungszeitraums vorhandenen Wirtschaftsgüter … einzutragen.“ und „In den jeweiligen Zeilen ‚Summe Zugänge‘ sind die im laufenden Wj. angeschafften/hergestellten/eingelegten Wirtschaftsgüter mit den Anschaffungs-/Herstellungskosten oder den Einlagewerten … einzutragen.“ ([EÜR]). Ein 2025 gekauftes Gut steht also nur unter „Zugänge“; Kz 410 nennt es erst ab der AVEÜR 2026.
 
 ### Umsatzsteuer-Voranmeldungen 2025
 
@@ -270,7 +269,7 @@ Q1, Q3 und Q4: keine Meldung, weil keine meldepflichtigen Umsätze ausgeführt w
 - **A3 Software-Jahreslizenz (A-15):** laufende EDV-Kosten, Kz 228. Gegenposition: übrige Betriebsausgaben, Kz 183 360,00 (Kz 199 und Gewinn unverändert).
 - **A4 Einlagen (Kz 123):** Geldeinlage 800,00 plus die Nutzungseinlage des Privatwagens 174,00; der Vordruck nennt Zeile 71 selbst „Nutzungseinlage“, Zeile 107 „Einlagen einschließlich … Nutzungseinlagen“. Tagespauschale und Verpflegungspauschalen sind keine Nutzung eines Wirtschaftsguts und zählen hier nicht. Gegenpositionen: 800,00 (nur Geld) oder 2.096,00 (alle Pauschalen als Aufwandseinlage).
 - **A5 ESt-Vorauszahlungen:** vom privaten Girokonto, daher weder Betriebsausgabe noch Entnahme. Würden sie vom betrieblichen Konto gezahlt, stiege Kz 122 auf 3.300,00.
-- **A6 AVEÜR-Gruppe:** Das Notebook steht unter „Büroausstattung“. Gegenposition „Andere“ (Kz 420, 422, 424, 426); Kz 490 und Kz 130 bleiben gleich.
+- **A6 AVEÜR-Gruppe:** Das Notebook steht unter „Büroausstattung“. Gegenposition „Andere“ (Kz 422, 424, 426); Kz 490 und Kz 130 bleiben gleich.
 - **A7 Teilzahlung bei Ist-Versteuerung (A-03):** Steuer = Zahlung × 7/107, kaufmännisch gerundet, Entgelt = Rest. Andere übliche Wege (Entgelt = Zahlung / 1,07 gerundet, oder kumuliert über alle Zahlungen) ergeben hier dieselben Cent.
 
 ## Mandant B: Kleinunternehmerin nach § 19 UStG
@@ -336,11 +335,12 @@ Die Umsatzsteuer gehört zu den Anschaffungskosten, weil sie nicht als Vorsteuer
 
 | Zeile | Kz | Betrag | Inhalt |
 |---:|---:|---:|---|
-| 48 | 410 | 1.440,00 | Büroausstattung: Summe Anschaffungskosten (Annahme B3) |
-| 50 | 412 | 1.440,00 | Zugänge |
+| 50 | 412 | 1.440,00 | Büroausstattung: Summe Zugänge (Annahme B3) |
 | 52 | 414 | 400,00 | AfA |
 | 54 | 416 | 1.040,00 | Buchwert am Ende |
 | 63 | 490 | 400,00 | Summe AfA → Anlage EÜR Zeile 33 |
+
+Zeile 48 (Kz 410) und Zeile 49 (Kz 411) bleiben leer, aus demselben Grund wie bei Mandant A: Am 01.01.2025 war kein Anlagegut vorhanden.
 
 ### Umsatzsteuer-Voranmeldung Q2/2025
 
@@ -414,4 +414,4 @@ Abweichungen sind im Test benannt; wer eine schließt, muss den Eintrag entferne
 - **Gegenposition übernommen:** A4 (Zettel bucht jede privat getragene Pauschale als Einlage, Kz 123 = 2.096,00) und B1 (Kz 48 bleibt in der Voranmeldung leer). Der Test nimmt den Wert aus `alternatives`.
 - **Lücken** (`KNOWN_GAPS`): B-12, die Nutzungsentnahme des Notebooks, lässt sich nicht erfassen (Nutzungsentnahmen kennt Zettel nur für den Firmenwagen); Kz 108, 159, 290, 293, 219 und 122 liegen genau um 80,00 unter der Referenz. Kz 104 (Betriebsinhaber) füllt Zettel nicht, Kz 236 trägt Zettel bei Mandant B nicht ein.
 - **Nicht verglichen:** die Steuer zu Kz 81 und 86 (ELSTER rechnet sie; verglichen wird Zeile 37), Zeile 116 der Erklärung (Zettel zeigt Zeile 111 und Kz 816), Zeile 37 der Voranmeldung von Mandant B (Zettel zeigt einem Kleinunternehmer nur die Zahllast) und der Gesamtumsatz 2024 (Sachverhalt). Zettel zeigt keines dieser Felder; für Zeile 116 und Zeile 37 von Mandant B, die Zettel als Summenzeilen zeigen könnte, prüft der Test das.
-- **Zweifel an der Referenz:** Zeile 48 (Kz 410) der AVEÜR. Die Referenz trägt dort die Anschaffungskosten des 2025 gekauften Notebooks ein; die Anleitung zur Anlage EÜR 2025 verlangt in den Zeilen „Summe Anschaffungs-/Herstellungskosten/Einlagewerte“ die Werte „der zu Beginn des Gewinnermittlungszeitraums vorhandenen Wirtschaftsgüter“, ein im Jahr angeschafftes Gut steht nur unter „Summe Zugänge“. Zettel lässt Kz 410 leer; der Test hält beide Seiten fest, bis die Referenz geklärt ist.
+- **Zweifel an der Referenz, geklärt:** Zeile 48 (Kz 410) der AVEÜR. Die Referenz trug dort die Anschaffungskosten der 2025 gekauften Notebooks ein; nach der Anleitung zur Anlage AVEÜR gehören in diese Zeile nur die Wirtschaftsgüter, die zu Beginn des Jahres vorhanden waren. Die Referenz ist korrigiert, Kz 410 bleibt bei beiden Mandanten leer, wie in Zettel.

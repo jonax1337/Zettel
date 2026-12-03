@@ -914,11 +914,6 @@
     },
     "aveur": [
       {
-        "zeile": 48,
-        "kz": "410",
-        "cents": 184500
-      },
-      {
         "zeile": 50,
         "kz": "412",
         "cents": 184500
@@ -1049,7 +1044,7 @@
     {
       "path": "aveur",
       "value": null,
-      "assumption": "Notebook unter „Andere“ (Kz 420, 422, 424, 426) statt „Büroausstattung“; 490 und Kz 130 unverändert."
+      "assumption": "Notebook unter „Andere“ (Kz 422, 424, 426) statt „Büroausstattung“; 490 und Kz 130 unverändert."
     },
     {
       "path": "ustva.*.81",
