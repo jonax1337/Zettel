@@ -50,7 +50,7 @@
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
   import { saveBinaryFileWithDialog, saveTextFileWithDialog } from "./parts/reports/save-text-file";
-  import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./parts/reports/ustva-view";
+  import { isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./parts/reports/ustva-view";
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
   import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
@@ -223,6 +223,7 @@
       {@const { report, summary, filings } = ustva.data}
       {@const running = isUstvaPeriodRunning(report, nowUnix())}
       {@const noun = vatPeriodNoun(report.period)}
+      {@const manualHint = manualEntryHint(summary)}
       {#if summary.kind === "computed"}
         <StatRow>
           <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47, 85 und 89" />
@@ -249,6 +250,9 @@
           Im ganzen {noun} Kleinunternehmer (§ 19 UStG): Du schuldest keine Umsatzsteuer und kannst keine Vorsteuer abziehen.
           Umsatzsteuer, Vorsteuer und Zahllast entfallen deshalb.
         </Notice>
+      {/if}
+      {#if manualHint}
+        <Notice tone="warn">{manualHint}</Notice>
       {/if}
 
       <div class="mb-2.5 flex flex-wrap items-baseline gap-x-2.5">

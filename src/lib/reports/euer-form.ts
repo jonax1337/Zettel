@@ -373,12 +373,13 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
 
 /**
  * Rows of the form around the income and expense lines that Zettel can fill: from "Allgemeine
- * Angaben zum Betrieb" the Einkunftsart and the land question, and "Ermittlung des Gewinns" down
- * to the taxable profit. Their Kennzahlen repeat numbers of the income and expense lines, so they
- * have line numbers of their own.
+ * Angaben zum Betrieb" the Einkunftsart, the Betriebsinhaber and the land question, and "Ermittlung
+ * des Gewinns" down to the taxable profit. Their Kennzahlen repeat numbers of the income and expense
+ * lines, so they have line numbers of their own.
  */
 type EuerFrameRow =
   | "incomeType"
+  | "owner"
   | "landDisposed"
   | "incomeCarry"
   | "expenseCarry"
@@ -390,6 +391,7 @@ type EuerFrameRow =
 export const EUER_FRAME_LINE_NUMBERS: Record<number, Record<EuerFrameRow, string>> = {
   2025: {
     incomeType: "8",
+    owner: "9",
     landDisposed: "11",
     incomeCarry: "76",
     expenseCarry: "77",
@@ -400,6 +402,7 @@ export const EUER_FRAME_LINE_NUMBERS: Record<number, Record<EuerFrameRow, string
   },
   2026: {
     incomeType: "8",
+    owner: "9",
     landDisposed: "11",
     incomeCarry: "77",
     expenseCarry: "78",
@@ -437,6 +440,15 @@ export function euerGeneralRows(formYear: number, legalForm: LegalForm, landDisp
       amountCent: null,
       text: INCOME_TYPE_CHOICES[legalForm],
       hint: "Aus der Rechtsform unter Einstellungen → Steuern.",
+    },
+    {
+      line: lines.owner,
+      kz: "104",
+      label: "Betriebsinhaber",
+      amountCent: null,
+      // Zettel keeps the books of one person; 2 and 3 are only for spouses filing jointly (Anleitung, Zeile 9).
+      text: "1 = Steuerpflichtige Person",
+      hint: "1 = steuerpflichtige Person. Zusammen veranlagte Ehegatten, deren Betrieb nicht allein Person A gehört, tragen einen anderen Wert selbst ein.",
     },
     {
       line: lines.landDisposed,

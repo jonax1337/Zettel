@@ -20,6 +20,10 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 ### Fixed
 - **Wiederherstellung beim Start.** Lässt sich die vorbereitete Wiederherstellung beim Start nicht lesen (etwa wegen einer Sperre), bleibt sie für den nächsten Start liegen, statt verworfen zu werden. Lässt sich die wiederhergestellte Datenbank nicht einsetzen, überschreibt Zettel die PDFs nicht mehr, auf die die bisherige Datenbank zeigt.
 - **Teil-Wiederherstellung und Neustart-Hinweis.** Solange eine vollständige Wiederherstellung auf den Neustart wartet, lässt sich kein weiteres Backup auswählen; der Hinweis versprach sonst eine Wiederherstellung, die eine neue Auswahl schon ersetzt hatte.
+- **Umsatzsteuererklärung ganz unter § 19.** Wer das ganze Jahr Kleinunternehmer:in war und wegen § 13b-Bezügen oder Erwerben eine Erklärung abgibt (§ 18 Abs. 4a UStG), sieht die Besteuerungsart (Zeile 19, Kz 133) nicht mehr ausgefüllt; die Anleitung verlangt dort keine Angabe. Die Erklärung sagt außerdem, dass Zettel die steuerfreien Umsätze nach § 19 Abs. 1 UStG (Kz 236, Zeile 48, 2026 Zeile 53) nicht einträgt und du sie in Mein ELSTER von Hand ergänzt; der Hinweis im Wechseljahr nennt jetzt ebenfalls die Zeile.
+- **Kennzahl 48 in der Voranmeldung von Kleinunternehmern.** Muss ein:e Kleinunternehmer:in für einen Zeitraum eine Voranmeldung abgeben, sagt die UStVA, dass Zettel Kennzahl 48 (Umsätze nach § 19 Abs. 1 UStG) nicht ausfüllt und du sie in Mein ELSTER von Hand einträgst.
+- **Betriebsinhaber in der Anlage EÜR.** Die Allgemeinen Angaben füllen Zeile 9 (Kz 104) mit „1 = Steuerpflichtige Person“; bisher stand der Betriebsinhaber unter den Angaben, die du selbst einträgst. Zusammen veranlagte Ehegatten, deren Betrieb nicht allein Person A gehört, tragen einen anderen Wert selbst ein. Bereits vermerkte Abgaben gelten weiter als unverändert.
+
 
 ## [0.27.1]
 

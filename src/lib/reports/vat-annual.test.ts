@@ -206,13 +206,40 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     expect(lineOf(ret, "761").amountCent).toBe(0);
   });
 
+  it("leaves the Besteuerungsart (Kz 133) empty for a year wholly under § 19", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    seedExpense(at(4, 1), 50_000, 0, "intra_eu");
+    const ret = await loadVatAnnualReturn(YEAR);
+    if (ret.kind !== "return") throw new Error("expected a return");
+    expect(ret.sections.flatMap((s) => s.lines).map((line) => line.kz)).not.toContain("133");
+  });
+
+  it.each([
+    [2025, "Kennzahl 236 (Zeile 48)"],
+    [2026, "Kennzahl 236 (Zeile 53)"],
+  ])("tells a Kleinunternehmer filing for %i to enter the § 19 Umsätze by hand", async (year, field) => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    seedExpense(at(4, 1, year), 50_000, 0, "intra_eu");
+    const ret = await loadVatAnnualReturn(year);
+    if (ret.kind !== "return") throw new Error("expected a return");
+    expect(ret.hints.join(" ")).toContain(`gehören in ${field}`);
+    expect(ret.hints.join(" ")).toContain("Mein ELSTER von Hand");
+  });
+
+  it("keeps the Besteuerungsart (Kz 133) in a year partly under § 19", async () => {
+    db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(YEAR, 6, 1))}, 0)`);
+    seedInvoice(at(8, 1), 19, 100_000);
+    expect(lineOf(await loadVatAnnualReturn(YEAR), "133").text).toBe("vereinbarten Entgelten");
+  });
+
   it("names the day of the switch to Regelbesteuerung and the missing Kennzahl 236", async () => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(YEAR, 6, 1))}, 0)`);
     seedInvoice(at(8, 1), 19, 100_000);
     const ret = await loadVatAnnualReturn(YEAR);
     expect(lineOf(ret, "136")).toMatchObject({ line: 16, text: "1.7.2025" });
-    expect(ret.kind === "return" && ret.hints.join(" ")).toContain("Kennzahl 236");
+    expect(ret.kind === "return" && ret.hints.join(" ")).toContain("Kennzahl 236 (Zeile 48)");
   });
 });
 
