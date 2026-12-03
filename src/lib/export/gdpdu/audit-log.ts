@@ -172,32 +172,103 @@ const RESTORE_SHOWN = ["sections"];
 /** The tables the entries are read from: the logged ones and the restore marker. */
 export const AUDIT_LOG_TABLES = [...Object.keys(LOGGED_TABLES), RESTORE_TABLE];
 
-/** Document snapshots are JSON texts inside the values; they are shown as objects and only with the number, name and address the Beleg columns deliver. */
-const SNAPSHOT_FIELDS = ["customer_snapshot", "vendor_snapshot"];
+/** The customer of each delivered or deleted invoice and the vendor of each such expense, as now or when deleted. */
+export type DocumentParties = { invoices: ReadonlyMap<number, number>; expenses: ReadonlyMap<number, number> };
+
+/**
+ * What the delivery holds, and the deleted rows whose entries it keeps (a deleted customer or vendor is personal
+ * data and stays out). Entries from `yearStart` on about delivered rows and restores run up to the export, a
+ * partial restore replacing delivered rows without entries of its own; entries about deleted rows count only
+ * before `yearEnd`.
+ */
+export type Delivery = {
+  ids: DeliveredIds;
+  removed: Partial<DeliveredIds>;
+  parties: DocumentParties;
+  yearStart: number;
+  yearEnd: number;
+};
+
+/**
+ * Document snapshots are JSON texts inside the values. They are shown as objects with only the number, name and
+ * address the Beleg columns deliver, and only when they are of a delivered customer or vendor: a draft's earlier
+ * customer, or an expense's earlier vendor, is not part of the delivery. Whose snapshot it is follows from the id,
+ * not from the number, which is given again after a deletion.
+ */
+const SNAPSHOTS = {
+  invoices: { field: "customer_snapshot", partyKey: "customer_id", of: "customers" },
+  expenses: { field: "vendor_snapshot", partyKey: "vendor_id", of: "vendors" },
+} as const satisfies Record<keyof DocumentParties, { field: string; partyKey: string; of: keyof DeliveredIds }>;
 const SNAPSHOT_SHOWN = ["customerNumber", "vendorNumber", "name", "street", "postalCode", "city", "country", "vatId"];
 
 type Values = Record<string, unknown>;
 
 function parseObject(json: string, entryId: number): Values {
   const parsed: unknown = JSON.parse(json);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`Änderungsprotokoll ${entryId}: Werte sind kein JSON-Objekt.`);
-  }
-  return parsed as Values;
+  if (!isValues(parsed)) throw new Error(`Änderungsprotokoll ${entryId}: Werte sind kein JSON-Objekt.`);
+  return parsed;
 }
+
+const isValues = (value: unknown): value is Values => value !== null && typeof value === "object" && !Array.isArray(value);
 
 const onlyKeys = (values: Values, keys: readonly string[]): Values =>
   Object.fromEntries(Object.entries(values).filter(([key]) => keys.includes(key)));
 
-/** The shown columns of an entry's values, also inside the snapshots; null stays null. */
-function shownValues(json: string | null, shown: readonly string[], entryId: number): Values | null {
+/** The customer or vendor an entry's old and new values were about. */
+type EntryParties = { before: number | null; after: number | null };
+
+function partyIn(json: string | null, partyKey: string): number | null {
+  const party = json === null ? undefined : readValues(json)?.[partyKey];
+  return typeof party === "number" ? party : null;
+}
+
+/**
+ * The party of every entry about a document with a snapshot. An update logs the party id only when it changes, so
+ * the walk goes back from the document's party now: new values are about the party at that point, old values about
+ * the party they name, or else the same one.
+ */
+function partiesOfEntries(entries: readonly AuditLogRow[], parties: DocumentParties): Map<number, EntryParties> {
+  const result = new Map<number, EntryParties>();
+  for (const table of ["invoices", "expenses"] as const) {
+    const { partyKey } = SNAPSHOTS[table];
+    const current = new Map(parties[table]);
+    for (const entry of [...entries].reverse()) {
+      if (entry.table_name !== table) continue;
+      const after = partyIn(entry.new_values, partyKey) ?? current.get(entry.row_id) ?? null;
+      const before = partyIn(entry.old_values, partyKey) ?? after;
+      result.set(entry.id, { before, after });
+      if (before === null) current.delete(entry.row_id);
+      else current.set(entry.row_id, before);
+    }
+  }
+  return result;
+}
+
+/**
+ * Values as written by the app, or null when they are unreadable: a hand-edited row the delivery may not even hold
+ * must not stop the export.
+ */
+function readValues(json: unknown): Values | null {
+  if (typeof json !== "string") return isValues(json) ? json : null;
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return isValues(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The snapshot field of an entry's values and whether it may be shown. */
+type SnapshotRule = { field: string; shown: boolean };
+
+/** The shown columns of an entry's values, the snapshot only as far as `snapshot` allows; null stays null. */
+function shownValues(json: string | null, shown: readonly string[], entryId: number, snapshot: SnapshotRule | null): Values | null {
   if (json === null) return null;
   const values = onlyKeys(parseObject(json, entryId), shown);
-  for (const field of SNAPSHOT_FIELDS) {
-    const snapshot = values[field];
-    if (typeof snapshot === "string") {
-      values[field] = onlyKeys(parseObject(snapshot, entryId), SNAPSHOT_SHOWN);
-    }
+  if (snapshot && snapshot.field in values) {
+    const parsed = snapshot.shown ? readValues(values[snapshot.field]) : null;
+    if (parsed) values[snapshot.field] = onlyKeys(parsed, SNAPSHOT_SHOWN);
+    else delete values[snapshot.field];
   }
   return values;
 }
@@ -211,9 +282,13 @@ function changedValues(before: Values, after: Values): [Values, Values] {
 
 const jsonOrNull = (values: Values | null) => (values === null ? null : JSON.stringify(values));
 
-function entryWithShownValues(entry: AuditLogRow, shown: readonly string[]): AuditLogRow | null {
-  let before = shownValues(entry.old_values, shown, entry.id);
-  let after = shownValues(entry.new_values, shown, entry.id);
+function entryWithShownValues(
+  entry: AuditLogRow,
+  shown: readonly string[],
+  snapshots: { before: SnapshotRule | null; after: SnapshotRule | null },
+): AuditLogRow | null {
+  let before = shownValues(entry.old_values, shown, entry.id, snapshots.before);
+  let after = shownValues(entry.new_values, shown, entry.id, snapshots.after);
   if (entry.action === "update" && before && after) {
     [before, after] = changedValues(before, after);
     if (Object.keys(after).length === 0) return null;
@@ -222,28 +297,36 @@ function entryWithShownValues(entry: AuditLogRow, shown: readonly string[]): Aud
 }
 
 /** The columns to show of an entry, or null when the delivery does not hold the entry. */
-function shownColumnsOf(entry: AuditLogRow, delivered: DeliveredIds, removed: Partial<DeliveredIds>): readonly string[] | null {
+function shownColumnsOf(entry: AuditLogRow, { ids: delivered, removed, yearStart, yearEnd }: Delivery): readonly string[] | null {
+  if (entry.changed_at < yearStart) return null;
   if (entry.table_name === RESTORE_TABLE) return entry.action === "restore" ? RESTORE_SHOWN : null;
   const table = LOGGED_TABLES[entry.table_name];
   if (!table) return null;
   const id = table.by === "parent" ? entry.parent_id : entry.row_id;
-  const isAboutDeliveredRow = id !== null && (delivered[table.of].has(id) || removed[table.of]?.has(id) === true);
-  return isAboutDeliveredRow ? table.shown : null;
+  if (id === null) return null;
+  const isAboutRemovedRowOfYear = entry.changed_at < yearEnd && removed[table.of]?.has(id) === true;
+  return delivered[table.of].has(id) || isAboutRemovedRowOfYear ? table.shown : null;
+}
+
+/** For an invoice or expense entry: whether the snapshot in its old and in its new values is of a delivered party. */
+function snapshotRules(entry: AuditLogRow, parties: EntryParties | undefined, ids: DeliveredIds) {
+  const snapshot = SNAPSHOTS[entry.table_name as keyof DocumentParties];
+  if (!snapshot || !parties) return { before: null, after: null };
+  const rule = (party: number | null): SnapshotRule => ({ field: snapshot.field, shown: party !== null && ids[snapshot.of].has(party) });
+  return { before: rule(parties.before), after: rule(parties.after) };
 }
 
 /**
- * The entries about delivered rows, and about delivered kinds of rows that were deleted since (`removed`:
- * the ids of such rows; a deleted customer or vendor is personal data and stays out), with the values cut
- * to the shown columns. Positions and payments belong to their document, whatever the date of the payment.
+ * The entries about delivered rows, and about delivered kinds of rows that were deleted since, with the values
+ * cut to the shown columns. Positions and payments belong to their document, whatever the date of the payment.
+ * `entries` are in log order and run from the first entry of the year on, so that the walk through the parties
+ * of a document is unbroken even when an entry carries an earlier date (a clock set back).
  */
-export function deliveredLogEntries(
-  entries: readonly AuditLogRow[],
-  delivered: DeliveredIds,
-  removed: Partial<DeliveredIds>,
-): AuditLogRow[] {
+export function deliveredLogEntries(entries: readonly AuditLogRow[], delivery: Delivery): AuditLogRow[] {
+  const partiesOf = partiesOfEntries(entries, delivery.parties);
   return entries.flatMap((entry) => {
-    const shown = shownColumnsOf(entry, delivered, removed);
-    const cut = shown && entryWithShownValues(entry, shown);
+    const shown = shownColumnsOf(entry, delivery);
+    const cut = shown && entryWithShownValues(entry, shown, snapshotRules(entry, partiesOf.get(entry.id), delivery.ids));
     return cut ? [cut] : [];
   });
 }

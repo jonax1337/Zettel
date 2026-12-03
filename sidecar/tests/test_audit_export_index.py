@@ -157,8 +157,10 @@ def test_foreign_keys_point_at_key_columns_of_a_described_table(tables: list[etr
 def test_validity_covers_the_year(tables: list[etree._Element]):
     for table in tables:
         validity = table.find("Validity")
+        # The change log runs up to the export, which the fixture made on 2 January 2026.
+        last_day = "02.01.2026" if table.findtext("URL") == "Aenderungsprotokoll.csv" else "31.12.2025"
         assert validity.find("Range").findtext("From") == "01.01.2025"
-        assert validity.find("Range").findtext("To") == "31.12.2025"
+        assert validity.find("Range").findtext("To") == last_day
         assert validity.findtext("Format") == "DD.MM.YYYY"
 
 

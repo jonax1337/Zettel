@@ -4,8 +4,8 @@
  * Skonto) in the year. An invoice is a draft while it carries the DRAFT-… placeholder; that also holds for
  * a discarded draft, which is only marked cancelled, whereas a reopened invoice keeps its real number and
  * stays in. Payments, Skonti and bank bookings (not the ones marked as no business transaction) are those
- * dated in the year, the change log those entries of the year that are about delivered rows or about rows of
- * the financial tables deleted since. Because every
+ * dated in the year. The change log holds the entries from the start of the year up to the export about delivered
+ * rows, and those of the year about rows of the financial tables deleted since (see `deliveredLogEntries`). Because every
  * payment belongs to a document of the selection, no row points to a document that is not in the delivery;
  * the Kunden and Lieferanten are the ones those documents use.
  */
@@ -14,7 +14,7 @@ import { periodForYear } from "$lib/dashboard/period";
 import { loadReportAssets } from "$lib/db/assets";
 import { select } from "$lib/db/client";
 import { hasRealNumberSql, isDraftNumber } from "$lib/utils/invoice-number";
-import { AUDIT_LOG_TABLES, deliveredLogEntries, type AuditLogRow, type DeliveredIds } from "./audit-log";
+import { AUDIT_LOG_TABLES, deliveredLogEntries, type AuditLogRow, type DeliveredIds, type DocumentParties } from "./audit-log";
 import type {
   AuditAsset,
   AuditBankBooking,
@@ -184,48 +184,84 @@ const loadBankBookings = (start: number, end: number) =>
     [start, end],
   );
 
-const loadAuditLog = (start: number, end: number) =>
+/** The entries from the first second of the year up to the export; `deliveredLogEntries` decides which later ones count. */
+/** The entries from the first one of the year on, also later ones dated earlier (see `deliveredLogEntries`). */
+const loadAuditLog = (start: number) =>
   select<AuditLogRow>(
     `SELECT id, changed_at, table_name, row_id, parent_id, action, old_values, new_values
      FROM audit_log
-     WHERE changed_at >= ? AND changed_at < ? AND table_name IN (${AUDIT_LOG_TABLES.map(() => "?").join(", ")})
+     WHERE id >= (SELECT MIN(id) FROM audit_log WHERE changed_at >= ?)
+       AND table_name IN (${AUDIT_LOG_TABLES.map(() => "?").join(", ")})
      ORDER BY id`,
-    [start, end, ...AUDIT_LOG_TABLES],
+    [start, ...AUDIT_LOG_TABLES],
   );
 
 const idsOf = (rows: readonly { id: number }[]): Set<number> => new Set(rows.map((row) => row.id));
 
 type DeletedRow = { row_id: number; old_values: string };
 
-/**
- * The financial tables whose deleted rows keep their log entries in the delivery, with the table the row
- * was deleted from and whether the deleted row belonged to the delivery's kind: a draft was never a Beleg
- * and a booking marked as no business transaction is not delivered either.
- */
-const REMOVED_ROWS: Record<keyof Omit<DeliveredIds, "customers" | "vendors">, { table: string; isDelivered: (values: Record<string, unknown>) => boolean }> = {
-  invoices: { table: "invoices", isDelivered: (values) => !isDraftNumber(String(values.number)) },
-  expenses: { table: "expenses", isDelivered: (values) => values.status !== "draft" },
-  transactions: { table: "transactions", isDelivered: () => true },
-  assets: { table: "assets", isDelivered: () => true },
-  bankBookings: { table: "bank_transactions", isDelivered: (values) => values.ignored !== 1 },
-  bankAccounts: { table: "bank_accounts", isDelivered: () => true },
-};
+type DeletedValues = Map<number, Record<string, unknown>>;
 
-/** Ids of rows that no longer exist; the last values come from the log row the delete trigger wrote. */
-async function loadRemovedIds(table: string, isDelivered: (values: Record<string, unknown>) => boolean): Promise<Set<number>> {
+/** The last values of the rows of a table that no longer exist, from the log row the delete trigger wrote. */
+async function loadDeletedRows(table: string): Promise<DeletedValues> {
   const deleted = await select<DeletedRow>(
     `SELECT l.row_id, l.old_values FROM audit_log l
      WHERE l.table_name = ? AND l.action = 'delete' AND NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.id = l.row_id)`,
     [table],
   );
-  return new Set(deleted.filter((row) => isDelivered(JSON.parse(row.old_values))).map((row) => row.row_id));
+  return new Map(deleted.map((row) => [row.row_id, JSON.parse(row.old_values)]));
 }
 
-async function loadRemoved(): Promise<Partial<DeliveredIds>> {
-  const entries = await Promise.all(
-    Object.entries(REMOVED_ROWS).map(async ([kind, { table, isDelivered }]) => [kind, await loadRemovedIds(table, isDelivered)] as const),
+const idsWhere = (rows: DeletedValues, isDelivered: (values: Record<string, unknown>) => boolean): Set<number> =>
+  new Set([...rows].filter(([, values]) => isDelivered(values)).map(([id]) => id));
+
+/** The parties named in the last values of deleted rows, by row id. */
+const partiesIn = (rows: DeletedValues, partyKey: string): Map<number, number> =>
+  new Map([...rows].flatMap(([id, values]) => (typeof values[partyKey] === "number" ? [[id, values[partyKey]] as const] : [])));
+
+type Removed = {
+  ids: Partial<DeliveredIds>;
+  parties: DocumentParties;
+  /** The account of each deleted delivered booking, and the deleted accounts. */
+  accountOfBooking: Map<number, unknown>;
+  deletedAccounts: number[];
+};
+
+/**
+ * The deleted rows of the financial tables whose entries the delivery keeps, without what it never held: a draft
+ * was never a Beleg, and a booking marked as no business transaction is not delivered. With them the customer or
+ * vendor of each deleted document, whose snapshot its entries may show.
+ */
+async function loadRemoved(): Promise<Removed> {
+  const [invoices, expenses, transactions, assets, bookings, accounts] = await Promise.all(
+    ["invoices", "expenses", "transactions", "assets", "bank_transactions", "bank_accounts"].map(loadDeletedRows),
   );
-  return Object.fromEntries(entries);
+  const bankBookings = idsWhere(bookings, (values) => values.ignored !== 1);
+  return {
+    ids: {
+      invoices: idsWhere(invoices, (values) => !isDraftNumber(String(values.number))),
+      expenses: idsWhere(expenses, (values) => values.status !== "draft"),
+      transactions: new Set(transactions.keys()),
+      assets: new Set(assets.keys()),
+      bankBookings,
+    },
+    parties: { invoices: partiesIn(invoices, "customer_id"), expenses: partiesIn(expenses, "vendor_id") },
+    accountOfBooking: new Map([...bankBookings].map((id) => [id, bookings.get(id)?.account_id])),
+    deletedAccounts: [...accounts.keys()],
+  };
+}
+
+/**
+ * A deleted bank account stays in the change log only when the log delivers an entry about one of its deleted
+ * bookings, so an account whose bookings of the year were all private, or changed only in hidden columns, stays out.
+ */
+function withoutUnnamedAccounts(entries: AuditLogRow[], removed: Removed, delivered: ReadonlySet<number>): AuditLogRow[] {
+  const named = new Set(
+    entries.flatMap((entry) =>
+      entry.table_name === "bank_transactions" && removed.accountOfBooking.has(entry.row_id) ? [removed.accountOfBooking.get(entry.row_id)] : [],
+    ),
+  );
+  return entries.filter((entry) => entry.table_name !== "bank_accounts" || delivered.has(entry.row_id) || named.has(entry.row_id));
 }
 
 export async function loadAuditData(year: number): Promise<AuditData> {
@@ -260,10 +296,10 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     loadTransactions(year),
     loadAssets(year),
     loadBankBookings(start, end),
-    loadAuditLog(start, end),
+    loadAuditLog(start),
     loadRemoved(),
   ]);
-  const delivered = {
+  const ids = {
     invoices: idsOf(invoiceRows),
     expenses: idsOf(expenseRows),
     transactions: idsOf(transactions),
@@ -273,7 +309,13 @@ export async function loadAuditData(year: number): Promise<AuditData> {
     customers: idsOf(customers),
     vendors: idsOf(vendors),
   } satisfies DeliveredIds;
-  const auditLog = deliveredLogEntries(loggedEntries, delivered, removed);
+  const parties = {
+    invoices: new Map([...removed.parties.invoices, ...invoiceRows.map((invoice) => [invoice.id, invoice.customer_id] as const)]),
+    expenses: new Map([...removed.parties.expenses, ...expenseRows.map((expense) => [expense.id, expense.vendor_id] as const)]),
+  };
+  const withDeletedAccounts = { ...removed.ids, bankAccounts: new Set(removed.deletedAccounts) };
+  const entries = deliveredLogEntries(loggedEntries, { ids, removed: withDeletedAccounts, parties, yearStart: start, yearEnd: end });
+  const auditLog = withoutUnnamedAccounts(entries, removed, ids.bankAccounts);
   return {
     year,
     customers,

@@ -58,6 +58,8 @@ export type TableSpec<Row> = {
   description: string;
   columns: Column<Row>[];
   foreignKeys?: ForeignKey[];
+  /** The rows run up to the export, not to the end of the period (the change log). */
+  validUntilExport?: true;
 };
 
 export type ColumnDescription = Pick<Column<never>, "name" | "type" | "description"> & { key: boolean };
@@ -68,6 +70,7 @@ export type TableDescription = {
   description: string;
   columns: ColumnDescription[];
   foreignKeys: ForeignKey[];
+  validUntilExport?: true;
 };
 
 export type RenderedTable = { description: TableDescription; csv: string };
@@ -139,6 +142,7 @@ export function renderTable<Row>(spec: TableSpec<Row>, rows: readonly Row[]): Re
       description: spec.description,
       columns: spec.columns.map(({ name, type, key, description }) => ({ name, type, key: key === true, description })),
       foreignKeys: spec.foreignKeys ?? [],
+      ...(spec.validUntilExport ? { validUntilExport: true as const } : {}),
     },
   };
 }
@@ -155,6 +159,8 @@ export type IndexOptions = {
   /** First and last day the data covers, Unix seconds. */
   from: number;
   to: number;
+  /** When the delivery was made: the end of the validity of a table whose rows run up to the export. */
+  exportedAt: number;
 };
 
 /** Characters the standard asks to keep out of names and descriptions are escaped like all text. */
@@ -254,7 +260,7 @@ export function buildIndexXml(tables: readonly TableDescription[], options: Inde
     ]),
     block(1, "Media", [
       element(2, "Name", options.mediaName),
-      ...tables.map((table) => tableElement(2, table, options.from, options.to)),
+      ...tables.map((table) => tableElement(2, table, options.from, table.validUntilExport ? options.exportedAt : options.to)),
     ]),
   ]);
   return [
