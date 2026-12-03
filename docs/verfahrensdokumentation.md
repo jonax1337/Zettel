@@ -170,7 +170,7 @@ Weitere Wege zu einer Rechnung:
 - Das Protokoll wird **in der Datenbank** geführt und ist damit auch bei Änderungen über die Kommandozeile (`zettel-cli`) vollständig.
 - Die Tabelle ist **append-only**: Datenbank-Trigger verhindern das Ändern und Löschen von Protokollzeilen (Schutz vor Versehen und Fehlern der App, nicht vor gezielten Eingriffen in die Datenbank, siehe 3.5).
 - „Alle Geschäftsdaten löschen“ (Gefahrenbereich) entfernt das Protokoll nicht; gelöschte ausgestellte Rechnungen bleiben darin sichtbar.
-- Eine Teil-Wiederherstellung aus einem Backup (4.3) wird als ein Eintrag `restore` protokolliert.
+- Eine Teil-Wiederherstellung der Kunden aus einem Backup (4.3) wird als ein Eintrag `restore` protokolliert.
 
 ### 3.5 Rechnungssiegel und Hash-Kette
 
@@ -225,11 +225,12 @@ Weitere Wege zu einer Rechnung:
 - **Vollständige Wiederherstellung**: ersetzt die gesamte Datenbank samt Änderungsprotokoll, Siegelkette und Einstellungen sowie die Belege durch den Stand des Backups und wird beim nächsten Programmstart angewendet. Alles, was nach dem Backup entstanden ist, geht verloren.
 - Ein Sicherheits-Backup legt die vollständige Wiederherstellung nicht an: Die bisherige Datenbank bleibt als `zettel.db.bak` im App-Datenverzeichnis liegen und wird bei der nächsten vollständigen Wiederherstellung überschrieben.
 - Die Nummernzähler stehen danach auf dem Stand des Backups; nach dem Backup vergebene Nummern können erneut vergeben werden. [Vorgehen, wenn nach dem Backup Belege entstanden sind: Zähler anpassen, Belege prüfen]
-- **Teil-Wiederherstellung** einzelner Bereiche, soweit angeboten: legt zuerst ein Sicherheits-Backup an (`pre-restore-….zip` im Backup-Ordner) und ersetzt dann nur die gewählten Bereiche.
-  - Das Änderungsprotokoll bleibt erhalten; es erhält genau einen Eintrag `restore` mit den wiederhergestellten Bereichen. Die einzelnen ersetzten Zeilen werden nicht protokolliert.
-  - **Ausnahme von „append-only“:** Jede Teil-Wiederherstellung entfernt dafür kurzzeitig alle Trigger und stellt sie danach wieder her. Wird der Bereich Rechnungen wiederhergestellt, ersetzt sie außerdem `invoice_seals` durch die Siegel aus dem Backup; Siegel, die nach dem Backup entstanden sind, gehen dabei verloren (Zettel warnt davor).
-  - Enthält das Backup noch keine Siegel (ältere Version), werden die Rechnungen beim nächsten Start neu versiegelt; danach ist die Integritätsprüfung auszuführen.
-  - Rechnungsnummernzähler werden dabei nicht zurückgesetzt, damit keine Nummer doppelt vergeben wird.
+- Rechnungen, Ausgaben, Bankumsätze, Meldungen und Einstellungen lassen sich nur vollständig wiederherstellen: Sie gehen gemeinsam in die Zahlen vergangener Zeiträume und abgegebener Meldungen ein und verweisen teils ohne Fremdschlüssel aufeinander (z. B. Zahlung und Kontoumsatz).
+- **Teil-Wiederherstellung der Kunden**: legt zuerst ein Sicherheits-Backup an (`pre-restore-….zip` im Backup-Ordner) und ersetzt dann nur die Kundenstammdaten. Kunden, die nach dem Backup angelegt wurden und auf die nichts verweist, entfallen dabei.
+  - Ausgestellte Rechnungen behalten den Kunden-Schnappschuss, mit dem sie ausgestellt wurden; ZM und DATEV-Export lesen den Kunden daraus, die übrigen Auswertungen brauchen keine Kundendaten. Einzige Ausnahme: Fehlen im Schnappschuss Leitweg-ID oder E-Mail-Adresse, nimmt der XRechnung-Export einer ausgestellten Rechnung sie aus den aktuellen Kundendaten. Entwürfe übernehmen beim Ausstellen die dann gültigen Kundendaten.
+  - Zettel bricht ab, wenn danach Rechnungen, Angebote, Vorlagen oder Projekte auf einen Kunden zeigen würden, der im Backup fehlt oder dort ein anderer ist (erkennbar an Kundennummer und Anlagezeitpunkt).
+  - Das Änderungsprotokoll bleibt erhalten; es erhält genau einen Eintrag `restore`. Die einzelnen ersetzten Zeilen werden nicht protokolliert: Zettel entfernt dafür kurzzeitig alle Trigger und stellt sie danach wieder her. Protokoll und Rechnungssiegel bleiben unverändert.
+  - Bis Version 0.27 ließen sich auch Rechnungen und Einstellungen einzeln wiederherstellen; dabei wurde `invoice_seals` durch die Siegel aus dem Backup ersetzt, später entstandene Siegel gingen verloren. Steht ein solcher `restore`-Eintrag im Protokoll, ist die Integritätsprüfung auszuführen.
 - Jede Wiederherstellung wird hier festgehalten: [Datum, Grund, Backup-Datei, durchgeführt von, Ergebnis der Integritätsprüfung].
 
 ### 4.4 Programmaktualisierungen

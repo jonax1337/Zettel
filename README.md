@@ -137,7 +137,7 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **GoBD-Unterstützung:** unveränderliches **Änderungsprotokoll** (Datenbank-Trigger, alte und neue Werte), **Rechnungssiegel** als SHA-256-Hash-Kette und **Integritätsprüfung** unter Einstellungen → Daten und Backup; Rechnungen mit Nummer lassen sich nur per Stornorechnung korrigieren. Keine Zertifizierung und keine qualifizierte Signatur — Grenzen in [`COMPLIANCE.md`](./COMPLIANCE.md), **Verfahrensdokumentation** vorausgefüllt als Markdown erzeugt (Gliederung in [`docs/verfahrensdokumentation.md`](./docs/verfahrensdokumentation.md))
 - **Backup** als verschlüsseltes ZIP (AES-256-GCM + Argon2id) oder unverschlüsselt
 - **Auto-Backup** mit konfigurierbarem Intervall (rotierender Wochen-Snapshot)
-- **Granularer Restore** (Kunden / Rechnungen+PDFs / Settings unabhängig)
+- **Restore** komplett oder nur der Kunden; Rechnungen, Ausgaben, Bank, Meldungen und Einstellungen nur vollständig, weil sie steuerlich zusammenhängen
 - **Sandbox-Modus** mit separater DB zum Ausprobieren
 - **Mandanten:** mehrere getrennte Datenbanken, wählbar unten links in der Sidebar
 - **Auto-Update** Ed25519-signiert via GitHub Releases, wahlweise im stabilen Kanal oder im **Beta-Kanal** (Release Candidates)
