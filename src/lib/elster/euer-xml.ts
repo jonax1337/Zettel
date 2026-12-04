@@ -148,8 +148,10 @@ const UNSIGNED_EUER = new Set(["141", "106", "108", "136", "131", "134", "132", 
 const UNSIGNED_AVEUER = new Set(["100", "101", "105", "106", "110", "111", "114", "115", "116", "190", "200", "201", "205", "206", "210", "211", "214", "215", "216", "320", "321", "324", "325", "326", "400", "401", "403", "404", "405", "406", "410", "411", "413", "414", "415", "416", "420", "421", "423", "425", "426", "480", "432", "434", "436", "440", "441", "444", "446", "450", "451", "454", "456", "460", "461", "464", "466", "470", "471", "474", "499"]);
 /** The Tagespauschale takes no 0 either. */
 const NONZERO_EUER = new Set(["163"]);
-/** The sums, and Entnahmen and Einlagen, which § 4 Abs. 4a Satz 6 EStG requires, go out even when they are 0. */
-const ALWAYS_EUER = new Set(["159", "199", "122", "123"]);
+/** Entnahmen and Einlagen, which § 4 Abs. 4a Satz 6 EStG requires. */
+const PRIVATE_KZ = ["122", "123"];
+/** The sums and the private lines go out even when they are 0. */
+const ALWAYS_EUER = new Set(["159", "199", ...PRIVATE_KZ]);
 
 type FrameField = { path: string; frame: EuerFrameRow };
 
@@ -184,6 +186,11 @@ export function euerXmlProblems({ report, settings }: EuerXmlInput): string[] {
     ["Art des Betriebs", settings.businessActivity],
   ]);
   return [...problems, ...vorsatzProblems(settings), ...texts];
+}
+
+/** Entnahmen (Kz 122) and Einlagen (Kz 123) without an amount, which a transmission declares as 0. */
+export function privateLinesSentAsZero(report: EuerReport): string[] {
+  return PRIVATE_KZ.filter((kz) => (report.lines.find((line) => line.kz === kz)?.amountCent ?? null) === null);
 }
 
 /** The `<E77>` element without XML declaration, as Nutzdaten of an ERiC transmission; call `euerXmlProblems` first. */

@@ -188,7 +188,7 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 - **Kein mitgeliefertes OCR** — Fotos und Scans liest die Texterkennung des Betriebssystems (Windows, macOS); unter Linux trägst du die Werte von Hand ein
 - **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
 
-Umsatzsteuer-Voranmeldung, Umsatzsteuererklärung und Anlage EÜR mit AVEÜR sendet Zettel direkt an ELSTER (die Anlage EÜR ab dem Jahr 2025). Die Zusammenfassende Meldung tippst du noch in Mein ELSTER oder im BZSt-Online-Portal ab (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).
+Umsatzsteuer-Voranmeldung, Umsatzsteuererklärung und Anlage EÜR mit AVEÜR sendet Zettel direkt an ELSTER (die Anlage EÜR für 2025). Die Zusammenfassende Meldung tippst du noch in Mein ELSTER oder im BZSt-Online-Portal ab (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).
 
 ## Architektur
 

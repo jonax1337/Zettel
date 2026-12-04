@@ -29,7 +29,7 @@
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
   import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
   import { annualEricFiling, ericStatus, euerSubmission, type EricStatus } from "$lib/elster/eric";
-  import { euerXmlProblems } from "$lib/elster/euer-xml";
+  import { euerXmlProblems, privateLinesSentAsZero } from "$lib/elster/euer-xml";
   import { loadSettings } from "$lib/db/queries";
   import type { Settings } from "$lib/db/schema";
   import { openFilingProtocol } from "./parts/reports/filing-protocol";
@@ -98,6 +98,8 @@
   );
   const sendProblems = $derived(report.data && settings ? euerXmlProblems({ report: report.data.euer, settings }) : []);
   const canSend = $derived(eric?.available === true && settings !== null);
+  const PRIVATE_LINE_NAMES: Record<string, string> = { "122": "Entnahmen (Kennzahl 122)", "123": "Einlagen (Kennzahl 123)" };
+  const zeroPrivateLines = $derived(report.data ? privateLinesSentAsZero(report.data.euer).map((kz) => PRIVATE_LINE_NAMES[kz]) : []);
 
   function lineAmount(kz: string): number {
     return report.data?.euer.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
@@ -291,6 +293,14 @@
               <a href="/settings/tax" use:link class="underline underline-offset-2 hover:text-foreground">Einstellungen › Steuern</a>,
               die Anschrift unter
               <a href="/settings/company" use:link class="underline underline-offset-2 hover:text-foreground">Unternehmen</a>.
+            </Notice>
+          {/if}
+          {#if canSend && sendProblems.length === 0 && zeroPrivateLines.length > 0}
+            <Notice tone="warn">
+              {zeroPrivateLines.join(" und ")}
+              {zeroPrivateLines.length > 1 ? "gehen" : "geht"} mit 0 € an ELSTER, weil Zettel dafür nichts erfasst hat; ELSTER verlangt
+              beide Angaben. Privatentnahmen und -einlagen erfasst du unter
+              <a href="/transactions" use:link class="underline underline-offset-2 hover:text-foreground">Vorgänge</a>.
             </Notice>
           {/if}
           {#if changedSinceFiling && lastFiling}

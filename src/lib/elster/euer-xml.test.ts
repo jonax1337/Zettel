@@ -3,7 +3,7 @@ import type { Settings } from "$lib/db/schema";
 import { EUER_LINES, euerGeneralRows, euerProfitRows } from "$lib/reports/euer-form";
 import type { EuerReport } from "$lib/reports/euer";
 import { AVEUR_LINES, type AveurSection } from "$lib/assets/aveur";
-import { AVEUER_FIELDS, buildEuerPayload, EUER_FIELDS, euerXmlProblems } from "./euer-xml";
+import { AVEUER_FIELDS, buildEuerPayload, EUER_FIELDS, euerXmlProblems, privateLinesSentAsZero } from "./euer-xml";
 
 const SETTINGS = {
   companyName: "Müller IT-Services",
@@ -105,6 +105,14 @@ describe("buildEuerPayload", () => {
     });
     expect(element(payload, "E6000404")).toBeNull();
     expect(element(payload, "E6000602")).toBe("150");
+  });
+});
+
+describe("privateLinesSentAsZero", () => {
+  it("names the Entnahmen and Einlagen that go out as 0 because nothing is recorded", () => {
+    expect(privateLinesSentAsZero(reportOf({}))).toEqual(["122", "123"]);
+    expect(privateLinesSentAsZero(reportOf({ "122": 1_200_000 }))).toEqual(["123"]);
+    expect(privateLinesSentAsZero(reportOf({ "122": 1_200_000, "123": 50_000 }))).toEqual([]);
   });
 });
 
