@@ -94,6 +94,9 @@ export type DatevAccountMap = {
   /** Private Kfz-Nutzung: 80 % mit 19 % USt, 20 % ohne. */
   privateCarUse19: number;
   privateCarUseNoVat: number;
+  /** Private Nutzung anderer Anlagegüter: die Bemessungsgrundlage mit 19 % USt, der Rest des Werts ohne. */
+  assetPrivateUse19: number;
+  assetPrivateUseNoVat: number;
   /** Anlagevermögen: Bestandskonten, AfA und Abgänge. */
   assets: AssetAccountMap;
 };
@@ -140,6 +143,8 @@ export const SKR03: DatevAccountMap = {
   commuteCredit: 4680,
   privateCarUse19: 8921,
   privateCarUseNoVat: 8924,
+  assetPrivateUse19: 8920,
+  assetPrivateUseNoVat: 8906,
   assets: SKR03_ASSETS,
 };
 
@@ -182,6 +187,8 @@ export const SKR04: DatevAccountMap = {
   commuteCredit: 6690,
   privateCarUse19: 4645,
   privateCarUseNoVat: 4639,
+  assetPrivateUse19: 4640,
+  assetPrivateUseNoVat: 4637,
   assets: SKR04_ASSETS,
 };
 
@@ -580,7 +587,7 @@ function bookingsForTransaction(input: DatevTransactionInput, accounts: DatevAcc
 /** A Pauschale or company car entry within the year's Höchstbeträge, with its description. */
 export type DatevFlatRateInput = CountedFlatRate & Pick<FlatRate, "description">;
 
-type ExpenseFlatRateType = Exclude<FlatRateType, "company_car_private_use" | "company_car_commute">;
+type ExpenseFlatRateType = Exclude<FlatRateType, "company_car_private_use" | "company_car_commute" | "asset_private_use">;
 
 function flatRateExpenseAccount(type: ExpenseFlatRateType, accounts: DatevAccountMap): number {
   switch (type) {
@@ -601,7 +608,8 @@ function flatRateExpenseAccount(type: ExpenseFlatRateType, accounts: DatevAccoun
 /**
  * Pauschale → expense account an Privateinlagen. Private use of the company car →
  * Privatentnahmen an the revenue accounts (80 % with VAT, 20 % without, all without VAT for a
- * Kleinunternehmer). Trips with the company car → the 0,03 % reduction minus the
+ * Kleinunternehmer). Private use of another asset likewise on its own accounts, with the saved VAT
+ * base; a base above the value takes the difference back on the account without VAT. Trips with the company car → the 0,03 % reduction minus the
  * Entfernungspauschale on the non-deductible account, against the credit account of the trips.
  */
 function bookingsForFlatRate(entry: DatevFlatRateInput, accounts: DatevAccountMap): Booking[] {
@@ -618,10 +626,14 @@ function bookingsForFlatRate(entry: DatevFlatRateInput, accounts: DatevAccountMa
     ),
     euVatId: null,
   });
-  if (entry.type === "company_car_private_use") {
+  if (entry.type === "company_car_private_use" || entry.type === "asset_private_use") {
+    const [taxedAccount, untaxedAccount] =
+      entry.type === "company_car_private_use"
+        ? [accounts.privateCarUse19, accounts.privateCarUseNoVat]
+        : [accounts.assetPrivateUse19, accounts.assetPrivateUseNoVat];
     const base = privateUseVatBaseCent(entry);
-    const bookings = [booking(entry.amountCent - base, accounts.privateWithdrawal, accounts.privateCarUseNoVat)];
-    if (base > 0) bookings.unshift(booking(base + privateUseVatCent(entry), accounts.privateWithdrawal, accounts.privateCarUse19));
+    const bookings = entry.amountCent === base ? [] : [booking(entry.amountCent - base, accounts.privateWithdrawal, untaxedAccount)];
+    if (base > 0) bookings.unshift(booking(base + privateUseVatCent(entry), accounts.privateWithdrawal, taxedAccount));
     return bookings;
   }
   if (entry.type === "company_car_commute") {

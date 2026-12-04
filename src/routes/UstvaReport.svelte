@@ -499,8 +499,8 @@
           ELSTER auf volle Euro abgeschnitten, Steuerbeträge mit Cent.
         </p>
         <p>
-          Sach- und Nutzungsentnahmen zählen nur, soweit sie als Pauschale (private Kfz-Nutzung) oder als Abgang im
-          Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorzeiträumen sind nicht enthalten. Eine
+          Sach- und Nutzungsentnahmen zählen nur, soweit sie als Pauschale (private Nutzung von Firmenwagen und
+          Anlagegütern) oder als Abgang im Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorzeiträumen sind nicht enthalten. Eine
           Sondervorauszahlung (Kennzahl 39) zieht Zettel ab, wenn unter Einstellungen › Steuern eine
           Dauerfristverlängerung steht und ihre Anmeldung vermerkt ist. Lass die Werte vor der Abgabe von deiner
           Steuerberatung prüfen.

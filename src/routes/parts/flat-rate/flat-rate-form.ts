@@ -1,4 +1,6 @@
+import { assetYear } from "$lib/assets/depreciation";
 import type { FlatRate, FlatRateType } from "$lib/db/schema";
+import type { PrivateUseAsset } from "$lib/flat-rates/asset-private-use";
 import {
   commuteDayCent,
   computeFlatRateAmounts,
@@ -25,6 +27,9 @@ export type FlatRateFormState = {
   listPriceText: string;
   listPricePercent: string;
   workDays: string;
+  /** The asset id as the select holds it; "" for none. */
+  assetId: string;
+  vatOnPrivateUse: boolean;
   description: string;
   notes: string;
 };
@@ -38,6 +43,8 @@ export function emptyFlatRateForm(todayIso: string): FlatRateFormState {
     listPriceText: "",
     listPricePercent: "100",
     workDays: "",
+    assetId: "",
+    vatOnPrivateUse: true,
     description: "",
     notes: "",
   };
@@ -53,6 +60,8 @@ export function formFromFlatRate(entry: FlatRate): FlatRateFormState {
     listPriceText: entry.listPriceCent === null ? "" : centsToPriceText(entry.listPriceCent),
     listPricePercent: text(entry.listPricePercent ?? 100),
     workDays: text(entry.workDays),
+    assetId: text(entry.assetId),
+    vatOnPrivateUse: (entry.vatBaseCent ?? 0) > 0,
     description: entry.description ?? "",
     notes: entry.notes ?? "",
   };
@@ -73,6 +82,8 @@ export function inputFromForm(form: FlatRateFormState): FlatRateInput {
     listPriceCent: form.listPriceText.trim() ? eurStringToCents(form.listPriceText) : null,
     listPricePercent: wholeNumberOrNull(form.listPricePercent),
     workDays: wholeNumberOrNull(form.workDays),
+    assetId: wholeNumberOrNull(form.assetId),
+    vatOnPrivateUse: form.vatOnPrivateUse,
     description: form.description,
     notes: form.notes,
   };
@@ -89,8 +100,11 @@ function countOf(type: FlatRateType, n: number): string {
   return `${n} ${pluralize(n, unit.one, unit.many)}`;
 }
 
-/** How the amount comes about, e.g. "12 Tage × 6,00 €"; null while the input is incomplete. */
-export function describeAmount(input: FlatRateInput): string | null {
+/**
+ * How the amount comes about, e.g. "12 Tage × 6,00 €"; null while the input is incomplete. The
+ * private use of an asset needs the asset.
+ */
+export function describeAmount(input: FlatRateInput, asset: PrivateUseAsset | null = null): string | null {
   if (input.entryDate <= 0 || input.quantity <= 0) return null;
   if (usesDistance(input.type) && !input.distanceKm) return null;
   if (usesListPrice(input.type) && !input.listPriceCent) return null;
@@ -116,6 +130,11 @@ export function describeAmount(input: FlatRateInput): string | null {
     case "company_car_commute": {
       const { allowanceCent } = computeFlatRateAmounts(input);
       return `0,03 % von ${basis()} × ${input.distanceKm} km × ${n}, abzüglich Entfernungspauschale ${centsToEur(allowanceCent ?? 0)} (${countOf("commute", input.workDays ?? 0)})`;
+    }
+    case "asset_private_use": {
+      if (asset === null) return null;
+      const year = yearOf(input.entryDate);
+      return `${input.quantity} % der AfA ${year} von ${centsToEur(assetYear(asset, year)?.afaCent ?? 0)}`;
     }
   }
 }

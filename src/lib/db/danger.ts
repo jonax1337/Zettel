@@ -22,7 +22,7 @@ export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   vendors: "Lieferanten",
   recurring_invoices: "Wiederkehrende Rechnungen (Vorlagen)",
   transactions: "Vorgänge (sonstige Einnahmen und Ausgaben, Privat, Steuerzahlungen)",
-  flat_rates: "Pauschalen (Homeoffice, Verpflegung, Fahrten, Firmenwagen)",
+  flat_rates: "Pauschalen (Homeoffice, Verpflegung, Fahrten, Firmenwagen, private Nutzung von Anlagegütern)",
   assets: "Anlageverzeichnis (Anlagegüter mit AfA und Abgängen)",
   bank: "Kontoumsätze, Kontoauszug-Salden und Bankkonten (Zahlungen an Rechnungen und Ausgaben bleiben)",
 };

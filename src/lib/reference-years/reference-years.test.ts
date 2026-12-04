@@ -243,7 +243,7 @@ function eventTotals(reference: ReferenceYear): StoredTotals {
       totals[`${event.id}.gross`] = event.grossCent;
       if (event.kind === "expense" && event.discount) totals[`${event.id}.discount`] = event.discount.amountCent;
     }
-    if (event.kind === "flat_rate") totals[`${event.id}.amount`] = event.amountCent;
+    if (event.kind === "flat_rate" || event.kind === "private_use") totals[`${event.id}.amount`] = event.amountCent;
   }
   return totals;
 }

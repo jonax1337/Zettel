@@ -7,6 +7,13 @@
  * Zeilen 20, 64 bis 67 (2025) bzw. 65 bis 68 (2026) und 68 ff. (Fahrtkosten).
  */
 import type { FlatRateType } from "$lib/db/schema";
+import {
+  allowsPrivateUse,
+  heldInYear,
+  privateUseValueCent,
+  privateUseVatBaseOfAssetCent,
+  type PrivateUseAsset,
+} from "./asset-private-use";
 
 /** In the order the editor offers them. */
 export const FLAT_RATE_TYPES: readonly FlatRateType[] = [
@@ -18,6 +25,7 @@ export const FLAT_RATE_TYPES: readonly FlatRateType[] = [
   "commute",
   "company_car_private_use",
   "company_car_commute",
+  "asset_private_use",
 ];
 
 export const FLAT_RATE_TYPE_LABELS: Record<FlatRateType, string> = {
@@ -29,6 +37,7 @@ export const FLAT_RATE_TYPE_LABELS: Record<FlatRateType, string> = {
   commute: "Entfernungspauschale",
   company_car_private_use: "Firmenwagen: private Nutzung (1-%-Regel)",
   company_car_commute: "Firmenwagen: Wege zur Betriebsstätte (0,03-%-Regel)",
+  asset_private_use: "Anlagegut: private Nutzung (Nutzungsentnahme)",
 };
 
 /** What `quantity` counts. */
@@ -41,6 +50,7 @@ export const QUANTITY_UNITS: Record<FlatRateType, { label: string; one: string; 
   commute: { label: "Arbeitstage an der Betriebsstätte", one: "Tag", many: "Tage" },
   company_car_private_use: { label: "Monate", one: "Monat", many: "Monate" },
   company_car_commute: { label: "Monate", one: "Monat", many: "Monate" },
+  asset_private_use: { label: "Privater Anteil (%)", one: "%", many: "%" },
 };
 
 export type FlatRateRates = {
@@ -129,41 +139,66 @@ export type FlatRateInput = {
   listPriceCent: number | null;
   listPricePercent: number | null;
   workDays: number | null;
+  /** asset_private_use: the asset used privately. */
+  assetId: number | null;
+  /** asset_private_use: whether VAT is due on the use, because the asset had Vorsteuerabzug. */
+  vatOnPrivateUse: boolean;
   description: string | null;
   notes: string | null;
 };
 
-export type FlatRateAmounts = { amountCent: number; allowanceCent: number | null };
+export type FlatRateAmounts = {
+  amountCent: number;
+  allowanceCent: number | null;
+  /** asset_private_use: Bemessungsgrundlage of the VAT on the use, 0 without VAT; null for other types. */
+  vatBaseCent: number | null;
+};
 
 /** The local calendar year of a unix timestamp; it picks the rates and the Höchstbetrag. */
 export function yearOf(unix: number): number {
   return new Date(unix * 1000).getFullYear();
 }
 
-/** The amounts an entry stores, with the rates of its year. */
-export function computeFlatRateAmounts(input: FlatRateInput): FlatRateAmounts {
-  const { rates } = ratesFor(yearOf(input.entryDate));
+/**
+ * The amounts an entry stores, with the rates of its year; the private use of an asset from
+ * `asset`, the asset `input.assetId` names.
+ */
+export function computeFlatRateAmounts(input: FlatRateInput, asset: PrivateUseAsset | null = null): FlatRateAmounts {
+  const amounts = (amountCent: number, allowanceCent: number | null = null): FlatRateAmounts => ({
+    amountCent,
+    allowanceCent,
+    vatBaseCent: null,
+  });
+  const year = yearOf(input.entryDate);
+  const { rates } = ratesFor(year);
   const q = input.quantity;
   const basis = () => listPriceBasisCent(input.listPriceCent ?? 0, input.listPricePercent ?? 100);
   switch (input.type) {
     case "home_office_day":
-      return { amountCent: q * rates.homeOfficeDayCent, allowanceCent: null };
+      return amounts(q * rates.homeOfficeDayCent);
     case "study_annual":
-      return { amountCent: q * rates.studyMonthCent, allowanceCent: null };
+      return amounts(q * rates.studyMonthCent);
     case "meals_partial":
-      return { amountCent: q * rates.mealsPartialCent, allowanceCent: null };
+      return amounts(q * rates.mealsPartialCent);
     case "meals_full":
-      return { amountCent: q * rates.mealsFullCent, allowanceCent: null };
+      return amounts(q * rates.mealsFullCent);
     case "private_car_trips":
-      return { amountCent: q * rates.privateCarKmCent, allowanceCent: null };
+      return amounts(q * rates.privateCarKmCent);
     case "commute":
-      return { amountCent: q * commuteDayCent(input.distanceKm ?? 0, rates), allowanceCent: null };
+      return amounts(q * commuteDayCent(input.distanceKm ?? 0, rates));
     case "company_car_private_use":
-      return { amountCent: (basis() * PRIVATE_USE_PERCENT_PER_MONTH * q) / 100, allowanceCent: null };
+      return amounts((basis() * PRIVATE_USE_PERCENT_PER_MONTH * q) / 100);
     case "company_car_commute":
+      return amounts(
+        (basis() * COMMUTE_BASIS_POINTS_PER_MONTH_AND_KM * q * (input.distanceKm ?? 0)) / BASIS_POINTS,
+        (input.workDays ?? 0) * commuteDayCent(input.distanceKm ?? 0, rates),
+      );
+    case "asset_private_use":
+      if (asset === null) return { amountCent: 0, allowanceCent: null, vatBaseCent: 0 };
       return {
-        amountCent: (basis() * COMMUTE_BASIS_POINTS_PER_MONTH_AND_KM * q * (input.distanceKm ?? 0)) / BASIS_POINTS,
-        allowanceCent: (input.workDays ?? 0) * commuteDayCent(input.distanceKm ?? 0, rates),
+        amountCent: privateUseValueCent(asset, year, q),
+        allowanceCent: null,
+        vatBaseCent: input.vatOnPrivateUse ? privateUseVatBaseOfAssetCent(asset, year, q) : 0,
       };
   }
 }
@@ -174,6 +209,7 @@ const MONTH_TYPES: ReadonlySet<FlatRateType> = new Set(["study_annual", "company
 const DAY_TYPES: ReadonlySet<FlatRateType> = new Set(["home_office_day", "meals_partial", "meals_full", "commute"]);
 const MONTHS_PER_YEAR = 12;
 const MAX_DAYS_PER_YEAR = 366;
+const MAX_PRIVATE_SHARE_PERCENT = 100;
 
 export function usesListPrice(type: FlatRateType): boolean {
   return COMPANY_CAR_TYPES.has(type);
@@ -187,6 +223,10 @@ export function usesWorkDays(type: FlatRateType): boolean {
   return type === "company_car_commute";
 }
 
+export function usesAsset(type: FlatRateType): boolean {
+  return type === "asset_private_use";
+}
+
 /** Drops what the type does not use, so a changed type leaves no stale list price or distance behind. */
 export function normalizeFlatRateInput(input: FlatRateInput): FlatRateInput {
   const listPrice = usesListPrice(input.type);
@@ -196,6 +236,8 @@ export function normalizeFlatRateInput(input: FlatRateInput): FlatRateInput {
     listPriceCent: listPrice ? input.listPriceCent : null,
     listPricePercent: listPrice ? (input.listPricePercent ?? 100) : null,
     workDays: usesWorkDays(input.type) ? input.workDays : null,
+    assetId: usesAsset(input.type) ? input.assetId : null,
+    vatOnPrivateUse: usesAsset(input.type) && input.vatOnPrivateUse,
     description: input.description?.trim() || null,
     notes: input.notes?.trim() || null,
   };
@@ -209,13 +251,16 @@ function isPositiveInteger(value: number | null): value is number {
   return value !== null && Number.isInteger(value) && value > 0;
 }
 
-export function flatRateErrors(input: FlatRateInput): FlatRateErrors {
+/** `asset` is the asset `input.assetId` names, null when there is none. */
+export function flatRateErrors(input: FlatRateInput, asset: PrivateUseAsset | null = null): FlatRateErrors {
   const t = normalizeFlatRateInput(input);
   const errors: FlatRateErrors = {};
   if (!FLAT_RATE_TYPES.includes(t.type)) errors.type = "Bitte eine Art wählen.";
   if (!Number.isFinite(t.entryDate) || t.entryDate <= 0) errors.entryDate = "Bitte ein Datum wählen.";
   if (!isPositiveInteger(t.quantity)) {
     errors.quantity = "Bitte eine ganze Zahl über 0 angeben.";
+  } else if (usesAsset(t.type) && t.quantity > MAX_PRIVATE_SHARE_PERCENT) {
+    errors.quantity = "Höchstens 100 %.";
   } else if (MONTH_TYPES.has(t.type) && t.quantity > MONTHS_PER_YEAR) {
     errors.quantity = "Höchstens 12 Monate je Eintrag.";
   } else if (DAY_TYPES.has(t.type) && t.quantity > MAX_DAYS_PER_YEAR) {
@@ -233,10 +278,29 @@ export function flatRateErrors(input: FlatRateInput): FlatRateErrors {
   } else if (usesWorkDays(t.type) && (t.workDays ?? 0) > MAX_DAYS_PER_YEAR) {
     errors.workDays = "Höchstens 366 Tage je Eintrag.";
   }
-  if (Object.keys(errors).length === 0 && computeFlatRateAmounts(t).amountCent <= 0) {
-    errors.listPriceCent = "Der Listenpreis ergibt nach Abrundung auf volle 100 € keinen Betrag.";
+  if (usesAsset(t.type)) {
+    const assetError = privateUseAssetError(t, asset);
+    if (assetError) errors.assetId = assetError;
+  }
+  if (Object.keys(errors).length === 0 && computeFlatRateAmounts(t, asset).amountCent <= 0) {
+    if (usesAsset(t.type)) {
+      errors.assetId = `Das Anlagegut hat ${yearOf(t.entryDate)} keine AfA, die Nutzung hat also keinen Wert.`;
+    } else {
+      errors.listPriceCent = "Der Listenpreis ergibt nach Abrundung auf volle 100 € keinen Betrag.";
+    }
   }
   return errors;
+}
+
+function privateUseAssetError(input: FlatRateInput, asset: PrivateUseAsset | null): string | null {
+  if (input.assetId === null || asset === null) return "Bitte ein Anlagegut wählen.";
+  if (!allowsPrivateUse(asset)) {
+    return "Nur für Büroausstattung und sonstige bewegliche Anlagegüter; für den Firmenwagen gilt die 1-%-Regel.";
+  }
+  if (input.entryDate > 0 && !heldInYear(asset, yearOf(input.entryDate))) {
+    return `Das Anlagegut gehört ${yearOf(input.entryDate)} nicht zum Betrieb.`;
+  }
+  return null;
 }
 
 /** Reference shown in lists and used as DATEV Belegfeld 1. */

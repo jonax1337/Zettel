@@ -1,3 +1,4 @@
+import { getAsset } from "./assets";
 import { containsPattern, execute, insert, select } from "./client";
 import { kleinunternehmerAtSql } from "./kleinunternehmer";
 import type { FlatRate, FlatRateType } from "./schema";
@@ -23,6 +24,8 @@ type FlatRateRow = {
   allowance_cent: number | null;
   description: string | null;
   notes: string | null;
+  asset_id: number | null;
+  vat_base_cent: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -41,6 +44,8 @@ function mapFlatRate(r: FlatRateRow): FlatRate {
     allowanceCent: r.allowance_cent,
     description: r.description,
     notes: r.notes,
+    assetId: r.asset_id,
+    vatBaseCent: r.vat_base_cent,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -93,15 +98,13 @@ export async function getFlatRateYears(): Promise<number[]> {
   return rows.map((r) => r.y).filter((y) => Number.isFinite(y));
 }
 
-function validated(input: FlatRateInput): FlatRateInput {
-  const [firstError] = Object.values(flatRateErrors(input));
+/** The values to store; the private use of an asset reads the asset as it is now. */
+async function columnValues(input: FlatRateInput): Promise<unknown[]> {
+  const t = normalizeFlatRateInput(input);
+  const asset = t.assetId === null ? null : await getAsset(t.assetId);
+  const [firstError] = Object.values(flatRateErrors(t, asset));
   if (firstError) throw new Error(firstError);
-  return normalizeFlatRateInput(input);
-}
-
-function columnValues(input: FlatRateInput): unknown[] {
-  const t = validated(input);
-  const { amountCent, allowanceCent } = computeFlatRateAmounts(t);
+  const { amountCent, allowanceCent, vatBaseCent } = computeFlatRateAmounts(t, asset);
   return [
     t.type,
     t.entryDate,
@@ -114,26 +117,28 @@ function columnValues(input: FlatRateInput): unknown[] {
     allowanceCent,
     t.description,
     t.notes,
+    t.assetId,
+    vatBaseCent,
   ];
 }
 
 export async function createFlatRate(input: FlatRateInput): Promise<number> {
   return insert(
     `INSERT INTO flat_rates (type, entry_date, quantity, distance_km, list_price_cent, list_price_percent,
-       amount_cent, work_days, allowance_cent, description, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    columnValues(input),
+       amount_cent, work_days, allowance_cent, description, notes, asset_id, vat_base_cent)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    await columnValues(input),
   );
 }
 
-/** Saving again recomputes the amount with the rates of the entry's year. */
+/** Saving again recomputes the amount with the rates of the entry's year and the asset as it is now. */
 export async function updateFlatRate(id: number, input: FlatRateInput): Promise<void> {
   await execute(
     `UPDATE flat_rates SET type = ?, entry_date = ?, quantity = ?, distance_km = ?, list_price_cent = ?,
        list_price_percent = ?, amount_cent = ?, work_days = ?, allowance_cent = ?, description = ?, notes = ?,
-       updated_at = unixepoch()
+       asset_id = ?, vat_base_cent = ?, updated_at = unixepoch()
      WHERE id = ?`,
-    [...columnValues(input), id],
+    [...(await columnValues(input)), id],
   );
 }
 

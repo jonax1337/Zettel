@@ -3,6 +3,7 @@ import { kleinunternehmerAtSql } from "./kleinunternehmer";
 import type { AssetGroup, AssetMethod, DisposalKind, VehicleDrive } from "./schema";
 import type { ReportAsset } from "$lib/assets/aveur";
 import { assetErrors, normalizeAssetInput, type AssetInput, type SpecialDepreciation } from "$lib/assets/rules";
+import { flatRateReference } from "$lib/flat-rates/rules";
 
 type AssetRow = {
   id: number;
@@ -134,7 +135,12 @@ export async function updateAsset(id: number, input: AssetInput): Promise<void> 
 }
 
 /** Deleting is logged like every change; a sold asset is recorded as a disposal instead. */
+/** Refuses while a Pauschale records the asset's private use, which would lose its asset. */
 export async function deleteAsset(id: number): Promise<void> {
+  const [use] = await select<{ id: number }>("SELECT id FROM flat_rates WHERE asset_id = ? LIMIT 1", [id]);
+  if (use) {
+    throw new Error(`Die Pauschale ${flatRateReference(use.id)} erfasst die private Nutzung dieses Anlageguts; lösch sie zuerst.`);
+  }
   await execute("DELETE FROM assets WHERE id = ?", [id]);
 }
 

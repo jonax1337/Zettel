@@ -595,6 +595,7 @@ export const flatRates = sqliteTable("flat_rates", {
       "commute",
       "company_car_private_use",
       "company_car_commute",
+      "asset_private_use",
     ],
   }).notNull(),
   entryDate: integer("entry_date").notNull(),
@@ -607,6 +608,10 @@ export const flatRates = sqliteTable("flat_rates", {
   allowanceCent: integer("allowance_cent"),
   description: text("description"),
   notes: text("notes"),
+  /** asset_private_use: the asset whose private use the entry records (migration 0051). */
+  assetId: integer("asset_id"),
+  /** asset_private_use: Bemessungsgrundlage of the VAT on the use, as saved; 0 without VAT. */
+  vatBaseCent: integer("vat_base_cent"),
   createdAt: integer("created_at")
     .notNull()
     .default(sql`(unixepoch())`),

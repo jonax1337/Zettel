@@ -399,17 +399,17 @@ export function sumSmallBusinessNet(invoiceGroups: VatGroupRow[], transactions: 
   return invoices + other;
 }
 
-/** Bemessungsgrundlage of the private use of the company car, outside the time as Kleinunternehmer. */
+/** Bemessungsgrundlage of the private use of the company car and of assets, outside the time as Kleinunternehmer. */
 export function sumPrivateUseBase(entries: ReportFlatRate[]): number {
   return entries
-    .filter((entry) => entry.type === "company_car_private_use")
+    .filter((entry) => entry.type === "company_car_private_use" || entry.type === "asset_private_use")
     .reduce((total, entry) => total + privateUseVatBaseCent(entry), 0);
 }
 
 function otherIncomeOf(rate: number): string {
   const income = `sonstige Einnahmen zu ${rate} %`;
   return rate === STANDARD_VAT_RATE
-    ? `${income}, 80 % der privaten Nutzung des Firmenwagens und Verkäufe oder Entnahmen von Anlagegütern`
+    ? `${income}, 80 % der privaten Nutzung des Firmenwagens, die private Nutzung von Anlagegütern mit Vorsteuerabzug und Verkäufe oder Entnahmen von Anlagegütern`
     : income;
 }
 
@@ -473,7 +473,7 @@ export type VatFigures = {
   assetSaleBase: number;
   /** Withdrawals of fixed assets, Lieferungen nach § 3 Abs. 1b UStG at 19 %. */
   withdrawalBase: number;
-  /** 80 % of the private use of the company car, sonstige Leistungen nach § 3 Abs. 9a UStG at 19 %. */
+  /** 80 % of the private use of the company car and the private use of assets, sonstige Leistungen nach § 3 Abs. 9a UStG at 19 %. */
   privateUseBase: number;
   outgoing: OutgoingNet;
   /** Umsätze nach § 19 Abs. 1 UStG, net and not truncated. */

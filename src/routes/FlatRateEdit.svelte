@@ -2,7 +2,10 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { tick } from "svelte";
   import { push } from "svelte-spa-router";
+  import { listAssets, type AssetRecord } from "$lib/db/assets";
   import { createFlatRate, deleteFlatRate, getFlatRate, updateFlatRate } from "$lib/db/flat-rates";
+  import { assetReference } from "$lib/assets/rules";
+  import { allowsPrivateUse, hadInputVatDeduction } from "$lib/flat-rates/asset-private-use";
   import { isKleinunternehmerAt, listKleinunternehmerPeriods, type KleinunternehmerPeriod } from "$lib/db/kleinunternehmer";
   import type { FlatRate, FlatRateType } from "$lib/db/schema";
   import { privateUseVatCent } from "$lib/flat-rates/effects";
@@ -14,6 +17,7 @@
     flatRateReference,
     QUANTITY_UNITS,
     ratesFor,
+    usesAsset,
     usesDistance,
     usesListPrice,
     usesWorkDays,
@@ -21,6 +25,7 @@
   } from "$lib/flat-rates/rules";
   import {
     Button,
+    CheckField,
     ConfirmDialog,
     DatePicker,
     DropdownItem,
@@ -64,6 +69,7 @@
   let form = $state<FlatRateFormState>(emptyFlatRateForm(toIsoDate(nowUnix())));
   let existing = $state<FlatRate | null>(null);
   let periods = $state<KleinunternehmerPeriod[]>([]);
+  let assets = $state<AssetRecord[]>([]);
 
   const entity = createEntityForm({
     mode: () => mode,
@@ -90,6 +96,22 @@
       .catch((e) => toast.error("Steuerstatus konnte nicht geladen werden", errorMessage(e)));
   });
 
+  $effect(() => {
+    listAssets()
+      .then((loaded) => (assets = loaded.filter(allowsPrivateUse)))
+      .catch((e) => toast.error("Anlageverzeichnis konnte nicht geladen werden", errorMessage(e)));
+  });
+
+  const assetItems = $derived(assets.map((a) => ({ value: String(a.id), label: `${assetReference(a.id)} ${a.name}` })));
+  const selectedAsset = $derived(assets.find((a) => String(a.id) === form.assetId) ?? null);
+
+  /** A newly chosen asset brings its default: VAT on the use when its purchase had Vorsteuerabzug. */
+  function chooseAsset(value: string) {
+    form.assetId = value;
+    const asset = assets.find((a) => String(a.id) === value);
+    if (asset) form.vatOnPrivateUse = hadInputVatDeduction(asset);
+  }
+
   const typeItems = FLAT_RATE_TYPES.map((type) => ({ value: type, label: FLAT_RATE_TYPE_LABELS[type] }));
   const shareItems = [
     { value: "100", label: "Voller Preis" },
@@ -104,10 +126,13 @@
 
   let formEl = $state<HTMLFormElement | null>(null);
   let attempted = $state(false);
-  const errors = $derived(attempted ? flatRateErrors(input) : {});
-  const complete = $derived(Object.keys(flatRateErrors(input)).length === 0);
-  const amounts = $derived(complete ? computeFlatRateAmounts(input) : null);
-  const formula = $derived(complete ? describeAmount(input) : null);
+  const errors = $derived(attempted ? flatRateErrors(input, selectedAsset) : {});
+  const complete = $derived(Object.keys(flatRateErrors(input, selectedAsset)).length === 0);
+  const amounts = $derived(complete ? computeFlatRateAmounts(input, selectedAsset) : null);
+  const formula = $derived(complete ? describeAmount(input, selectedAsset) : null);
+  const vatOnUse = $derived(
+    amounts ? privateUseVatCent({ ...input, amountCent: amounts.amountCent, vatBaseCent: amounts.vatBaseCent, isKleinunternehmer }) : 0,
+  );
 
   const TYPE_HINTS: Record<FlatRateType, () => string> = {
     home_office_day: () =>
@@ -125,6 +150,8 @@
       "Für einen Firmenwagen, den du zu mehr als 50 % betrieblich nutzt: 1 % des Bruttolistenpreises je Monat. Sind die tatsächlichen Kosten samt AfA niedriger, gilt die Kostendeckelung: Zettel rechnet sie in der Anlage EÜR, wenn das Auto im Anlageverzeichnis steht oder geleast ist. Ein Fahrtenbuch rechnet Zettel nicht. Die Umsatzsteuer darauf zählt in der Voranmeldung des Datums: Erfasse bei Regelbesteuerung einen Eintrag je Voranmeldungszeitraum.",
     company_car_commute: () =>
       `0,03 % des Bruttolistenpreises je Monat und Entfernungskilometer kürzen die Kfz-Kosten. Die Entfernungspauschale für die Arbeitstage (${commuteRateText(rates.rates)}) rechnet Zettel gleich dagegen.`,
+    asset_private_use: () =>
+      "Nutzt du ein Anlagegut wie Notebook, Kamera oder Möbel auch privat, ist der private Anteil eine Nutzungsentnahme. Zettel bewertet sie mit dem privaten Anteil an der AfA des Jahres (Anlage EÜR Kz 108). Erfasse einen Eintrag je Jahr, datiert auf das Jahresende oder den Abgang. Laufende Kosten des Geräts buchst du nur mit dem betrieblichen Anteil.",
   };
 
   const AMOUNT_LABELS: Record<FlatRateType, string> = {
@@ -136,6 +163,7 @@
     commute: "Betriebsausgabe",
     company_car_private_use: "Betriebseinnahme",
     company_car_commute: "Kürzung",
+    asset_private_use: "Entnahme",
   };
 
   const DESCRIPTION_PLACEHOLDER: Record<FlatRateType, string> = {
@@ -147,6 +175,7 @@
     commute: "z. B. Büro Kreuzberg, Januar bis März",
     company_car_private_use: "z. B. B-XY 123, Januar bis Juni",
     company_car_commute: "z. B. B-XY 123, Januar bis Juni",
+    asset_private_use: "z. B. privat genutzt laut Schätzung 2026",
   };
 
   async function handleSubmit(e: SubmitEvent) {
@@ -211,6 +240,17 @@
           >
             <DatePicker bind:value={form.entryIso} />
           </Field>
+          {#if usesAsset(form.type)}
+            <Field
+              label="Anlagegut"
+              required
+              wide
+              error={errors.assetId}
+              hint="Büroausstattung und sonstige bewegliche Anlagegüter aus dem Anlageverzeichnis."
+            >
+              <Select bind:value={() => form.assetId, chooseAsset} items={assetItems} placeholder="Anlagegut wählen" />
+            </Field>
+          {/if}
           <Field label={QUANTITY_UNITS[form.type].label} required error={errors.quantity}>
             <Input bind:value={form.quantity} inputmode="numeric" placeholder="0" />
           </Field>
@@ -246,6 +286,14 @@
               <Segmented bind:value={form.listPricePercent} items={shareItems} ariaLabel="Anteil am Listenpreis" />
             </Field>
           {/if}
+          {#if usesAsset(form.type) && !isKleinunternehmer}
+            <CheckField
+              bind:checked={form.vatOnPrivateUse}
+              wide
+              label="Umsatzsteuer auf die private Nutzung"
+              hint="Nur wenn du beim Kauf die Vorsteuer abgezogen hast (§ 3 Abs. 9a Nr. 1 UStG); nicht für eine Einlage oder einen Kauf ohne Umsatzsteuer."
+            />
+          {/if}
           <Field label="Beschreibung" wide>
             <Input bind:value={form.description} placeholder={DESCRIPTION_PLACEHOLDER[form.type]} />
           </Field>
@@ -256,11 +304,8 @@
         {#if amounts}
           <StatRow>
             <Stat label={AMOUNT_LABELS[form.type]} value={centsToEur(amounts.amountCent)} />
-            {#if form.type === "company_car_private_use"}
-              <Stat
-                label="Umsatzsteuer darauf"
-                value={isKleinunternehmer ? "keine" : centsToEur(privateUseVatCent({ ...input, amountCent: amounts.amountCent, isKleinunternehmer }))}
-              />
+            {#if form.type === "company_car_private_use" || form.type === "asset_private_use"}
+              <Stat label="Umsatzsteuer darauf" value={vatOnUse === 0 ? "keine" : centsToEur(vatOnUse)} />
             {/if}
             {#if amounts.allowanceCent !== null}
               <Stat label="Entfernungspauschale" value={centsToEur(amounts.allowanceCent)} />
@@ -270,6 +315,10 @@
             {formula}.
             {#if form.type === "company_car_private_use" && !isKleinunternehmer}
               Umsatzsteuer: 19 % auf 80 % des Werts (Vereinfachung für Kosten ohne Vorsteuer).
+            {/if}
+            {#if form.type === "asset_private_use" && vatOnUse > 0}
+              Umsatzsteuer: 19 % auf {centsToEur(amounts.vatBaseCent ?? 0)}, den privaten Anteil an den Anschaffungskosten, ab 500 € netto
+              verteilt auf fünf Jahre (§ 10 Abs. 4 Satz 1 Nr. 2 UStG). Sie zählt in der Voranmeldung des Datums.
             {/if}
             {#if !rates.exact}
               Für {year} kennt Zettel die Sätze noch nicht und rechnet mit denen von {rates.year}.

@@ -47,7 +47,7 @@
   }
 </script>
 
-<PageHeader title="Vorgänge" subtitle="Pauschalen ohne Beleg: Homeoffice, Verpflegung, Fahrten und der Firmenwagen.">
+<PageHeader title="Vorgänge" subtitle="Pauschalen ohne Beleg: Homeoffice, Verpflegung, Fahrten, der Firmenwagen und die private Nutzung von Anlagegütern.">
   {#snippet actions()}
     <Button onclick={() => push(NEW_ROUTE)}>
       <Plus />
