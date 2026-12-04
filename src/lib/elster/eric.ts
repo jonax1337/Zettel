@@ -10,6 +10,7 @@ import { buildUstvaPayload, ustvaFiledValues, ustvaSupplierName, type UstvaXmlIn
 import { senderName } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
 import { buildUstPayload, type UstXmlInput } from "./ust-xml";
+import { buildEuerPayload, type EuerXmlInput } from "./euer-xml";
 
 export type EricStatus = {
   available: boolean;
@@ -97,6 +98,16 @@ export function ustSubmission(input: UstXmlInput): EricSubmission {
   return {
     return: { kind: "ust", year: input.vatReturn.year },
     payload: buildUstPayload(input),
+    taxOffice: taxOfficeOf(input.settings),
+    supplier: senderName(input.settings),
+  };
+}
+
+/** The Anlage EÜR with the Anlage AVEÜR as ERiC submission; call `euerXmlProblems` first. */
+export function euerSubmission(input: EuerXmlInput): EricSubmission {
+  return {
+    return: { kind: "euer", year: input.report.year },
+    payload: buildEuerPayload(input),
     taxOffice: taxOfficeOf(input.settings),
     supplier: senderName(input.settings),
   };

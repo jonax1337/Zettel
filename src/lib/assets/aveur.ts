@@ -48,7 +48,7 @@ const GROUP_KZ: Record<AssetGroup, GroupKz> = {
 };
 
 /** Line numbers of the Anlage AVEÜR, unchanged from 2025 to 2026. */
-const AVEUR_LINES: Record<string, string> = {
+export const AVEUR_LINES: Record<string, string> = {
   "100": "4", "101": "5", "102": "6", "105": "7", "106": "8",
   "110": "9", "111": "10", "112": "11", "114": "13", "115": "14", "116": "15",
   "190": "22",

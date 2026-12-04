@@ -387,7 +387,7 @@ export const EUER_LINE_NUMBERS: Record<number, Record<string, string>> = {
  * des Gewinns" down to the taxable profit. Their Kennzahlen repeat numbers of the income and expense
  * lines, so they have line numbers of their own.
  */
-type EuerFrameRow =
+export type EuerFrameRow =
   | "incomeType"
   | "owner"
   | "landDisposed"
@@ -425,6 +425,7 @@ export const EUER_FRAME_LINE_NUMBERS: Record<number, Record<EuerFrameRow, string
 
 /** A form row outside the income and expense lines; `text` holds the key of a choice field. */
 export type EuerFormRow = {
+  key: EuerFrameRow;
   line: string;
   /** Empty for the carried-over sums, which have no Kennzahl. */
   kz: string;
@@ -444,6 +445,7 @@ export function euerGeneralRows(formYear: number, legalForm: LegalForm, landDisp
   const lines = EUER_FRAME_LINE_NUMBERS[formYear];
   return [
     {
+      key: "incomeType",
       line: lines.incomeType,
       kz: "103",
       label: "Einkunftsart",
@@ -452,6 +454,7 @@ export function euerGeneralRows(formYear: number, legalForm: LegalForm, landDisp
       hint: "Aus der Rechtsform unter Einstellungen → Steuern.",
     },
     {
+      key: "owner",
       line: lines.owner,
       kz: "104",
       label: "Betriebsinhaber",
@@ -461,6 +464,7 @@ export function euerGeneralRows(formYear: number, legalForm: LegalForm, landDisp
       hint: "1 = steuerpflichtige Person. Zusammen veranlagte Ehegatten, die die Anlage EÜR unter derselben Steuernummer wie die Einkommensteuererklärung übermitteln und deren Betrieb nicht allein Person A gehört, tragen einen anderen Wert selbst ein.",
     },
     {
+      key: "landDisposed",
       line: lines.landDisposed,
       kz: "120",
       label: "Wurden Grundstücke oder grundstücksgleiche Rechte entnommen oder veräußert?",
@@ -479,8 +483,9 @@ export function euerProfitRows(formYear: number, incomeCent: number, expenseCent
   const lines = EUER_FRAME_LINE_NUMBERS[formYear];
   const surplusCent = incomeCent - expenseCent;
   return [
-    { line: lines.incomeCarry, kz: "", label: "Summe der Betriebseinnahmen (Übertrag)", amountCent: incomeCent },
+    { key: "incomeCarry", line: lines.incomeCarry, kz: "", label: "Summe der Betriebseinnahmen (Übertrag)", amountCent: incomeCent },
     {
+      key: "expenseCarry",
       line: lines.expenseCarry,
       kz: "",
       label: "abzüglich Summe der Betriebsausgaben (Übertrag)",
@@ -488,6 +493,7 @@ export function euerProfitRows(formYear: number, incomeCent: number, expenseCent
       subtracts: true,
     },
     {
+      key: "correctedProfit",
       line: lines.correctedProfit,
       kz: "290",
       label: "Korrigierter Gewinn/Verlust",
@@ -495,12 +501,14 @@ export function euerProfitRows(formYear: number, incomeCent: number, expenseCent
       hint: "Steuerfreie Einnahmen, Investitionsabzugsbeträge und Beteiligungen erfasst Zettel nicht; die Zeilen dafür bleiben leer.",
     },
     {
+      key: "profitBeforeOverWithdrawals",
       line: lines.profitBeforeOverWithdrawals,
       kz: "293",
       label: "Steuerpflichtiger Gewinn/Verlust vor Anwendung des § 4 Abs. 4a EStG",
       amountCent: surplusCent,
     },
     {
+      key: "overWithdrawals",
       line: lines.overWithdrawals,
       kz: "271",
       label: "Hinzurechnungsbetrag nach § 4 Abs. 4a EStG",
@@ -508,6 +516,7 @@ export function euerProfitRows(formYear: number, incomeCent: number, expenseCent
       hint: "Nicht abziehbare Schuldzinsen bei Überentnahmen. Zettel erfasst keine Schuldzinsen; ab 2.050 € Schuldzinsen im Jahr gehört die Anlage SZ dazu.",
     },
     {
+      key: "taxableProfit",
       line: lines.taxableProfit,
       kz: EUER_KZ.taxableProfit,
       label: "Steuerpflichtiger Gewinn/Verlust",

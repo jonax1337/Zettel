@@ -27,7 +27,7 @@ describe("euerFiledValues", () => {
   it("leaves out the Allgemeine Angaben, so a filing from before Kz 104 still matches", () => {
     const report: EuerReport = {
       ...reportWith([["112", 500_000]], 500_000),
-      general: [{ line: "9", kz: "104", label: "Betriebsinhaber", amountCent: null, text: "1 = Steuerpflichtige Person" }],
+      general: [{ key: "owner", line: "9", kz: "104", label: "Betriebsinhaber", amountCent: null, text: "1 = Steuerpflichtige Person" }],
     };
 
     expect(euerFiledValues(report).kennzahlen).toEqual({ "112": 500_000 });

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { router } from "svelte-spa-router";
+  import { link, router } from "svelte-spa-router";
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import {
@@ -27,6 +27,11 @@
   import { saveTextFileWithDialog } from "./parts/reports/save-text-file";
   import { selectableTaxYears } from "./parts/reports/tax-years";
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
+  import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
+  import { annualEricFiling, ericStatus, euerSubmission, type EricStatus } from "$lib/elster/eric";
+  import { euerXmlProblems } from "$lib/elster/euer-xml";
+  import { loadSettings } from "$lib/db/queries";
+  import type { Settings } from "$lib/db/schema";
   import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
 
@@ -42,6 +47,9 @@
 
   let yearStr = $state(String(isLinkableYear(linkedYear) ? linkedYear : currentYear));
   let filingDialogOpen = $state(false);
+  let ericDialogOpen = $state(false);
+  let eric = $state<EricStatus | null>(null);
+  let settings = $state<Settings | null>(null);
   let saving = $state(false);
   let showEmptyLines = $state(false);
 
@@ -62,6 +70,19 @@
     report.reload();
   });
 
+  $effect(() => {
+    loadSettings()
+      .then((loaded) => (settings = loaded))
+      .catch((e) => toast.error("Einstellungen nicht geladen", errorMessage(e)));
+  });
+
+  function loadEricStatus() {
+    ericStatus()
+      .then((loaded) => (eric = loaded))
+      .catch((e) => toast.error("ELSTER-Schnittstelle nicht geprüft", errorMessage(e)));
+  }
+  $effect(loadEricStatus);
+
   const lines = $derived(partitionEmptyLines(report.data?.euer.lines ?? [], isEmptyEuerLine, showEmptyLines));
   const sections = $derived(splitEuerSections(lines.lines));
 
@@ -75,6 +96,8 @@
   const changedSinceFiling = $derived(
     lastFiling !== null && filedValues !== null && !sameAnnualFiledValues(lastFiling, filedValues),
   );
+  const sendProblems = $derived(report.data && settings ? euerXmlProblems({ report: report.data.euer, settings }) : []);
+  const canSend = $derived(eric?.available === true && settings !== null);
 
   function lineAmount(kz: string): number {
     return report.data?.euer.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
@@ -256,7 +279,20 @@
             <Button variant="outline" size="sm" class="ml-auto" onclick={() => (filingDialogOpen = true)} disabled={!exportable}>
               {isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
             </Button>
+            {#if canSend}
+              <Button size="sm" onclick={() => (ericDialogOpen = true)} disabled={!exportable || sendProblems.length > 0}>
+                {isCorrection ? "Berichtigung senden" : "An ELSTER senden"}
+              </Button>
+            {/if}
           </div>
+          {#if canSend && sendProblems.length > 0}
+            <Notice>
+              Nicht übermittelbar: {sendProblems.join(" ")} Steuernummer, Bundesland und Art des Betriebs stehen unter
+              <a href="/settings/tax" use:link class="underline underline-offset-2 hover:text-foreground">Einstellungen › Steuern</a>,
+              die Anschrift unter
+              <a href="/settings/company" use:link class="underline underline-offset-2 hover:text-foreground">Unternehmen</a>.
+            </Notice>
+          {/if}
           {#if changedSinceFiling && lastFiling}
             <Notice tone="warn">
               Die Werte haben sich seit der Abgabe am {formatDate(lastFiling.filedAt)} geändert. Reiche die Anlage EÜR
@@ -311,13 +347,29 @@
           record={(entry) => recordAnnualFiling({ ...values, ...entry, kind: "euer", year: current.year })}
           onRecorded={() => report.reload()}
         />
+        {#if eric && settings && canSend}
+          {@const shown = { report: current, settings }}
+          <EricSendDialog
+            bind:open={ericDialogOpen}
+            status={eric}
+            title={isCorrection ? "Berichtigte Anlage EÜR senden" : "An ELSTER senden"}
+            description={`Anlage EÜR ${current.year} mit Anlage AVEÜR, steuerpflichtiger Gewinn (Kennzahl 219): ${centsToEur(values.resultCent)}.`}
+            noun="Anlage EÜR"
+            sentMessage="Anlage EÜR gesendet"
+            prepare={() => annualEricFiling("euer", current.year, values, () => euerSubmission(shown))}
+            protocolStem={`Anlage-EUER_${current.year}${isCorrection ? "_berichtigt" : ""}_Protokoll`}
+            onConsented={loadEricStatus}
+            onSent={() => report.reload()}
+          />
+        {/if}
       {/if}
 
       <div class="mt-5 max-w-[78ch] space-y-1.5 text-[13px] text-muted-foreground">
         <p>
-          Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Die Werte sind zum Abtippen in
-          ELSTER gedacht, einen Upload gibt es nicht. Name, Steuernummer, Wirtschafts-Identifikationsnummer, Art und
-          Rechtsform des Betriebs und ein Betriebsende (Kennzahl 111) trägst du dort selbst ein. Betriebseinnahmen und -ausgaben zählen nach Zahlungsdatum (Zufluss und Abfluss). Leere Zeilen
+          Zettel rechnet aus den erfassten Belegen und ersetzt keine Steuerberatung. Die Anlage EÜR 2025 sendet
+          Zettel samt Anlage AVEÜR an ELSTER; Anschrift, Wirtschafts-Identifikationsnummer, Art und Rechtsform des
+          Betriebs kommen dann aus den Einstellungen. Andere Jahre und ein Betriebsende (Kennzahl 111) trägst du in Mein
+          ELSTER selbst ein. Betriebseinnahmen und -ausgaben zählen nach Zahlungsdatum (Zufluss und Abfluss). Leere Zeilen
           bleiben im Formular leer.
         </p>
         <p>

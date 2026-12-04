@@ -10,7 +10,10 @@ import type { Settings } from "$lib/db/schema";
 import type { UstvaReport, UstvaRow, UstvaSummary, VatFigures } from "$lib/reports/ustva";
 import { vatAnnualReturnOf } from "$lib/reports/vat-annual";
 import type { VatPeriod } from "$lib/reports/vat-period";
-import { ustSubmission, ustvaSubmission, type EricSubmission } from "./eric";
+import type { ReportAsset } from "$lib/assets/aveur";
+import { composeEuerReport, type EuerReport } from "$lib/reports/euer";
+import { euerProfitRows } from "$lib/reports/euer-form";
+import { euerSubmission, ustSubmission, ustvaSubmission, type EricSubmission } from "./eric";
 
 const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 const CASES_DIR = ENV.ZETTEL_ERIC_CASES;
@@ -210,6 +213,99 @@ function ustSubmissionOf(c: UstCase): EricSubmission {
   return ustSubmission({ vatReturn, settings, isCorrection: c.isCorrection ?? false });
 }
 
+const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
+
+function asset(patch: Partial<ReportAsset>): ReportAsset {
+  return {
+    id: 1,
+    name: "Anlagegut",
+    group: "office",
+    method: "linear",
+    acquiredOn: day(2023, 3, 1),
+    contributed: false,
+    costCent: 180_000,
+    includedVatCent: 0,
+    usefulLifeYears: 3,
+    buildingRateBp: null,
+    drive: null,
+    specialDepreciation: [],
+    expenseId: null,
+    disposedOn: null,
+    disposalKind: null,
+    disposalProceedsCent: null,
+    disposalVatRate: null,
+    notes: null,
+    disposalIsKleinunternehmer: false,
+    ...patch,
+  };
+}
+
+type EuerCase = {
+  name: string;
+  amounts: Record<string, number>;
+  assets?: ReportAsset[];
+  legalForm: Settings["legalForm"];
+  settings?: Partial<Settings>;
+};
+
+/** The report Zettel composes for the assets, with the income and expense lines of the case on top. */
+function euerReportOf(c: EuerCase): EuerReport {
+  const base = composeEuerReport({
+    year: 2025,
+    invoices: [],
+    expenses: [],
+    transactions: [],
+    flatRates: [],
+    assets: c.assets ?? [],
+    from: day(2025, 1, 1),
+    to: day(2026, 1, 1) - 1,
+    legalForm: c.legalForm,
+  });
+  const lines = base.lines.map((line) => ({ ...line, amountCent: c.amounts[line.kz] ?? line.amountCent }));
+  const sum = (kind: string) =>
+    lines.filter((l) => l.kind === kind).reduce((total, l) => total + (l.subtracts ? -1 : 1) * (l.amountCent ?? 0), 0);
+  const income = sum("income");
+  const expense = sum("expense");
+  return {
+    ...base,
+    lines: lines.map((l) => (l.kz === "159" ? { ...l, amountCent: income } : l.kz === "199" ? { ...l, amountCent: expense } : l)),
+    profit: euerProfitRows(base.formYear, income, expense),
+    surplusCent: income - expense,
+  };
+}
+
+const EUER_CASES: EuerCase[] = [
+  {
+    name: "euer-2025-freelancer-assets",
+    legalForm: "freelancer",
+    amounts: {
+      "112": 5_000_000, "140": 950_000, "141": 30_000,
+      "110": 200_000, "280": 60_000, "228": 120_000, "229": 30_000, "185": 150_000, "186": 600_000,
+      "174": 10_000, "164": 8_000, "175": 14_000, "165": 6_000, "171": 28_000, "163": 126_000,
+      "146": 40_000, "176": 90_000, "122": 2_000_000, "123": 100_000,
+    },
+    assets: [
+      asset({ id: 1, name: "Laptop" }),
+      asset({ id: 2, name: "E-Auto", group: "vehicle", acquiredOn: day(2024, 6, 1), costCent: 3_000_000, usefulLifeYears: 6, drive: "electric" }),
+      asset({ id: 3, name: "Monitore", method: "pool", acquiredOn: day(2025, 2, 1), costCent: 60_000, usefulLifeYears: null }),
+      asset({ id: 4, name: "Regal", group: "other", method: "gwg", acquiredOn: day(2025, 4, 1), costCent: 40_000, usefulLifeYears: null }),
+    ],
+    settings: { economicId: "DE123456788-00001" },
+  },
+  {
+    name: "euer-2025-trade-loss-kleinunternehmer",
+    legalForm: "trade",
+    amounts: { "111": 800_000, "100": 500_000, "150": 360_000, "183": 120_000, "224": 90_000 },
+    settings: { elsterLegalForm: "110", economicId: "" },
+  },
+  { name: "euer-2025-minimal", legalForm: "freelancer", amounts: { "112": 1_000_000, "140": 190_000, "110": 1_000 } },
+];
+
+function euerSubmissionOf(c: EuerCase): EricSubmission {
+  const settings = { ...SETTINGS, legalForm: c.legalForm, ...c.settings } as Settings;
+  return euerSubmission({ report: euerReportOf(c), settings });
+}
+
 describe.skipIf(!CASES_DIR)("ERiC acceptance cases", () => {
   it("writes each Voranmeldung, and a broken one as negative control", () => {
     const dir = CASES_DIR as string;
@@ -232,5 +328,16 @@ describe.skipIf(!CASES_DIR)("ERiC acceptance cases", () => {
     const broken = { ...valid, payload: valid.payload.replace(/ *<E3011301>[^<]*<\/E3011301>\n/, "") };
     expect(broken.payload).not.toBe(valid.payload);
     writeFileSync(`${dir}/negative-ust-without-prepayments.json`, JSON.stringify({ expectValid: false, submission: broken }));
+  });
+
+  it("writes each Anlage EÜR, and one without the Art des Betriebs as negative control", () => {
+    const dir = CASES_DIR as string;
+    for (const c of EUER_CASES) {
+      writeFileSync(`${dir}/${c.name}.json`, JSON.stringify({ expectValid: true, submission: euerSubmissionOf(c) }));
+    }
+    const valid = euerSubmissionOf(EUER_CASES[2]);
+    const broken = { ...valid, payload: valid.payload.replace(/ *<E6000017>[^<]*<\/E6000017>\n/, "") };
+    expect(broken.payload).not.toBe(valid.payload);
+    writeFileSync(`${dir}/negative-euer-without-business-activity.json`, JSON.stringify({ expectValid: false, submission: broken }));
   });
 });

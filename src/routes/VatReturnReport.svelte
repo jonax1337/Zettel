@@ -33,7 +33,8 @@
   import { annualEricFiling, ericStatus, ustSubmission, type EricStatus } from "$lib/elster/eric";
   import { ustXmlProblems } from "$lib/elster/ust-xml";
   import { loadSettings } from "$lib/db/queries";
-  import type { Settings } from "$lib/db/schema";  import { openFilingProtocol } from "./parts/reports/filing-protocol";
+  import type { Settings } from "$lib/db/schema";
+  import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
 
   const FIRST_LINKABLE_YEAR = 2000;
@@ -325,9 +326,9 @@
       {#if ret.kind === "return"}
       <div class="mt-5 max-w-[78ch] space-y-1.5 text-[13px] text-muted-foreground">
         <p>
-          Zettel rechnet aus den erfassten Belegen des ganzen Jahres und ersetzt keine Steuerberatung. Die Werte sind
-          zum Abtippen in Mein ELSTER gedacht (Formular Umsatzsteuererklärung); Name, Anschrift, Steuernummer und die
-          übrigen Kopfangaben trägst du dort selbst ein. Bemessungsgrundlagen sind für das Jahr auf volle Euro
+          Zettel rechnet aus den erfassten Belegen des ganzen Jahres und ersetzt keine Steuerberatung. Zettel sendet die
+          Erklärung für 2025 und 2026 an ELSTER, mit Anschrift, Wirtschafts-Identifikationsnummer und Art des Betriebs
+          aus den Einstellungen; andere Jahre tippst du in Mein ELSTER ab (Formular Umsatzsteuererklärung). Bemessungsgrundlagen sind für das Jahr auf volle Euro
           abgeschnitten und können deshalb um wenige Euro von der Summe der Voranmeldungen abweichen.
         </p>
         <p>
