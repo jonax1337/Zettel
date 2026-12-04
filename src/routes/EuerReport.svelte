@@ -5,6 +5,7 @@
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import {
     ANNUAL_FILING_CHANNEL_LABELS,
+    MANUAL_ANNUAL_FILING_CHANNEL_LABELS,
     listAnnualFilings,
     recordAnnualFiling,
     type AnnualFiling,
@@ -304,7 +305,7 @@
           bind:open={filingDialogOpen}
           title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
           description={`Anlage EÜR ${current.year}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Der steuerpflichtige Gewinn (Kennzahl 219) muss ${centsToEur(values.resultCent)} lauten.`}
-          channelLabels={ANNUAL_FILING_CHANNEL_LABELS}
+          channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
           protocolForm="euer"
           year={current.year}
           record={(entry) => recordAnnualFiling({ ...values, ...entry, kind: "euer", year: current.year })}

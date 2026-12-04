@@ -12,6 +12,7 @@
   } from "$lib/db/vat-filings";
   import {
     ANNUAL_FILING_CHANNEL_LABELS,
+    MANUAL_ANNUAL_FILING_CHANNEL_LABELS,
     listAnnualFilings,
     recordAnnualFiling,
     type AnnualFiling,
@@ -60,7 +61,7 @@
   import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./parts/reports/ustva-view";
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
   import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
-  import { ericStatus, type EricStatus } from "$lib/elster/eric";
+  import { ericStatus, ustvaEricFiling, type EricStatus } from "$lib/elster/eric";
   import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
 
@@ -386,11 +387,15 @@
           onRecorded={() => ustva.reload()}
         />
         {#if eric && settings && canSend}
+          {@const shownSettings = settings}
           <EricSendDialog
             bind:open={ericDialogOpen}
             status={eric}
-            input={{ report, summary, settings, isCorrection }}
-            payableCent={values.payableCent}
+            title={isCorrection ? "Berichtigte Voranmeldung senden" : "An ELSTER senden"}
+            description={`Voranmeldung ${vatPeriodLabel(report.period)}, Kennzahl 83: ${centsToEur(values.payableCent)}.`}
+            noun="Anmeldung"
+            sentMessage="Voranmeldung gesendet"
+            prepare={() => ustvaEricFiling({ report, summary, settings: shownSettings, isCorrection, createdOn: new Date() })}
             protocolStem={`${ustvaXmlFileName(report.period, isCorrection).replace(/\.xml$/, "")}_Protokoll`}
             onConsented={loadEricStatus}
             onSent={() => ustva.reload()}
@@ -464,7 +469,7 @@
           bind:open={prepaymentDialogOpen}
           title={announcements.length > 0 ? "Berichtigte Anmeldung vermerken" : "Anmeldung vermerken"}
           description={`Sondervorauszahlung ${proposal.year}. Trag den Betrag ein, den du angemeldet hast; die Voranmeldung für Dezember zieht ihn ab. Ein Vermerk lässt sich danach nicht mehr ändern.`}
-          channelLabels={ANNUAL_FILING_CHANNEL_LABELS}
+          channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
           protocolForm="ustva"
           year={proposal.year}
           complete={isWholeEuroAmount(announcedPrepaymentEuros)}

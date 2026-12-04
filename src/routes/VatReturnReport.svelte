@@ -1,10 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { router } from "svelte-spa-router";
+  import { link, router } from "svelte-spa-router";
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import {
     ANNUAL_FILING_CHANNEL_LABELS,
+    MANUAL_ANNUAL_FILING_CHANNEL_LABELS,
     listAnnualFilings,
     recordAnnualFiling,
     type AnnualFiling,
@@ -28,7 +29,11 @@
   import { saveTextFileWithDialog } from "./parts/reports/save-text-file";
   import { selectableTaxYears } from "./parts/reports/tax-years";
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
-  import { openFilingProtocol } from "./parts/reports/filing-protocol";
+  import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
+  import { annualEricFiling, ericStatus, ustSubmission, type EricStatus } from "$lib/elster/eric";
+  import { ustXmlProblems } from "$lib/elster/ust-xml";
+  import { loadSettings } from "$lib/db/queries";
+  import type { Settings } from "$lib/db/schema";  import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
 
   const FIRST_LINKABLE_YEAR = 2000;
@@ -41,6 +46,9 @@
 
   let yearStr = $state(String(isLinkableYear(linkedYear) ? linkedYear : currentYear - 1));
   let filingDialogOpen = $state(false);
+  let ericDialogOpen = $state(false);
+  let eric = $state<EricStatus | null>(null);
+  let settings = $state<Settings | null>(null);
   let saving = $state(false);
   let showEmptyLines = $state(false);
 
@@ -58,6 +66,19 @@
     report.reload();
   });
 
+  $effect(() => {
+    loadSettings()
+      .then((loaded) => (settings = loaded))
+      .catch((e) => toast.error("Einstellungen nicht geladen", errorMessage(e)));
+  });
+
+  function loadEricStatus() {
+    ericStatus()
+      .then((loaded) => (eric = loaded))
+      .catch((e) => toast.error("ELSTER-Schnittstelle nicht geprüft", errorMessage(e)));
+  }
+  $effect(loadEricStatus);
+
   // The shown return can be the previous year's while a new one loads, or after it failed; never export that.
   const exportable = $derived(!report.loading && !report.error && report.data?.ret.year === Number.parseInt(yearStr, 10));
   const filedValues = $derived(report.data?.ret.kind === "return" ? vatAnnualFiledValues(report.data.ret) : null);
@@ -65,6 +86,10 @@
   const changedSinceFiling = $derived(
     lastFiling !== null && (filedValues === null || !sameAnnualFiledValues(lastFiling, filedValues)),
   );
+  const sendProblems = $derived(
+    report.data?.ret.kind === "return" && settings ? ustXmlProblems({ vatReturn: report.data.ret, settings }) : [],
+  );
+  const canSend = $derived(eric?.available === true && settings !== null);
 
   /** An entry without a value is an empty line of the form; sums and texts always show. */
   const isEmptyLine = (line: VatReturnLine) =>
@@ -208,8 +233,21 @@
               <Button variant="outline" size="sm" class="ml-auto" onclick={() => (filingDialogOpen = true)} disabled={!exportable}>
                 {isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
               </Button>
+              {#if canSend}
+                <Button size="sm" onclick={() => (ericDialogOpen = true)} disabled={!exportable || sendProblems.length > 0}>
+                  {isCorrection ? "Berichtigung senden" : "An ELSTER senden"}
+                </Button>
+              {/if}
             {/if}
           </div>
+          {#if canSend && filedValues && sendProblems.length > 0}
+            <Notice>
+              Nicht übermittelbar: {sendProblems.join(" ")} Steuernummer und Bundesland stehen unter
+              <a href="/settings/tax" use:link class="underline underline-offset-2 hover:text-foreground">Einstellungen › Steuern</a>,
+              die Anschrift unter
+              <a href="/settings/company" use:link class="underline underline-offset-2 hover:text-foreground">Unternehmen</a>.
+            </Notice>
+          {/if}
           {#if changedSinceFiling && lastFiling}
             <Notice tone="warn">
               Die Werte haben sich seit der Abgabe am {formatDate(lastFiling.filedAt)} geändert. Gib eine berichtigte
@@ -260,12 +298,27 @@
             bind:open={filingDialogOpen}
             title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
             description={`Umsatzsteuererklärung ${ret.year}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Kennzahl 816 muss ${centsToEur(values.resultCent)} lauten.`}
-            channelLabels={ANNUAL_FILING_CHANNEL_LABELS}
+            channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
             protocolForm="ust"
             year={ret.year}
             record={(entry) => recordAnnualFiling({ ...values, ...entry, kind: "vat_return", year: ret.year })}
             onRecorded={() => report.reload()}
           />
+          {#if eric && settings && canSend && ret.kind === "return"}
+            {@const shown = { vatReturn: ret, settings, isCorrection }}
+            <EricSendDialog
+              bind:open={ericDialogOpen}
+              status={eric}
+              title={isCorrection ? "Berichtigte Umsatzsteuererklärung senden" : "An ELSTER senden"}
+              description={`Umsatzsteuererklärung ${ret.year}, Kennzahl 816: ${centsToEur(values.resultCent)}.`}
+              noun="Erklärung"
+              sentMessage="Umsatzsteuererklärung gesendet"
+              prepare={() => annualEricFiling("vat_return", ret.year, values, () => ustSubmission(shown))}
+              protocolStem={`Umsatzsteuererklaerung_${ret.year}${isCorrection ? "_berichtigt" : ""}_Protokoll`}
+              onConsented={loadEricStatus}
+              onSent={() => report.reload()}
+            />
+          {/if}
         {/if}
       {/if}
 
