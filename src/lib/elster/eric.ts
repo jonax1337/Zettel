@@ -4,9 +4,13 @@
  * module builds the Nutzdaten and reads ERiC's answers.
  */
 import { invoke } from "@tauri-apps/api/core";
-import type { NewVatFiling } from "$lib/db/vat-filings";
+import { recordAnnualFiling, type AnnualFiledValues, type AnnualReturnKind } from "$lib/db/annual-filings";
+import { recordVatFiling, type NewVatFiling } from "$lib/db/vat-filings";
 import { buildUstvaPayload, ustvaFiledValues, ustvaSupplierName, type UstvaXmlInput } from "./ustva-xml";
+import { senderName } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
+import { buildUstPayload, type UstXmlInput } from "./ust-xml";
+import { buildEuerPayload, type EuerXmlInput } from "./euer-xml";
 
 export type EricStatus = {
   available: boolean;
@@ -20,8 +24,10 @@ export type EricStatus = {
   logDir: string | null;
 };
 
+export type EricReturnKind = "ustva" | "ust" | "euer";
+
 export type EricSubmission = {
-  return: { kind: "ustva"; year: number };
+  return: { kind: EricReturnKind; year: number };
   payload: string;
   taxOffice: string;
   supplier: string;
@@ -79,13 +85,77 @@ export function sendWithEric(
 
 /** The Voranmeldung as ERiC submission; call `ustvaXmlProblems` first. */
 export function ustvaSubmission(input: UstvaXmlInput, manufacturerId: string): EricSubmission {
-  const taxNumber = toElsterTaxNumber(input.settings.taxNumber, input.settings.taxOfficeState);
-  if (!taxNumber.ok) throw new Error(taxNumber.reason);
   return {
     return: { kind: "ustva", year: input.report.period.year },
     payload: buildUstvaPayload(input, manufacturerId),
-    taxOffice: taxNumber.value.slice(0, TAX_OFFICE_DIGITS),
+    taxOffice: taxOfficeOf(input.settings),
     supplier: ustvaSupplierName(input.settings),
+  };
+}
+
+/** The Umsatzsteuererklärung as ERiC submission; call `ustXmlProblems` first. */
+export function ustSubmission(input: UstXmlInput): EricSubmission {
+  return {
+    return: { kind: "ust", year: input.vatReturn.year },
+    payload: buildUstPayload(input),
+    taxOffice: taxOfficeOf(input.settings),
+    supplier: senderName(input.settings),
+  };
+}
+
+/** The Anlage EÜR with the Anlage AVEÜR as ERiC submission; call `euerXmlProblems` first. */
+export function euerSubmission(input: EuerXmlInput): EricSubmission {
+  return {
+    return: { kind: "euer", year: input.report.year },
+    payload: buildEuerPayload(input),
+    taxOffice: taxOfficeOf(input.settings),
+    supplier: senderName(input.settings),
+  };
+}
+
+function taxOfficeOf(settings: UstXmlInput["settings"]): string {
+  const taxNumber = toElsterTaxNumber(settings.taxNumber, settings.taxOfficeState);
+  if (!taxNumber.ok) throw new Error(taxNumber.reason);
+  return taxNumber.value.slice(0, TAX_OFFICE_DIGITS);
+}
+
+/**
+ * One return as the send dialog handles it, built once from what the page shows so that what is sent and what
+ * is recorded always match.
+ */
+export type EricFiling = {
+  submission: (manufacturerId: string) => EricSubmission;
+  /** Records the filing after ELSTER accepted it. */
+  record: (result: EricResult, filedAt: number) => Promise<unknown>;
+};
+
+export function ustvaEricFiling(input: UstvaXmlInput): EricFiling {
+  return {
+    submission: (manufacturerId) => ustvaSubmission(input, manufacturerId),
+    record: (result, filedAt) => recordVatFiling(ericVatFiling(input, result, filedAt)),
+  };
+}
+
+/** An annual return; its Nutzdaten carry no Hersteller-ID, Rust puts it into the envelope. */
+export function annualEricFiling(
+  kind: AnnualReturnKind,
+  year: number,
+  values: AnnualFiledValues,
+  build: () => EricSubmission,
+): EricFiling {
+  return {
+    submission: build,
+    record: (result, filedAt) =>
+      recordAnnualFiling({
+        ...values,
+        kind,
+        year,
+        filedAt,
+        channel: "eric",
+        transferTicket: result.transferTicket,
+        protocolPath: result.protocolPath,
+        note: null,
+      }),
   };
 }
 

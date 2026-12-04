@@ -13,6 +13,8 @@
 import type { Settings } from "$lib/db/schema";
 import { KZ_SMALL_BUSINESS_SUPPLIES, remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
+import { economicIdBase } from "./company";
+import { ELSTER_TEXT, escapeXml } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
 
 /** Years whose UStVA schema Zettel writes, the years the report offers (the current and two before). */
@@ -39,17 +41,13 @@ const KZ_PAIRS: [base: string, tax: string][] = [
 const KZ_ACQUISITIONS = ["89", "93"];
 const KZ_ACQUISITION_INPUT_VAT = "61";
 const KZ_PAYABLE = "83";
+/** The schema has a field for the Wirtschafts-Identifikationsnummer from 2025 on. */
+const FIRST_YEAR_WITH_ECONOMIC_ID = 2025;
 
 /** Field lengths of the DatenLieferant (Jahresdokumentation UStVA, sheet „Felder“). */
 const SUPPLIER_LIMITS = { name: 45, street: 30, postalCode: 12, city: 30, phone: 20, email: 70 } as const;
 
 const CENTS_PER_EURO = 100;
-
-/**
- * Characters ELSTER accepts (Zeichensatz Standard_E_V2, from the schema): printable ASCII and
- * ISO-8859-15 without control characters, line breaks or the few unassigned signs.
- */
-const ELSTER_TEXT = /^[\x20-\x7e\xa1-\xa3\xa5\xa7\xaa-\xac\xae-\xb3\xb5\xb9-\xbb\xbf-\xff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u20ac]+$/;
 
 /** ISO-8859-15 differs from Latin-1 in eight positions. */
 const LATIN9_REPLACEMENTS: Record<string, number> = {
@@ -159,15 +157,6 @@ export function ustvaXmlProblems(report: UstvaReport, summary: UstvaSummary, set
   return [...problems, ...supplierProblems(supplierOf(settings))];
 }
 
-function escapeXml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
-
 function wholeEuros(cents: number): string {
   return String(cents / CENTS_PER_EURO);
 }
@@ -240,6 +229,7 @@ function anmeldungLines({ report, summary, settings, isCorrection, createdOn }: 
     element(3, "Jahr", String(year)),
     element(3, "Zeitraum", elsterZeitraum(report.period)),
     element(3, "Steuernummer", taxNumber.value),
+    ...(year >= FIRST_YEAR_WITH_ECONOMIC_ID && settings.economicId ? [element(3, "WIdNr", economicIdBase(settings))] : []),
     element(3, "Kz09", manufacturerId),
     ...(isCorrection ? [element(3, "Kz10", "1")] : []),
     ...kennzahlLines(report, values, 3),

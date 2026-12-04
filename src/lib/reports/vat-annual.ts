@@ -41,6 +41,8 @@ const STANDARD_RATE = 19;
 const REDUCED_RATE = 7;
 const CENTS_PER_EURO = 100;
 
+export type VatReturnLineKey = LineKey;
+
 type LineKey =
   | "switchDate"
   | "accounting"
@@ -70,6 +72,7 @@ type LineKey =
   | "subtotal"
   | "deductible"
   | "remainingAmount"
+  | "taxOrSurplus"
   | "remaining"
   | "prepayments"
   | "balance";
@@ -82,7 +85,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
     reverseChargeEu: 65, reverseChargeOther: 67, reverseChargeTaxSum: 68, nonTaxableEuServices: 74,
     otherNonTaxable: 75, inputVat: 79, inputVatEuAcquisition: 80, inputVatReverseCharge: 83, inputVatSum: 87,
     suppliesTax: 103, euAcquisitionTax: 104, reverseChargeTax: 107, subtotal: 108, deductible: 109,
-    remainingAmount: 111, remaining: 118, prepayments: 119, balance: 120,
+    remainingAmount: 111, taxOrSurplus: 116, remaining: 118, prepayments: 119, balance: 120,
   },
   2026: {
     switchDate: 18, accounting: 21, supplies19: 24, withdrawals19: 25, privateUse19: 26, supplies7: 27,
@@ -90,7 +93,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
     reverseChargeEu: 71, reverseChargeOther: 73, reverseChargeTaxSum: 74, nonTaxableEuServices: 80,
     otherNonTaxable: 81, inputVat: 85, inputVatEuAcquisition: 86, inputVatReverseCharge: 89, inputVatSum: 93,
     suppliesTax: 109, euAcquisitionTax: 110, reverseChargeTax: 113, subtotal: 114, deductible: 115,
-    remainingAmount: 117, remaining: 124, prepayments: 125, balance: 126,
+    remainingAmount: 117, taxOrSurplus: 122, remaining: 124, prepayments: 125, balance: 126,
   },
 };
 
@@ -98,6 +101,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
 export const VAT_RETURN_RESULT_KZ = "816";
 
 export type VatReturnLine = {
+  key: LineKey;
   line: number;
   /** Kennzahl of the field; null for lines without one (sums and the calculation). */
   kz: string | null;
@@ -126,6 +130,8 @@ export type VatAnnualReturn =
       formYear: VatReturnFormYear | null;
       /** A Kleinunternehmer for the whole year, filing for the tax on purchases and Vorsteuer corrections only. */
       kleinunternehmerOnly: boolean;
+      /** The day the Kleinunternehmer status ended within the year (Kz 136). */
+      switchedOn: number | null;
       sections: VatReturnSection[];
       /** Kennzahl 816: Umsatzsteuer less Vorsteuer for the year. */
       remainingCent: number;
@@ -193,9 +199,9 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
   const smallBusinessSupplies = filesForPurchases || switchYear ? base(input.figures.smallBusinessNet) : 0;
 
   const entry = (key: LineKey, kz: string | null, label: string, baseCent: number | null, amountCent: number | null, hint?: string): VatReturnLine =>
-    ({ line: lineOf(key), kz, label, baseCent, amountCent, hint, kind: "entry" });
+    ({ key, line: lineOf(key), kz, label, baseCent, amountCent, hint, kind: "entry" });
   const sum = (key: LineKey, label: string, amountCent: number, hint?: string): VatReturnLine =>
-    ({ line: lineOf(key), kz: null, label, baseCent: null, amountCent, hint, kind: "sum" });
+    ({ key, line: lineOf(key), kz: null, label, baseCent: null, amountCent, hint, kind: "sum" });
 
   const general: VatReturnLine[] = [
     ...(input.switchedOn === null
@@ -261,6 +267,7 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     sum("subtotal", "Zwischensumme", subtotal),
     sum("deductible", "Abziehbare Vorsteuerbeträge", deductible),
     sum("remainingAmount", "Verbleibender Betrag", remainingCent),
+    sum("taxOrSurplus", "Umsatzsteuer / Überschuss", remainingCent),
     { ...entry("remaining", VAT_RETURN_RESULT_KZ, "Verbleibende Umsatzsteuer / verbleibender Überschuss", null, remainingCent), kind: "sum" },
     { ...entry("prepayments", null, `Vorauszahlungssoll ${year} (einschließlich Sondervorauszahlung)`, null, input.prepaymentsCent,
       "Summe der Voranmeldungen des Jahres, wie Zettel sie rechnet; stimmt sie nicht mit dem Kontoauszug des Finanzamts überein, gilt der."), kind: "sum" },
@@ -280,6 +287,7 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     year,
     formYear,
     kleinunternehmerOnly: input.kleinunternehmerOnly,
+    switchedOn: input.switchedOn,
     sections: [
       { title: "Allgemeine Angaben", lines: general },
       { title: "Steuerpflichtige Lieferungen, sonstige Leistungen und unentgeltliche Wertabgaben", lines: supplies },

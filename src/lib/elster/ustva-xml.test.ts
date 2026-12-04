@@ -141,6 +141,15 @@ describe("buildUstvaXml", () => {
     expect(xml).toContain("<Name>Müller &amp; Söhne &lt;GbR&gt;</Name>");
   });
 
+  it("writes the W-IdNr. without Unterscheidungsmerkmal after the tax number from 2025 on", () => {
+    const settings = { ...SETTINGS, economicId: "DE123456788-00001" };
+    const xmlOf = (year: number) =>
+      buildUstvaXml({ report: report(ROWS, { year, kind: "month", index: 1 }), summary: COMPUTED, settings, isCorrection: false, createdOn: CREATED });
+
+    expect(xmlOf(2025)).toContain("</Steuernummer>\n      <WIdNr>DE123456788</WIdNr>\n      <Kz09>");
+    expect(xmlOf(2024)).not.toContain("WIdNr");
+  });
+
   it("refuses to build while something is missing", () => {
     expect(() =>
       buildUstvaXml({ report: report(ROWS), summary: COMPUTED, settings: { ...SETTINGS, taxOfficeState: "" }, isCorrection: false, createdOn: CREATED }),

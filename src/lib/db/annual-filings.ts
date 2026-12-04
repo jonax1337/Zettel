@@ -1,4 +1,4 @@
-import type { ManualVatFilingChannel } from "./vat-filings";
+import { VAT_FILING_CHANNEL_LABELS, type VatFilingChannel } from "./vat-filings";
 import { insert, select } from "./client";
 
 /**
@@ -7,13 +7,24 @@ import { insert, select } from "./client";
  */
 export type AnnualReturnKind = "euer" | "vat_return" | "vat_special_prepayment";
 
-/** How the return reached the Finanzamt; Mein ELSTER takes no file upload for annual returns. */
-export type AnnualFilingChannel = Exclude<ManualVatFilingChannel, "elster_upload">;
+/**
+ * How the return reached the Finanzamt; Mein ELSTER takes no file upload for annual returns. `eric` is a send
+ * from Zettel, never chosen by hand.
+ */
+export type AnnualFilingChannel = Exclude<VatFilingChannel, "elster_upload">;
 
 export const ANNUAL_FILING_CHANNEL_LABELS: Record<AnnualFilingChannel, string> = {
-  elster_form: "Mein ELSTER, Formular ausgefüllt",
-  tax_advisor: "über die Steuerberatung",
-  other: "anders",
+  eric: VAT_FILING_CHANNEL_LABELS.eric,
+  elster_form: VAT_FILING_CHANNEL_LABELS.elster_form,
+  tax_advisor: VAT_FILING_CHANNEL_LABELS.tax_advisor,
+  other: VAT_FILING_CHANNEL_LABELS.other,
+};
+
+/** The ways a filing can be recorded by hand. */
+export const MANUAL_ANNUAL_FILING_CHANNEL_LABELS: Record<Exclude<AnnualFilingChannel, "eric">, string> = {
+  elster_form: VAT_FILING_CHANNEL_LABELS.elster_form,
+  tax_advisor: VAT_FILING_CHANNEL_LABELS.tax_advisor,
+  other: VAT_FILING_CHANNEL_LABELS.other,
 };
 
 /** The figures a filing records: what the return showed when it was filed. */
