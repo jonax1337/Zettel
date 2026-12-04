@@ -28,6 +28,10 @@ const SETTINGS = {
   taxNumber: "97/815/08154",
   taxOfficeState: "BE",
   vatAccounting: "accrual",
+  economicId: "DE123456788-00001",
+  businessActivity: "Softwareentwicklung",
+  legalForm: "freelancer",
+  elsterLegalForm: null,
 } as Settings;
 
 function row(kz: string, amount: number, wholeEuros = true): UstvaRow {

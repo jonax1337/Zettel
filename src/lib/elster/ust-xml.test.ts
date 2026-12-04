@@ -16,6 +16,8 @@ const SETTINGS = {
   taxNumber: "97/815/08154",
   taxOfficeState: "BE",
   vatAccounting: "accrual",
+  economicId: "",
+  businessActivity: "",
 } as Settings;
 
 const NO_FIGURES: VatFigures = {
@@ -117,6 +119,19 @@ describe("buildUstPayload", () => {
     const withoutNumber = payloadOf(returnOf(EVERYTHING), { ...SETTINGS, street: "Am Markt" } as Settings);
     expect(element(withoutNumber, "E3001101")).toBe("Am Markt");
     expect(element(withoutNumber, "E3001203")).toBeNull();
+  });
+
+  it("takes the W-IdNr. without Unterscheidungsmerkmal and the kind of business from the settings", () => {
+    const payload = payloadOf(returnOf(EVERYTHING), { ...SETTINGS, economicId: "DE123456789-00001", businessActivity: "Softwareentwicklung" } as Settings);
+    expect(element(payload, "E3000401")).toBe("DE123456789");
+    expect(element(payload, "E3001001")).toBe("Softwareentwicklung");
+    expect(element(payloadOf(returnOf(EVERYTHING)), "E3000401")).toBeNull();
+  });
+
+  it("refuses texts ELSTER cannot take", () => {
+    expect(ustXmlProblems({ vatReturn: returnOf(EVERYTHING), settings: { ...SETTINGS, businessActivity: "Apps 📱" } as Settings })).toEqual([
+      "Art des Betriebs enthält Zeichen, die ELSTER nicht annimmt.",
+    ]);
   });
 
   it("names the owner as Unternehmer and the company beside it", () => {

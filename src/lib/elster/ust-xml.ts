@@ -4,8 +4,18 @@
  * euros, Steuer with cents, zero values left out except the three fields the schema requires.
  */
 import type { Settings } from "$lib/db/schema";
+import { economicIdBase } from "./company";
 import type { VatAnnualReturn, VatReturnLine, VatReturnLineKey } from "$lib/reports/vat-annual";
-import { elsterCents, elsterDate, elsterWholeEuros, nestedXml, vorsatzLines, vorsatzProblems, type ElsterField } from "./elster-xml";
+import {
+  elsterCents,
+  elsterDate,
+  elsterWholeEuros,
+  nestedXml,
+  textProblems,
+  vorsatzLines,
+  vorsatzProblems,
+  type ElsterField,
+} from "./elster-xml";
 
 /** Years whose schema Zettel writes and whose ERiC plugin ships with it. */
 export const UST_XML_YEARS: readonly number[] = [2025, 2026];
@@ -95,7 +105,13 @@ export function ustXmlProblems({ vatReturn, settings }: Pick<UstXmlInput, "vatRe
   const yearProblem = UST_XML_YEARS.includes(vatReturn.year)
     ? []
     : [`Die Umsatzsteuererklärung ${vatReturn.year} kann Zettel nicht an ELSTER übermitteln.`];
-  return [...yearProblem, ...vorsatzProblems(settings)];
+  const texts = textProblems([
+    ["Inhaber:in", settings.ownerName],
+    ["Art des Betriebs", settings.businessActivity],
+    ["Telefon", settings.phone],
+    ["E-Mail", settings.email],
+  ]);
+  return [...yearProblem, ...vorsatzProblems(settings), ...texts];
 }
 
 /** The `<E50>` element without XML declaration, as Nutzdaten of an ERiC transmission; call `ustXmlProblems` first. */
@@ -126,14 +142,16 @@ export function buildUstPayload({ vatReturn, settings, isCorrection }: UstXmlInp
   ].join("\n");
 }
 
-/** Name, address and contact of the Unternehmer (Zeilen 4 bis 11). */
+/** W-IdNr., name, activity, address and contact of the Unternehmer (Zeilen 4 bis 11). */
 function companyFields(settings: Settings): ElsterField[] {
   const owner = settings.ownerName.trim();
   const company = settings.companyName.trim();
   const optional = (path: string, value: string | null | undefined) => (value?.trim() ? [{ path, value: value.trim() }] : []);
   return [
+    ...optional("Allg/Unternehmen/E3000401", economicIdBase(settings)),
     { path: "Allg/Unternehmen/E3000901", value: owner || company },
     ...(owner && company && company !== owner ? [{ path: "Allg/Unternehmen/E3000902", value: company }] : []),
+    ...optional("Allg/Unternehmen/E3001001", settings.businessActivity),
     ...addressFields(settings.street.trim()),
     { path: "Allg/Unternehmen/Adr/E3001206", value: settings.postalCode.trim() },
     { path: "Allg/Unternehmen/Adr/E3001207", value: settings.city.trim() },

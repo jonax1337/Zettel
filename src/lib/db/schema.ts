@@ -84,6 +84,9 @@ export const settings = sqliteTable("settings", {
     .notNull()
     .default("freelancer"),
   tradeTaxRate: real("trade_tax_rate").notNull().default(4.0),
+  economicId: text("economic_id").notNull().default(""),
+  businessActivity: text("business_activity").notNull().default(""),
+  elsterLegalForm: text("elster_legal_form", { enum: ["110", "120", "140", "150"] }),
   churchTaxRate: real("church_tax_rate").notNull().default(0.0),
   taxFilingStatus: text("tax_filing_status", { enum: ["single", "married"] })
     .notNull()

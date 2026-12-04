@@ -53,6 +53,9 @@ type SettingsRow = {
   reminder_text_l3: string | null;
   legal_form: string | null;
   trade_tax_rate: number | null;
+  economic_id: string | null;
+  business_activity: string | null;
+  elster_legal_form: string | null;
   church_tax_rate: number | null;
   tax_filing_status: string | null;
   est_prepayment_q1_cent: number | null;
@@ -161,6 +164,9 @@ function mapSettings(r: SettingsRow): Settings {
     reminderTextL3: r.reminder_text_l3 ?? "",
     legalForm: (r.legal_form ?? d.legalForm) as Settings["legalForm"],
     tradeTaxRate: r.trade_tax_rate ?? d.tradeTaxRate,
+    economicId: r.economic_id ?? "",
+    businessActivity: r.business_activity ?? "",
+    elsterLegalForm: r.elster_legal_form as Settings["elsterLegalForm"],
     churchTaxRate: r.church_tax_rate ?? d.churchTaxRate,
     taxFilingStatus: (r.tax_filing_status ?? d.taxFilingStatus) as Settings["taxFilingStatus"],
     estPrepaymentQ1Cent: r.est_prepayment_q1_cent ?? 0,
@@ -255,6 +261,9 @@ function settingsColumnValues(s: Settings): Array<[column: string, value: unknow
     ["reminder_text_l3", s.reminderTextL3 ?? ""],
     ["legal_form", s.legalForm ?? d.legalForm],
     ["trade_tax_rate", s.tradeTaxRate ?? d.tradeTaxRate],
+    ["economic_id", s.economicId ?? ""],
+    ["business_activity", s.businessActivity ?? ""],
+    ["elster_legal_form", s.elsterLegalForm ?? null],
     ["church_tax_rate", s.churchTaxRate ?? d.churchTaxRate],
     ["tax_filing_status", s.taxFilingStatus ?? d.taxFilingStatus],
     ["est_prepayment_q1_cent", s.estPrepaymentQ1Cent ?? 0],

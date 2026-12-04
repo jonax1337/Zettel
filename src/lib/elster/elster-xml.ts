@@ -114,6 +114,13 @@ export function vorsatzProblems(settings: Settings): string[] {
   return problems;
 }
 
+/** Labelled texts that ELSTER would reject for their characters; empty ones are skipped. */
+export function textProblems(texts: [label: string, value: string | null | undefined][]): string[] {
+  return texts
+    .filter(([, value]) => value?.trim() && !ELSTER_TEXT.test(value.trim()))
+    .map(([label]) => `${label} enthält Zeichen, die ELSTER nicht annimmt.`);
+}
+
 /** The sender's name as the data supplier of an ERiC transmission. */
 export function senderName(settings: Settings): string {
   return senderOf(settings).name;
