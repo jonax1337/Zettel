@@ -29,6 +29,7 @@ type FlatRateRow = {
   notes: string | null;
   asset_id: number | null;
   vat_base_cent: number | null;
+  vat_on_use: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -49,6 +50,7 @@ function mapFlatRate(r: FlatRateRow): FlatRate {
     notes: r.notes,
     assetId: r.asset_id,
     vatBaseCent: r.vat_base_cent,
+    vatOnUse: r.vat_on_use === null ? null : r.vat_on_use === 1,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -136,14 +138,15 @@ async function columnValues(input: FlatRateInput, ownId: number | null): Promise
     t.notes,
     t.assetId,
     vatBaseCent,
+    usesAsset(t.type) ? Number(t.vatOnPrivateUse) : null,
   ];
 }
 
 export async function createFlatRate(input: FlatRateInput): Promise<number> {
   return insert(
     `INSERT INTO flat_rates (type, entry_date, quantity, distance_km, list_price_cent, list_price_percent,
-       amount_cent, work_days, allowance_cent, description, notes, asset_id, vat_base_cent)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       amount_cent, work_days, allowance_cent, description, notes, asset_id, vat_base_cent, vat_on_use)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     await columnValues(input, null),
   );
 }
@@ -153,7 +156,7 @@ export async function updateFlatRate(id: number, input: FlatRateInput): Promise<
   await execute(
     `UPDATE flat_rates SET type = ?, entry_date = ?, quantity = ?, distance_km = ?, list_price_cent = ?,
        list_price_percent = ?, amount_cent = ?, work_days = ?, allowance_cent = ?, description = ?, notes = ?,
-       asset_id = ?, vat_base_cent = ?, updated_at = unixepoch()
+       asset_id = ?, vat_base_cent = ?, vat_on_use = ?, updated_at = unixepoch()
      WHERE id = ?`,
     [...(await columnValues(input, id)), id],
   );

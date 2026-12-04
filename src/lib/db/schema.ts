@@ -612,6 +612,8 @@ export const flatRates = sqliteTable("flat_rates", {
   assetId: integer("asset_id"),
   /** asset_private_use: Bemessungsgrundlage of the VAT on the use, as saved; 0 without VAT. */
   vatBaseCent: integer("vat_base_cent"),
+  /** asset_private_use: whether VAT is due on the use (Vorsteuerabzug at purchase). */
+  vatOnUse: integer("vat_on_use", { mode: "boolean" }),
   createdAt: integer("created_at")
     .notNull()
     .default(sql`(unixepoch())`),

@@ -61,7 +61,7 @@ export function formFromFlatRate(entry: FlatRate): FlatRateFormState {
     listPricePercent: text(entry.listPricePercent ?? 100),
     workDays: text(entry.workDays),
     assetId: text(entry.assetId),
-    vatOnPrivateUse: (entry.vatBaseCent ?? 0) > 0,
+    vatOnPrivateUse: entry.vatOnUse ?? true,
     description: entry.description ?? "",
     notes: entry.notes ?? "",
   };

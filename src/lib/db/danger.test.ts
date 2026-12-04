@@ -128,8 +128,8 @@ describe("wiping the assets", () => {
     database().exec(`
       INSERT INTO assets (id, name, asset_group, method, acquired_on, cost_cent, useful_life_years)
         VALUES (1, 'Notebook', 'office', 'linear', 1741993200, 200000, 3);
-      INSERT INTO flat_rates (type, entry_date, quantity, amount_cent, asset_id, vat_base_cent)
-        VALUES ('asset_private_use', 1767135600, 20, 11111, 1, 6667);
+      INSERT INTO flat_rates (type, entry_date, quantity, amount_cent, asset_id, vat_base_cent, vat_on_use)
+        VALUES ('asset_private_use', 1767135600, 20, 11111, 1, 6667, 1);
       INSERT INTO flat_rates (type, entry_date, quantity, amount_cent) VALUES ('home_office_day', 1767135600, 10, 6000);
     `);
   });

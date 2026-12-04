@@ -8,7 +8,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 }));
 
 import type { AssetInput } from "$lib/assets/rules";
-import { createAsset, deleteAsset } from "$lib/db/assets";
+import { createAsset, deleteAsset, updateAsset } from "$lib/db/assets";
 import { createFlatRate, getFlatRate, updateFlatRate } from "$lib/db/flat-rates";
 import type { FlatRateInput } from "$lib/flat-rates/rules";
 import { toUnix } from "$lib/utils/date";
@@ -195,5 +195,42 @@ describe("years without AfA and repeated entries", () => {
     await createFlatRate(privateUse(assetId, { entryDate: in2026 }));
 
     expect((await getFlatRate(first))?.quantity).toBe(30);
+  });
+});
+
+describe("a change of the asset", () => {
+  const end2026 = toUnix(new Date(2026, 11, 31));
+
+  // Sold end of June 2026: AfA for six months 333,33 €, private 20 % = 66,67 €; base 2.000 € × 6/60 × 20 % = 40,00 €.
+  it("recomputes the saved private use when a later sale is recorded", async () => {
+    const assetId = await createAsset(NOTEBOOK);
+    const id = await createFlatRate(privateUse(assetId, { entryDate: end2026 }));
+
+    await updateAsset(assetId, {
+      ...NOTEBOOK,
+      disposedOn: toUnix(new Date(2026, 5, 30)),
+      disposalKind: "scrapped",
+    });
+
+    expect(await getFlatRate(id)).toMatchObject({ amountCent: 6_667, vatBaseCent: 4_000 });
+  });
+
+  it("refuses a change the entries no longer fit and keeps the asset as it was", async () => {
+    const assetId = await createAsset(NOTEBOOK);
+    await createFlatRate(privateUse(assetId));
+
+    await expect(updateAsset(assetId, { ...NOTEBOOK, group: "vehicle", drive: "combustion", usefulLifeYears: 6 })).rejects.toThrow(
+      "Die Pauschale PA-0001 passt dann nicht mehr: Nur für Büroausstattung",
+    );
+    expect(db().prepare("SELECT asset_group FROM assets").all()).toEqual([{ asset_group: "office" }]);
+  });
+
+  it("keeps the choice against VAT when it recomputes", async () => {
+    const assetId = await createAsset(NOTEBOOK);
+    const id = await createFlatRate(privateUse(assetId, { vatOnPrivateUse: false }));
+
+    await updateAsset(assetId, { ...NOTEBOOK, costCent: 240_000 });
+
+    expect(await getFlatRate(id)).toMatchObject({ vatOnUse: false, vatBaseCent: 0, amountCent: 13_333 });
   });
 });
