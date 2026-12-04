@@ -134,6 +134,11 @@ fn build_migrations() -> Vec<Migration> {
             "v0.28_reverse_charge_rate",
             "0050_v0.28_reverse_charge_rate"
         ),
+        (
+            52,
+            "v0.29_asset_private_use",
+            "0051_v0.29_asset_private_use"
+        ),
     ]
 }
 
