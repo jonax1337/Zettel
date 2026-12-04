@@ -46,11 +46,11 @@ function element(payload: string, name: string): string | null {
 }
 
 describe("buildEuerPayload", () => {
-  it("has an ELSTER field for every Kennzahl of the Anlage EÜR and the AVEÜR that Zettel fills", () => {
+  it("has an ELSTER field for every Kennzahl of the Anlage EÜR and exactly those of the AVEÜR that Zettel fills", () => {
     const euerKz = new Set(EUER_FIELDS.map(([kz]) => kz));
     expect(EUER_LINES.map((line) => line.kz).filter((kz) => !euerKz.has(kz))).toEqual([]);
     const aveurKz = new Set(AVEUER_FIELDS.map(([kz]) => kz));
-    expect(Object.keys(AVEUR_LINES).filter((kz) => !aveurKz.has(kz))).toEqual([]);
+    expect([...aveurKz].sort()).toEqual(Object.keys(AVEUR_LINES).sort());
   });
 
   it("writes the general details, the lines with cents and the profit", () => {

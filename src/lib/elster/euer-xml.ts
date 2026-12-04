@@ -77,16 +77,9 @@ export const AVEUER_FIELDS: readonly [kz: string, path: string][] = [
   ["110", "Grundstueck/Gebaeude/Sum/E6007033"],
   ["111", "Grundstueck/Gebaeude/Sum/E6007035"],
   ["112", "Grundstueck/Gebaeude/Sum/E6007037"],
-  ["113", "Grundstueck/Gebaeude/Sum/E6007045"],
   ["114", "Grundstueck/Gebaeude/Sum/E6007039"],
   ["115", "Grundstueck/Gebaeude/Sum/E6007041"],
   ["116", "Grundstueck/Gebaeude/Sum/E6007043"],
-  ["120", "Grundstueck/Andere/Sum/E6007053"],
-  ["121", "Grundstueck/Andere/Sum/E6007055"],
-  ["122", "Grundstueck/Andere/Sum/E6007057"],
-  ["124", "Grundstueck/Andere/Sum/E6007059"],
-  ["125", "Grundstueck/Andere/Sum/E6007061"],
-  ["126", "Grundstueck/Andere/Sum/E6007063"],
   ["190", "Grundstueck/GesamtSum/E6007071"],
   ["200", "Arbeitszimmer/Anteil_Grund_u_Boden/Sum/E6007113"],
   ["201", "Arbeitszimmer/Anteil_Grund_u_Boden/Sum/E6007115"],
@@ -152,7 +145,7 @@ export const AVEUER_FIELDS: readonly [kz: string, path: string][] = [
 
 /** Fields of type "GeldBetragMitCent ohne Vorzeichen": ELSTER takes no negative amount there. */
 const UNSIGNED_EUER = new Set(["141", "106", "108", "136", "131", "134", "132", "137", "135", "186", "164", "165", "171", "163", "147", "142", "176", "122", "123"]);
-const UNSIGNED_AVEUER = new Set(["100", "101", "105", "106", "110", "111", "114", "115", "116", "120", "121", "124", "125", "126", "190", "200", "201", "205", "206", "210", "211", "214", "215", "216", "320", "321", "324", "325", "326", "400", "401", "403", "404", "405", "406", "410", "411", "413", "414", "415", "416", "420", "421", "423", "425", "426", "480", "432", "434", "436", "440", "441", "444", "446", "450", "451", "454", "456", "460", "461", "464", "466", "470", "471", "474", "499"]);
+const UNSIGNED_AVEUER = new Set(["100", "101", "105", "106", "110", "111", "114", "115", "116", "190", "200", "201", "205", "206", "210", "211", "214", "215", "216", "320", "321", "324", "325", "326", "400", "401", "403", "404", "405", "406", "410", "411", "413", "414", "415", "416", "420", "421", "423", "425", "426", "480", "432", "434", "436", "440", "441", "444", "446", "450", "451", "454", "456", "460", "461", "464", "466", "470", "471", "474", "499"]);
 /** The Tagespauschale takes no 0 either. */
 const NONZERO_EUER = new Set(["163"]);
 /** The sums, and Entnahmen and Einlagen, which § 4 Abs. 4a Satz 6 EStG requires, go out even when they are 0. */

@@ -11,9 +11,11 @@ import type { UstvaReport, UstvaRow, UstvaSummary, VatFigures } from "$lib/repor
 import { vatAnnualReturnOf } from "$lib/reports/vat-annual";
 import type { VatPeriod } from "$lib/reports/vat-period";
 import type { ReportAsset } from "$lib/assets/aveur";
+import { ASSET_GROUPS, type AssetGroup } from "$lib/assets/rules";
 import { composeEuerReport, type EuerReport } from "$lib/reports/euer";
 import { euerProfitRows } from "$lib/reports/euer-form";
 import { euerSubmission, ustSubmission, ustvaSubmission, type EricSubmission } from "./eric";
+import { euerXmlProblems } from "./euer-xml";
 
 const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 const CASES_DIR = ENV.ZETTEL_ERIC_CASES;
@@ -247,6 +249,18 @@ function asset(patch: Partial<ReportAsset>): ReportAsset {
   };
 }
 
+/** Method and figures each asset group takes; office and other carry a § 7g Sonderabschreibung. */
+const ASSET_KIND: Record<AssetGroup, Partial<ReportAsset>> = {
+  land: { method: "none", usefulLifeYears: null },
+  building: { method: "building", usefulLifeYears: null, buildingRateBp: 300 },
+  office_land: { method: "none", usefulLifeYears: null },
+  office_building: { method: "building", usefulLifeYears: null, buildingRateBp: 300 },
+  intangible: { method: "linear", usefulLifeYears: 5 },
+  vehicle: { method: "linear", usefulLifeYears: 6, drive: "combustion" },
+  office: { method: "linear", usefulLifeYears: 10, specialDepreciation: [{ year: 2025, amountCent: 200_000 }] },
+  other: { method: "linear", usefulLifeYears: 10, specialDepreciation: [{ year: 2025, amountCent: 200_000 }] },
+};
+
 type EuerCase = {
   name: string;
   amounts: Record<string, number>;
@@ -306,6 +320,56 @@ const EUER_CASES: EuerCase[] = [
     settings: { elsterLegalForm: "110", economicId: "" },
   },
   { name: "euer-2025-minimal", legalForm: "freelancer", amounts: { "112": 1_000_000, "140": 190_000, "110": 1_000 } },
+  {
+    name: "euer-2025-every-line-and-asset-group",
+    legalForm: "trade",
+    amounts: {
+      "111": 200_000, "112": 6_000_000, "103": 150_000, "140": 1_140_000, "141": 20_000, "106": 360_000, "108": 40_000,
+      "100": 800_000, "110": 300_000, "150": 600_000, "280": 90_000, "221": 70_000, "281": 50_000, "194": 120_000,
+      "228": 80_000, "229": 40_000, "224": 60_000, "185": 400_000, "186": 700_000, "183": 30_000,
+      "164": 5_000, "174": 3_000, "165": 9_000, "175": 21_000, "171": 28_000, "172": 120_000, "162": 30_000,
+      "177": 10_000, "168": 20_000, "144": 240_000, "145": 110_000, "146": 90_000, "147": 30_000, "142": 70_000,
+      "176": 50_000, "122": 3_000_000, "123": 200_000,
+    },
+    assets: [
+      asset({ id: 1, name: "Grundstück", group: "land", method: "none", acquiredOn: day(2020, 5, 1), costCent: 5_000_000, usefulLifeYears: null, disposedOn: day(2025, 9, 1), disposalKind: "sale", disposalProceedsCent: 6_000_000, disposalVatRate: 0 }),
+      asset({ id: 2, name: "Lagerhalle", group: "building", method: "building", acquiredOn: day(2022, 1, 15), costCent: 20_000_000, usefulLifeYears: null, buildingRateBp: 300 }),
+      asset({ id: 3, name: "Arbeitszimmer Boden", group: "office_land", method: "none", acquiredOn: day(2022, 1, 15), costCent: 1_000_000, usefulLifeYears: null }),
+      asset({ id: 4, name: "Arbeitszimmer", group: "office_building", method: "building", acquiredOn: day(2022, 1, 15), costCent: 3_000_000, usefulLifeYears: null, buildingRateBp: 300 }),
+      asset({ id: 5, name: "Software", group: "intangible", acquiredOn: day(2024, 4, 1), costCent: 300_000 }),
+      asset({ id: 6, name: "Transporter", group: "vehicle", acquiredOn: day(2025, 2, 1), costCent: 4_000_000, usefulLifeYears: 6, drive: "combustion", specialDepreciation: [{ year: 2025, amountCent: 400_000 }] }),
+      asset({ id: 7, name: "Laptop", acquiredOn: day(2023, 3, 1) }),
+      asset({ id: 8, name: "Drucker", acquiredOn: day(2022, 6, 1), costCent: 120_000, disposedOn: day(2025, 5, 1), disposalKind: "sale", disposalProceedsCent: 20_000, disposalVatRate: 19 }),
+      asset({ id: 9, name: "Maschine", group: "other", method: "degressive", acquiredOn: day(2025, 8, 1), costCent: 1_000_000, usefulLifeYears: 10 }),
+      ...[2021, 2022, 2023, 2024, 2025].map((year, i) =>
+        asset({ id: 10 + i, name: `Sammelposten ${year}`, method: "pool", acquiredOn: day(year, 3, 1), costCent: 60_000, usefulLifeYears: null }),
+      ),
+      asset({ id: 15, name: "Stuhl", group: "other", method: "gwg", acquiredOn: day(2025, 4, 1), costCent: 50_000, usefulLifeYears: null }),
+    ],
+  },
+  {
+    name: "euer-2025-asset-additions-and-disposals",
+    legalForm: "freelancer",
+    amounts: { "112": 2_000_000, "140": 380_000 },
+    assets: ASSET_GROUPS.flatMap((group, i) => {
+      const kind = ASSET_KIND[group];
+      return [
+        asset({ ...kind, id: 2 * i + 1, name: `Zugang ${group}`, group, acquiredOn: day(2025, 3, 1), costCent: 2_400_000 }),
+        asset({
+          ...kind,
+          id: 2 * i + 2,
+          name: `Abgang ${group}`,
+          group,
+          acquiredOn: day(2023, 1, 1),
+          costCent: 2_400_000,
+          disposedOn: day(2025, 10, 1),
+          disposalKind: "withdrawal",
+          disposalProceedsCent: 1_000_000,
+          disposalVatRate: 19,
+        }),
+      ];
+    }),
+  },
 ];
 
 function euerSubmissionOf(c: EuerCase): EricSubmission {
@@ -340,6 +404,7 @@ describe.skipIf(!CASES_DIR)("ERiC acceptance cases", () => {
   it("writes each Anlage EÜR, and one without the Art des Betriebs as negative control", () => {
     const dir = CASES_DIR as string;
     for (const c of EUER_CASES) {
+      expect(euerXmlProblems({ report: euerReportOf(c), settings: { ...SETTINGS, legalForm: c.legalForm, ...c.settings } as Settings })).toEqual([]);
       writeFileSync(`${dir}/${c.name}.json`, JSON.stringify({ expectValid: true, submission: euerSubmissionOf(c) }));
     }
     const valid = euerSubmissionOf(EUER_CASES[2]);
