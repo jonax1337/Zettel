@@ -13,6 +13,7 @@
 import type { Settings } from "$lib/db/schema";
 import { KZ_SMALL_BUSINESS_SUPPLIES, remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
+import { ELSTER_TEXT, escapeXml } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
 
 /** Years whose UStVA schema Zettel writes, the years the report offers (the current and two before). */
@@ -44,12 +45,6 @@ const KZ_PAYABLE = "83";
 const SUPPLIER_LIMITS = { name: 45, street: 30, postalCode: 12, city: 30, phone: 20, email: 70 } as const;
 
 const CENTS_PER_EURO = 100;
-
-/**
- * Characters ELSTER accepts (Zeichensatz Standard_E_V2, from the schema): printable ASCII and
- * ISO-8859-15 without control characters, line breaks or the few unassigned signs.
- */
-const ELSTER_TEXT = /^[\x20-\x7e\xa1-\xa3\xa5\xa7\xaa-\xac\xae-\xb3\xb5\xb9-\xbb\xbf-\xff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u20ac]+$/;
 
 /** ISO-8859-15 differs from Latin-1 in eight positions. */
 const LATIN9_REPLACEMENTS: Record<string, number> = {
@@ -157,15 +152,6 @@ export function ustvaXmlProblems(report: UstvaReport, summary: UstvaSummary, set
   const taxNumber = toElsterTaxNumber(settings.taxNumber, settings.taxOfficeState);
   if (!taxNumber.ok) problems.push(taxNumber.reason);
   return [...problems, ...supplierProblems(supplierOf(settings))];
-}
-
-function escapeXml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 }
 
 function wholeEuros(cents: number): string {

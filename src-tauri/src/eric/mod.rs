@@ -376,6 +376,8 @@ fn store_protocol(app: &AppHandle, kind: Return, stem: &str, pdf: &[u8]) -> Resu
     let documents_root = active_documents_root_for(app)?;
     let (form, year) = match kind {
         Return::Ustva { year } => (FilingForm::Ustva, year),
+        Return::Ust { year } => (FilingForm::Ust, year),
+        Return::Euer { year } => (FilingForm::Euer, year),
     };
     let path = new_protocol_path(&documents_root, form, year, stem, PROTOCOL_EXTENSION)?;
     fs::write(&path, pdf).map_err(|e| format!("Protokoll nicht gespeichert: {e}"))?;
@@ -397,7 +399,7 @@ mod tests {
     /// `src/lib/elster/eric-cases.test.ts` writes; see docs/elster-eric.md.
     #[test]
     #[ignore = "needs a local ERiC and the Hersteller-ID, see docs/elster-eric.md"]
-    fn eric_accepts_the_voranmeldungen_zettel_builds() {
+    fn eric_accepts_the_returns_zettel_builds() {
         let eric_dir = PathBuf::from(
             std::env::var(ERIC_DIR_ENV).expect("ZETTEL_ERIC_DIR names the ERiC folder"),
         );
@@ -410,6 +412,7 @@ mod tests {
         let eric = ffi::Eric::load(&eric_dir, &log_dir).unwrap();
 
         let mut checked = Vec::new();
+        let mut failures = Vec::new();
         for entry in fs::read_dir(&cases_dir).unwrap() {
             let path = entry.unwrap().path();
             let case: Case = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -419,17 +422,18 @@ mod tests {
                 .process(&document, &case.submission.kind.data_type_version(), None)
                 .unwrap();
             let valid = outcome.code == ffi::ERIC_OK || outcome.code == ERIC_HINTS_ONLY;
-            assert_eq!(
-                valid,
-                case.expect_valid,
-                "{}: ERiC code {} {}",
-                path.display(),
-                outcome.code,
-                outcome.details
-            );
+            if valid != case.expect_valid {
+                failures.push(format!(
+                    "{}: ERiC code {} {}",
+                    path.display(),
+                    outcome.code,
+                    outcome.details
+                ));
+            }
             checked.push(path);
         }
         eric.shutdown();
+        assert!(failures.is_empty(), "{}", failures.join("\n\n"));
         assert!(
             checked.len() >= 5,
             "only {} cases in {}",

@@ -10,14 +10,15 @@
  * the installer but never into the repository (licence § 4), so tools/eric/ is ignored by git.
  * A target folder other than tools/eric/ prepares the private bundle the release builds fetch
  * (docs/elster-eric.md).
- * Keep PLUGINS in step with USTVA_XML_YEARS in src/lib/elster/ustva-xml.ts.
+ * Keep PLUGINS in step with the years Zettel files: USTVA_XML_YEARS in src/lib/elster/ustva-xml.ts and the
+ * years of the Umsatzsteuererklärung and Anlage EÜR in src/lib/elster/annual-returns.ts.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const LIBRARIES = ["ericapi", "ericxerces", "eSigner"];
-const PLUGINS = ["commonData", "checkUStVA_2024", "checkUStVA_2025", "checkUStVA_2026"];
+const PLUGINS = ["commonData", "checkUStVA_2024", "checkUStVA_2025", "checkUStVA_2026", "checkUSt_2025", "checkUSt_2026", "checkEUER_2025"];
 const PRIVACY_NOTICE = "ERiC-Datenschutzhinweise.pdf";
 const KEEP = new Set(["README.md"]);
 

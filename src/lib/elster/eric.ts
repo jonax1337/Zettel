@@ -6,7 +6,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { NewVatFiling } from "$lib/db/vat-filings";
 import { buildUstvaPayload, ustvaFiledValues, ustvaSupplierName, type UstvaXmlInput } from "./ustva-xml";
+import { senderName } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
+import { buildUstPayload, type UstXmlInput } from "./ust-xml";
 
 export type EricStatus = {
   available: boolean;
@@ -20,8 +22,10 @@ export type EricStatus = {
   logDir: string | null;
 };
 
+export type EricReturnKind = "ustva" | "ust" | "euer";
+
 export type EricSubmission = {
-  return: { kind: "ustva"; year: number };
+  return: { kind: EricReturnKind; year: number };
   payload: string;
   taxOffice: string;
   supplier: string;
@@ -79,14 +83,28 @@ export function sendWithEric(
 
 /** The Voranmeldung as ERiC submission; call `ustvaXmlProblems` first. */
 export function ustvaSubmission(input: UstvaXmlInput, manufacturerId: string): EricSubmission {
-  const taxNumber = toElsterTaxNumber(input.settings.taxNumber, input.settings.taxOfficeState);
-  if (!taxNumber.ok) throw new Error(taxNumber.reason);
   return {
     return: { kind: "ustva", year: input.report.period.year },
     payload: buildUstvaPayload(input, manufacturerId),
-    taxOffice: taxNumber.value.slice(0, TAX_OFFICE_DIGITS),
+    taxOffice: taxOfficeOf(input.settings),
     supplier: ustvaSupplierName(input.settings),
   };
+}
+
+/** The Umsatzsteuererklärung as ERiC submission; call `ustXmlProblems` first. */
+export function ustSubmission(input: UstXmlInput): EricSubmission {
+  return {
+    return: { kind: "ust", year: input.vatReturn.year },
+    payload: buildUstPayload(input),
+    taxOffice: taxOfficeOf(input.settings),
+    supplier: senderName(input.settings),
+  };
+}
+
+function taxOfficeOf(settings: UstXmlInput["settings"]): string {
+  const taxNumber = toElsterTaxNumber(settings.taxNumber, settings.taxOfficeState);
+  if (!taxNumber.ok) throw new Error(taxNumber.reason);
+  return taxNumber.value.slice(0, TAX_OFFICE_DIGITS);
 }
 
 /** Validation passed: no error, possibly hints. */

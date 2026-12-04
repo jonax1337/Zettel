@@ -10,23 +10,29 @@ pub const TEST_MARKER: &str = "700000004";
 const SUPPLIER_MAX_CHARS: usize = 256;
 const SUCCESS_RETURN_CODE: &str = "0";
 
-/// A return ERiC can check and send. Only the Umsatzsteuer-Voranmeldung so far.
+/// A return ERiC can check and send: the Umsatzsteuer-Voranmeldung, the
+/// Umsatzsteuererklärung and the Anlage EÜR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Return {
     Ustva { year: i32 },
+    Ust { year: i32 },
+    Euer { year: i32 },
 }
 
 impl Return {
     fn procedure(self) -> &'static str {
         match self {
             Return::Ustva { .. } => "ElsterAnmeldung",
+            Return::Ust { .. } | Return::Euer { .. } => "ElsterErklaerung",
         }
     }
 
     fn data_type(self) -> &'static str {
         match self {
             Return::Ustva { .. } => "UStVA",
+            Return::Ust { .. } => "USt",
+            Return::Euer { .. } => "EUER",
         }
     }
 
@@ -34,14 +40,20 @@ impl Return {
     fn payload_root(self) -> &'static str {
         match self {
             Return::Ustva { .. } => "<Anmeldungssteuern ",
+            Return::Ust { .. } => "<E50 ",
+            Return::Euer { .. } => "<E77 ",
         }
     }
 
-    /// The `datenartVersion` ERiC expects, e.g. `UStVA_2026`.
-    pub fn data_type_version(self) -> String {
+    pub fn year(self) -> i32 {
         match self {
-            Return::Ustva { year } => format!("UStVA_{year}"),
+            Return::Ustva { year } | Return::Ust { year } | Return::Euer { year } => year,
         }
+    }
+
+    /// The `datenartVersion` ERiC expects, e.g. `UStVA_2026` (Datenartversionmatrix of the ERiC documentation).
+    pub fn data_type_version(self) -> String {
+        format!("{}_{}", self.data_type(), self.year())
     }
 }
 
@@ -222,6 +234,26 @@ mod tests {
             Return::Ustva { year: 2025 }.data_type_version(),
             "UStVA_2025"
         );
+        assert_eq!(Return::Ust { year: 2026 }.data_type_version(), "USt_2026");
+        assert_eq!(Return::Euer { year: 2025 }.data_type_version(), "EUER_2025");
+    }
+
+    #[test]
+    fn an_erklaerung_goes_by_the_procedure_elster_erklaerung() {
+        let ust = Submission {
+            kind: Return::Ust { year: 2025 },
+            payload: r#"<E50 xmlns="http://finkonsens.de/elster/elstererklaerung/ust/e50/v2025" version="2025"></E50>"#.into(),
+            ..submission()
+        };
+        let doc = elster_document(&ust, ID, Some(TEST_MARKER), "0.29.0").unwrap();
+        assert!(
+            doc.contains("<Verfahren>ElsterErklaerung</Verfahren>\n    <DatenArt>USt</DatenArt>")
+        );
+        let wrong_root = Submission {
+            kind: Return::Euer { year: 2025 },
+            ..ust
+        };
+        assert!(elster_document(&wrong_root, ID, None, "0.29.0").is_err());
     }
 
     #[test]

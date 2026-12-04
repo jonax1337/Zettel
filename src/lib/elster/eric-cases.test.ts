@@ -7,9 +7,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Settings } from "$lib/db/schema";
-import type { UstvaReport, UstvaRow, UstvaSummary } from "$lib/reports/ustva";
+import type { UstvaReport, UstvaRow, UstvaSummary, VatFigures } from "$lib/reports/ustva";
+import { vatAnnualReturnOf } from "$lib/reports/vat-annual";
 import type { VatPeriod } from "$lib/reports/vat-period";
-import { ustvaSubmission, type EricSubmission } from "./eric";
+import { ustSubmission, ustvaSubmission, type EricSubmission } from "./eric";
 
 const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 const CASES_DIR = ENV.ZETTEL_ERIC_CASES;
@@ -26,6 +27,7 @@ const SETTINGS = {
   email: "jana@example.de",
   taxNumber: "97/815/08154",
   taxOfficeState: "BE",
+  vatAccounting: "accrual",
 } as Settings;
 
 function row(kz: string, amount: number, wholeEuros = true): UstvaRow {
@@ -92,6 +94,118 @@ function submissionOf(c: Case): EricSubmission {
   return ustvaSubmission({ report, summary, settings: SETTINGS, isCorrection: c.isCorrection ?? false, createdOn: new Date(2026, 11, 3) }, KZ09_ID);
 }
 
+type UstCase = {
+  name: string;
+  year: number;
+  figures: Partial<VatFigures>;
+  prepaymentsCent: number;
+  cash?: true;
+  isCorrection?: true;
+  kleinunternehmerOnly?: true;
+  switchedOn?: Date;
+};
+
+const NO_FIGURES: VatFigures = {
+  domestic: { net19: 0, net7: 0, computedFrom: () => "" },
+  assetSaleBase: 0,
+  withdrawalBase: 0,
+  privateUseBase: 0,
+  outgoing: { net19: 0, net7: 0, netIntraEuGoods: 0, netIntraEuServices: 0, netExportGoods: 0, netThirdCountryServices: 0 },
+  smallBusinessNet: 0,
+  purchases: {
+    netIntraEu: 0,
+    netThirdCountry: 0,
+    taxIntraEu: 0,
+    taxThirdCountry: 0,
+    deductibleTax: 0,
+    netEuAcquisition: { 19: 0, 7: 0 },
+    netDeductibleEuAcquisition: { 19: 0, 7: 0 },
+  },
+  inputVat: 0,
+};
+
+const UST_CASES: UstCase[] = [
+  {
+    name: "ust-2025-regular-everything",
+    year: 2025,
+    figures: {
+      domestic: { net19: 5_000_050, net7: 200_000, computedFrom: () => "" },
+      assetSaleBase: 80_000,
+      withdrawalBase: 50_000,
+      privateUseBase: 120_099,
+      outgoing: { net19: 0, net7: 0, netIntraEuGoods: 300_000, netIntraEuServices: 150_000, netExportGoods: 100_000, netThirdCountryServices: 80_000 },
+      purchases: {
+        netIntraEu: 100_000,
+        netThirdCountry: 40_000,
+        taxIntraEu: 19_000,
+        taxThirdCountry: 7_600,
+        deductibleTax: 26_600,
+        netEuAcquisition: { 19: 50_000, 7: 10_000 },
+        netDeductibleEuAcquisition: { 19: 50_000, 7: 10_000 },
+      },
+      inputVat: 450_012,
+    },
+    prepaymentsCent: 800_000,
+  },
+  {
+    name: "ust-2026-cash-refund-correction",
+    year: 2026,
+    figures: { domestic: { net19: 1_000_000, net7: 0, computedFrom: () => "" }, inputVat: 230_000 },
+    prepaymentsCent: 10_000,
+    cash: true,
+    isCorrection: true,
+  },
+  {
+    name: "ust-2025-kleinunternehmer-13b",
+    year: 2025,
+    figures: {
+      smallBusinessNet: 1_500_000,
+      purchases: { ...NO_FIGURES.purchases, netIntraEu: 30_000, taxIntraEu: 5_700 },
+    },
+    prepaymentsCent: 5_700,
+    kleinunternehmerOnly: true,
+  },
+  {
+    name: "ust-2025-output-equals-input",
+    year: 2025,
+    figures: { domestic: { net19: 1_000_000, net7: 0, computedFrom: () => "" }, inputVat: 190_000 },
+    prepaymentsCent: 0,
+  },
+  {
+    name: "ust-2026-tax-free-only",
+    year: 2026,
+    figures: { outgoing: { ...NO_FIGURES.outgoing, netIntraEuServices: 900_000, netExportGoods: 250_000 }, inputVat: 12_345 },
+    prepaymentsCent: -12_345,
+  },
+  {
+    name: "ust-2025-credit-notes-exceed-sales",
+    year: 2025,
+    figures: { domestic: { net19: -150_000, net7: 0, computedFrom: () => "" }, inputVat: 5_000 },
+    prepaymentsCent: -30_000,
+  },
+  {
+    name: "ust-2026-switch-year",
+    year: 2026,
+    figures: { domestic: { net19: 2_000_000, net7: 0, computedFrom: () => "" }, smallBusinessNet: 800_000, inputVat: 120_000 },
+    prepaymentsCent: 260_000,
+    switchedOn: new Date(2026, 6, 1),
+  },
+];
+
+function ustSubmissionOf(c: UstCase): EricSubmission {
+  const vatReturn = vatAnnualReturnOf({
+    year: c.year,
+    figures: { ...NO_FIGURES, ...c.figures },
+    vatAccounting: c.cash ? "cash" : "accrual",
+    switchedOn: c.switchedOn ? c.switchedOn.getTime() / 1000 : null,
+    prepaymentsCent: c.prepaymentsCent,
+    kleinunternehmerOnly: c.kleinunternehmerOnly ?? false,
+    partlyKleinunternehmer: c.switchedOn !== undefined,
+  });
+  const settings = { ...SETTINGS, vatAccounting: c.cash ? "cash" : "accrual" } as Settings;
+  return ustSubmission({ vatReturn, settings, isCorrection: c.isCorrection ?? false });
+}
+
 describe.skipIf(!CASES_DIR)("ERiC acceptance cases", () => {
   it("writes each Voranmeldung, and a broken one as negative control", () => {
     const dir = CASES_DIR as string;
@@ -103,5 +217,16 @@ describe.skipIf(!CASES_DIR)("ERiC acceptance cases", () => {
     const broken = { ...valid, payload: valid.payload.replace(/ *<Kz46>[^<]*<\/Kz46>\n/, "") };
     expect(broken.payload).not.toBe(valid.payload);
     writeFileSync(`${dir}/negative-kz47-without-kz46.json`, JSON.stringify({ expectValid: false, submission: broken }));
+  });
+
+  it("writes each Umsatzsteuererklärung, and one without the required Vorauszahlungssoll as negative control", () => {
+    const dir = CASES_DIR as string;
+    for (const c of UST_CASES) {
+      writeFileSync(`${dir}/${c.name}.json`, JSON.stringify({ expectValid: true, submission: ustSubmissionOf(c) }));
+    }
+    const valid = ustSubmissionOf(UST_CASES[0]);
+    const broken = { ...valid, payload: valid.payload.replace(/ *<E3011301>[^<]*<\/E3011301>\n/, "") };
+    expect(broken.payload).not.toBe(valid.payload);
+    writeFileSync(`${dir}/negative-ust-without-prepayments.json`, JSON.stringify({ expectValid: false, submission: broken }));
   });
 });

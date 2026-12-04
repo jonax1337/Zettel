@@ -65,11 +65,6 @@ const COMPUTED_BY_THE_FORM: Skipped[] = [
 
 /** Sum lines Zettel could show but leaves out. They are not compared; the test asserts Zettel does not show them. */
 const NOT_SHOWN: Skipped[] = [
-  ...(["A", "B"] as const).map((mandant) => ({
-    mandant,
-    field: "vatReturn.zeile116",
-    reason: "Summenzeile des Vordrucks; Zettel zeigt Zeile 111 und Kz 816, die ohne Berichtigungen denselben Betrag haben.",
-  })),
   {
     mandant: "B",
     field: "ustva.Q2.zeile37",
