@@ -139,11 +139,7 @@ fn build_migrations() -> Vec<Migration> {
             "v0.29_asset_private_use",
             "0051_v0.29_asset_private_use"
         ),
-        (
-            53,
-            "v0.29_elster_company",
-            "0052_v0.29_elster_company"
-        ),
+        (53, "v0.29_elster_company", "0052_v0.29_elster_company"),
     ]
 }
 
