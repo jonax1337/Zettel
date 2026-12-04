@@ -11,7 +11,7 @@
  * A target folder other than tools/eric/ prepares the private bundle the release builds fetch
  * (docs/elster-eric.md).
  * Keep PLUGINS in step with the years Zettel files: USTVA_XML_YEARS in src/lib/elster/ustva-xml.ts and the
- * years of the Umsatzsteuererklärung and Anlage EÜR in src/lib/elster/annual-returns.ts.
+ * years of the Umsatzsteuererklärung and Anlage EÜR, UST_XML_YEARS in ust-xml.ts and EUER_XML_YEARS in euer-xml.ts.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

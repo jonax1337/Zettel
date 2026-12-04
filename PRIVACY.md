@@ -107,7 +107,7 @@ Zettel hat exakt drei Code-Pfade, die das Internet kontaktieren — alle mit kla
 
 3. **Versand an ELSTER** (`src-tauri/src/eric/`, über ERiC, die Bibliothek der Steuerverwaltung)
    - Endpunkt: die Annahmeserver der Steuerverwaltung; ERiC wählt sie selbst und verschlüsselt die Daten mit deinem ELSTER-Zertifikat
-   - Inhalt: die Umsatzsteuer-Voranmeldung (Steuernummer, Name und Anschrift aus den Einstellungen, Kennzahlen) und, wie bei jeder ELSTER-Software, Angaben zu Betriebssystem und Software, die ERiC selbst ermittelt; Einzelheiten in den Datenschutzhinweisen der Steuerverwaltung, die Zettel vor dem ersten Versand zeigt
+   - Inhalt: die Umsatzsteuer-Voranmeldung, die Umsatzsteuererklärung oder die Anlage EÜR mit AVEÜR (Steuernummer, Wirtschafts-Identifikationsnummer, Name, Anschrift, Telefon, E-Mail und Art des Betriebs aus den Einstellungen, Kennzahlen) und, wie bei jeder ELSTER-Software, Angaben zu Betriebssystem und Software, die ERiC selbst ermittelt; Einzelheiten in den Datenschutzhinweisen der Steuerverwaltung, die Zettel vor dem ersten Versand zeigt
    - Frequenz: **nur, wenn du „Senden“ klickst**; „Prüfen“ läuft lokal ohne Verbindung
    - Zertifikat und PIN: Zettel merkt sich den Pfad der Zertifikatsdatei (`localStorage`, `zettel.eric_certificate`), nie die PIN. Die Datei liest Zettel nur zum Senden
    - Protokolldateien: ERiC schreibt `eric.log` in den Log-Ordner der App (Windows `%LOCALAPPDATA%\digital.laux.zettel\logs\eric`, macOS `~/Library/Logs/digital.laux.zettel/eric`, Linux `~/.local/share/digital.laux.zettel/logs/eric`). Zettel liest und sendet sie nicht; du kannst sie jederzeit löschen
