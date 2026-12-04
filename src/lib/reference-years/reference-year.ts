@@ -132,18 +132,6 @@ export const KNOWN_GAPS: KnownGap[] = [
       "Nutzungsentnahme eines Anlageguts (20 % private Nutzung des Notebooks): Zettel kennt Nutzungsentnahmen nur für den Firmenwagen (Pauschale company_car_private_use), Anlagegüter haben kein Feld für einen privaten Anteil, und Kz 108 fehlt in der Anlage EÜR.",
     lowers: ["euer.108", "euer.159", "euer.290", "euer.293", "euer.219", "euer.122"],
   },
-  {
-    mandant: "B",
-    field: "ustva.Q2.48",
-    reason:
-      "Zettel füllt Kz 48 (Umsätze nach § 19 Abs. 1 UStG) in der Voranmeldung eines Kleinunternehmers nicht aus, auch wenn er sie wegen § 13b abgeben muss (§ 18 Abs. 4a UStG); die UStVA sagt das und verweist auf Mein ELSTER.",
-  },
-  {
-    mandant: "B",
-    field: "vatReturn.236",
-    reason:
-      "Zettel trägt die steuerfreien Umsätze nach § 19 Abs. 1 UStG (Kz 236, Zeile 48) nicht in die Umsatzsteuererklärung ein, weder im Wechseljahr noch in einem Jahr ganz unter § 19, für das die Erklärung wegen § 13b fällig ist; die Erklärung sagt das in beiden Fällen als Hinweis.",
-  },
 ];
 
 const day = (isoDate: string): number => {

@@ -57,7 +57,7 @@
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
   import { saveBinaryFileWithDialog, saveTextFileWithDialog } from "./parts/reports/save-text-file";
-  import { directFilingBlock, isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./parts/reports/ustva-view";
+  import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./parts/reports/ustva-view";
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
   import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
   import { ericStatus, type EricStatus } from "$lib/elster/eric";
@@ -154,7 +154,6 @@
   const lastFiling = $derived(ustva.data?.filings.at(-1) ?? null);
   const isCorrection = $derived((ustva.data?.filings.length ?? 0) > 0);
   const changedSinceFiling = $derived(lastFiling !== null && filedValues !== null && !sameFiledValues(lastFiling, filedValues));
-  const sendBlock = $derived(ustva.data ? directFilingBlock(ustva.data) : null);
   const xmlProblems = $derived(ustva.data && settings ? ustvaXmlProblems(ustva.data.report, ustva.data.summary, settings) : []);
 
   async function onSaveCsv(current: UstvaReport) {
@@ -230,7 +229,7 @@
         {saving ? "Speichere…" : "XML für Mein ELSTER"}
       </Button>
       {#if canSend}
-        <Button size="sm" onclick={() => (ericDialogOpen = true)} disabled={saving || !exportable || xmlProblems.length > 0 || sendBlock !== null}>
+        <Button size="sm" onclick={() => (ericDialogOpen = true)} disabled={saving || !exportable || xmlProblems.length > 0}>
           {isCorrection ? "Berichtigung senden" : "An ELSTER senden"}
         </Button>
       {/if}
@@ -249,7 +248,6 @@
       {@const { report, summary, filings } = ustva.data}
       {@const running = isUstvaPeriodRunning(report, nowUnix())}
       {@const noun = vatPeriodNoun(report.period)}
-      {@const manualHint = manualEntryHint(ustva.data)}
       {#if summary.kind === "computed"}
         <StatRow>
           <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47, 85 und 89" />
@@ -276,9 +274,6 @@
           Im ganzen {noun} Kleinunternehmer (§ 19 UStG): Du schuldest keine Umsatzsteuer und kannst keine Vorsteuer abziehen.
           Umsatzsteuer, Vorsteuer und Zahllast entfallen deshalb.
         </Notice>
-      {/if}
-      {#if manualHint}
-        <Notice tone="warn">{manualHint}{canSend && sendBlock && xmlProblems.length === 0 ? ` ${sendBlock}` : ""}</Notice>
       {/if}
 
       <div class="mb-2.5 flex flex-wrap items-baseline gap-x-2.5">

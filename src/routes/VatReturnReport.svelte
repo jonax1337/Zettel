@@ -278,8 +278,7 @@
           abgeschnitten und können deshalb um wenige Euro von der Summe der Voranmeldungen abweichen.
         </p>
         <p>
-          Nicht enthalten: steuerfreie Umsätze nach § 4 Nr. 8 ff. UStG, Umsätze aus der Zeit als Kleinunternehmer
-          (in den Vordrucken 2025 und 2026 Kennzahl 236), Erwerbe zu anderen Sätzen als 19 % und 7 %, § 13b-Umsätze nach dem Grunderwerbsteuergesetz,
+          Nicht enthalten: steuerfreie Umsätze nach § 4 Nr. 8 ff. UStG, Erwerbe zu anderen Sätzen als 19 % und 7 %, § 13b-Umsätze nach dem Grunderwerbsteuergesetz,
           Einfuhrumsatzsteuer, innergemeinschaftliche Dreiecksgeschäfte,
           die Berichtigung nach § 15a UStG und die Anlage UN. Lass die Werte vor der Abgabe von deiner Steuerberatung
           prüfen.

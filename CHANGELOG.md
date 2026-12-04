@@ -8,6 +8,7 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ### Added
 - **Umsatzsteuer-Voranmeldung direkt an ELSTER senden.** Auswertungen → UStVA → „An ELSTER senden“ übermittelt die Voranmeldung über ERiC, die Schnittstelle der Steuerverwaltung, mit deiner ELSTER-Zertifikatsdatei (.pfx) und PIN; eine Berichtigung ebenso. „Prüfen“ lässt ERiC die Anmeldung vorher lokal prüfen und zeigt Fehler und Hinweise je Kennzahl. Vor dem ersten Versand zeigt Zettel die Datenschutzhinweise der Steuerverwaltung und lässt die Kenntnisnahme bestätigen. Nach dem Versand legt Zettel den Abgabevermerk mit Transferticket an und speichert das Übermittlungsprotokoll unter `Steuer/UStVA/<Jahr>/`. Zettel merkt sich den Pfad der Zertifikatsdatei, nie die PIN. Die XML-Datei für Mein ELSTER bleibt.
+- **Umsätze als Kleinunternehmer:in in Voranmeldung und Erklärung.** Gibst du als Kleinunternehmer:in wegen Steuer auf Bezüge eine Voranmeldung oder Umsatzsteuererklärung ab oder wechselt der Status im Zeitraum, füllt Zettel die nach § 19 Abs. 1 UStG steuerfreien Umsätze selbst aus: Kennzahl 48 der Voranmeldung und Kennzahl 236 der Erklärung (Zeile 48, 2026 Zeile 53), aus den Rechnungen als Kleinunternehmer:in an Kunden im Inland nach Rechnungsdatum und den sonstigen Einnahmen aus dieser Zeit. Solche Voranmeldungen gibt es damit auch als XML-Datei und zum Senden an ELSTER. Abgabevermerke von früher, bei denen du die Zahl in Mein ELSTER selbst eingetragen hast, gelten deshalb nicht als geändert.
 
 ## [0.28.0]
 

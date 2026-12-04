@@ -11,7 +11,7 @@
  * Zettel weg; die Hausnummer müsste dort getrennt und rein numerisch stehen.
  */
 import type { Settings } from "$lib/db/schema";
-import { remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
+import { KZ_SMALL_BUSINESS_SUPPLIES, remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
 import { toElsterTaxNumber } from "./tax-number";
 
@@ -25,7 +25,7 @@ export const USTVA_XML_YEARS: readonly number[] = [2024, 2025, 2026];
 const PORTAL_IGNORED_MANUFACTURER_ID = "74931";
 
 /** The Kennzahlen Zettel fills, in the order of the schema (identical for 2024 to 2026). */
-const KZ_ORDER = ["21", "39", "41", "43", "45", "46", "47", "61", "66", "67", "81", "83", "84", "85", "86", "89", "93"] as const;
+const KZ_ORDER = ["21", "39", "41", "43", "45", "46", "47", "48", "61", "66", "67", "81", "83", "84", "85", "86", "89", "93"] as const;
 /** Base and tax that ELSTER only accepts together. */
 const KZ_PAIRS: [base: string, tax: string][] = [
   ["46", "47"],
@@ -100,9 +100,14 @@ export function ustvaFiledValues(report: UstvaReport, summary: UstvaSummary): Us
   return { kennzahlen, payableCent: remainingPayableCent(report, summary) };
 }
 
-export function sameFiledValues(a: UstvaFiledValues, b: UstvaFiledValues): boolean {
-  const keys = new Set([...Object.keys(a.kennzahlen), ...Object.keys(b.kennzahlen)]);
-  return a.payableCent === b.payableCent && [...keys].every((kz) => a.kennzahlen[kz] === b.kennzahlen[kz]);
+/**
+ * Whether `current` still declares what `filed` recorded. A filing from before Zettel filled Kennzahl 48 does not
+ * carry it, because the user entered it in Mein ELSTER; the Kennzahl then does not count as changed.
+ */
+export function sameFiledValues(filed: UstvaFiledValues, current: UstvaFiledValues): boolean {
+  const keys = new Set([...Object.keys(filed.kennzahlen), ...Object.keys(current.kennzahlen)]);
+  if (!(KZ_SMALL_BUSINESS_SUPPLIES in filed.kennzahlen)) keys.delete(KZ_SMALL_BUSINESS_SUPPLIES);
+  return filed.payableCent === current.payableCent && [...keys].every((kz) => filed.kennzahlen[kz] === current.kennzahlen[kz]);
 }
 
 function supplierOf(settings: Settings): Supplier {
@@ -145,11 +150,6 @@ function supplierProblems(supplier: Supplier): string[] {
 /** Why no XML file can be written for this report; empty when it can. */
 export function ustvaXmlProblems(report: UstvaReport, summary: UstvaSummary, settings: Settings): string[] {
   if (summary.kind === "kleinunternehmer") return ["Als Kleinunternehmer gibst du für diesen Zeitraum keine Voranmeldung ab."];
-  if (summary.kind === "kleinunternehmerOwing") {
-    return [
-      "Für Kleinunternehmer mit Bezügen nach § 13b UStG, innergemeinschaftlichem Erwerb oder einer Vorsteuer-Korrektur aus Skonto schreibt Zettel noch keine XML-Datei; trag die Werte in Mein ELSTER ein.",
-    ];
-  }
   const problems: string[] = [];
   if (!USTVA_XML_YEARS.includes(report.period.year)) {
     problems.push(`Für ${report.period.year} kennt Zettel das Formular der Voranmeldung nicht.`);
