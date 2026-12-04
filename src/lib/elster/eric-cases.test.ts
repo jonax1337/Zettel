@@ -32,7 +32,7 @@ function row(kz: string, amount: number, wholeEuros = true): UstvaRow {
   return { kz, label: "", amount, wholeEuros, computedFrom: "" };
 }
 
-type Case = { name: string; period: VatPeriod; rows: UstvaRow[]; payableCent: number; isCorrection?: boolean };
+type Case = { name: string; period: VatPeriod; rows: UstvaRow[]; payableCent: number; isCorrection?: boolean; kleinunternehmer?: true };
 
 const CASES: Case[] = [
   { name: "2024-month", period: { year: 2024, kind: "month", index: 3 }, rows: [row("81", 1_000_000), row("86", 200_000), row("66", 50_000, false)], payableCent: 154_000 },
@@ -55,11 +55,20 @@ const CASES: Case[] = [
     rows: [row("41", 300_000), row("43", 120_000), row("21", 80_000), row("66", 45_678, false)],
     payableCent: -45_678,
   },
+  {
+    name: "2025-kleinunternehmer-13b-with-kz48",
+    period: { year: 2025, kind: "quarter", index: 2 },
+    rows: [row("46", 24_000), row("47", 4_560, false), row("48", 64_000)],
+    payableCent: 4_560,
+    kleinunternehmer: true,
+  },
 ];
 
 function submissionOf(c: Case): EricSubmission {
   const report: UstvaReport = { period: c.period, dateFrom: 0, dateTo: 0, vatAccounting: "accrual", rows: c.rows };
-  const summary: UstvaSummary = { kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent: c.payableCent };
+  const summary: UstvaSummary = c.kleinunternehmer
+    ? { kind: "kleinunternehmerOwing", payableCent: c.payableCent }
+    : { kind: "computed", outputVatCent: 0, inputVatCent: 0, payableCent: c.payableCent };
   return ustvaSubmission({ report, summary, settings: SETTINGS, isCorrection: c.isCorrection ?? false, createdOn: new Date(2026, 11, 3) }, KZ09_ID);
 }
 

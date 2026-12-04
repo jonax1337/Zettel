@@ -49,4 +49,13 @@ describe("sameAnnualFiledValues", () => {
   ])("rejects %s", (_, current) => {
     expect(sameAnnualFiledValues(filed, current)).toBe(false);
   });
+
+  it("does not count Kennzahl 236 as changed against a filing recorded before Zettel filled it", () => {
+    const vatReturn = { resultCent: 4_560, kennzahlen: { "846": 24_000, "847": 4_560 } };
+    const current = { resultCent: 4_560, kennzahlen: { "846": 24_000, "847": 4_560, "236": 824_500 } };
+
+    expect(sameAnnualFiledValues(vatReturn, current)).toBe(true);
+    expect(sameAnnualFiledValues(current, current)).toBe(true);
+    expect(sameAnnualFiledValues(current, { ...current, kennzahlen: { ...current.kennzahlen, "236": 800_000 } })).toBe(false);
+  });
 });

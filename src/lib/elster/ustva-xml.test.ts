@@ -199,6 +199,24 @@ describe("ustvaFiledValues", () => {
     expect(sameFiledValues(filed, { kennzahlen: { "81": 100_000, "66": 500 }, payableCent: 19_000 })).toBe(false);
     expect(sameFiledValues(filed, { kennzahlen: { "81": 100_000 }, payableCent: 18_500 })).toBe(false);
   });
+
+  it("does not count Kennzahl 48 as changed against a filing recorded before Zettel filled it", () => {
+    const filedBefore = { kennzahlen: { "46": 50_000, "47": 9_500 }, payableCent: 9_500 };
+    const filedSince = { kennzahlen: { "46": 50_000, "47": 9_500, "48": 64_000 }, payableCent: 9_500 };
+    const current = { kennzahlen: { "46": 50_000, "47": 9_500, "48": 64_000 }, payableCent: 9_500 };
+
+    expect(sameFiledValues(filedBefore, current)).toBe(true);
+    expect(sameFiledValues(filedSince, current)).toBe(true);
+    expect(sameFiledValues(filedSince, { ...current, kennzahlen: { ...current.kennzahlen, "48": 70_000 } })).toBe(false);
+  });
+
+  it("files Kennzahl 48 with the § 13b tax of a Kleinunternehmer", () => {
+    const rows = [row("46", 50_000), row("47", 9_500, false), row("48", 64_000)];
+    const xml = buildUstvaXml({ report: report(rows), summary: { kind: "kleinunternehmerOwing", payableCent: 9_500 }, settings: SETTINGS, isCorrection: false, createdOn: CREATED });
+
+    expect([...xml.matchAll(/<Kz(\d+)>/g)].map((match) => match[1])).toEqual(["09", "46", "47", "48", "83"]);
+    expect(xml).toContain("<Kz48>640</Kz48>");
+  });
 });
 
 describe("buildUstvaXml with a Sondervorauszahlung", () => {
@@ -258,9 +276,9 @@ describe("ustvaXmlProblems", () => {
     ]);
   });
 
-  it("offers no file to a Kleinunternehmer", () => {
+  it("offers no file to a Kleinunternehmer without a Voranmeldung, but one to a Kleinunternehmer owing tax on purchases", () => {
     expect(ustvaXmlProblems(report(ROWS), { kind: "kleinunternehmer" }, SETTINGS)).toHaveLength(1);
-    expect(ustvaXmlProblems(report(ROWS), { kind: "kleinunternehmerOwing", payableCent: 1 }, SETTINGS)).toHaveLength(1);
+    expect(ustvaXmlProblems(report(ROWS), { kind: "kleinunternehmerOwing", payableCent: 1 }, SETTINGS)).toEqual([]);
   });
 });
 
