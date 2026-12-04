@@ -95,6 +95,12 @@ describe("ericFindings", () => {
     expect(ericFindings(details)).toEqual([{ kind: "hint", field: "Kennzahl 83", text: "Bitte pr&#252;fen & best&#228;tigen" }]);
   });
 
+  it("names the fields of the ZM as the report does", () => {
+    const details =
+      "<EricBearbeiteVorgang><Hinweis><Feldidentifikator>knre_UstIdNr_Erwerber</Feldidentifikator><Text>unschlüssig</Text></Hinweis></EricBearbeiteVorgang>";
+    expect(ericFindings(details)).toEqual([{ kind: "hint", field: "USt-IdNr. des Kunden", text: "unschlüssig" }]);
+  });
+
   it("finds nothing in a success", () => {
     expect(ericFindings('<EricBearbeiteVorgang xmlns="x"><Erfolg/></EricBearbeiteVorgang>')).toEqual([]);
   });

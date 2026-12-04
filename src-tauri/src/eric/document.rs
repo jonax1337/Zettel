@@ -10,14 +10,19 @@ pub const TEST_MARKER: &str = "700000004";
 const SUPPLIER_MAX_CHARS: usize = 256;
 const SUCCESS_RETURN_CODE: &str = "0";
 
+/// The ZM goes to the Bundeszentralamt für Steuern, not to a Finanzamt
+/// (ERiC-Entwicklerhandbuch, Datenart ZMDO).
+const BZST_RECIPIENT: &str = "BF";
+
 /// A return ERiC can check and send: the Umsatzsteuer-Voranmeldung, the
-/// Umsatzsteuererklärung and the Anlage EÜR.
+/// Umsatzsteuererklärung, the Anlage EÜR and the Zusammenfassende Meldung.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Return {
     Ustva { year: i32 },
     Ust { year: i32 },
     Euer { year: i32 },
+    Zm { year: i32 },
 }
 
 impl Return {
@@ -25,6 +30,7 @@ impl Return {
         match self {
             Return::Ustva { .. } => "ElsterAnmeldung",
             Return::Ust { .. } | Return::Euer { .. } => "ElsterErklaerung",
+            Return::Zm { .. } => "ElsterExtern",
         }
     }
 
@@ -33,6 +39,7 @@ impl Return {
             Return::Ustva { .. } => "UStVA",
             Return::Ust { .. } => "USt",
             Return::Euer { .. } => "EUER",
+            Return::Zm { .. } => "ZMDO",
         }
     }
 
@@ -42,31 +49,53 @@ impl Return {
             Return::Ustva { .. } => "<Anmeldungssteuern ",
             Return::Ust { .. } => "<E50 ",
             Return::Euer { .. } => "<E77 ",
+            Return::Zm { .. } => "<zm ",
         }
     }
 
     pub fn year(self) -> i32 {
         match self {
-            Return::Ustva { year } | Return::Ust { year } | Return::Euer { year } => year,
+            Return::Ustva { year }
+            | Return::Ust { year }
+            | Return::Euer { year }
+            | Return::Zm { year } => year,
         }
     }
 
-    /// The `datenartVersion` ERiC expects, e.g. `UStVA_2026` (Datenartversionmatrix of the ERiC documentation).
+    /// The `datenartVersion` ERiC expects, e.g. `UStVA_2026` (Datenartversionmatrix of the ERiC
+    /// documentation); the ZM has one schema for every year.
     pub fn data_type_version(self) -> String {
-        format!("{}_{}", self.data_type(), self.year())
+        match self {
+            Return::Zm { .. } => self.data_type().to_string(),
+            _ => format!("{}_{}", self.data_type(), self.year()),
+        }
     }
 }
 
 /// What the frontend submits: the Nutzdaten without XML declaration, the
-/// four-digit Bundesfinanzamtsnummer and the name of the data supplier.
+/// four-digit Bundesfinanzamtsnummer (none for the ZM) and the name of the
+/// data supplier.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Submission {
     #[serde(rename = "return")]
     pub kind: Return,
     pub payload: String,
-    pub tax_office: String,
+    pub tax_office: Option<String>,
     pub supplier: String,
+}
+
+impl Submission {
+    /// The `Empfaenger` of the NutzdatenHeader as its `id` and content.
+    fn recipient(&self) -> Result<(&'static str, &str), String> {
+        if let Return::Zm { .. } = self.kind {
+            return Ok(("L", BZST_RECIPIENT));
+        }
+        match self.tax_office.as_deref() {
+            Some(office) if is_digits(office, 4) => Ok(("F", office)),
+            _ => Err("Die Finanzamtsnummer muss vierstellig sein.".into()),
+        }
+    }
 }
 
 /// The complete ElsterXML document for `submission`. `test_marker` is
@@ -82,9 +111,7 @@ pub fn elster_document(
     if !payload.starts_with(kind.payload_root()) {
         return Err("Die Nutzdaten passen nicht zur Steuerart.".into());
     }
-    if !is_digits(&submission.tax_office, 4) {
-        return Err("Die Finanzamtsnummer muss vierstellig sein.".into());
-    }
+    let (recipient_kind, recipient) = submission.recipient()?;
     let supplier = submission.supplier.trim();
     if supplier.is_empty() {
         return Err("Der Datenlieferant fehlt.".into());
@@ -115,7 +142,7 @@ pub fn elster_document(
     <Nutzdatenblock>
       <NutzdatenHeader version="11">
         <NutzdatenTicket>1</NutzdatenTicket>
-        <Empfaenger id="F">{tax_office}</Empfaenger>
+        <Empfaenger id="{recipient_kind}">{recipient}</Empfaenger>
         <Hersteller>
           <ProduktName>Zettel</ProduktName>
           <ProduktVersion>{product_version}</ProduktVersion>
@@ -132,7 +159,6 @@ pub fn elster_document(
         data_type = kind.data_type(),
         manufacturer_id = escape(manufacturer_id),
         supplier = escape(supplier),
-        tax_office = submission.tax_office,
         product_version = escape(product_version),
     ))
 }
@@ -193,7 +219,7 @@ mod tests {
         Submission {
             kind: Return::Ustva { year: 2026 },
             payload: PAYLOAD.into(),
-            tax_office: "1096".into(),
+            tax_office: Some("1096".into()),
             supplier: "Müller & Söhne".into(),
         }
     }
@@ -224,7 +250,7 @@ mod tests {
         other.payload = "<E10 version=\"2025\"/>".into();
         assert!(elster_document(&other, ID, None, "0.29.0").is_err());
         let mut office = submission();
-        office.tax_office = "109".into();
+        office.tax_office = Some("109".into());
         assert!(elster_document(&office, ID, None, "0.29.0").is_err());
     }
 
@@ -236,6 +262,29 @@ mod tests {
         );
         assert_eq!(Return::Ust { year: 2026 }.data_type_version(), "USt_2026");
         assert_eq!(Return::Euer { year: 2025 }.data_type_version(), "EUER_2025");
+        assert_eq!(Return::Zm { year: 2025 }.data_type_version(), "ZMDO");
+    }
+
+    #[test]
+    fn a_zm_goes_to_the_bzst_without_a_tax_office() {
+        let zm = Submission {
+            kind: Return::Zm { year: 2025 },
+            payload:
+                r#"<zm xmlns="http://www.elster.de/elsterxml/schema/v11" version="000005"></zm>"#
+                    .into(),
+            tax_office: None,
+            ..submission()
+        };
+        let doc = elster_document(&zm, ID, Some(TEST_MARKER), "0.29.0").unwrap();
+        assert!(doc.contains("<Verfahren>ElsterExtern</Verfahren>\n    <DatenArt>ZMDO</DatenArt>"));
+        assert!(doc.contains(r#"<Empfaenger id="L">BF</Empfaenger>"#));
+    }
+
+    #[test]
+    fn an_anmeldung_without_tax_office_is_refused() {
+        let mut without = submission();
+        without.tax_office = None;
+        assert!(elster_document(&without, ID, None, "0.29.0").is_err());
     }
 
     #[test]

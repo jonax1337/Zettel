@@ -378,6 +378,7 @@ fn store_protocol(app: &AppHandle, kind: Return, stem: &str, pdf: &[u8]) -> Resu
         Return::Ustva { year } => (FilingForm::Ustva, year),
         Return::Ust { year } => (FilingForm::Ust, year),
         Return::Euer { year } => (FilingForm::Euer, year),
+        Return::Zm { year } => (FilingForm::Zm, year),
     };
     let path = new_protocol_path(&documents_root, form, year, stem, PROTOCOL_EXTENSION)?;
     fs::write(&path, pdf).map_err(|e| format!("Protokoll nicht gespeichert: {e}"))?;
@@ -395,7 +396,7 @@ mod tests {
         submission: Submission,
     }
 
-    /// Runs ERiC's plausibility check over the Voranmeldungen that
+    /// Runs ERiC's plausibility check over the returns that
     /// `src/lib/elster/eric-cases.test.ts` writes; see docs/elster-eric.md.
     #[test]
     #[ignore = "needs a local ERiC and the Hersteller-ID, see docs/elster-eric.md"]

@@ -11,6 +11,7 @@ import {
   elsterDate,
   elsterWholeEuros,
   nestedXml,
+  splitStreet,
   textProblems,
   vorsatzLines,
   vorsatzProblems,
@@ -71,8 +72,6 @@ export const UST_FIELD_PATHS: Partial<Record<VatReturnLineKey, Paths>> = {
   balance: { amount: "Berech_USt/Tabelle/Zahl_Erstatt/E3011401" },
 };
 
-/** "Testgasse 13a" → street, house number (digits only in ELSTER) and suffix. */
-const STREET_WITH_NUMBER = /^(.*\S)\s+(\d{1,4})\s*([^\s\d][^\s]{0,5})?$/;
 
 /** The schema requires these even when they are 0. */
 const REQUIRED: VatReturnLineKey[] = ["remaining", "prepayments", "balance"];
@@ -186,13 +185,12 @@ function companyFields(settings: Settings): ElsterField[] {
   ];
 }
 
-function addressFields(street: string): ElsterField[] {
-  const match = STREET_WITH_NUMBER.exec(street);
-  if (!match) return [{ path: "Allg/Unternehmen/Adr/E3001101", value: street }];
-  const [, name, number, suffix] = match;
+/** The house number goes into its own field, digits only in ELSTER. */
+function addressFields(text: string): ElsterField[] {
+  const { street, number, suffix } = splitStreet(text);
   return [
-    { path: "Allg/Unternehmen/Adr/E3001101", value: name },
-    { path: "Allg/Unternehmen/Adr/E3001203", value: number },
+    { path: "Allg/Unternehmen/Adr/E3001101", value: street },
+    ...(number ? [{ path: "Allg/Unternehmen/Adr/E3001203", value: number }] : []),
     ...(suffix ? [{ path: "Allg/Unternehmen/Adr/E3001204", value: suffix }] : []),
   ];
 }

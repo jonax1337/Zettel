@@ -1,15 +1,20 @@
 import type { ZmLine, ZmPeriod } from "$lib/reports/zm";
-import type { ManualVatFilingChannel } from "./vat-filings";
+import { VAT_FILING_CHANNEL_LABELS, type ManualVatFilingChannel } from "./vat-filings";
 import { insert, select } from "./client";
 
-/** How the ZM reached the BZSt; there is no file upload for it yet. */
-export type ZmFilingChannel = Exclude<ManualVatFilingChannel, "elster_upload"> | "bzst_portal";
+/** How the ZM reached the BZSt; `eric` is a send from Zettel, never chosen by hand. There is no file upload. */
+export type ZmFilingChannel = "eric" | Exclude<ManualVatFilingChannel, "elster_upload"> | "bzst_portal";
 
-export const ZM_FILING_CHANNEL_LABELS: Record<ZmFilingChannel, string> = {
+export const MANUAL_ZM_FILING_CHANNEL_LABELS: Record<Exclude<ZmFilingChannel, "eric">, string> = {
   elster_form: "Mein ELSTER, Formular ausgefüllt",
   bzst_portal: "BZSt-Online-Portal",
   tax_advisor: "über die Steuerberatung",
   other: "anders",
+};
+
+export const ZM_FILING_CHANNEL_LABELS: Record<ZmFilingChannel, string> = {
+  eric: VAT_FILING_CHANNEL_LABELS.eric,
+  ...MANUAL_ZM_FILING_CHANNEL_LABELS,
 };
 
 /** A filed ZM, as recorded; rows never change (`zm_filings` is append-only). */
