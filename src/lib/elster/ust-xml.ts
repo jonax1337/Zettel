@@ -27,10 +27,13 @@ const ACCOUNTING_CODES = { accrual: "1", cash: "2" } as const;
 type Paths = { base?: string; amount?: string; text?: string };
 
 /** Where each line of the return goes; lines without an entry have no field in the schema. */
+/** Zeile 22: Umsätze zu 19 %. */
+const SUPPLIES_19 = { base: "Umsaetze/Tabelle/Ums_allg/E3003303", amount: "Umsaetze/Tabelle/Ums_allg/E3003304" };
+
 export const UST_FIELD_PATHS: Partial<Record<VatReturnLineKey, Paths>> = {
   switchDate: { text: "Allg/Kleinunternehmer/E3001601" },
   accounting: { text: "Allg/Best_Art/E3002203" },
-  supplies19: { base: "Umsaetze/Tabelle/Ums_allg/E3003303", amount: "Umsaetze/Tabelle/Ums_allg/E3003304" },
+  supplies19: SUPPLIES_19,
   withdrawals19: {
     base: "Umsaetze/Tabelle/Ums_allg/Unent_Wertabgaben/E3003405",
     amount: "Umsaetze/Tabelle/Ums_allg/Unent_Wertabgaben/E3003406",
@@ -73,6 +76,12 @@ const STREET_WITH_NUMBER = /^(.*\S)\s+(\d{1,4})\s*([^\s\d][^\s]{0,5})?$/;
 
 /** The schema requires these even when they are 0. */
 const REQUIRED: VatReturnLineKey[] = ["remaining", "prepayments", "balance"];
+
+/**
+ * A date in Zeile 16 (switch from § 19 UStG) needs an entry for the regular taxation (rule on E3001601). Without
+ * taxable supplies after the switch, Zeile 22 goes out as 0 and the sums built on it follow.
+ */
+const TAXABLE_SUPPLIES: VatReturnLineKey[] = ["supplies19", "withdrawals19", "privateUse19", "supplies7"];
 
 /**
  * Sums and carried-over amounts with the lines they come from. ELSTER rejects a sum without its addends and
@@ -120,9 +129,11 @@ export function buildUstPayload({ vatReturn, settings, isCorrection }: UstXmlInp
   if (problems.length > 0) throw new Error(`Umsatzsteuererklärung nicht übermittelbar: ${problems.join(" ")}`);
   const { year } = vatReturn;
   const filled = new Set<VatReturnLineKey>();
+  const zeroInSwitchYear = needsZeroSupplies(vatReturn);
   const lineFields = vatReturn.sections.flatMap((section) =>
     section.lines.flatMap((line) => {
-      const out = fieldsOf(line, vatReturn, settings, filled);
+      const out =
+        zeroInSwitchYear && line.key === "supplies19" ? zeroSupplyFields() : fieldsOf(line, vatReturn, settings, filled);
       if (out.length > 0) filled.add(line.key);
       return out;
     }),
@@ -140,6 +151,21 @@ export function buildUstPayload({ vatReturn, settings, isCorrection }: UstXmlInp
     ...vorsatzLines(SUBCASE, year, settings, 1),
     "</E50>",
   ].join("\n");
+}
+
+function needsZeroSupplies(vatReturn: UstXmlInput["vatReturn"]): boolean {
+  const lines = vatReturn.sections.flatMap((section) => section.lines);
+  return (
+    vatReturn.switchedOn !== null &&
+    !lines.some((line) => TAXABLE_SUPPLIES.includes(line.key) && (line.baseCent || line.amountCent))
+  );
+}
+
+function zeroSupplyFields(): ElsterField[] {
+  return [
+    { path: SUPPLIES_19.base, value: elsterWholeEuros(0) },
+    { path: SUPPLIES_19.amount, value: elsterCents(0) },
+  ];
 }
 
 /** W-IdNr., name, activity, address and contact of the Unternehmer (Zeilen 4 bis 11). */

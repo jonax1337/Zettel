@@ -197,6 +197,13 @@ const UST_CASES: UstCase[] = [
     prepaymentsCent: 260_000,
     switchedOn: new Date(2026, 6, 1),
   },
+  {
+    name: "ust-2025-switch-without-regular-sales",
+    year: 2025,
+    figures: { smallBusinessNet: 800_000, inputVat: 0 },
+    prepaymentsCent: 0,
+    switchedOn: new Date(2025, 6, 1),
+  },
 ];
 
 function ustSubmissionOf(c: UstCase): EricSubmission {

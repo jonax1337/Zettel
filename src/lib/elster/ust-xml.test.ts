@@ -149,6 +149,18 @@ describe("buildUstPayload", () => {
     expect(element(payload, "E3001601")).toBe("01.07.2025");
   });
 
+  it("writes Zeile 22 as 0 with its sums in a switch year without taxable supplies, as ELSTER wants an entry", () => {
+    const switchedOn = new Date(2025, 6, 1).getTime() / 1000;
+    const payload = payloadOf(returnOf({ smallBusinessNet: 800_000 }, { switchedOn }));
+    expect([element(payload, "E3003303"), element(payload, "E3003304"), element(payload, "E3006001")]).toEqual(["0", "0,00", "0,00"]);
+    expect([element(payload, "E3009201"), element(payload, "E3009801"), element(payload, "E3010601")]).toEqual(["0,00", "0,00", "0,00"]);
+
+    const regular = payloadOf(returnOf({ smallBusinessNet: 800_000 }));
+    expect(element(regular, "E3003303")).toBeNull();
+    const withSupplies = payloadOf(returnOf(EVERYTHING, { switchedOn }));
+    expect(element(withSupplies, "E3003303")).toBe("50000");
+  });
+
   it("refuses a year without a known schema and missing sender data", () => {
     expect(ustXmlProblems({ vatReturn: returnOf(EVERYTHING, { year: 2024 }), settings: SETTINGS })).toEqual([
       "Die Umsatzsteuererklärung 2024 kann Zettel nicht an ELSTER übermitteln.",
