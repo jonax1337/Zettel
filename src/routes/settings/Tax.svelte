@@ -107,15 +107,15 @@
     <FormSection
       level={3}
       title="Für ELSTER"
-      description="Angaben, die die Umsatzsteuererklärung und die Anlage EÜR beim Senden aus Zettel brauchen."
+      description="Angaben, die Anlage EÜR, Umsatzsteuererklärung und Voranmeldung beim Senden aus Zettel mitnehmen."
     >
       <FieldGrid>
         <Field
           label="Wirtschafts-Identifikationsnummer"
           error={economicIdProblem(s.economicId)}
-          hint="Steht im Schreiben des Bundeszentralamts für Steuern. Für die Anlage EÜR mit Unterscheidungsmerkmal, z. B. DE123456789-00001."
+          hint="Steht im Schreiben des Bundeszentralamts für Steuern. Für die Anlage EÜR mit Unterscheidungsmerkmal, z. B. DE123456788-00001."
         >
-          <Input bind:value={s.economicId} onblur={() => (s.economicId = normalizeEconomicId(s.economicId))} placeholder="DE123456789-00001" />
+          <Input bind:value={s.economicId} onblur={() => (s.economicId = normalizeEconomicId(s.economicId))} placeholder="DE123456788-00001" />
         </Field>
         <Field label="Art des Betriebs" hint="Schwerpunkt der Tätigkeit, z. B. Softwareentwicklung. Pflicht in der Anlage EÜR.">
           <Input bind:value={s.businessActivity} />

@@ -10,7 +10,7 @@ describe("W-IdNr.", () => {
     expect(economicIdProblem("DE123456788")).toBeNull();
     expect(economicIdProblem("DE123456788-00001")).toBeNull();
     for (const wrong of ["DE12345678", "123456788", "DE123456788-1", "DE123456788 00001"]) {
-      expect(economicIdProblem(wrong)).toContain("DE123456789");
+      expect(economicIdProblem(wrong)).toContain("DE123456788");
     }
   });
 

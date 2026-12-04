@@ -31,7 +31,7 @@ export function normalizeEconomicId(text: string): string {
 export function economicIdProblem(economicId: string): string | null {
   if (economicId === "") return null;
   if (!ECONOMIC_ID.test(economicId)) {
-    return "Die W-IdNr. hat die Form DE123456789, mit Unterscheidungsmerkmal DE123456789-00001.";
+    return "Die W-IdNr. hat die Form DE123456788, mit Unterscheidungsmerkmal DE123456788-00001.";
   }
   const digits = economicId.slice(2, ECONOMIC_ID_BASE_LENGTH);
   return checkDigitOf(digits.slice(0, -1)) === Number(digits.at(-1)) ? null : "Die W-IdNr. ist ungültig: Die Prüfziffer passt nicht.";
