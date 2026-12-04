@@ -40,7 +40,7 @@ ZETTEL_ERIC_CASES=<Ordner> ERIC_HERSTELLER_ID=<ID> pnpm exec vitest run src/lib/
 ZETTEL_ERIC_CASES=<Ordner> ZETTEL_ERIC_DIR=<ERiC> ERIC_HERSTELLER_ID=<ID> cargo test --manifest-path src-tauri/Cargo.toml eric_accepts -- --ignored
 ```
 
-  `ZETTEL_ERIC_CASES` muss außerhalb des Repositorys liegen: Die Dateien tragen die Hersteller-ID in Kennzahl 09. Der erste Schritt schreibt Voranmeldungen 2024 bis 2026 (Monat, Quartal, Berichtigung, § 13b, Erwerb, Kennzahl 39, Erstattung, Kleinunternehmerin mit § 13b-Steuer und Kennzahl 48) und eine absichtlich fehlerhafte als Gegenprobe; der zweite lässt ERiC sie prüfen, ohne zu senden. ERiC prüft Form und Regeln (Pflichtfelder, Paare wie 46/47, Steuernummer), nicht, ob die Beträge stimmen.
+  `ZETTEL_ERIC_CASES` muss außerhalb des Repositorys liegen: Die Dateien tragen die Hersteller-ID in Kennzahl 09. Der erste Schritt schreibt Voranmeldungen 2024 bis 2026 (Monat, Quartal, Berichtigung, § 13b, Erwerb, Kennzahl 39, Erstattung, Kleinunternehmerin mit § 13b-Steuer, Erwerb oder nur Skonto, Zeitraum eines Statuswechsels, jeweils mit Kennzahl 48) und eine absichtlich fehlerhafte als Gegenprobe; der zweite lässt ERiC sie prüfen, ohne zu senden. ERiC prüft Form und Regeln (Pflichtfelder, Paare wie 46/47, Steuernummer), nicht, ob die Beträge stimmen.
 
 ## Jährliche Pflege
 

@@ -62,6 +62,26 @@ const CASES: Case[] = [
     payableCent: 4_560,
     kleinunternehmer: true,
   },
+  {
+    name: "2026-kleinunternehmer-acquisition",
+    period: { year: 2026, kind: "month", index: 5 },
+    rows: [row("89", 30_000), row("93", 10_000), row("48", 120_000)],
+    payableCent: 6_400,
+    kleinunternehmer: true,
+  },
+  {
+    name: "2026-kleinunternehmer-discount-only",
+    period: { year: 2026, kind: "quarter", index: 1 },
+    rows: [row("66", -3_800, false)],
+    payableCent: 3_800,
+    kleinunternehmer: true,
+  },
+  {
+    name: "2025-switch-period",
+    period: { year: 2025, kind: "quarter", index: 3 },
+    rows: [row("81", 400_000), row("48", 150_000), row("66", 2_000, false)],
+    payableCent: 74_000,
+  },
 ];
 
 function submissionOf(c: Case): EricSubmission {
