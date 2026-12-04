@@ -13,6 +13,7 @@
 import type { Settings } from "$lib/db/schema";
 import { KZ_SMALL_BUSINESS_SUPPLIES, remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
+import { economicIdBase } from "./company";
 import { ELSTER_TEXT, escapeXml } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
 
@@ -40,6 +41,8 @@ const KZ_PAIRS: [base: string, tax: string][] = [
 const KZ_ACQUISITIONS = ["89", "93"];
 const KZ_ACQUISITION_INPUT_VAT = "61";
 const KZ_PAYABLE = "83";
+/** The schema has a field for the Wirtschafts-Identifikationsnummer from 2025 on. */
+const FIRST_YEAR_WITH_ECONOMIC_ID = 2025;
 
 /** Field lengths of the DatenLieferant (Jahresdokumentation UStVA, sheet „Felder“). */
 const SUPPLIER_LIMITS = { name: 45, street: 30, postalCode: 12, city: 30, phone: 20, email: 70 } as const;
@@ -226,6 +229,7 @@ function anmeldungLines({ report, summary, settings, isCorrection, createdOn }: 
     element(3, "Jahr", String(year)),
     element(3, "Zeitraum", elsterZeitraum(report.period)),
     element(3, "Steuernummer", taxNumber.value),
+    ...(year >= FIRST_YEAR_WITH_ECONOMIC_ID && settings.economicId ? [element(3, "WIdNr", economicIdBase(settings))] : []),
     element(3, "Kz09", manufacturerId),
     ...(isCorrection ? [element(3, "Kz10", "1")] : []),
     ...kennzahlLines(report, values, 3),
