@@ -11,6 +11,8 @@ import { senderName } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
 import { buildUstPayload, type UstXmlInput } from "./ust-xml";
 import { buildEuerPayload, type EuerXmlInput } from "./euer-xml";
+import { buildZmPayload, type ZmXmlInput } from "./zm-xml";
+import { recordZmFiling } from "$lib/db/zm-filings";
 
 export type EricStatus = {
   available: boolean;
@@ -24,12 +26,13 @@ export type EricStatus = {
   logDir: string | null;
 };
 
-export type EricReturnKind = "ustva" | "ust" | "euer";
+export type EricReturnKind = "ustva" | "ust" | "euer" | "zm";
 
 export type EricSubmission = {
   return: { kind: EricReturnKind; year: number };
   payload: string;
-  taxOffice: string;
+  /** The Finanzamt receiving the return; null for the ZM, which goes to the BZSt. */
+  taxOffice: string | null;
   supplier: string;
 };
 
@@ -113,6 +116,16 @@ export function euerSubmission(input: EuerXmlInput): EricSubmission {
   };
 }
 
+/** The Zusammenfassende Meldung as ERiC submission; call `zmXmlProblems` first. */
+export function zmSubmission(input: ZmXmlInput): EricSubmission {
+  return {
+    return: { kind: "zm", year: input.report.period.year },
+    payload: buildZmPayload(input),
+    taxOffice: null,
+    supplier: senderName(input.settings),
+  };
+}
+
 function taxOfficeOf(settings: UstXmlInput["settings"]): string {
   const taxNumber = toElsterTaxNumber(settings.taxNumber, settings.taxOfficeState);
   if (!taxNumber.ok) throw new Error(taxNumber.reason);
@@ -152,6 +165,23 @@ export function annualEricFiling(
         year,
         filedAt,
         channel: "eric",
+        transferTicket: result.transferTicket,
+        protocolPath: result.protocolPath,
+        note: null,
+      }),
+  };
+}
+
+/** The ZM; the filing keeps every line the BZSt has afterwards, also after a berichtigte Meldung. */
+export function zmEricFiling(input: ZmXmlInput): EricFiling {
+  return {
+    submission: () => zmSubmission(input),
+    record: (result, filedAt) =>
+      recordZmFiling({
+        period: input.report.period,
+        filedAt,
+        channel: "eric",
+        lines: input.report.lines,
         transferTicket: result.transferTicket,
         protocolPath: result.protocolPath,
         note: null,
@@ -209,9 +239,18 @@ function lastStep(path: string | null): string | null {
   return path?.split("/").at(-1)?.replace(/\[\d+\]$/, "") || null;
 }
 
-/** "Kz46" → "Kennzahl 46"; other elements keep their name. */
+/** Field names of the ZM (Jahresdokumentation ZMDO) as the report calls them. */
+const ZM_FIELD_LABELS: Record<string, string> = {
+  knri_UStIdNr_Inland: "eigene USt-IdNr.",
+  knre_UstIdNr_Erwerber: "USt-IdNr. des Kunden",
+  betrag: "Summe",
+  umsatzart: "Art der Leistung",
+};
+
+/** "Kz46" → "Kennzahl 46", ZM fields by their name in the report; other elements keep their name. */
 function fieldLabel(element: string | null): string | null {
-  return element?.replace(/^Kz(\d+)$/, "Kennzahl $1") ?? null;
+  if (element === null) return null;
+  return ZM_FIELD_LABELS[element] ?? element.replace(/^Kz(\d+)$/, "Kennzahl $1");
 }
 
 /** ERiC quotes fields as '$/Elster[1]/…/Kz46[1]$'; the text names them as "Kennzahl 46". */

@@ -56,8 +56,8 @@
 
 <ReportsShell active="/reports">
   <Notice>
-    Zettel rechnet aus deinen erfassten Belegen und ersetzt keine Steuerberatung. UStVA, Umsatzsteuererklärung und
-    Anlage EÜR sendet Zettel auf Wunsch an ELSTER; die Zusammenfassende Meldung tippst du in Mein ELSTER ab.
+    Zettel rechnet aus deinen erfassten Belegen und ersetzt keine Steuerberatung. UStVA, Umsatzsteuererklärung,
+    Anlage EÜR und Zusammenfassende Meldung sendet Zettel auf Wunsch an ELSTER.
   </Notice>
 
   <ul class="border-t border-line-strong">

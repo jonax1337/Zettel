@@ -20,6 +20,18 @@ const NO_ELECTRONIC_NOTICE = "2";
 const SENDER_LIMITS = { name: 45, street: 30, city: 29 } as const;
 const GERMAN_POSTAL_CODE = /^\d{5}$/;
 
+/** "Testgasse 13a": street, house number (up to four digits) and suffix. */
+const STREET_WITH_NUMBER = /^(.*\S)\s+(\d{1,4})\s*([^\s\d][^\s]{0,5})?$/;
+
+export type StreetParts = { street: string; number: string | null; suffix: string | null };
+
+/** Splits the house number off a street; a street that ends in no number stays whole. */
+export function splitStreet(text: string): StreetParts {
+  const match = STREET_WITH_NUMBER.exec(text);
+  if (!match) return { street: text, number: null, suffix: null };
+  return { street: match[1], number: match[2], suffix: match[3] ?? null };
+}
+
 export function escapeXml(text: string): string {
   return text
     .replace(/&/g, "&amp;")

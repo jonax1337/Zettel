@@ -1,5 +1,5 @@
 /**
- * Writes Voranmeldungen as ERiC submissions for the ERiC acceptance test in Rust
+ * Writes the returns Zettel sends (Voranmeldung, Umsatzsteuererklärung, Anlage EÜR, Zusammenfassende Meldung) as ERiC submissions for the ERiC acceptance test in Rust
  * (`cargo test --manifest-path src-tauri/Cargo.toml eric_accepts -- --ignored`, see docs/elster-eric.md).
  * Runs only with ZETTEL_ERIC_CASES set to the folder the Rust test reads.
  */
@@ -14,8 +14,10 @@ import type { ReportAsset } from "$lib/assets/aveur";
 import { ASSET_GROUPS, type AssetGroup } from "$lib/assets/rules";
 import { composeEuerReport, type EuerReport } from "$lib/reports/euer";
 import { euerProfitRows } from "$lib/reports/euer-form";
-import { euerSubmission, ustSubmission, ustvaSubmission, type EricSubmission } from "./eric";
+import type { ZmLine, ZmPeriod } from "$lib/reports/zm";
+import { euerSubmission, ustSubmission, ustvaSubmission, zmSubmission, type EricSubmission } from "./eric";
 import { euerXmlProblems } from "./euer-xml";
+import { zmXmlProblems, type ZmXmlInput } from "./zm-xml";
 
 const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 const CASES_DIR = ENV.ZETTEL_ERIC_CASES;
@@ -377,6 +379,37 @@ function euerSubmissionOf(c: EuerCase): EricSubmission {
   return euerSubmission({ report: euerReportOf(c), settings });
 }
 
+const ZM_SETTINGS = { ...SETTINGS, country: "DE", vatId: "DE123456788" } as Settings;
+const zmLine = (vatId: string, kind: ZmLine["kind"], euros: number): ZmLine => ({
+  countryCode: vatId.slice(0, 2),
+  vatNumber: vatId.slice(2),
+  kind,
+  amountCent: euros * 100,
+});
+const zmPeriod = (firstMonth: number, lastMonth: number): ZmPeriod => ({ year: 2025, firstMonth, lastMonth });
+
+type ZmCase = { name: string; period: ZmPeriod; lines: ZmLine[]; filedLines?: ZmLine[] };
+
+const ZM_CASES: ZmCase[] = [
+  {
+    name: "zm-2025-q3-goods-and-services",
+    period: zmPeriod(7, 9),
+    lines: [zmLine("PL5630292567", "L", 12_345), zmLine("DK13585627", "S", 4_800), zmLine("ATU13585627", "S", -120)],
+  },
+  { name: "zm-2025-two-months-april-may", period: zmPeriod(4, 5), lines: [zmLine("FR40303265045", "L", 61_000)] },
+  { name: "zm-2025-month-november", period: zmPeriod(11, 11), lines: [zmLine("NL004495445B01", "L", 18_000), zmLine("XI123456789", "L", 900)] },
+  {
+    name: "zm-2025-q2-berichtigt",
+    period: zmPeriod(4, 6),
+    filedLines: [zmLine("PL5630292567", "L", 12_345), zmLine("DK13585627", "S", 4_800)],
+    lines: [zmLine("PL5630292567", "L", 11_000)],
+  },
+];
+
+function zmInputOf(c: ZmCase): ZmXmlInput {
+  return { report: { period: c.period, lines: c.lines, problems: [], periodHints: [] }, filedLines: c.filedLines ?? null, settings: ZM_SETTINGS };
+}
+
 describe.skipIf(!CASES_DIR)("ERiC acceptance cases", () => {
   it("writes each Voranmeldung, and a broken one as negative control", () => {
     const dir = CASES_DIR as string;
@@ -411,5 +444,15 @@ describe.skipIf(!CASES_DIR)("ERiC acceptance cases", () => {
     const broken = { ...valid, payload: valid.payload.replace(/ *<E6000017>[^<]*<\/E6000017>\n/, "") };
     expect(broken.payload).not.toBe(valid.payload);
     writeFileSync(`${dir}/negative-euer-without-business-activity.json`, JSON.stringify({ expectValid: false, submission: broken }));
+  });
+
+  it("writes each Zusammenfassende Meldung, and one with a Northern Irish number for a service as negative control", () => {
+    const dir = CASES_DIR as string;
+    for (const c of ZM_CASES) {
+      expect(zmXmlProblems(zmInputOf(c))).toEqual([]);
+      writeFileSync(`${dir}/${c.name}.json`, JSON.stringify({ expectValid: true, submission: zmSubmission(zmInputOf(c)) }));
+    }
+    const broken = zmSubmission(zmInputOf({ name: "", period: zmPeriod(1, 3), lines: [zmLine("XI123456789", "S", 500)] }));
+    writeFileSync(`${dir}/negative-zm-northern-ireland-service.json`, JSON.stringify({ expectValid: false, submission: broken }));
   });
 });
