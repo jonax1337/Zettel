@@ -116,8 +116,9 @@ export function euerAmountsOf(entry: CountedFlatRate): KzCents[] {
   }
   if (entry.type === "company_car_private_use" || entry.type === "asset_private_use") {
     const vat = privateUseVatCent(entry);
+    const valueKz = entry.type === "asset_private_use" ? EUER_KZ.otherUseWithdrawals : EUER_KZ.privateCarUse;
     return [
-      { kz: entry.type === "asset_private_use" ? EUER_KZ.otherUseWithdrawals : EUER_KZ.privateCarUse, cents: entry.amountCent },
+      ...(entry.amountCent > 0 ? [{ kz: valueKz, cents: entry.amountCent }] : []),
       ...(vat > 0 ? [{ kz: EUER_KZ.incomeVat, cents: vat }] : []),
       { kz: EUER_KZ.withdrawals, cents: entry.amountCent + vat },
     ];

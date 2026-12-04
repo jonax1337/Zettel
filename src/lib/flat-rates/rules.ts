@@ -282,9 +282,10 @@ export function flatRateErrors(input: FlatRateInput, asset: PrivateUseAsset | nu
     const assetError = privateUseAssetError(t, asset);
     if (assetError) errors.assetId = assetError;
   }
-  if (Object.keys(errors).length === 0 && computeFlatRateAmounts(t, asset).amountCent <= 0) {
+  const amounts = Object.keys(errors).length === 0 ? computeFlatRateAmounts(t, asset) : null;
+  if (amounts && amounts.amountCent <= 0 && !(amounts.vatBaseCent ?? 0)) {
     if (usesAsset(t.type)) {
-      errors.assetId = `Das Anlagegut hat ${yearOf(t.entryDate)} keine AfA, die Nutzung hat also keinen Wert.`;
+      errors.assetId = `Das Anlagegut hat ${yearOf(t.entryDate)} weder AfA noch Umsatzsteuer auf die Nutzung, der Eintrag hätte keinen Wert.`;
     } else {
       errors.listPriceCent = "Der Listenpreis ergibt nach Abrundung auf volle 100 € keinen Betrag.";
     }

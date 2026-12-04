@@ -9,7 +9,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 
 import type { AssetInput } from "$lib/assets/rules";
 import { createAsset, deleteAsset } from "$lib/db/assets";
-import { createFlatRate, getFlatRate } from "$lib/db/flat-rates";
+import { createFlatRate, getFlatRate, updateFlatRate } from "$lib/db/flat-rates";
 import type { FlatRateInput } from "$lib/flat-rates/rules";
 import { toUnix } from "$lib/utils/date";
 import { buildEuerReport } from "./euer-load";
@@ -116,7 +116,6 @@ describe("saving the private use of an asset", () => {
     ["no asset", (assetId: number) => privateUse(assetId, { assetId: null }), "Bitte ein Anlagegut wählen."],
     ["a year without the asset", (assetId: number) => privateUse(assetId, { entryDate: day(1, 1) - 1 }), "gehört 2024 nicht zum Betrieb"],
     ["more than 100 %", (assetId: number) => privateUse(assetId, { quantity: 101 }), "Höchstens 100 %."],
-    ["a year without AfA", (assetId: number) => privateUse(assetId, { entryDate: toUnix(new Date(2029, 5, 30)) }), "keine AfA"],
   ])("refuses %s", async (_, entry, message) => {
     const assetId = await createAsset(NOTEBOOK);
     await expect(createFlatRate(entry(assetId))).rejects.toThrow(message);
@@ -155,5 +154,46 @@ describe("migration 0051", () => {
     db().exec(`INSERT INTO flat_rates (type, entry_date, quantity, amount_cent) VALUES ('meals_full', ${day(5, 1)}, 1, 2800)`);
     expect(db().prepare("SELECT MAX(id) AS id FROM flat_rates").all()).toEqual([{ id: 4 }]);
     expect(auditRows()).toBe(before + 1);
+  });
+});
+
+describe("years without AfA and repeated entries", () => {
+  /** Computer hardware written off in full in 2025 (BMF 22.02.2022): no AfA from 2026 on. */
+  const HARDWARE: AssetInput = { ...NOTEBOOK, name: "Workstation", method: "immediate", costCent: 120_000, usefulLifeYears: null };
+  const in2026 = toUnix(new Date(2026, 11, 31));
+
+  // VAT base 2026: 1.200 € × 12/60 × 20 % = 48,00 €, VAT 9,12 €; no Selbstkosten left, so no Kz 108.
+  it("records the VAT of a year without AfA and leaves Kz 108 empty", async () => {
+    const id = await createFlatRate(privateUse(await createAsset(HARDWARE), { entryDate: in2026 }));
+    const report = await buildEuerReport(2026);
+    const amountOf = (kz: string) => report.lines.find((line) => line.kz === kz)?.amountCent ?? null;
+
+    expect(await getFlatRate(id)).toMatchObject({ amountCent: 0, vatBaseCent: 4_800 });
+    expect([amountOf(EUER_KZ.otherUseWithdrawals), amountOf(EUER_KZ.incomeVat), amountOf(EUER_KZ.withdrawals)]).toEqual([
+      null,
+      912,
+      912,
+    ]);
+  });
+
+  it("refuses a year with neither AfA nor VAT", async () => {
+    const assetId = await createAsset(HARDWARE);
+
+    await expect(createFlatRate(privateUse(assetId, { entryDate: in2026, vatOnPrivateUse: false }))).rejects.toThrow(
+      "weder AfA noch Umsatzsteuer",
+    );
+  });
+
+  it("refuses a second entry for the same asset and year, but not an edit or another year", async () => {
+    const assetId = await createAsset(NOTEBOOK);
+    const first = await createFlatRate(privateUse(assetId));
+
+    await expect(createFlatRate(privateUse(assetId, { entryDate: day(6, 30) }))).rejects.toThrow(
+      "Die Pauschale PA-0001 erfasst die private Nutzung dieses Anlageguts 2025 schon.",
+    );
+    await updateFlatRate(first, privateUse(assetId, { quantity: 30 }));
+    await createFlatRate(privateUse(assetId, { entryDate: in2026 }));
+
+    expect((await getFlatRate(first))?.quantity).toBe(30);
   });
 });

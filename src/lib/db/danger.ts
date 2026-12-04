@@ -23,7 +23,7 @@ export const WIPEABLE_TABLE_LABELS: Record<WipeableTable, string> = {
   recurring_invoices: "Wiederkehrende Rechnungen (Vorlagen)",
   transactions: "Vorgänge (sonstige Einnahmen und Ausgaben, Privat, Steuerzahlungen)",
   flat_rates: "Pauschalen (Homeoffice, Verpflegung, Fahrten, Firmenwagen, private Nutzung von Anlagegütern)",
-  assets: "Anlageverzeichnis (Anlagegüter mit AfA und Abgängen)",
+  assets: "Anlageverzeichnis (Anlagegüter mit AfA, Abgängen und ihrer privaten Nutzung)",
   bank: "Kontoumsätze, Kontoauszug-Salden und Bankkonten (Zahlungen an Rechnungen und Ausgaben bleiben)",
 };
 
@@ -80,6 +80,10 @@ async function deleteAllRows(tables: string[]): Promise<void> {
   // Time entries survive a wipe of the invoices they were billed on, open again.
   if (tables.includes("invoices")) {
     await execute("UPDATE time_entries SET invoice_id = NULL WHERE invoice_id IS NOT NULL");
+  }
+  // The private use of an asset is part of the asset and goes with it.
+  if (tables.includes("assets")) {
+    await execute("DELETE FROM flat_rates WHERE asset_id IS NOT NULL");
   }
   for (const table of tables) await execute(`DELETE FROM ${table}`);
 }

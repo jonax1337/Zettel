@@ -23,7 +23,9 @@ CREATE TABLE flat_rates_new (
   -- Share of the gross list price the rules apply to: 50 % for some plug-in hybrids,
   -- 25 % for some electric cars (§ 6 Abs. 1 Nr. 4 Satz 2 EStG).
   list_price_percent INTEGER CHECK (list_price_percent IN (100, 50, 25)),
-  amount_cent INTEGER NOT NULL CHECK (amount_cent > 0),
+  -- The private use of an asset may be worth nothing in a year without AfA and still owe VAT on the
+  -- purchase cost spread over the § 15a period.
+  amount_cent INTEGER NOT NULL CHECK (amount_cent > 0 OR (type = 'asset_private_use' AND amount_cent = 0 AND vat_base_cent > 0)),
   -- Trips with the company car: the days at the place of business and the
   -- Entfernungspauschale for them, which the form adds back (Kz 176) after the
   -- 0,03 % reduction (Kz 142) in amount_cent.
@@ -33,7 +35,7 @@ CREATE TABLE flat_rates_new (
   notes TEXT,
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
-  asset_id INTEGER,
+  asset_id INTEGER REFERENCES assets(id),
   vat_base_cent INTEGER CHECK (vat_base_cent >= 0),
   CHECK ((type IN ('commute', 'company_car_commute')) = (distance_km IS NOT NULL)),
   CHECK ((type IN ('company_car_private_use', 'company_car_commute')) = (list_price_cent IS NOT NULL)),
