@@ -73,7 +73,9 @@ describe("startServer", () => {
     server = await start();
 
     expect((await get("/api/v1/meta")).status).toBe(200);
-    await expect(fetch(`http://${networkAddress}:${server.port}/api/v1/meta`)).rejects.toThrow();
+    // A firewall that drops instead of refusing leaves the connection hanging: unreachable as well.
+    const fromNetwork = fetch(`http://${networkAddress}:${server.port}/api/v1/meta`, { signal: AbortSignal.timeout(3000) });
+    await expect(fromNetwork).rejects.toThrow();
   });
 });
 
