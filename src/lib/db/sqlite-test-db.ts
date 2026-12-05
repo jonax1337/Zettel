@@ -3,7 +3,6 @@
  * node:sqlite, through the server's driver. A test mocks "./client" with
  * `sqliteClient(state)` (see seals.test.ts).
  */
-// @ts-expect-error The project has no @types/node; node:sqlite is only used to run the real SQL in tests.
 import { DatabaseSync } from "node:sqlite";
 import { nodeDriver } from "./driver-node";
 

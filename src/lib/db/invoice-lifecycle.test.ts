@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error The project has no @types/node; node:sqlite is only used to run the real SQL in tests.
 import { DatabaseSync } from "node:sqlite";
 import {
   canCancelInvoice,

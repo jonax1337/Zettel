@@ -1,6 +1,4 @@
-// @ts-expect-error The project has no @types/node; this test only runs under Vitest on Node.
 import { mkdtempSync, rmSync } from "node:fs";
-// @ts-expect-error see above
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setDbDriver } from "./client";

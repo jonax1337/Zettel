@@ -51,10 +51,12 @@ tools/jre/
 tools/eric/*
 !tools/eric/README.md
 
-# local-only pnpm config (repo is NOT a workspace)
-pnpm-workspace.yaml
 cli/dist/
 cli/build/
 
 # Audicon's DTD of the Beschreibungsstandard may be placed here to validate index.xml locally; it is not ours to redistribute.
 sidecar/tests/fixtures/gdpdu-*.dtd
+
+# Zettel Server: bundle and the data directory of pnpm server:dev
+server/dist/
+server/.data/

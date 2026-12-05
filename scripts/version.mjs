@@ -45,6 +45,7 @@ const cargoManifest = (path, pattern, label = path) => ({
 
 const manifests = [
   jsonManifest("package.json"),
+  jsonManifest("server/package.json"),
   jsonManifest("src-tauri/tauri.conf.json"),
   ...CARGO_PACKAGES.map(({ name, manifest }) => cargoManifest(manifest, cargoPackageVersion(name))),
   ...CARGO_PACKAGES.map(({ name }) =>
