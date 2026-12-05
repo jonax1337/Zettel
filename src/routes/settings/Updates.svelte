@@ -4,7 +4,7 @@
   import { Button, toast, PERSISTENT_TOAST, CheckField } from "$lib/ui";
   import { RefreshCw } from "$lib/brand-icons";
   import { version as appVersion } from "../../../package.json";
-  import { checkForUpdate, getUpdateChannel, setUpdateChannel } from "$lib/updater";
+  import { checkForUpdate, getUpdateChannel, setUpdateChannel } from "$lib/device/updater";
   import { cn } from "$lib/utils";
 
   let updateChecking = $state(false);

@@ -1,13 +1,13 @@
 // Installs the database driver before anything below can query.
 import "./lib/db/use-tauri-driver";
 import { mount } from "svelte";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { getCurrentWebviewWindow } from "./lib/device/window";
 // Must load before the router so its hashchange listener runs first and can hold back a blocked navigation.
 import "./lib/utils/unsaved-guard.svelte";
 import App from "./App.svelte";
 import "./app.css";
 import "./lib/theme.svelte";
-import { isTauri } from "./lib/updater";
+import { isTauri } from "./lib/device/updater";
 
 // The window starts hidden (tauri.conf.json) so the blank webview and the
 // window-state resize stay invisible; reveal it once the app is mounted, and

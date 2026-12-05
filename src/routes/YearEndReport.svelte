@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { link, router } from "svelte-spa-router";
   import { host } from "$lib/host";
-  import { save } from "@tauri-apps/plugin-dialog";
+  import { save } from "$lib/device/dialog";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
   import { EUER_KZ } from "$lib/reports/euer-form";
   import { PROCEDURE_DOC_ARCHIVE_NOTE } from "$lib/reports/procedure-doc";

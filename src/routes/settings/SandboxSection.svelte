@@ -1,9 +1,9 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { device } from "$lib/device/commands";
   import { Button, ConfirmDialog, toast, FormSection } from "$lib/ui";
-  import { relaunchApp } from "$lib/utils/relaunch";
+  import { relaunchApp } from "$lib/device/relaunch";
 
   let sandbox = $state(false);
   let busy = $state(false);
@@ -12,7 +12,7 @@
 
   onMount(async () => {
     try {
-      sandbox = await invoke<boolean>("is_sandbox");
+      sandbox = await device.call("is_sandbox");
     } catch (e) {
       toast.error("Sandbox-Status konnte nicht gelesen werden", errorMessage(e));
     }
@@ -26,7 +26,7 @@
   async function applyToggle() {
     busy = true;
     try {
-      await invoke("set_sandbox", { enabled: pendingSandbox });
+      await device.call("set_sandbox", { enabled: pendingSandbox });
       await relaunchApp();
     } catch (e) {
       toast.error("Sandbox konnte nicht umgeschaltet werden", errorMessage(e));

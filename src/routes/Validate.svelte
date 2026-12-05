@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open } from "$lib/device/dialog";
   import { Button, toast } from "$lib/ui";
   import { cn } from "$lib/utils";
   import {

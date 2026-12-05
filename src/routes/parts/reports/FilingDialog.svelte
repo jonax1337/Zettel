@@ -1,7 +1,7 @@
 <script lang="ts" generics="Channel extends string">
   import type { Snippet } from "svelte";
   import { host } from "$lib/host";
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { open as openDialog } from "$lib/device/dialog";
   import { Button, DatePicker, Dialog, Field, Input, Select, Textarea, toast } from "$lib/ui";
   import { fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";

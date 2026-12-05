@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { device } from "$lib/device/commands";
 import { formatDate } from "$lib/utils/date";
 
 const KEY_PREFIX = "zettel.datev-last-export";
@@ -30,7 +30,7 @@ export const lastExportLabel = (unixSeconds: number): string => `zuletzt exporti
 
 async function activeContext(): Promise<string | null> {
   try {
-    return await invoke<string>("get_active_db_url");
+    return await device.call("get_active_db_url");
   } catch {
     return null;
   }

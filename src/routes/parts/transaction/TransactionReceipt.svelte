@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { openPath } from "@tauri-apps/plugin-opener";
+  import { openPath } from "$lib/device/opener";
   import { Button, toast } from "$lib/ui";
   import { errorMessage } from "$lib/utils/error-message";
   import { fileNameOf } from "../bank/statement-summary";

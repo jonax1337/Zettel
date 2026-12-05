@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { getCurrentWindow } from "$lib/device/window";
   import { Minus, Square, Copy, X } from "$lib/brand-icons";
   import { onMount } from "svelte";
   import appMark from "../../assets/brand/app-mark.svg";

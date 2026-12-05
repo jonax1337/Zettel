@@ -55,7 +55,7 @@
   import ReportsHub from "./routes/ReportsHub.svelte";
   import NotFound from "./routes/NotFound.svelte";
   import { onMount } from "svelte";
-  import { checkForUpdate, isTauri } from "$lib/updater";
+  import { checkForUpdate, isTauri } from "$lib/device/updater";
   import { toast, PERSISTENT_TOAST } from "$lib/ui";
 
   const UPDATE_CHECK_DELAY_MS = 10_000;

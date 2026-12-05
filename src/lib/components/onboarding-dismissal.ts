@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { device } from "$lib/device/commands";
 
 const DISMISSED_KEY_PREFIX = "zettel.onboarding.dismissed";
 
@@ -9,7 +9,7 @@ export function dismissalKey(dbUrl: string | null): string {
 
 async function activeDismissalKey(): Promise<string> {
   try {
-    return dismissalKey(await invoke<string>("get_active_db_url"));
+    return dismissalKey(await device.call("get_active_db_url"));
   } catch {
     return dismissalKey(null);
   }

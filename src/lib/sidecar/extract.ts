@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { device } from "$lib/device/commands";
 import { host } from "$lib/host";
 import type { SidecarErrorInfo } from "./types";
 
@@ -111,7 +111,7 @@ export type RecognizedText = {
 
 /** Text recognition of the operating system for a photo, a scan or the first pages of a PDF. */
 export async function recognizeDocumentText(path: string): Promise<RecognizedText> {
-  return invoke<RecognizedText>("recognize_document_text", { path });
+  return device.call("recognize_document_text", { path });
 }
 
 /** Copies the Beleg of a Vorgang (PDF, XML or image) into Vorgaenge/<year of payment>; returns the copy's path. */

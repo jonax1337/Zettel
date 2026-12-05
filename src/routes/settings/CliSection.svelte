@@ -1,14 +1,14 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { device } from "$lib/device/commands";
   import { Button, toast, FormSection } from "$lib/ui";
   import { Copy } from "$lib/brand-icons";
 
   let cliPath = $state<string | null>(null);
 
   onMount(async () => {
-    cliPath = await invoke<string | null>("cli_path").catch(() => null);
+    cliPath = await device.call("cli_path").catch(() => null);
   });
 
   async function copyPath() {
