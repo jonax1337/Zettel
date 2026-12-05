@@ -1,0 +1,11 @@
+[package]
+name = "s1-app-writer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+sqlx = { version = "=0.8.6", default-features = false, features = ["sqlite", "runtime-tokio", "migrate"] }
+tokio = { version = "1", features = ["full"] }
