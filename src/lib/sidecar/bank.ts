@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import type { Booking } from "$lib/bank/match";
 import type { ParsedStatement } from "$lib/bank/statement-check";
 import type { SidecarErrorInfo } from "./types";
@@ -20,5 +20,5 @@ export async function parseBankStatement(
   path: string,
   format: "auto" | "camt" | "mt940" = "auto",
 ): Promise<BankParseResult | BankParseError> {
-  return invoke<BankParseResult | BankParseError>("parse_bank_statement", { path, format });
+  return host.call("parse_bank_statement", { path, format });
 }

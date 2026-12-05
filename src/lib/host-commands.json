@@ -1,0 +1,218 @@
+{
+  "note": "Generated from HOST_COMMAND_ARGS in src/lib/host.ts by host-commands.test.ts; the commands zettel-host must offer.",
+  "commands": [
+    {
+      "name": "generate_invoice",
+      "args": [
+        "payload"
+      ]
+    },
+    {
+      "name": "generate_offer",
+      "args": [
+        "payload"
+      ]
+    },
+    {
+      "name": "generate_reminder",
+      "args": [
+        "payload"
+      ]
+    },
+    {
+      "name": "generate_xrechnung",
+      "args": [
+        "payload"
+      ]
+    },
+    {
+      "name": "generate_pdf_preview",
+      "args": [
+        "kind",
+        "id",
+        "payload"
+      ]
+    },
+    {
+      "name": "render_document_html",
+      "args": [
+        "payload"
+      ]
+    },
+    {
+      "name": "extract_zugferd",
+      "args": [
+        "pdfPath"
+      ]
+    },
+    {
+      "name": "extract_text_pdf",
+      "args": [
+        "pdfPath"
+      ]
+    },
+    {
+      "name": "extract_einvoice_xml",
+      "args": [
+        "xmlPath"
+      ]
+    },
+    {
+      "name": "extract_text_fields",
+      "args": [
+        "text"
+      ]
+    },
+    {
+      "name": "parse_bank_statement",
+      "args": [
+        "path",
+        "format"
+      ]
+    },
+    {
+      "name": "list_inbox",
+      "args": []
+    },
+    {
+      "name": "inbox_contains",
+      "args": [
+        "path"
+      ]
+    },
+    {
+      "name": "add_to_inbox",
+      "args": [
+        "paths"
+      ]
+    },
+    {
+      "name": "remove_inbox_file",
+      "args": [
+        "path"
+      ]
+    },
+    {
+      "name": "set_aside_inbox_file",
+      "args": [
+        "path"
+      ]
+    },
+    {
+      "name": "import_expense_pdf",
+      "args": [
+        "srcPath",
+        "vendorSlug"
+      ]
+    },
+    {
+      "name": "import_transaction_document",
+      "args": [
+        "srcPath",
+        "year"
+      ]
+    },
+    {
+      "name": "import_filing_protocol",
+      "args": [
+        "srcPath",
+        "form",
+        "year"
+      ]
+    },
+    {
+      "name": "archive_pdf_version",
+      "args": [
+        "path",
+        "previous"
+      ]
+    },
+    {
+      "name": "restore_pdf_version",
+      "args": [
+        "archived",
+        "path"
+      ]
+    },
+    {
+      "name": "list_pdf_versions",
+      "args": [
+        "path"
+      ]
+    },
+    {
+      "name": "discard_pdf_previews",
+      "args": []
+    },
+    {
+      "name": "write_year_archive",
+      "args": [
+        "target",
+        "texts",
+        "files"
+      ]
+    },
+    {
+      "name": "snapshot_db_path",
+      "args": []
+    },
+    {
+      "name": "auto_backup_target",
+      "args": [
+        "filename"
+      ]
+    },
+    {
+      "name": "bundle_backup",
+      "args": [
+        "snapshotPath",
+        "targetZip",
+        "invoiceCount",
+        "dbSchemaVersion",
+        "password"
+      ]
+    },
+    {
+      "name": "stage_restore",
+      "args": [
+        "sourceZip",
+        "sections",
+        "password"
+      ]
+    },
+    {
+      "name": "apply_pending_partial_restore",
+      "args": []
+    },
+    {
+      "name": "discard_pending_restore",
+      "args": []
+    },
+    {
+      "name": "validator_status",
+      "args": []
+    },
+    {
+      "name": "validate_einvoice_xml",
+      "args": [
+        "xmlPath"
+      ]
+    },
+    {
+      "name": "validate_einvoice_pdf",
+      "args": [
+        "pdfPath"
+      ]
+    },
+    {
+      "name": "fetch_ecb_exchange_rate",
+      "args": [
+        "currency"
+      ]
+    },
+    {
+      "name": "get_documents_root",
+      "args": []
+    }
+  ]
+}

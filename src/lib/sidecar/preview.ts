@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import { getInvoice } from "$lib/db/invoices";
 import { getOffer } from "$lib/db/offers";
 import { loadSettings } from "$lib/db/queries";
@@ -11,7 +11,7 @@ import { buildReminderPayload, loadReminderContext, storedSnapshotOrRebuilt } fr
 import type { SidecarError } from "./types";
 
 type DocumentKind = "invoice" | "offer" | "reminder";
-type SheetSuccess = { success: true; html: string };
+export type SheetSuccess = { success: true; html: string };
 
 /**
  * The sheets only read: unlike the PDF path they never issue a draft, draw a
@@ -19,7 +19,7 @@ type SheetSuccess = { success: true; html: string };
  * as the PDF.
  */
 async function renderSheet(kind: DocumentKind, payload: object): Promise<string> {
-  const response = await invoke<SheetSuccess | SidecarError>("render_document_html", {
+  const response = await host.call("render_document_html", {
     payload: { ...payload, kind },
   });
   if (!response.success) throw new Error(response.error.message);

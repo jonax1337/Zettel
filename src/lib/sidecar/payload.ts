@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import { join } from "@tauri-apps/api/path";
 import type { CustomerSnapshot, InvoiceItem, OfferItem, Settings } from "$lib/db/schema";
 import type { SkontoResult } from "$lib/utils/skonto";
@@ -15,7 +15,7 @@ export async function documentOutputPath(
   number: string,
   extension: "pdf" | "xml" = "pdf",
 ): Promise<string> {
-  const root = await invoke<string>("get_documents_root");
+  const root = await host.call("get_documents_root");
   return join(root, folder, `${safeFilename(number)}.${extension}`);
 }
 

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import {
   getInvoice,
   isDraftNumber,
@@ -217,7 +217,7 @@ export async function exportInvoiceXrechnung(invoiceId: number): Promise<Xrechnu
     outputPath,
     correctsInvoice: await findCorrectedInvoice(invoice),
   });
-  const response = await invoke<XrechnungSuccess | SidecarError>("generate_xrechnung", { payload });
+  const response = await host.call("generate_xrechnung", { payload });
   if (!response.success) throw new Error(`${response.error.code}: ${response.error.message}`);
   return { status: "exported", xmlPath: response.xmlPath };
 }
@@ -230,5 +230,5 @@ export type PdfVersion = {
 
 /** All preserved versions of an invoice PDF (current + archived), newest first. */
 export async function listPdfVersions(pdfPath: string): Promise<PdfVersion[]> {
-  return invoke<PdfVersion[]>("list_pdf_versions", { path: pdfPath });
+  return host.call("list_pdf_versions", { path: pdfPath });
 }

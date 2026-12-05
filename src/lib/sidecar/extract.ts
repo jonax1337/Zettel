@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import type { SidecarErrorInfo } from "./types";
 
 type ExtractedParty = {
@@ -71,7 +72,7 @@ export type ExtractResult =
   | ExtractResultError;
 
 export async function extractZugferd(pdfPath: string): Promise<ExtractResult> {
-  return invoke<ExtractResult>("extract_zugferd", { pdfPath });
+  return host.call("extract_zugferd", { pdfPath });
 }
 
 export type ExtractedText = {
@@ -90,16 +91,16 @@ export type ExtractTextResult =
   | { success: false; error: SidecarErrorInfo };
 
 export async function extractTextPdf(pdfPath: string): Promise<ExtractTextResult> {
-  return invoke<ExtractTextResult>("extract_text_pdf", { pdfPath });
+  return host.call("extract_text_pdf", { pdfPath });
 }
 
 export async function extractEinvoiceXml(xmlPath: string): Promise<ExtractResult> {
-  return invoke<ExtractResult>("extract_einvoice_xml", { xmlPath });
+  return host.call("extract_einvoice_xml", { xmlPath });
 }
 
 /** The heuristics of `extractTextPdf` applied to text the operating system recognized. */
 export async function extractTextFields(text: string): Promise<ExtractTextResult> {
-  return invoke<ExtractTextResult>("extract_text_fields", { text });
+  return host.call("extract_text_fields", { text });
 }
 
 export type RecognizedText = {
@@ -115,7 +116,7 @@ export async function recognizeDocumentText(path: string): Promise<RecognizedTex
 
 /** Copies the Beleg of a Vorgang (PDF, XML or image) into Vorgaenge/<year of payment>; returns the copy's path. */
 export async function importTransactionDocument(srcPath: string, year: number): Promise<string> {
-  return invoke<string>("import_transaction_document", { srcPath, year });
+  return host.call("import_transaction_document", { srcPath, year });
 }
 
 /** Copies a receipt (PDF, XML or image) into Eingangsrechnungen/<vendor>; returns the copy's path. */
@@ -123,7 +124,7 @@ export async function importExpensePdf(
   srcPath: string,
   vendorSlug?: string | null,
 ): Promise<string> {
-  return invoke<string>("import_expense_pdf", {
+  return host.call("import_expense_pdf", {
     srcPath,
     vendorSlug: vendorSlug ?? null,
   });

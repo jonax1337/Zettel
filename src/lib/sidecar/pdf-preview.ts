@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readSettings } from "$lib/db/queries";
+import { host } from "$lib/host";
 import type { Settings } from "$lib/db/schema";
 import type { SidecarResponse } from "./types";
 
-type PreviewKind = "invoice" | "offer";
+export type PreviewKind = "invoice" | "offer";
 
 /**
  * Draft PDF of a document: the host writes it to a file of its own in the app's cache
@@ -11,7 +12,7 @@ type PreviewKind = "invoice" | "offer";
  * so unlike the issued PDF this never goes through `renderDocumentPdf`.
  */
 export function renderPreviewPdf(kind: PreviewKind, id: number, payload: object): Promise<SidecarResponse> {
-  return invoke<SidecarResponse>("generate_pdf_preview", { kind, id, payload });
+  return host.call("generate_pdf_preview", { kind, id, payload });
 }
 
 /** Opens a preview in the system's PDF viewer; the host only opens its own preview files. */

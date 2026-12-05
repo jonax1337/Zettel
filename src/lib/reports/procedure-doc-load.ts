@@ -2,7 +2,7 @@
  * Reads what the Verfahrensdokumentation can state about this installation: settings, Kleinunternehmer
  * periods, the documents root and which optional features have data. Read-only.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import { select } from "$lib/db/client";
 import { isSandboxActive } from "$lib/device/data-set";
 import { listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
@@ -38,7 +38,7 @@ async function loadFeatureUsage(): Promise<FeatureUsage> {
 
 async function loadDocumentsRoot(): Promise<string | null> {
   try {
-    return await invoke<string>("get_documents_root");
+    return await host.call("get_documents_root");
   } catch (e) {
     console.error("Resolving the documents root failed", e);
     return null;

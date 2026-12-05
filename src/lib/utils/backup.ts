@@ -1,12 +1,12 @@
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import { execute } from "$lib/db/client";
 import { CURRENT_DB_SCHEMA_VERSION } from "./schema-version";
 
 /** Snapshots the open database and bundles it with the PDFs into `targetZip`; `password` encrypts it. */
 export async function writeBackupZip(targetZip: string, password: string | null): Promise<void> {
-  const snapshotPath = await invoke<string>("snapshot_db_path");
+  const snapshotPath = await host.call("snapshot_db_path");
   await execute(`VACUUM INTO ?`, [snapshotPath]);
-  await invoke<string>("bundle_backup", {
+  await host.call("bundle_backup", {
     snapshotPath,
     targetZip,
     invoiceCount: null,
@@ -25,7 +25,7 @@ export function backupTimestamp(date: Date): string {
  * overwrites data. Returns its path.
  */
 export async function writeSafetyBackup(prefix: string, date: Date = new Date()): Promise<string> {
-  const target = await invoke<string>("auto_backup_target", {
+  const target = await host.call("auto_backup_target", {
     filename: `${prefix}-${backupTimestamp(date)}.zip`,
   });
   await writeBackupZip(target, null);
