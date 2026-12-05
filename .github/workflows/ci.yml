@@ -72,7 +72,7 @@ jobs:
           workspaces: src-tauri
       - name: cargo fmt
         working-directory: src-tauri
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       # Tauri Linux build deps — required even for lib tests because tauri-build
       # links against system libs at compile-time.
       - run: |
@@ -90,10 +90,11 @@ jobs:
           touch tools/jre/bin/java
       - name: cargo clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # --workspace: the app, zettel-core and zettel-host (src-tauri is a Cargo workspace).
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --lib --locked
+        run: cargo test --workspace --lib --bins --locked
 
   # Single required check for branch protection, independent of job renames.
   ci-ok:

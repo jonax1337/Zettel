@@ -1,6 +1,7 @@
 //! Schmale File-Write-Befehle für Exporte (CSV als UTF-8, die UStVA-XML für
-//! Mein ELSTER als ISO-8859-15-Bytes) sowie die Dateiverwaltung rund um
-//! erzeugte PDFs und die Protokolle abgegebener Voranmeldungen.
+//! Mein ELSTER als ISO-8859-15-Bytes) sowie die Tauri-Hüllen um die
+//! Dateiverwaltung aus `zettel_core::files` (erzeugte PDFs und ihre Versionen,
+//! importierte Belege, Protokolle abgegebener Meldungen, PDF-Vorschauen).
 //!
 //! Der vom Save-Dialog gewählte Pfad wird hier in einem Tauri-Command
 //! validiert und die Datei geschrieben — wir vermeiden so
@@ -8,33 +9,17 @@
 //! `capabilities/default.json`.
 
 use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
+use zettel_core::files::{self, PdfVersion};
+pub(crate) use zettel_core::files::{
+    new_protocol_path, pdf_versions, relative_to_root, FilingForm, PreviewKind,
+    INCOMING_INVOICES_DIR, TAX_FILINGS_DIR, TRANSACTION_DOCUMENTS_DIR,
+};
 
-use crate::tenants::active_documents_root_for;
-
-pub(crate) const INCOMING_INVOICES_DIR: &str = "Eingangsrechnungen";
-/// Receipts of Vorgänge (other income and expenses, private movements, tax payments), one folder per year of payment.
-pub(crate) const TRANSACTION_DOCUMENTS_DIR: &str = "Vorgaenge";
-/// Protocols of filed tax returns, below the documents root.
-pub(crate) const TAX_FILINGS_DIR: &str = "Steuer";
-const VAT_RETURNS_DIR: &str = "UStVA";
-const EUER_RETURNS_DIR: &str = "EUER";
-const ANNUAL_VAT_RETURNS_DIR: &str = "USt";
-const RECAPITULATIVE_STATEMENTS_DIR: &str = "ZM";
-const DEFAULT_PROTOCOL_STEM: &str = "protokoll";
-const VERSIONS_DIR: &str = "Versionen";
-/// Separates the PDF's own name from the mtime in archived file names.
-const VERSION_SEPARATOR: &str = "__";
-const DEFAULT_IMPORT_STEM: &str = "eingangsrechnung";
-const DEFAULT_TRANSACTION_DOCUMENT_STEM: &str = "beleg";
-const DEFAULT_ARCHIVE_STEM: &str = "rechnung";
-const DEFAULT_EXTENSION: &str = "pdf";
+use crate::paths::context;
 
 #[tauri::command]
 pub async fn save_text_file(path: String, content: String) -> Result<String, String> {
@@ -54,30 +39,7 @@ fn write_creating_parent(path: &str, content: &[u8]) -> Result<String, String> {
         .ok_or_else(|| format!("Invalid path (no parent): {path}"))?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     fs::write(&target, content).map_err(|e| e.to_string())?;
-    Ok(path_string(&target))
-}
-
-/// The return a filing protocol belongs to; each has its folder below `Steuer/`.
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FilingForm {
-    Ustva,
-    Euer,
-    /// The Umsatzsteuererklärung for a year.
-    Ust,
-    /// A Zusammenfassende Meldung; its protocols go by the year of the period.
-    Zm,
-}
-
-impl FilingForm {
-    fn dir(self) -> &'static str {
-        match self {
-            FilingForm::Ustva => VAT_RETURNS_DIR,
-            FilingForm::Euer => EUER_RETURNS_DIR,
-            FilingForm::Ust => ANNUAL_VAT_RETURNS_DIR,
-            FilingForm::Zm => RECAPITULATIVE_STATEMENTS_DIR,
-        }
-    }
+    Ok(target.to_string_lossy().into_owned())
 }
 
 /// Copies the protocol of a filed return to `Steuer/<form>/<year>/` below the
@@ -91,467 +53,69 @@ pub async fn import_filing_protocol(
     form: FilingForm,
     year: i32,
 ) -> Result<String, String> {
-    let documents_root = active_documents_root_for(&app)?;
-    import_protocol(Path::new(&src_path), &documents_root, form, year)
-}
-
-fn import_protocol(
-    src: &Path,
-    documents_root: &Path,
-    form: FilingForm,
-    year: i32,
-) -> Result<String, String> {
-    if !src.is_file() {
-        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
-    }
-    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-    let destination = new_protocol_path(documents_root, form, year, stem, extension_of(src))?;
-    fs::copy(src, &destination).map_err(|e| e.to_string())?;
-    relative_to_root(&destination, documents_root)
-}
-
-/// A free path for a filing protocol in `Steuer/<form>/<year>/`, with that
-/// folder created.
-pub(crate) fn new_protocol_path(
-    documents_root: &Path,
-    form: FilingForm,
-    year: i32,
-    stem: &str,
-    ext: &str,
-) -> Result<PathBuf, String> {
-    let dest_dir = documents_root
-        .join(TAX_FILINGS_DIR)
-        .join(form.dir())
-        .join(year.to_string());
-    fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let stem = Some(sanitize_segment(stem))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_PROTOCOL_STEM.to_string());
-    Ok(first_free_path(&dest_dir, &stem, ext))
-}
-
-/// The path below the documents root with forward slashes, as filing rows keep it.
-pub(crate) fn relative_to_root(path: &Path, documents_root: &Path) -> Result<String, String> {
-    let relative = path
-        .strip_prefix(documents_root)
-        .map_err(|e| e.to_string())?;
-    Ok(relative.to_string_lossy().replace('\\', "/"))
+    files::import_filing_protocol(&context(&app)?, &src_path, form, year)
 }
 
 /// Copy an incoming receipt (PDF, e-invoice XML or image) into the active DB's
-/// Eingangsrechnungen/ folder, keeping its extension.
-/// Returns the final destination path. On filename collisions, appends `-2`,
-/// `-3`, etc. — never overwrites an existing file. `vendor_slug` is an
-/// optional sub-folder for organization.
+/// Eingangsrechnungen/ folder, keeping its extension. Never overwrites.
 #[tauri::command]
 pub async fn import_expense_pdf(
     app: AppHandle,
     src_path: String,
     vendor_slug: Option<String>,
 ) -> Result<String, String> {
-    let incoming_root = active_documents_root_for(&app)?.join(INCOMING_INVOICES_DIR);
-    let destination = import_pdf(Path::new(&src_path), &incoming_root, vendor_slug.as_deref())?;
-    Ok(path_string(&destination))
+    files::import_expense_pdf(&context(&app)?, &src_path, vendor_slug.as_deref())
 }
 
-fn import_pdf(
-    src: &Path,
-    incoming_root: &Path,
-    vendor_slug: Option<&str>,
-) -> Result<PathBuf, String> {
-    let vendor_dir = vendor_slug.map(sanitize_segment).filter(|s| !s.is_empty());
-    let dest_dir = match vendor_dir {
-        Some(vendor) => incoming_root.join(vendor),
-        None => incoming_root.to_path_buf(),
-    };
-    copy_receipt(src, &dest_dir, DEFAULT_IMPORT_STEM)
-}
-
-/// Copy the receipt of a Vorgang (PDF, e-invoice XML or image) into
-/// `Vorgaenge/<year>/`, `year` being the year of its payment, keeping its
-/// extension. Returns the final destination path; never overwrites.
+/// Copy the receipt of a Vorgang into `Vorgaenge/<year>/`. Never overwrites.
 #[tauri::command]
 pub async fn import_transaction_document(
     app: AppHandle,
     src_path: String,
     year: i32,
 ) -> Result<String, String> {
-    let documents_root = active_documents_root_for(&app)?;
-    let destination = import_transaction_receipt(Path::new(&src_path), &documents_root, year)?;
-    Ok(path_string(&destination))
+    files::import_transaction_document(&context(&app)?, &src_path, year)
 }
 
-fn import_transaction_receipt(
-    src: &Path,
-    documents_root: &Path,
-    year: i32,
-) -> Result<PathBuf, String> {
-    let dest_dir = documents_root
-        .join(TRANSACTION_DOCUMENTS_DIR)
-        .join(year.to_string());
-    copy_receipt(src, &dest_dir, DEFAULT_TRANSACTION_DOCUMENT_STEM)
-}
-
-/// Copies `src` into `dest_dir` under a name that is still free there.
-fn copy_receipt(src: &Path, dest_dir: &Path, default_stem: &str) -> Result<PathBuf, String> {
-    if !src.is_file() {
-        return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
-    }
-    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
-    let stem = src
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(sanitize_segment)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| default_stem.to_string());
-    let destination = first_free_receipt_path(dest_dir, &stem, extension_of(src));
-    fs::copy(src, &destination).map_err(|e| e.to_string())?;
-    Ok(destination)
-}
-
-/// Like `first_free_path`, but a PDF and an XML of the same stem count as one
-/// name: an XML next to a PDF reads as that PDF's XRechnung (year archive), so
-/// two receipts must never pair up by accident.
-fn first_free_receipt_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
-    let partner = match ext.to_ascii_lowercase().as_str() {
-        "pdf" => Some("xml"),
-        "xml" => Some("pdf"),
-        _ => None,
-    };
-    let taken = |candidate: &Path| {
-        candidate.exists() || partner.is_some_and(|other| candidate.with_extension(other).exists())
-    };
-    let mut candidate = dir.join(format!("{base}.{ext}"));
-    let mut n = 2u32;
-    while taken(&candidate) {
-        candidate = dir.join(format!("{base}-{n}.{ext}"));
-        n += 1;
-    }
-    candidate
-}
-
-#[derive(Serialize)]
-pub struct PdfVersion {
-    pub path: String,
-    #[serde(rename = "modifiedUnix")]
-    pub modified_unix: u64,
-    pub current: bool,
-}
-
-/// Archive an existing generated PDF before it gets overwritten, so every
-/// generation is preserved (audit trail for invoices paid in steps). Moves
-/// `<dir>/<name>.pdf` to `<dir>/Versionen/<name>__<mtime_epoch>.pdf`. Returns
-/// the archived path, or None if there was nothing to archive.
-///
-/// `previous` is the PDF path the document stored so far. When it lies in
-/// another folder (written before the documents root moved), that PDF and
-/// its archived versions move into `path`'s `Versionen/` as well; left
-/// behind, nothing would reference them any more, so they would drop out of
-/// the version list and out of every later backup.
+/// Archive an existing generated PDF before it gets overwritten; see
+/// `zettel_core::files::archive_pdf_version`.
 #[tauri::command]
 pub async fn archive_pdf_version(
     path: String,
     previous: Option<String>,
 ) -> Result<Option<String>, String> {
-    let target = Path::new(&path);
-    let archived = archive_pdf(target)?;
-    if let Some(previous) = previous.filter(|p| !p.is_empty()) {
-        adopt_pdf_versions(Path::new(&previous), target)?;
-    }
-    Ok(archived.map(|p| path_string(&p)))
-}
-
-fn archive_pdf(src: &Path) -> Result<Option<PathBuf>, String> {
-    if !src.is_file() {
-        return Ok(None);
-    }
-    let versions_dir = parent_dir(src)?.join(VERSIONS_DIR);
-    fs::create_dir_all(&versions_dir).map_err(|e| e.to_string())?;
-
-    let stem = file_stem(src).unwrap_or(DEFAULT_ARCHIVE_STEM);
-    let archived_stem = format!("{stem}{VERSION_SEPARATOR}{}", file_mtime(src));
-    let destination = first_free_path(&versions_dir, &archived_stem, extension_of(src));
-    fs::rename(src, &destination).map_err(|e| e.to_string())?;
-    Ok(Some(destination))
+    files::archive_pdf_version(&path, previous.as_deref())
 }
 
 /// Puts an archived PDF back in place after the generation that was to
-/// replace it failed, so the path the document stores keeps pointing at a
-/// file. Whatever the failed generation left at `path` is replaced.
+/// replace it failed.
 #[tauri::command]
 pub async fn restore_pdf_version(archived: String, path: String) -> Result<(), String> {
-    move_file(Path::new(&archived), Path::new(&path)).map_err(|e| e.to_string())
-}
-
-/// Moves `previous` and its archived versions into the `Versionen/` folder
-/// next to `target`, named after `target` and keeping their mtime suffix.
-/// Every file is attempted; the ones that fail stay where they are.
-fn adopt_pdf_versions(previous: &Path, target: &Path) -> Result<(), String> {
-    if is_same_dir(parent_dir(previous)?, parent_dir(target)?) {
-        return Ok(());
-    }
-    let versions_dir = parent_dir(target)?.join(VERSIONS_DIR);
-    let target_stem = file_stem(target).unwrap_or(DEFAULT_ARCHIVE_STEM);
-    let previous_stem = file_stem(previous).unwrap_or_default();
-    let mut failures = Vec::new();
-    for version in pdf_versions(previous)? {
-        let source = PathBuf::from(&version.path);
-        let suffix = if version.current {
-            format!("{VERSION_SEPARATOR}{}", version.modified_unix)
-        } else {
-            file_stem(&source)
-                .and_then(|stem| stem.strip_prefix(previous_stem))
-                .unwrap_or_default()
-                .to_string()
-        };
-        let moved = fs::create_dir_all(&versions_dir).and_then(|()| {
-            let destination = first_free_path(
-                &versions_dir,
-                &format!("{target_stem}{suffix}"),
-                extension_of(&source),
-            );
-            move_file(&source, &destination)
-        });
-        if let Err(e) = moved {
-            failures.push(format!("{}: {e}", source.display()));
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("; "))
-    }
-}
-
-/// Paths that do not exist (yet) are compared as written.
-fn is_same_dir(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
-}
-
-/// Renames, or copies and deletes when `destination` is on another volume.
-pub(crate) fn move_file(source: &Path, destination: &Path) -> io::Result<()> {
-    if fs::rename(source, destination).is_ok() {
-        return Ok(());
-    }
-    fs::copy(source, destination)?;
-    fs::remove_file(source)
+    files::restore_pdf_version(&archived, &path)
 }
 
 /// List all preserved versions of a generated PDF (current + archived),
 /// newest first. `path` is the canonical `<dir>/<name>.pdf`.
 #[tauri::command]
 pub async fn list_pdf_versions(path: String) -> Result<Vec<PdfVersion>, String> {
-    pdf_versions(Path::new(&path))
+    files::list_pdf_versions(&path)
 }
 
-pub(crate) fn pdf_versions(src: &Path) -> Result<Vec<PdfVersion>, String> {
-    let dir = parent_dir(src)?;
-    let mut versions = Vec::new();
-    if src.is_file() {
-        versions.push(pdf_version(src, true));
-    }
-    if let Some(stem) = file_stem(src).filter(|s| !s.is_empty()) {
-        versions.extend(archived_versions(&dir.join(VERSIONS_DIR), stem)?);
-    }
-    versions.sort_by_key(|v| std::cmp::Reverse(v.modified_unix));
-    Ok(versions)
-}
-
-fn archived_versions(versions_dir: &Path, stem: &str) -> Result<Vec<PdfVersion>, String> {
-    let entries = match fs::read_dir(versions_dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.to_string()),
-    };
-    let prefix = format!("{stem}{VERSION_SEPARATOR}");
-    let versions = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file())
-        .filter(|path| is_archived_version(path, &prefix))
-        .map(|path| pdf_version(&path, false))
-        .collect();
-    Ok(versions)
-}
-
-fn is_archived_version(path: &Path, prefix: &str) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with(prefix) && name.to_lowercase().ends_with(".pdf"))
-}
-
-fn pdf_version(path: &Path, current: bool) -> PdfVersion {
-    PdfVersion {
-        path: path_string(path),
-        modified_unix: file_mtime(path),
-        current,
-    }
-}
-
-pub(crate) fn file_mtime(path: &Path) -> u64 {
-    path.metadata()
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// `<dir>/<base>.<ext>`, or `<dir>/<base>-<n>.<ext>` for the first free `n >= 2`.
-pub(crate) fn first_free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
-    let mut candidate = dir.join(format!("{base}.{ext}"));
-    let mut n = 2u32;
-    while candidate.exists() {
-        candidate = dir.join(format!("{base}-{n}.{ext}"));
-        n += 1;
-    }
-    candidate
-}
-
-fn parent_dir(path: &Path) -> Result<&Path, String> {
-    path.parent()
-        .ok_or_else(|| format!("Kein übergeordneter Ordner: {}", path.display()))
-}
-
-fn file_stem(path: &Path) -> Option<&str> {
-    path.file_stem().and_then(|s| s.to_str())
-}
-
-fn extension_of(path: &Path) -> &str {
-    path.extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or(DEFAULT_EXTENSION)
-}
-
-fn path_string(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
-/// The documents a draft PDF preview can be made of.
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PreviewKind {
-    Invoice,
-    Offer,
-}
-
-impl PreviewKind {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Invoice => "invoice",
-            Self::Offer => "offer",
-        }
-    }
-
-    fn file_label(self) -> &'static str {
-        match self {
-            Self::Invoice => "Rechnung",
-            Self::Offer => "Angebot",
-        }
-    }
-}
-
-/// Where the previews live below the app's cache directory.
-const PREVIEW_DIR: &str = "pdf-preview";
-const PREVIEW_FILE_PREFIX: &str = "Vorschau";
-
-/// The file a preview of the document is written to, `<cache>/pdf-preview/Vorschau-Rechnung-<id>.pdf`.
-/// Never inside the documents root: a preview is not a document of the books and must not
-/// end up in the PDF folders, their versions or a backup. The previews are removed when the
-/// app starts and when it exits (`clear_pdf_previews`).
+/// The file a draft preview of the document is written to, below the app's cache directory.
 pub(crate) fn preview_pdf_path(
     app: &AppHandle,
     kind: PreviewKind,
     id: i64,
 ) -> Result<PathBuf, String> {
-    let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-    let dir = preview_dir(&cache_dir, &active_documents_root_for(app)?)?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(fresh_preview_path(&dir, kind, id))
-}
-
-fn preview_dir(cache_dir: &Path, documents_root: &Path) -> Result<PathBuf, String> {
-    let dir = cache_dir.join(PREVIEW_DIR);
-    if resolved(&dir).starts_with(resolved(documents_root)) {
-        return Err(format!(
-            "Die Vorschau kann nicht angelegt werden: der Cache-Ordner {} liegt im Dokumente-Ordner.",
-            cache_dir.display()
-        ));
-    }
-    Ok(dir)
-}
-
-/// `path` with symlinks and `..` resolved as far as it exists; the rest is kept as written.
-pub(crate) fn resolved(path: &Path) -> PathBuf {
-    let mut missing = Vec::new();
-    let mut existing = path;
-    let base = loop {
-        match fs::canonicalize(existing) {
-            Ok(canonical) => break crate::validator::simplify(canonical),
-            Err(_) => match (existing.parent(), existing.file_name()) {
-                (Some(parent), Some(name)) => {
-                    missing.push(name);
-                    existing = parent;
-                }
-                _ => return path.to_path_buf(),
-            },
-        }
-    };
-    missing.iter().rev().fold(base, |acc, name| acc.join(name))
-}
-
-/// The file of this document's preview. Its earlier previews are removed; one that a viewer
-/// still holds open (Windows locks the file) stays, and the new preview takes a free name
-/// (`…-2.pdf`), so the leftovers of a locked file go with the next preview once it is closed.
-fn fresh_preview_path(dir: &Path, kind: PreviewKind, id: i64) -> PathBuf {
-    let stem = format!("{PREVIEW_FILE_PREFIX}-{}-{id}", kind.file_label());
-    remove_previews_of(dir, &stem);
-    first_free_path(dir, &stem, DEFAULT_EXTENSION)
-}
-
-/// Removes `<stem>.pdf` and the numbered `<stem>-<n>.pdf` that locked files left behind.
-fn remove_previews_of(dir: &Path, stem: &str) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for path in entries.flatten().map(|entry| entry.path()) {
-        if is_preview_of(&path, stem) {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
-fn is_preview_of(path: &Path, stem: &str) -> bool {
-    let is_pdf = path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(DEFAULT_EXTENSION));
-    let Some(own_stem) = file_stem(path).filter(|_| is_pdf) else {
-        return false;
-    };
-    own_stem == stem
-        || own_stem
-            .strip_prefix(stem)
-            .and_then(|rest| rest.strip_prefix('-'))
-            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    files::preview_pdf_path(&context(app)?, kind, id)
 }
 
 /// Removes every preview. Runs when the app starts and exits, so no customer PDF stays in
 /// the cache folder; a file a viewer still holds open stays until the next start.
 pub(crate) fn clear_pdf_previews(app: &AppHandle) {
-    let Ok(cache_dir) = app.path().app_cache_dir() else {
-        return;
-    };
-    let dir = match active_documents_root_for(app) {
-        Ok(documents_root) => match preview_dir(&cache_dir, &documents_root) {
-            Ok(dir) => dir,
-            Err(_) => return,
-        },
-        Err(_) => cache_dir.join(PREVIEW_DIR),
-    };
-    clear_previews(&dir);
+    if let Ok(ctx) = context(app) {
+        files::clear_pdf_previews(&ctx);
+    }
 }
 
 /// Removes every preview on request, for example once the business data they were made from
@@ -562,61 +126,14 @@ pub async fn discard_pdf_previews(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn clear_previews(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for path in entries.flatten().map(|entry| entry.path()) {
-        if is_preview_file(&path) {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
-fn is_preview_file(path: &Path) -> bool {
-    let named_like_a_preview = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with(PREVIEW_FILE_PREFIX));
-    named_like_a_preview
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(DEFAULT_EXTENSION))
-}
-
 /// Opens a preview with the system's PDF viewer. The opener plugin's own command only
 /// reaches the documents folders, so this one opens previews and nothing else.
 #[tauri::command]
 pub async fn open_pdf_preview(app: AppHandle, path: String) -> Result<(), String> {
-    let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-    let dir = preview_dir(&cache_dir, &active_documents_root_for(&app)?)?;
-    let file = checked_preview_file(&dir, Path::new(&path))?;
+    let file = files::preview_file(&context(&app)?, &path)?;
     app.opener()
-        .open_path(path_string(&file), None::<&str>)
+        .open_path(file.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
-}
-
-fn checked_preview_file(dir: &Path, path: &Path) -> Result<PathBuf, String> {
-    let file = resolved(path);
-    let in_preview_dir = file.parent() == Some(resolved(dir).as_path());
-    if !(in_preview_dir && is_preview_file(&file) && file.is_file()) {
-        return Err(format!("Das ist keine Vorschau-Datei: {}", path.display()));
-    }
-    Ok(file)
-}
-
-/// `s` made safe as a single path segment.
-pub(crate) fn sanitize_segment(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            c if c.is_control() => '_',
-            c => c,
-        })
-        .collect::<String>()
-        .trim()
-        .trim_matches('.')
-        .to_string()
 }
 
 #[cfg(test)]
@@ -625,505 +142,17 @@ mod tests {
     use crate::testutil::TempDir;
 
     #[test]
-    fn sanitize_replaces_path_separators_and_trims_dots() {
-        assert_eq!(sanitize_segment(" ../Müller: GmbH? "), "_Müller_ GmbH_");
-        assert_eq!(sanitize_segment(".."), "");
-    }
-
-    #[test]
-    fn import_protocol_copies_below_the_tax_folder_and_returns_a_relative_path() {
-        let dir = TempDir::new("vat-protocol");
-        let source = dir
-            .path()
-            .join("Download")
-            .join("Übermittlungsprotokoll.pdf");
-        fs::create_dir_all(source.parent().unwrap()).unwrap();
-        fs::write(&source, b"%PDF").unwrap();
-        let root = dir.path().join("Zettel");
-
-        let first = import_protocol(&source, &root, FilingForm::Ustva, 2026).unwrap();
-        let second = import_protocol(&source, &root, FilingForm::Ustva, 2026).unwrap();
-        let euer = import_protocol(&source, &root, FilingForm::Euer, 2025).unwrap();
-        let ust = import_protocol(&source, &root, FilingForm::Ust, 2025).unwrap();
-        let zm = import_protocol(&source, &root, FilingForm::Zm, 2026).unwrap();
-
-        assert_eq!(first, "Steuer/UStVA/2026/Übermittlungsprotokoll.pdf");
-        assert_eq!(second, "Steuer/UStVA/2026/Übermittlungsprotokoll-2.pdf");
-        assert_eq!(euer, "Steuer/EUER/2025/Übermittlungsprotokoll.pdf");
-        assert_eq!(ust, "Steuer/USt/2025/Übermittlungsprotokoll.pdf");
-        assert_eq!(zm, "Steuer/ZM/2026/Übermittlungsprotokoll.pdf");
-        assert_eq!(fs::read(root.join(&first)).unwrap(), b"%PDF");
-    }
-
-    #[test]
-    fn import_protocol_rejects_a_missing_source() {
-        let dir = TempDir::new("vat-protocol-missing");
-        let err = import_protocol(
-            &dir.path().join("fehlt.pdf"),
-            dir.path(),
-            FilingForm::Ustva,
-            2026,
-        )
-        .unwrap_err();
-        assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
-    }
-
-    #[test]
-    fn first_free_path_counts_up_from_two() {
-        let dir = TempDir::new("free-path");
-        assert_eq!(
-            first_free_path(dir.path(), "a", "pdf"),
-            dir.path().join("a.pdf")
-        );
-        fs::write(dir.path().join("a.pdf"), b"").unwrap();
-        fs::write(dir.path().join("a-2.pdf"), b"").unwrap();
-        assert_eq!(
-            first_free_path(dir.path(), "a", "pdf"),
-            dir.path().join("a-3.pdf")
-        );
-    }
-
-    #[test]
-    fn import_never_overwrites_and_files_under_the_vendor() {
-        let dir = TempDir::new("import");
-        let src = dir.path().join("Rechnung 1.pdf");
-        fs::write(&src, b"first").unwrap();
-        let root = dir.path().join("incoming");
-
-        let first = import_pdf(&src, &root, Some("Acme/GmbH")).unwrap();
-        let second = import_pdf(&src, &root, Some("Acme/GmbH")).unwrap();
-
-        assert_eq!(first, root.join("Acme_GmbH").join("Rechnung 1.pdf"));
-        assert_eq!(second, root.join("Acme_GmbH").join("Rechnung 1-2.pdf"));
-        assert_eq!(fs::read(first).unwrap(), b"first");
-    }
-
-    #[test]
-    fn a_transaction_receipt_goes_to_the_folder_of_its_year_and_never_overwrites() {
-        let dir = TempDir::new("import-transaction");
-        let src = dir.path().join("Kassenbon.JPG");
-        fs::write(&src, b"first").unwrap();
-        let root = dir.path().join("Zettel");
-
-        let first = import_transaction_receipt(&src, &root, 2025).unwrap();
-        fs::write(&src, b"second").unwrap();
-        let second = import_transaction_receipt(&src, &root, 2025).unwrap();
-        let other_year = import_transaction_receipt(&src, &root, 2026).unwrap();
-
-        let folder = root.join(TRANSACTION_DOCUMENTS_DIR);
-        assert_eq!(first, folder.join("2025").join("Kassenbon.JPG"));
-        assert_eq!(second, folder.join("2025").join("Kassenbon-2.JPG"));
-        assert_eq!(other_year, folder.join("2026").join("Kassenbon.JPG"));
-        assert_eq!(fs::read(first).unwrap(), b"first");
-        assert_eq!(fs::read(second).unwrap(), b"second");
-    }
-
-    #[test]
-    fn a_transaction_receipt_keeps_a_safe_name_and_its_xml_never_pairs_with_a_pdf() {
-        let dir = TempDir::new("import-transaction-names");
-        let pdf = dir.path().join("Bescheid.pdf");
-        let xml = dir.path().join("Bescheid.xml");
-        let unnamed = dir.path().join("...pdf");
-        for file in [&pdf, &xml, &unnamed] {
-            fs::write(file, b"x").unwrap();
-        }
-        let root = dir.path().join("Zettel");
-        let folder = root.join(TRANSACTION_DOCUMENTS_DIR).join("2025");
-
-        assert_eq!(
-            import_transaction_receipt(&pdf, &root, 2025).unwrap(),
-            folder.join("Bescheid.pdf")
-        );
-        assert_eq!(
-            import_transaction_receipt(&xml, &root, 2025).unwrap(),
-            folder.join("Bescheid-2.xml")
-        );
-        assert_eq!(
-            import_transaction_receipt(&unnamed, &root, 2025).unwrap(),
-            folder.join("beleg.pdf")
-        );
-    }
-
-    #[test]
-    fn a_transaction_receipt_needs_an_existing_source() {
-        let dir = TempDir::new("import-transaction-missing");
-        let err = import_transaction_receipt(&dir.path().join("fehlt.pdf"), dir.path(), 2025)
-            .unwrap_err();
-        assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
-        assert!(!dir.path().join(TRANSACTION_DOCUMENTS_DIR).exists());
-    }
-
-    #[test]
-    fn an_xml_receipt_never_takes_the_stem_of_a_pdf_receipt() {
-        let dir = TempDir::new("import-pair");
-        let pdf = dir.path().join("Rechnung.pdf");
-        let xml = dir.path().join("Rechnung.xml");
-        fs::write(&pdf, b"pdf").unwrap();
-        fs::write(&xml, b"xml").unwrap();
-        let root = dir.path().join("incoming");
-
-        let stored_pdf = import_pdf(&pdf, &root, None).unwrap();
-        let stored_xml = import_pdf(&xml, &root, None).unwrap();
-
-        assert_eq!(stored_pdf, root.join("Rechnung.pdf"));
-        assert_eq!(stored_xml, root.join("Rechnung-2.xml"));
-    }
-
-    #[test]
-    fn import_ignores_vendor_and_stem_that_sanitize_to_nothing() {
-        let dir = TempDir::new("import-empty-names");
-        let src = dir.path().join("...pdf");
-        fs::write(&src, b"x").unwrap();
-        let root = dir.path().join("incoming");
-
-        let destination = import_pdf(&src, &root, Some("..")).unwrap();
-
-        assert_eq!(destination, root.join("eingangsrechnung.pdf"));
-    }
-
-    #[test]
-    fn import_reports_a_missing_source() {
-        let dir = TempDir::new("import-missing");
-        let err = import_pdf(&dir.path().join("none.pdf"), dir.path(), None).unwrap_err();
-        assert!(err.contains("Quelldatei nicht gefunden"), "{err}");
-    }
-
-    #[test]
-    fn archive_moves_the_pdf_into_versions_and_numbers_collisions() {
-        let dir = TempDir::new("archive");
-        let pdf = dir.path().join("RE-1.pdf");
-
-        assert_eq!(archive_pdf(&pdf).unwrap(), None);
-
-        fs::write(&pdf, b"v1").unwrap();
-        let first = archive_pdf(&pdf).unwrap().unwrap();
-        assert!(!pdf.exists());
-        assert_eq!(fs::read(&first).unwrap(), b"v1");
-        assert_eq!(first.parent().unwrap(), dir.path().join(VERSIONS_DIR));
-
-        fs::write(&pdf, b"v2").unwrap();
-        let second = archive_pdf(&pdf).unwrap().unwrap();
-        assert_ne!(first, second);
-        assert_eq!(fs::read(&second).unwrap(), b"v2");
-    }
-
-    #[test]
-    fn restore_puts_the_archived_pdf_back_over_what_a_failed_generation_left() {
-        let dir = TempDir::new("restore");
-        let pdf = dir.path().join("RE-1.pdf");
-        fs::write(&pdf, b"issued").unwrap();
-        let archived = archive_pdf(&pdf).unwrap().unwrap();
-        fs::write(&pdf, b"half written").unwrap();
-
-        tauri::async_runtime::block_on(restore_pdf_version(
-            path_string(&archived),
-            path_string(&pdf),
-        ))
-        .unwrap();
-
-        assert_eq!(fs::read(&pdf).unwrap(), b"issued");
-        let versions = pdf_versions(&pdf).unwrap();
-        assert_eq!(versions.len(), 1);
-        assert!(versions[0].current);
-    }
-
-    #[test]
-    fn a_pdf_stored_in_a_previous_root_joins_the_version_chain_of_the_new_path() {
-        let dir = TempDir::new("adopt-legacy");
-        let legacy = dir.path().join("home/Documents/Zettel/Rechnungen/RE-1.pdf");
-        let legacy_versions = dir
-            .path()
-            .join("home/Documents/Zettel/Rechnungen")
-            .join(VERSIONS_DIR);
-        fs::create_dir_all(&legacy_versions).unwrap();
-        fs::write(&legacy, b"issued").unwrap();
-        fs::write(legacy_versions.join("RE-1__100.pdf"), b"first").unwrap();
-        fs::write(legacy_versions.join("RE-2__100.pdf"), b"other invoice").unwrap();
-        let target = dir
-            .path()
-            .join("onedrive/Dokumente/Zettel/Rechnungen/RE-1.pdf");
-
-        tauri::async_runtime::block_on(archive_pdf_version(
-            path_string(&target),
-            Some(path_string(&legacy)),
-        ))
-        .unwrap();
-
-        let versions = pdf_versions(&target).unwrap();
-        let contents: Vec<Vec<u8>> = versions
-            .iter()
-            .map(|v| fs::read(&v.path).unwrap())
-            .collect();
-        assert_eq!(versions.len(), 2);
-        assert!(contents.contains(&b"issued".to_vec()));
-        assert!(contents.contains(&b"first".to_vec()));
-        assert!(versions.iter().all(|v| !v.current));
-        assert!(!legacy.exists());
-        assert!(legacy_versions.join("RE-2__100.pdf").exists());
-    }
-
-    #[test]
-    fn a_previous_pdf_in_the_same_folder_is_archived_once() {
-        let dir = TempDir::new("adopt-same-dir");
-        let pdf = dir.path().join("RE-1.pdf");
-        fs::write(&pdf, b"v1").unwrap();
-
-        tauri::async_runtime::block_on(archive_pdf_version(
-            path_string(&pdf),
-            Some(path_string(&pdf)),
-        ))
-        .unwrap();
-
-        let versions = pdf_versions(&pdf).unwrap();
-        assert_eq!(versions.len(), 1);
-        assert_eq!(fs::read(&versions[0].path).unwrap(), b"v1");
-        assert!(
-            !versions[0].path.ends_with("-2.pdf"),
-            "{}",
-            versions[0].path
-        );
-    }
-
-    #[test]
-    fn versions_list_current_and_only_matching_archived_pdfs() {
-        let dir = TempDir::new("versions");
-        let pdf = dir.path().join("RE-1.pdf");
-        fs::write(&pdf, b"current").unwrap();
-        let versions_dir = dir.path().join(VERSIONS_DIR);
-        fs::create_dir_all(&versions_dir).unwrap();
-        fs::write(versions_dir.join("RE-1__100.pdf"), b"old").unwrap();
-        fs::write(versions_dir.join("RE-1__100.txt"), b"not a pdf").unwrap();
-        fs::write(versions_dir.join("RE-2__100.pdf"), b"other invoice").unwrap();
-
-        let versions = pdf_versions(&pdf).unwrap();
-
-        assert_eq!(versions.len(), 2);
-        assert_eq!(versions.iter().filter(|v| v.current).count(), 1);
-        assert!(versions
-            .iter()
-            .any(|v| v.path.ends_with("RE-1__100.pdf") && !v.current));
-    }
-
-    #[test]
-    fn versions_are_empty_without_versions_dir_or_current_file() {
-        let dir = TempDir::new("versions-empty");
-        assert!(pdf_versions(&dir.path().join("RE-1.pdf"))
-            .unwrap()
-            .is_empty());
-    }
-
-    #[test]
-    fn previews_live_below_the_cache_dir_outside_the_documents_root() {
-        let dir = TempDir::new("preview-dir");
-        let cache = dir.path().join("cache/app");
-        let documents = dir.path().join("Documents/Zettel");
-
-        assert_eq!(
-            preview_dir(&cache, &documents).unwrap(),
-            cache.join(PREVIEW_DIR)
-        );
-    }
-
-    #[test]
-    fn a_preview_is_refused_where_it_would_land_inside_the_documents_root() {
-        let dir = TempDir::new("preview-in-root");
-        let cache = dir.path().join("cache/app");
-        fs::create_dir_all(&cache).unwrap();
-
-        for documents_root in [
-            cache.clone(),
-            cache.join(PREVIEW_DIR),
-            dir.path().join("cache"),
-            dir.path().to_path_buf(),
-            // spelled differently, same folder
-            cache.join("../app"),
-        ] {
-            let err = preview_dir(&cache, &documents_root).unwrap_err();
-            assert!(err.contains("liegt im Dokumente-Ordner"), "{err}");
-        }
-    }
-
-    #[test]
-    fn a_documents_root_next_to_the_cache_dir_is_not_mistaken_for_a_parent() {
-        let dir = TempDir::new("preview-sibling-root");
-        let cache = dir.path().join("cache/app");
-        let documents = dir.path().join("cache/app-documents");
-        fs::create_dir_all(&documents).unwrap();
-
-        assert!(preview_dir(&cache, &documents).is_ok());
-    }
-
-    #[test]
-    fn the_preview_of_a_document_replaces_its_predecessor() {
-        let dir = TempDir::new("preview-replace");
-
-        let first = fresh_preview_path(dir.path(), PreviewKind::Invoice, 7);
-        fs::write(&first, b"first").unwrap();
-        let second = fresh_preview_path(dir.path(), PreviewKind::Invoice, 7);
-
-        assert_eq!(first, dir.path().join("Vorschau-Rechnung-7.pdf"));
-        assert_eq!(second, first);
-        assert!(!second.exists());
-    }
-
-    #[test]
-    fn previews_of_an_invoice_and_an_offer_with_the_same_id_stay_apart() {
-        let dir = TempDir::new("preview-kinds");
-
-        assert_ne!(
-            fresh_preview_path(dir.path(), PreviewKind::Invoice, 1),
-            fresh_preview_path(dir.path(), PreviewKind::Offer, 1)
-        );
-    }
-
-    #[test]
-    fn a_preview_that_cannot_be_replaced_gets_a_name_of_its_own() {
-        let dir = TempDir::new("preview-locked");
-        // A directory cannot be removed as a file, like a PDF a viewer holds open.
-        fs::create_dir(dir.path().join("Vorschau-Angebot-3.pdf")).unwrap();
-
-        assert_eq!(
-            fresh_preview_path(dir.path(), PreviewKind::Offer, 3),
-            dir.path().join("Vorschau-Angebot-3-2.pdf")
-        );
-    }
-
-    #[test]
-    fn clearing_removes_previews_and_nothing_else() {
-        let dir = TempDir::new("preview-clear");
-        fs::write(dir.path().join("Vorschau-Rechnung-1.pdf"), b"x").unwrap();
-        fs::write(dir.path().join("Vorschau-Angebot-2-2.PDF"), b"x").unwrap();
-        fs::write(dir.path().join("Rechnung.pdf"), b"x").unwrap();
-        fs::write(dir.path().join("Vorschau-notes.txt"), b"x").unwrap();
-
-        clear_previews(dir.path());
-
-        let mut left: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["Rechnung.pdf", "Vorschau-notes.txt"]);
-    }
-
-    #[test]
-    fn only_a_preview_file_in_the_preview_dir_is_opened() {
-        let dir = TempDir::new("preview-open");
-        let previews = dir.path().join("cache").join(PREVIEW_DIR);
-        fs::create_dir_all(&previews).unwrap();
-        let preview = previews.join("Vorschau-Rechnung-1.pdf");
-        fs::write(&preview, b"x").unwrap();
-        let invoice = dir.path().join("Zettel/Rechnungen/RE-1.pdf");
-        fs::create_dir_all(invoice.parent().unwrap()).unwrap();
-        fs::write(&invoice, b"x").unwrap();
-        let sneaky = previews.join("../../Zettel/Rechnungen/RE-1.pdf");
-        let wrong_name = previews.join("Rechnung.pdf");
-        fs::write(&wrong_name, b"x").unwrap();
-
-        assert!(checked_preview_file(&previews, &preview).is_ok());
-        assert!(checked_preview_file(&previews, &invoice).is_err());
-        assert!(checked_preview_file(&previews, &sneaky).is_err());
-        assert!(checked_preview_file(&previews, &wrong_name).is_err());
-        assert!(
-            checked_preview_file(&previews, &previews.join("Vorschau-Rechnung-2.pdf")).is_err()
-        );
-    }
-
-    #[test]
-    fn a_file_named_like_a_preview_but_outside_the_preview_dir_is_not_opened() {
-        let dir = TempDir::new("preview-open-outside");
-        let previews = dir.path().join(PREVIEW_DIR);
-        fs::create_dir_all(&previews).unwrap();
-        fs::write(dir.path().join("Vorschau-Rechnung-1.pdf"), b"x").unwrap();
-
-        assert!(
-            checked_preview_file(&previews, &dir.path().join("Vorschau-Rechnung-1.pdf")).is_err()
-        );
-    }
-
-    #[test]
-    fn a_directory_named_like_a_preview_is_not_opened() {
-        let dir = TempDir::new("preview-open-directory");
-        let previews = dir.path().join(PREVIEW_DIR);
-        let lookalike = previews.join("Vorschau-Rechnung-1.pdf");
-        fs::create_dir_all(&lookalike).unwrap();
-
-        assert!(checked_preview_file(&previews, &lookalike).is_err());
-    }
-
-    #[test]
-    fn a_link_in_the_preview_dir_that_leads_to_another_file_is_not_opened() {
-        let dir = TempDir::new("preview-open-link");
-        let previews = dir.path().join(PREVIEW_DIR);
-        fs::create_dir_all(&previews).unwrap();
-        let invoice = dir.path().join("RE-1.pdf");
-        fs::write(&invoice, b"x").unwrap();
-        let link = previews.join("Vorschau-Rechnung-1.pdf");
-        if make_file_link(&invoice, &link).is_err() {
-            // Windows only lets a privileged user or developer mode create links.
-            eprintln!("skipped: this platform did not allow a symbolic link");
-            return;
-        }
-
-        assert!(checked_preview_file(&previews, &link).is_err());
-    }
-
-    #[cfg(unix)]
-    fn make_file_link(target: &Path, link: &Path) -> io::Result<()> {
-        std::os::unix::fs::symlink(target, link)
-    }
-
-    #[cfg(windows)]
-    fn make_file_link(target: &Path, link: &Path) -> io::Result<()> {
-        std::os::windows::fs::symlink_file(target, link)
-    }
-
-    #[test]
-    fn a_new_preview_removes_the_numbered_leftovers_of_the_same_document_only() {
-        let dir = TempDir::new("preview-leftovers");
-        for name in [
-            "Vorschau-Rechnung-1.pdf",
-            "Vorschau-Rechnung-1-2.pdf",
-            "Vorschau-Rechnung-1-3.pdf",
-            "Vorschau-Rechnung-12.pdf",
-            "Vorschau-Rechnung-12-2.pdf",
-            "Vorschau-Angebot-1-2.pdf",
-            "Vorschau-Rechnung-1-notes.pdf",
-        ] {
-            fs::write(dir.path().join(name), b"x").unwrap();
-        }
-
-        let path = fresh_preview_path(dir.path(), PreviewKind::Invoice, 1);
-
-        assert_eq!(path, dir.path().join("Vorschau-Rechnung-1.pdf"));
-        let mut left: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(
-            left,
-            [
-                "Vorschau-Angebot-1-2.pdf",
-                "Vorschau-Rechnung-1-notes.pdf",
-                "Vorschau-Rechnung-12-2.pdf",
-                "Vorschau-Rechnung-12.pdf",
-            ]
-        );
-    }
-
-    #[test]
     fn save_text_file_creates_missing_parent_directories() {
         let dir = TempDir::new("save-text");
         let target = dir.path().join("a/b/export.csv");
 
-        let saved =
-            tauri::async_runtime::block_on(save_text_file(path_string(&target), "x;y".into()))
-                .unwrap();
+        let saved = tauri::async_runtime::block_on(save_text_file(
+            target.to_string_lossy().into_owned(),
+            "x;y".into(),
+        ))
+        .unwrap();
 
-        assert_eq!(saved, path_string(&target));
+        assert_eq!(saved, target.to_string_lossy().into_owned());
         assert_eq!(fs::read_to_string(&target).unwrap(), "x;y");
     }
 }

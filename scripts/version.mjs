@@ -10,15 +10,23 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const JSON_VERSION = /("version":\s*")[^"]+(")/;
-const CARGO_PACKAGE_VERSION = /(\[package\]\r?\nname = "zettel"\r?\nversion = ")([^"]+)(")/;
-const LOCK_PACKAGE_VERSION = /(\[\[package\]\]\r?\nname = "zettel"\r?\nversion = ")([^"]+)(")/;
+const cargoPackageVersion = (name) =>
+  new RegExp(`(\\[package\\]\\r?\\nname = "${name}"\\r?\\nversion = ")([^"]+)(")`);
+const lockPackageVersion = (name) =>
+  new RegExp(`(\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\nversion = ")([^"]+)(")`);
+/** The packages of the Cargo workspace in src-tauri, all on the app version. */
+const CARGO_PACKAGES = [
+  { name: "zettel", manifest: "src-tauri/Cargo.toml" },
+  { name: "zettel-core", manifest: "src-tauri/core/Cargo.toml" },
+  { name: "zettel-host", manifest: "src-tauri/host/Cargo.toml" },
+];
 
 const read = (path) => readFileSync(ROOT + path, "utf8");
 const write = (path, text) => writeFileSync(ROOT + path, text);
 
 function captureVersion(text, pattern, path) {
   const match = text.match(pattern);
-  if (!match) throw new Error(`Keine zettel-Version in ${path} gefunden.`);
+  if (!match) throw new Error(`Keine Version zu ${pattern.source} in ${path} gefunden.`);
   return match[2];
 }
 
@@ -28,8 +36,9 @@ const jsonManifest = (path) => ({
   set: (text, version) => text.replace(JSON_VERSION, `$1${version}$2`),
 });
 
-const cargoManifest = (path, pattern) => ({
+const cargoManifest = (path, pattern, label = path) => ({
   path,
+  label,
   get: (text) => captureVersion(text, pattern, path),
   set: (text, version) => text.replace(pattern, `$1${version}$3`),
 });
@@ -37,24 +46,26 @@ const cargoManifest = (path, pattern) => ({
 const manifests = [
   jsonManifest("package.json"),
   jsonManifest("src-tauri/tauri.conf.json"),
-  cargoManifest("src-tauri/Cargo.toml", CARGO_PACKAGE_VERSION),
-  cargoManifest("src-tauri/Cargo.lock", LOCK_PACKAGE_VERSION),
+  ...CARGO_PACKAGES.map(({ name, manifest }) => cargoManifest(manifest, cargoPackageVersion(name))),
+  ...CARGO_PACKAGES.map(({ name }) =>
+    cargoManifest("src-tauri/Cargo.lock", lockPackageVersion(name), `src-tauri/Cargo.lock (${name})`),
+  ),
 ];
 
 function setVersion(version) {
   if (!SEMVER.test(version)) {
     throw new Error(`"${version}" ist keine SemVer-Version (z. B. 0.23.0 oder 0.23.0-rc.1).`);
   }
-  for (const { path, get, set } of manifests) {
+  for (const { path, label = path, get, set } of manifests) {
     const updated = set(read(path), version);
-    if (get(updated) !== version) throw new Error(`Version in ${path} konnte nicht gesetzt werden.`);
+    if (get(updated) !== version) throw new Error(`Version in ${label} konnte nicht gesetzt werden.`);
     write(path, updated);
-    console.log(`${path}: ${version}`);
+    console.log(`${label}: ${version}`);
   }
 }
 
 function checkVersion(tag) {
-  const found = manifests.map(({ path, get }) => ({ path, version: get(read(path)) }));
+  const found = manifests.map(({ path, label = path, get }) => ({ path: label, version: get(read(path)) }));
   for (const { path, version } of found) console.log(`${path}: ${version}`);
   const expected = tag ? tag.replace(/^v/, "") : found[0].version;
   const mismatches = found.filter(({ version }) => version !== expected);

@@ -45,7 +45,7 @@ Zum Ausprobieren ohne Echtdaten: unter Einstellungen → Daten und Backup den Sa
 
 - **Frontend** (`src/`) — Svelte 5 (Runes), hash-Routing via `svelte-spa-router`, Bits UI als Component-Layer.
 - **Persistenz** (`src/lib/db/`) — SQLite direkt über `@tauri-apps/plugin-sql`. Schema-Typen in `schema.ts` (Drizzle, nur compile-time), Queries als raw parameterized SQL in den Domain-Modulen (`invoices.ts`, `expenses.ts`, …). Migrations in `migrations/*.sql` werden compile-time in `src-tauri/src/lib.rs` via `include_str!` eingebettet.
-- **Rust-Backend** (`src-tauri/src/`) — Tauri-Commands, Sidecar-Bridge (`sidecar.rs`), E-Rechnungs-Validierung über Java/KoSIT (`validator.rs`), Mail-Übergabe an das lokale Mail-Programm (`mail.rs`), Mandanten und Dokumente-Root (`tenants.rs`), Update-Kanäle (`updates.rs`), Backup (`backup.rs`), Crypto (`crypto.rs`), Sandbox (`sandbox.rs`).
+- **Rust-Backend** (Cargo-Workspace in `src-tauri/`: App in `src/`, Host-Logik ohne Tauri in `core/`, `zettel-host` in `host/`) — Tauri-Commands, Sidecar-Bridge (`sidecar.rs`), E-Rechnungs-Validierung über Java/KoSIT (`validator.rs`), Mail-Übergabe an das lokale Mail-Programm (`mail.rs`), Mandanten und Dokumente-Root (`tenants.rs`, Auflösung in `core/src/tenants.rs`), Update-Kanäle (`updates.rs`), Backup (`backup.rs`), Crypto (`crypto.rs`), Sandbox (`sandbox.rs`).
 - **Python-Sidecar** (`sidecar/`) — JSON-RPC über stdin/stdout. Rendert HTML via Jinja2 + WeasyPrint, bettet ZUGFeRD-XML via `factur-x` in PDF/A-3 ein, erzeugt XRechnung-XML, parsed eingehende PDFs via `factur-x.extract` und `pypdf`, liest CAMT.053-/MT940-Kontoauszüge.
 - **CLI** (`cli/zettel.py`) — headless-Zugriff auf dieselbe DB; spiegelt Teile der App-Logik, siehe [`cli/README.md`](./cli/README.md).
 
@@ -81,7 +81,7 @@ Fügt eine Migration eine Spalte zu einer auditierten Tabelle hinzu (Liste in `t
 - **Vitest:** `pnpm test` — pure TypeScript-Logik (`tax/`, `utils/money`, `utils/invoice-number`, `export/datev`, …) und DB-Tests gegen eine echte, migrierte SQLite-DB (`src/lib/db/sqlite-test-db.ts`, z. B. Migrationen, Audit-Trigger, Siegel, Restore).
 - **svelte-check:** `pnpm check` vor jedem PR.
 - **Sidecar:** `cd sidecar && pytest` — ZUGFeRD-/XRechnung-XML-Goldens, KoSIT-Validator-Roundtrip (braucht `tools/kosit-validator`, siehe `tools/download-validator.sh`; ohne ihn werden diese Tests übersprungen), i18n, Extraktions-Heuristiken und die CLI (inkl. Parität zur App über `sidecar/tests/fixtures/invoice-parity.json` und Siegel-Format über `invoice-seal.json`, beide auch von Vitest geprüft).
-- **Rust:** in `src-tauri/`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib`.
+- **Rust:** in `src-tauri/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib --bins`.
 - **ZUGFeRD-Validierung:** Beim Ändern von `sidecar/templates/zugferd-en16931.xml.j2` immer mindestens eine erzeugte PDF gegen [erechnungs-validator.de](https://erechnungs-validator.de) oder den lokal gebundelten KoSIT-Validator prüfen und das Ergebnis im PR posten.
 
 ## Pull Requests

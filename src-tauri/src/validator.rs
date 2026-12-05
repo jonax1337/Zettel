@@ -24,6 +24,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
+pub(crate) use zettel_core::paths::simplify;
 
 const VALIDATOR_JAR: &str = "validator.jar";
 const SCENARIOS_FILE: &str = "scenarios.xml";
@@ -68,23 +69,6 @@ fn workspace_tool_dir(name: &str) -> PathBuf {
     p.pop();
     p.push("tools");
     p.push(name);
-    p
-}
-
-/// Strip the Windows verbatim prefix (`\\?\`) from a path. `resource_dir()`
-/// returns verbatim paths, which the JVM rejects when they appear as a
-/// `-jar` argument. No-op on non-Windows and on already-simple paths.
-pub(crate) fn simplify(p: PathBuf) -> PathBuf {
-    #[cfg(windows)]
-    {
-        let s = p.to_string_lossy();
-        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-            return PathBuf::from(format!(r"\\{}", rest));
-        }
-        if let Some(rest) = s.strip_prefix(r"\\?\") {
-            return PathBuf::from(rest.to_string());
-        }
-    }
     p
 }
 
@@ -476,22 +460,6 @@ mod tests {
         assert_eq!(f.code.as_deref(), Some("BR-CO-26"));
         assert_eq!(f.message, "Seller must be identifiable.");
         assert_eq!(f.location.as_deref(), Some("/rsm:CrossIndustryInvoice[1]"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn simplify_strips_verbatim_prefix() {
-        assert_eq!(
-            simplify(PathBuf::from(
-                r"\\?\C:\Users\x\zettel\kosit-validator\validator.jar"
-            )),
-            PathBuf::from(r"C:\Users\x\zettel\kosit-validator\validator.jar")
-        );
-        // Already-simple paths pass through unchanged.
-        assert_eq!(
-            simplify(PathBuf::from(r"C:\Users\x\validator.jar")),
-            PathBuf::from(r"C:\Users\x\validator.jar")
-        );
     }
 
     #[test]
