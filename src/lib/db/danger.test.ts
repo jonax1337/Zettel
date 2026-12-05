@@ -150,3 +150,23 @@ describe("wiping the assets", () => {
     expect([count("assets"), count("flat_rates")]).toEqual([0, 0]);
   });
 });
+
+describe("the server's record of phone operations", () => {
+  beforeEach(() => {
+    database().exec(
+      "INSERT INTO client_ops (op_id, device_id, kind, result, applied_at) VALUES ('0b6e4c6e-5c1a-4d8e-9d1f-2f1e0c7a9b10', 'device-1', 'time.create', '{\"id\":3}', 1)",
+    );
+  });
+
+  it("is emptied with all business data", async () => {
+    await wipeAllBusinessData();
+
+    expect(count("client_ops")).toBe(0);
+  });
+
+  it("stays when only part of the data is wiped", async () => {
+    await wipeTables(["invoices", "customers"]);
+
+    expect(count("client_ops")).toBe(1);
+  });
+});

@@ -141,6 +141,7 @@ pub fn build_migrations() -> Vec<MigrationDef> {
             "0051_v0.29_asset_private_use"
         ),
         (53, "v0.29_elster_company", "0052_v0.29_elster_company"),
+        (54, "v0.30_client_ops", "0053_v0.30_client_ops"),
     ]
 }
 
@@ -227,6 +228,26 @@ mod tests {
         let versions: Vec<i64> = build_migrations().iter().map(|m| m.version).collect();
         let expected: Vec<i64> = (1..=versions.len() as i64).collect();
         assert_eq!(versions, expected);
+    }
+
+    /// A file without its line in `build_migrations()` would never run, and the
+    /// checks above, which start from the registry, could not see it.
+    #[test]
+    fn every_migration_file_is_registered() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/db/migrations");
+        let files = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|entry| {
+                let path = entry.as_ref().unwrap().path();
+                path.extension().is_some_and(|ext| ext == "sql")
+            })
+            .count();
+        assert_eq!(
+            files,
+            build_migrations().len(),
+            "a migration in {} is missing from build_migrations()",
+            dir.display()
+        );
     }
 
     #[test]
