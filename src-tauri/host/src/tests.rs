@@ -187,7 +187,11 @@ fn arguments_arrive_in_camel_case_as_invoke_sends_them() {
     )
     .unwrap();
 
-    let incoming = data.root.join("documents/Eingangsrechnungen/Acme_GmbH");
+    let incoming = data
+        .root
+        .join("documents")
+        .join("Eingangsrechnungen")
+        .join("Acme_GmbH");
     assert_eq!(
         stored,
         json!(incoming.join("Rechnung 1.pdf").to_string_lossy())
