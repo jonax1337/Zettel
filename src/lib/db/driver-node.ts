@@ -51,7 +51,7 @@ export function bindValue(value: unknown): unknown {
 }
 
 /** `client.ts`'s driver on a node:sqlite connection; each statement runs on its own unless a call runner holds a transaction. */
-export function nodeDriver(db: NodeDatabase): DbDriver {
+export function nodeDriver(db: Pick<NodeDatabase, "prepare">): DbDriver {
   return {
     async select<T>(query: string, bindings: unknown[]): Promise<T[]> {
       return db.prepare(query).all(...bindings.map(bindValue)) as T[];
