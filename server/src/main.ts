@@ -1,45 +1,28 @@
 /**
- * `zettel-server serve --data <dir> [--port <n>] [--zettel-host <path>]`
+ * `zettel-server serve --data <dir> [--port <n>] [--listen <address> | --behind-proxy] [--zettel-host <path>]`
  *
- * Runs the Zettel Server on a data directory (created if missing). `zettel-host` defaults to the file
- * next to the server's executable, where the release puts it.
+ * Runs the Zettel Server on a data directory (created if missing): HTTPS with its own certificate on
+ * all interfaces, or plain HTTP on 127.0.0.1 behind a reverse proxy. `zettel-host` defaults to the
+ * file next to the server's executable, where the release puts it.
  */
 import { dirname, join } from "node:path";
-import { parseArgs } from "node:util";
 import { version } from "../package.json";
+import { parseServeArgs } from "./args";
 import { stdoutLog } from "./log";
 import { startServer } from "./server";
-
-const DEFAULT_PORT = 8420;
-const USAGE = "Aufruf: zettel-server serve --data <Verzeichnis> [--port <Port>] [--zettel-host <Pfad>]";
 
 function defaultZettelHost(): string {
   return join(dirname(process.execPath), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
 }
 
-function parsePort(value: string | undefined): number {
-  if (value === undefined) return DEFAULT_PORT;
-  const port = Number(value);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Ungültiger Port: ${value}`);
-  return port;
-}
-
 async function main(): Promise<void> {
-  const { positionals, values } = parseArgs({
-    allowPositionals: true,
-    options: {
-      data: { type: "string" },
-      port: { type: "string" },
-      "zettel-host": { type: "string" },
-    },
-  });
-  if (positionals[0] !== "serve" || positionals.length !== 1 || !values.data) throw new Error(USAGE);
-
+  const args = parseServeArgs(process.argv.slice(2));
   stdoutLog(`Zettel Server ${version}`);
   const server = await startServer({
-    dataDir: values.data,
-    port: parsePort(values.port),
-    zettelHost: { command: values["zettel-host"] ?? defaultZettelHost() },
+    dataDir: args.dataDir,
+    port: args.port,
+    transport: args.transport,
+    zettelHost: { command: args.zettelHost ?? defaultZettelHost() },
     log: stdoutLog,
   });
   const stop = () => {

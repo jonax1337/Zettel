@@ -268,7 +268,7 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 ### Koppeln und Geräte
 
 - Einmal-Code: acht Zeichen aus einem Alphabet ohne verwechselbare Zeichen, zehn Minuten gültig, einmal verwendbar, an eine Rolle gebunden.
-- QR-Inhalt: `zettel://pair?u=<Adresse>&c=<Code>&f=<SHA-256 des Zertifikats>`; `f` fehlt hinter einem Reverse Proxy.
+- QR-Inhalt: `zettel://pair?u=<Adresse>&c=<Code>&f=<SHA-256 des Zertifikats>`; `f` fehlt hinter einem Reverse Proxy. `f` ist SHA-256 über das DER des Zertifikats als 64 kleine Hex-Ziffern ohne Trenner; so zeigt ihn auch das Protokoll des Servers beim Start.
 - Token: 32 zufällige Bytes, im Kopf `Authorization: Bearer`. Gespeichert wird nur der Hash.
 - `state/devices.json`: Kennung, Name, Rolle, Plattform, angelegt, zuletzt gesehen, Token-Hash, gesperrt.
 - Auf dem Handy liegt das Token im Schlüsselspeicher des Systems (Keychain, Keystore), nicht in einer Datei der App.

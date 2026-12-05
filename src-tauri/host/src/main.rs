@@ -1,5 +1,6 @@
 //! `zettel-host serve --data <dir> [--documents <dir>] [--resources <dir>]`
 //! `zettel-host migrate <db>`
+//! `zettel-host tls-cert <dir>`
 //!
 //! `serve` answers host commands as JSON lines on stdin/stdout until stdin closes
 //! (protocol in `lib.rs`). `--data` is the server's data directory; documents
@@ -10,6 +11,9 @@
 //! the desktop app's migration registry and prints one JSON line,
 //! `{"success": true, "applied": [<versions>], "latest": <version>}`; on failure
 //! it prints the error to stderr and exits with 1.
+//!
+//! `tls-cert` writes a new self-signed certificate as `cert.pem` and `key.pem` into a directory and
+//! fails, changing nothing, if one of them exists (`tls.rs`).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -18,8 +22,11 @@ use serde_json::json;
 use zettel_core::migrations;
 use zettel_core::{Context, Documents};
 
+mod tls;
+
 const USAGE: &str = "usage: zettel-host serve --data <dir> [--documents <dir>] [--resources <dir>]
        zettel-host migrate <db>
+       zettel-host tls-cert <dir>
        zettel-host --version";
 
 fn context(args: &[String]) -> Result<Context, String> {
@@ -75,6 +82,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("migrate") if args.len() == 2 => migrate(Path::new(&args[1])),
+        Some("tls-cert") if args.len() == 2 => match tls::create_certificate(Path::new(&args[1])) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("zettel-host tls-cert: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("serve") => match context(&args[1..]) {
             Ok(ctx) => {
                 let stdin = std::io::stdin().lock();
