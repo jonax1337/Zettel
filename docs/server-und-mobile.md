@@ -270,7 +270,12 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 - Einmal-Code: acht Zeichen aus einem Alphabet ohne verwechselbare Zeichen, zehn Minuten gültig, einmal verwendbar, an eine Rolle gebunden.
 - QR-Inhalt: `zettel://pair?u=<Adresse>&c=<Code>&f=<SHA-256 des Zertifikats>`; `f` fehlt hinter einem Reverse Proxy. `f` ist SHA-256 über das DER des Zertifikats als 64 kleine Hex-Ziffern ohne Trenner; so zeigt ihn auch das Protokoll des Servers beim Start.
 - Token: 32 zufällige Bytes, im Kopf `Authorization: Bearer`. Gespeichert wird nur der Hash.
-- `state/devices.json`: Kennung, Name, Rolle, Plattform, angelegt, zuletzt gesehen, Token-Hash, gesperrt.
+- `state/devices.json`: Kennung, Name, Rolle, Plattform, angelegt, zuletzt gesehen, Token-Hash, gesperrt. Nur der laufende Server schreibt sie, jeweils ganz (Zwischendatei, dann umbenennen); „zuletzt gesehen“ höchstens alle zehn Minuten.
+- Für die Desktop-App (Rolle „Desktop“, nicht Teil der Mobile-API): `GET /api/v1/devices`, `POST /api/v1/devices/:id/lock` und `…/unlock` (das eigene Gerät lässt sich nicht sperren, 409), `POST /api/v1/pairing-codes` `{ role }` gegen Code, Ablauf, Adresse, Fingerabdruck und Link.
+- Jede Route nennt die Rollen, die sie aufrufen dürfen; ohne Eintrag darf es niemand. Ohne Token 401, gesperrtes Gerät 401 (`DEVICE_LOCKED`), falsche Rolle 403.
+- Fehlversuche (falscher Code, falsches oder gesperrtes Token): zehn je Adresse in 15 Minuten, danach 429 mit `Retry-After`. Hinter einem Proxy zählt der letzte Eintrag von `X-Forwarded-For`, mit eigenem Zertifikat die Verbindung. JSON-Rümpfe höchstens 4 KB.
+- Verwaltung: eigener Listener auf `127.0.0.1` (Vorgabe Port 8421, ein Proxy reicht ihn nicht weiter). Er prüft den `Host`-Kopf und verlangt für seine API den Schlüssel aus `state/admin.json` (bei jedem Start neu, nur für den Benutzer des Servers lesbar) im Kopf `X-Zettel-Admin`. `zettel-server admin --data <dir>` gibt die Adresse der Seite mit dem Schlüssel im Fragment aus, `zettel-server pair --data <dir> [--role phone|desktop]` den QR-Code im Terminal.
+- Adresse im Link: `--public-url` (hinter einem Proxy Pflicht, immer `https://`), sonst die Adresse, auf der der Server hört, bei `0.0.0.0` die erste Netzwerkadresse der Maschine.
 - Auf dem Handy liegt das Token im Schlüsselspeicher des Systems (Keychain, Keystore), nicht in einer Datei der App.
 
 ### Datenverzeichnis des Servers
@@ -278,7 +283,7 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 ```
 <daten>/zettel.db
 <daten>/documents/{Rechnungen,Angebote,Mahnungen,Eingangsrechnungen,Eingang,Backups}
-<daten>/state/{devices.json,tls/,uploads/,pending_restore/}
+<daten>/state/{devices.json,admin.json,tls/,uploads/,pending_restore/}
 <daten>/cache/pdf-preview/
 ```
 

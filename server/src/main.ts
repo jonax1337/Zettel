@@ -1,27 +1,31 @@
 /**
- * `zettel-server serve --data <dir> [--port <n>] [--listen <address> | --behind-proxy] [--zettel-host <path>]`
- *
- * Runs the Zettel Server on a data directory (created if missing): HTTPS with its own certificate on
- * all interfaces, or plain HTTP on 127.0.0.1 behind a reverse proxy. `zettel-host` defaults to the
- * file next to the server's executable, where the release puts it.
+ * `zettel-server serve --data <dir> …` runs the Zettel Server on a data directory (created if
+ * missing): HTTPS with its own certificate, or plain HTTP on 127.0.0.1 behind a reverse proxy.
+ * `zettel-server pair --data <dir>` prints a pairing code as QR code, `zettel-server admin --data <dir>`
+ * the address of the admin page; both ask the running server. `zettel-host` defaults to the file
+ * next to the server's executable, where the release puts it.
  */
 import { dirname, join } from "node:path";
 import { version } from "../package.json";
-import { parseServeArgs } from "./args";
+import { adminPageUrl, readAdminAccess } from "./admin";
+import { parseCommand, type ServeArgs } from "./args";
+import { prepareDataDir } from "./data-dir";
 import { stdoutLog } from "./log";
+import { formatPairing, requestPairingCode } from "./pair-command";
 import { startServer } from "./server";
 
 function defaultZettelHost(): string {
   return join(dirname(process.execPath), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
 }
 
-async function main(): Promise<void> {
-  const args = parseServeArgs(process.argv.slice(2));
+async function serve(args: ServeArgs): Promise<void> {
   stdoutLog(`Zettel Server ${version}`);
   const server = await startServer({
     dataDir: args.dataDir,
     port: args.port,
+    adminPort: args.adminPort,
     transport: args.transport,
+    publicUrl: args.publicUrl,
     zettelHost: { command: args.zettelHost ?? defaultZettelHost() },
     log: stdoutLog,
   });
@@ -33,7 +37,17 @@ async function main(): Promise<void> {
   process.once("SIGTERM", stop);
 }
 
+async function main(): Promise<void> {
+  const args = parseCommand(process.argv.slice(2));
+  if (args.command === "serve") return serve(args);
+  const { state } = prepareDataDir(args.dataDir);
+  if (args.command === "pair") console.log(formatPairing(await requestPairingCode(state, args.role)));
+  else console.log(adminPageUrl(readAdminAccess(state)));
+}
+
 main().catch((e: unknown) => {
-  stdoutLog(`Start fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`);
+  const message = e instanceof Error ? e.message : String(e);
+  if (process.argv[2] === "serve") stdoutLog(`Start fehlgeschlagen: ${message}`);
+  else console.error(message);
   process.exit(1);
 });

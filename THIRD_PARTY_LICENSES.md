@@ -28,6 +28,12 @@ Sollte eine Lizenz hier fehlerhaft oder veraltet sein: bitte ein Issue öffnen o
 
 `svelte` (MIT) steht als `devDependency` unten bei den Build-Tools; sein Laufzeitcode steckt ebenfalls im Bundle.
 
+### Zettel Server (`server/`, im Server-Bündel)
+
+| Paket | Version | Lizenz | Verwendung |
+|---|---|---|---|
+| `uqr` | 0.1.3 | MIT | QR-Code zum Koppeln (Terminal und Verwaltungsseite) |
+
 ### Build und Entwicklung
 
 | Paket | Version | Lizenz | Verwendung |
