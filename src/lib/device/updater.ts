@@ -1,8 +1,8 @@
 import { errorMessage } from "$lib/utils/error-message";
-import { invoke } from "@tauri-apps/api/core";
 import { Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { version as appVersion } from "../../package.json";
+import { version as appVersion } from "../../../package.json";
+import { device } from "./commands";
 
 export type UpdateChannel = "stable" | "beta";
 
@@ -45,11 +45,11 @@ export function setUpdateChannel(channel: UpdateChannel): void {
   }
 }
 
-type UpdateMetadata = ConstructorParameters<typeof Update>[0];
+export type UpdateMetadata = ConstructorParameters<typeof Update>[0];
 
 export async function checkForUpdate(): Promise<UpdateCheck> {
   if (!isTauri()) return { available: false };
-  const metadata = await invoke<UpdateMetadata | null>("check_for_update", {
+  const metadata = await device.call("check_for_update", {
     channel: getUpdateChannel(),
   });
   if (!metadata) return { available: false };

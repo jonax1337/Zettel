@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { open as openDialog } from "$lib/device/dialog";
   import { Button, CheckField, Dialog, Field, Input, toast } from "$lib/ui";
   import {
     ericFindings,

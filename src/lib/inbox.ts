@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { device } from "$lib/device/commands";
 import { host } from "$lib/host";
 
 /** A receipt waiting in the Eingang folder below the documents root. */
@@ -15,7 +15,7 @@ export function inboxContains(path: string): Promise<boolean> {
 
 /** Opens the folder in the file manager; it is created on first use. */
 export function openInboxFolder(): Promise<void> {
-  return invoke<void>("open_inbox_folder");
+  return device.call("open_inbox_folder");
 }
 
 /** Copies files into the folder; returns the copies' paths. Files Zettel cannot read are skipped. */

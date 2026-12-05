@@ -1,5 +1,5 @@
 import { errorMessage } from "$lib/utils/error-message";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWebview } from "$lib/device/window";
 import { toast } from "$lib/ui";
 
 type FileDropHandlers = {

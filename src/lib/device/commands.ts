@@ -1,0 +1,101 @@
+/**
+ * Commands that stay on the computer the app runs on, whoever holds the data: the
+ * mail program, the operating system's text recognition, ERiC (certificate and PIN
+ * never leave the computer), the updater, "Speichern unter", the PDF viewer.
+ * Local-only commands (sandbox, tenants, the CLI) exist only while the app keeps
+ * its data itself; a connected app will hide what uses them.
+ *
+ * Host commands (where the data lives) go through `host.call` in `$lib/host`.
+ * `device-commands.test.ts` checks this list against the Rust signatures and that
+ * every registered command is either a host, a device or a local-only command.
+ */
+import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
+import type { EricResult, EricStatus, EricSubmission } from "$lib/elster/eric";
+import type { MailMessage, MailOutcome } from "$lib/mail/send";
+import type { RecognizedText } from "$lib/sidecar/extract";
+import type { UpdateChannel, UpdateMetadata } from "./updater";
+
+/** A data set the desktop app can switch to; the built-in one has the id `default`. */
+export type TenantEntry = {
+  id: string;
+  label: string;
+  path: string;
+  current: boolean;
+};
+
+type NoArgs = Record<never, never>;
+
+export type DeviceCommands = {
+  recognize_document_text: [{ path: string }, RecognizedText];
+  save_text_file: [{ path: string; content: string }, string];
+  save_binary_file: [{ path: string; content: number[] }, string];
+  open_pdf_preview: [{ path: string }, void];
+  compose_mail: [{ request: MailMessage }, MailOutcome];
+  check_for_update: [{ channel: UpdateChannel }, UpdateMetadata | null];
+  eric_status: [NoArgs, EricStatus];
+  eric_record_consent: [NoArgs, number];
+  eric_open_privacy_notice: [NoArgs, void];
+  eric_validate: [{ submission: EricSubmission }, EricResult];
+  eric_send: [
+    { submission: EricSubmission; certificatePath: string; pin: string; protocolStem: string },
+    EricResult,
+  ];
+};
+
+export type LocalOnlyCommands = {
+  is_sandbox: [NoArgs, boolean];
+  set_sandbox: [{ enabled: boolean }, void];
+  list_tenants: [NoArgs, TenantEntry[]];
+  add_tenant: [{ label: string; path: string }, string];
+  set_active_tenant: [{ id: string }, void];
+  relocate_active_tenant: [{ path: string; label: string }, void];
+  remove_tenant: [{ id: string }, void];
+  get_active_db_url: [NoArgs, string];
+  open_inbox_folder: [NoArgs, void];
+  cli_path: [NoArgs, string | null];
+};
+
+type Commands = DeviceCommands & LocalOnlyCommands;
+export type DeviceCommand = keyof Commands;
+type ArgsOf<C extends DeviceCommand> = Commands[C][0];
+type ResultOf<C extends DeviceCommand> = Commands[C][1];
+
+type ArgNames<T> = { [C in keyof T]: T[C] extends [infer A, unknown] ? readonly (keyof A)[] : never };
+
+export const DEVICE_COMMAND_ARGS = {
+  recognize_document_text: ["path"],
+  save_text_file: ["path", "content"],
+  save_binary_file: ["path", "content"],
+  open_pdf_preview: ["path"],
+  compose_mail: ["request"],
+  check_for_update: ["channel"],
+  eric_status: [],
+  eric_record_consent: [],
+  eric_open_privacy_notice: [],
+  eric_validate: ["submission"],
+  eric_send: ["submission", "certificatePath", "pin", "protocolStem"],
+} as const satisfies ArgNames<DeviceCommands>;
+
+export const LOCAL_ONLY_COMMAND_ARGS = {
+  is_sandbox: [],
+  set_sandbox: ["enabled"],
+  list_tenants: [],
+  add_tenant: ["label", "path"],
+  set_active_tenant: ["id"],
+  relocate_active_tenant: ["path", "label"],
+  remove_tenant: ["id"],
+  get_active_db_url: [],
+  open_inbox_folder: [],
+  cli_path: [],
+} as const satisfies ArgNames<LocalOnlyCommands>;
+
+type CallArgs<C extends DeviceCommand> = keyof ArgsOf<C> extends never ? [] : [args: ArgsOf<C>];
+
+export const device = {
+  /** Runs a device or local-only command; one without arguments is invoked without an argument object, as before. */
+  call<C extends DeviceCommand>(command: C, ...args: CallArgs<C>): Promise<ResultOf<C>> {
+    return args.length === 0
+      ? invoke<ResultOf<C>>(command)
+      : invoke<ResultOf<C>>(command, args[0] as InvokeArgs);
+  },
+};

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open } from "$lib/device/dialog";
   import { Button, Input, Label, toast } from "$lib/ui";
   import { Image, X } from "$lib/brand-icons";
 

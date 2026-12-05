@@ -1,12 +1,12 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { device, type TenantEntry } from "$lib/device/commands";
+  import { open, save } from "$lib/device/dialog";
   import { execute } from "$lib/db/client";
   import { isSandboxActive } from "$lib/device/data-set";
   import { loadSettings } from "$lib/db/queries";
-  import { relaunchApp } from "$lib/utils/relaunch";
+  import { relaunchApp } from "$lib/device/relaunch";
   import { version as appVersion } from "../../../package.json";
   import {
     Button,
@@ -30,13 +30,6 @@
   } from "$lib/brand-icons";
 
   const DEFAULT_TENANT_ID = "default";
-
-  type TenantEntry = {
-    id: string;
-    label: string;
-    path: string;
-    current: boolean;
-  };
 
   let tenants = $state<TenantEntry[]>([]);
   let companyName = $state("");
@@ -66,7 +59,7 @@
 
   async function loadTenants() {
     try {
-      tenants = await invoke<TenantEntry[]>("list_tenants");
+      tenants = await device.call("list_tenants");
     } catch (e) {
       tenants = [];
       toast.error("Mandanten konnten nicht geladen werden", errorMessage(e));
@@ -104,7 +97,7 @@
     const target = tenants.find((t) => t.id === id);
     if (!target || target.current) return;
     await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () =>
-      invoke("set_active_tenant", { id }),
+      device.call("set_active_tenant", { id }),
     );
   }
 
@@ -130,11 +123,11 @@
   async function addAndSwitch() {
     if (actionsLocked || !newLabel.trim() || !newPath) return;
     await changeTenantAndRelaunch("Mandant konnte nicht angelegt werden", async () => {
-      const id = await invoke<string>("add_tenant", {
+      const id = await device.call("add_tenant", {
         label: newLabel.trim(),
         path: newPath,
       });
-      await invoke("set_active_tenant", { id });
+      await device.call("set_active_tenant", { id });
     });
   }
 
@@ -152,14 +145,14 @@
     if (!dest) return;
     await changeTenantAndRelaunch("Verschieben fehlgeschlagen", async () => {
       await execute("VACUUM INTO ?", [dest]);
-      await invoke("relocate_active_tenant", { path: dest, label });
+      await device.call("relocate_active_tenant", { path: dest, label });
     });
   }
 
   async function removeTenant(id: string) {
     if (actionsLocked) return;
     try {
-      await invoke("remove_tenant", { id });
+      await device.call("remove_tenant", { id });
       await loadTenants();
       toast.success("Mandant entfernt", "Die DB-Datei selbst bleibt erhalten.");
     } catch (e) {

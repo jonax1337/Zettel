@@ -2,7 +2,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { push, router } from "svelte-spa-router";
   import { onMount, type Snippet } from "svelte";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { getCurrentWindow } from "$lib/device/window";
   import { FlaskConical } from "$lib/brand-icons";
   import { Toaster, Titlebar, CommandPalette, ConfirmDialog, toast } from "$lib/ui";
   import { isSandboxActive } from "$lib/device/data-set";

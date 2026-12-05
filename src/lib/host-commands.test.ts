@@ -1,43 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { HOST_COMMAND_ARGS, HOST_COMMANDS } from "./host";
-
-const RUST = import.meta.glob<string>("../../src-tauri/src/**/*.rs", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-});
+import { rustArguments } from "./testing/rust-commands";
 
 const SOURCES = import.meta.glob<string>(["../**/*.ts", "../**/*.svelte", "!../**/*.test.ts"], {
   query: "?raw",
   import: "default",
   eager: true,
 });
-
-/** Parameters Tauri fills itself rather than from the invoke arguments. */
-const INJECTED = /^(AppHandle|State<|Window|WebviewWindow|Webview)/;
-
-const camelCase = (name: string) => name.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-
-/** The invoke argument names of a Rust command, from its signature. */
-function rustArguments(command: string): string[] | null {
-  for (const source of Object.values(RUST)) {
-    const match = new RegExp(
-      String.raw`#\[tauri::command[^\]]*\]\s*(?:pub(?:\(crate\))?\s+)?(?:async\s+)?fn\s+${command}\s*(?:<[^>]*>)?\s*\(([^)]*)\)`,
-    ).exec(source);
-    if (!match) continue;
-    return match[1]
-      .split(/,(?![^<]*>)/)
-      .map((param) => param.trim())
-      .filter((param) => param !== "")
-      .map((param) => {
-        const [name, type] = param.replace(/^mut\s+/, "").split(/:\s*/);
-        return { name, type: type ?? "" };
-      })
-      .filter(({ type }) => !INJECTED.test(type))
-      .map(({ name }) => camelCase(name));
-  }
-  return null;
-}
 
 describe("host commands", () => {
   it.each(HOST_COMMANDS)("%s takes the arguments its Rust command declares", (command) => {

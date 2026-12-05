@@ -3,7 +3,7 @@
  * envelope with the Hersteller-ID and decides whether a send is a test (`src-tauri/src/eric`); this
  * module builds the Nutzdaten and reads ERiC's answers.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { device } from "$lib/device/commands";
 import { recordAnnualFiling, type AnnualFiledValues, type AnnualReturnKind } from "$lib/db/annual-filings";
 import { recordVatFiling, type NewVatFiling } from "$lib/db/vat-filings";
 import { buildUstvaPayload, ustvaFiledValues, ustvaSupplierName, type UstvaXmlInput } from "./ustva-xml";
@@ -61,20 +61,20 @@ const ERIC_HINTS_ONLY = 610_001_003;
 const TAX_OFFICE_DIGITS = 4;
 
 export function ericStatus(): Promise<EricStatus> {
-  return invoke<EricStatus>("eric_status");
+  return device.call("eric_status");
 }
 
 /** Opens the tax administration's privacy information that ships with ERiC. */
 export function openEricPrivacyNotice(): Promise<void> {
-  return invoke("eric_open_privacy_notice");
+  return device.call("eric_open_privacy_notice");
 }
 
 export function recordEricConsent(): Promise<number> {
-  return invoke<number>("eric_record_consent");
+  return device.call("eric_record_consent");
 }
 
 export function validateWithEric(submission: EricSubmission): Promise<EricResult> {
-  return invoke<EricResult>("eric_validate", { submission });
+  return device.call("eric_validate", { submission });
 }
 
 export function sendWithEric(
@@ -83,7 +83,7 @@ export function sendWithEric(
   pin: string,
   protocolStem: string,
 ): Promise<EricResult> {
-  return invoke<EricResult>("eric_send", { submission, certificatePath, pin, protocolStem });
+  return device.call("eric_send", { submission, certificatePath, pin, protocolStem });
 }
 
 /** The Voranmeldung as ERiC submission; call `ustvaXmlProblems` first. */

@@ -1,9 +1,8 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { host } from "$lib/host";
-  import { join } from "@tauri-apps/api/path";
-  import { Label, Select, toast, FormSection } from "$lib/ui";
+  import { host, joinHostPath } from "$lib/host";
+    import { Label, Select, toast, FormSection } from "$lib/ui";
   import { loadSettings, saveAutoBackupInterval } from "$lib/db/queries";
   import { formatDateTime } from "$lib/utils/date";
   import { lastAutoBackupFailure, type AutoBackupFailure } from "$lib/utils/auto-backup";
@@ -34,7 +33,7 @@
       toast.error("Auto-Backup-Einstellung konnte nicht geladen werden", errorMessage(e));
     }
     try {
-      backupDir = await join(await host.call("get_documents_root"), "Backups");
+      backupDir = await joinHostPath(await host.call("get_documents_root"), "Backups");
     } catch (e) {
       console.error("Resolving the backup folder failed", e);
     }

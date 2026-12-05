@@ -1,12 +1,12 @@
 import { errorMessage } from "$lib/utils/error-message";
-import { invoke } from "@tauri-apps/api/core";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { device } from "$lib/device/commands";
+import { openUrl, revealItemInDir } from "$lib/device/opener";
 import { getCustomer, loadSettings } from "$lib/db/queries";
 import { toast, PERSISTENT_TOAST } from "$lib/ui/toast.svelte";
 import { buildMailtoUrl, type MailDraft } from "./mailto";
 import { composeMailText, type MailContext, type MailKind } from "./templates";
 
-type MailOutcome =
+export type MailOutcome =
   | { status: "handedOff" }
   | { status: "cancelled" }
   | { status: "unavailable"; message: string };
@@ -50,7 +50,7 @@ export async function sendDocumentByMail(
 }
 
 async function sendByMail(message: MailMessage): Promise<MailHandoff> {
-  const outcome = await invoke<MailOutcome>("compose_mail", { request: message });
+  const outcome = await device.call("compose_mail", { request: message });
   switch (outcome.status) {
     case "handedOff":
       return "handed-off";

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { device } from "$lib/device/commands";
 import { readSettings } from "$lib/db/queries";
 import { host } from "$lib/host";
 import type { Settings } from "$lib/db/schema";
@@ -17,7 +17,7 @@ export function renderPreviewPdf(kind: PreviewKind, id: number, payload: object)
 
 /** Opens a preview in the system's PDF viewer; the host only opens its own preview files. */
 export function openPreviewPdf(path: string): Promise<void> {
-  return invoke("open_pdf_preview", { path });
+  return device.call("open_pdf_preview", { path });
 }
 
 export const SETTINGS_MISSING_MESSAGE =

@@ -7,7 +7,7 @@
   import DocumentFactsCard from "./parts/entity/DocumentFactsCard.svelte";
   import DocumentLoadMessage from "./parts/entity/DocumentLoadMessage.svelte";
   import MailSendButton from "./parts/entity/MailSendButton.svelte";
-  import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { openPath, revealItemInDir } from "$lib/device/opener";
   import {
     convertToInvoice,
     deleteOffer,

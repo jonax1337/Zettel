@@ -43,7 +43,7 @@
     toast,
   } from "$lib/ui";
   import { FileText, Send, Trash2 } from "$lib/brand-icons";
-  import { openPath } from "@tauri-apps/plugin-opener";
+  import { openPath } from "$lib/device/opener";
   import { renderReminderSheet } from "$lib/sidecar/preview";
   import DocumentSheet from "$lib/components/DocumentSheet.svelte";
   import { parseCustomerSnapshot } from "./invoice/customer-snapshot";

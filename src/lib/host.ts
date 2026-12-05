@@ -10,6 +10,7 @@
  * signatures and keeps `host-commands.json` (the list for `zettel-host`) in step.
  */
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { join } from "@tauri-apps/api/path";
 import type { InboxFile } from "./inbox";
 import type { BankParseError, BankParseResult } from "./sidecar/bank";
 import type { ExtractResult, ExtractTextResult } from "./sidecar/extract";
@@ -127,3 +128,6 @@ export const host = {
     return args.length === 0 ? invoke<ResultOf<C>>(command) : invoke<ResultOf<C>>(command, args[0] as InvokeArgs);
   },
 };
+
+/** Joins path segments the way the host's operating system does; host paths come from host commands. */
+export const joinHostPath: (...paths: string[]) => Promise<string> = join;

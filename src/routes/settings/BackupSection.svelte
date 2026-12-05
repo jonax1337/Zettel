@@ -1,9 +1,9 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
-  import { open, save } from "@tauri-apps/plugin-dialog";
+  import { open, save } from "$lib/device/dialog";
   import { host } from "$lib/host";
   import { writeBackupZip, writeSafetyBackup } from "$lib/utils/backup";
-  import { relaunchApp } from "$lib/utils/relaunch";
+  import { relaunchApp } from "$lib/device/relaunch";
   import { Button, Input, Label, Card, ConfirmDialog, toast, PERSISTENT_TOAST, FormSection, CheckField, Field, Segmented } from "$lib/ui";
   import { Download, Upload } from "$lib/brand-icons";
   import {

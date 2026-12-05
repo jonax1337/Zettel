@@ -2,7 +2,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { untrack } from "svelte";
   import { link, push } from "svelte-spa-router";
-  import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { openPath, revealItemInDir } from "$lib/device/opener";
   import {
     cancelInvoice,
     createCreditNoteFromInvoice,

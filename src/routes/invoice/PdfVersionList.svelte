@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { openPath, revealItemInDir } from "$lib/device/opener";
   import { Badge, Button } from "$lib/ui";
   import { formatDateTime } from "$lib/utils/date";
   import { FileText, FolderOpen } from "$lib/brand-icons";
