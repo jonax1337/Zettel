@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** What the server keeps in its data directory (plan: "Datenverzeichnis des Servers"). */
@@ -23,14 +24,50 @@ function dataDirAt(root: string): DataDir {
   };
 }
 
+/** A tool of Windows by full path: a `whoami` of Git or MSYS may come first on the PATH. */
+const windowsTool = (name: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
+
+let userSid: string | undefined;
+
+/** SID of the user the server runs as (`whoami /user` prints `"name","S-1-5-…"`). */
+function currentUserSid(): string {
+  if (userSid === undefined) {
+    const line = execFileSync(windowsTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).trim();
+    userSid = line.slice(line.lastIndexOf(",") + 1).replaceAll('"', "");
+  }
+  return userSid;
+}
+
+/**
+ * On Windows the mode of mkdirSync is ignored and a folder inherits its parent's permissions; this
+ * gives a new folder exactly the server's user and SYSTEM, both inherited by everything inside.
+ */
+function restrictToUser(path: string): void {
+  if (process.platform !== "win32") return;
+  const grant = (sid: string) => ["/grant:r", `*${sid}:(OI)(CI)F`];
+  execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...grant(currentUserSid()), ...grant("S-1-5-18")], { stdio: "ignore" });
+}
+
 /**
  * Creates the data directory and its folders where missing. New folders are private to the server's
- * user on Linux and macOS; the database and, later, the device tokens live here.
+ * user (mode 0700, on Windows an ACL with the user and SYSTEM): the database and the documents live
+ * here. Existing folders keep their permissions, except `state/`: it holds the device tokens, the
+ * admin key and the TLS key and belongs to the server alone, so it is made private on every start.
  */
 export function prepareDataDir(root: string): DataDir {
   const dir = dataDirAt(root);
-  for (const path of [dir.root, dir.documents, dir.state, dir.cache]) {
-    mkdirSync(path, { recursive: true, mode: 0o700 });
+  const newRoot = !existsSync(dir.root);
+  if (newRoot) {
+    mkdirSync(dir.root, { recursive: true, mode: 0o700 });
+    restrictToUser(dir.root);
   }
+  // Inside a folder restricted above they inherit its permissions; inside an existing one they need their own.
+  for (const path of [dir.documents, dir.state, dir.cache]) {
+    if (existsSync(path)) continue;
+    mkdirSync(path, { mode: 0o700 });
+    if (!newRoot && path !== dir.state) restrictToUser(path);
+  }
+  if (process.platform === "win32") restrictToUser(dir.state);
+  else chmodSync(dir.state, 0o700);
   return dir;
 }

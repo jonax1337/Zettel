@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import type { TLSSocket } from "node:tls";
+import { MAX_FAILURES } from "./attempts";
 import { LOOPBACK, startServer, type RunningServer, type Transport } from "./server";
 import { fakeZettelHost } from "./testing/fake-host";
 
@@ -30,7 +31,15 @@ const BEHIND_PROXY: Transport = { kind: "proxy" };
 const OWN_CERTIFICATE: Transport = { kind: "tls", listen: LOOPBACK };
 
 function start(mode: Parameters<typeof fakeZettelHost>[0] = "ok", transport: Transport = BEHIND_PROXY) {
-  return startServer({ dataDir, port: 0, transport, zettelHost: fakeZettelHost(mode), log: (line) => logged.push(line) });
+  return startServer({
+    dataDir,
+    port: 0,
+    adminPort: 0,
+    transport,
+    publicUrl: transport.kind === "proxy" ? "https://zettel.example.test" : undefined,
+    zettelHost: fakeZettelHost(mode),
+    log: (line) => logged.push(line),
+  });
 }
 
 function userVersion(path: string): number {
@@ -64,6 +73,17 @@ describe("startServer", () => {
   it("refuses a database whose schema is not the one of this server", async () => {
     await expect(start("stale")).rejects.toThrow(
       `Die Datenbank hat Schema ${CURRENT_DB_SCHEMA_VERSION - 1}, dieser Server erwartet ${CURRENT_DB_SCHEMA_VERSION}.`,
+    );
+  });
+
+  it("refuses a public address that is not https or has a path", async () => {
+    const withPublicUrl = (publicUrl: string) =>
+      startServer({ dataDir, port: 0, adminPort: 0, transport: BEHIND_PROXY, publicUrl, zettelHost: fakeZettelHost(), log: () => {} });
+
+    await expect(withPublicUrl("http://zettel.example.test")).rejects.toThrow("--public-url muss mit https:// beginnen");
+    await expect(withPublicUrl("https://example.test/zettel")).rejects.toThrow("--public-url ohne Pfad angeben");
+    await expect(startServer({ dataDir, port: 0, adminPort: 0, transport: BEHIND_PROXY, zettelHost: fakeZettelHost(), log: () => {} })).rejects.toThrow(
+      "Hinter einem Proxy braucht der Server --public-url",
     );
   });
 
@@ -128,6 +148,33 @@ describe("TLS", () => {
     await expect(fetch(`http://${LOOPBACK}:${server.port}/api/v1/meta`, { signal: AbortSignal.timeout(3000) })).rejects.toThrow();
   });
 
+  it("counts failed attempts against the connection, whatever X-Forwarded-For claims", async () => {
+    server = await start("ok", OWN_CERTIFICATE);
+    const failPairing = (forwardedFor: string) =>
+      new Promise<number>((resolve, reject) => {
+        const body = JSON.stringify({ code: "ZZZZZZZZ" });
+        httpsRequest(
+          {
+            host: LOOPBACK,
+            port: server!.port,
+            path: "/api/v1/pair",
+            method: "POST",
+            rejectUnauthorized: false,
+            headers: { "content-type": "application/json", "x-forwarded-for": forwardedFor },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode!);
+          },
+        )
+          .on("error", reject)
+          .end(body);
+      });
+
+    for (let i = 0; i < MAX_FAILURES; i++) expect(await failPairing(`203.0.113.${i}`)).toBe(401);
+    expect(await failPairing("198.51.100.1")).toBe(429);
+  });
+
   it("refuses to start when the certificate is there without its key", async () => {
     const tls = join(dataDir, "state", "tls");
     mkdirSync(tls, { recursive: true });
@@ -155,7 +202,7 @@ describe("HTTP", () => {
 
     expect(res.status).toBe(405);
     expect(res.headers.get("allow")).toBe("GET");
-    expect(await res.json()).toEqual({ error: { code: "METHOD_NOT_ALLOWED", message: "Nur GET ist erlaubt." } });
+    expect(await res.json()).toEqual({ error: { code: "METHOD_NOT_ALLOWED", message: "Erlaubt ist GET." } });
   });
 
   it("answers an unknown path with 404 as JSON", async () => {

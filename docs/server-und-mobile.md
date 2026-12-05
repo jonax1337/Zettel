@@ -1,6 +1,6 @@
 # Zettel Server, Desktop als Client und Mobile-App: Plan
 
-Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Phase 3 läuft: 3.1 #266, von 3.2 TLS #270. Geprüft sind beide Phasen in der CI und unter Linux, am 2026-12-05 auch unter Windows (Abschnitt „Windows-Prüfung nach Phase 2“); der Start der Desktop-App unter macOS steht noch aus.
+Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Phase 3 läuft: 3.1 #266, 3.2 #270 und #271. Geprüft sind beide Phasen in der CI und unter Linux, am 2026-12-05 auch unter Windows (Abschnitt „Windows-Prüfung nach Phase 2“); der Start der Desktop-App unter macOS steht noch aus.
 
 ## Entschieden
 
@@ -270,7 +270,12 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 - Einmal-Code: acht Zeichen aus einem Alphabet ohne verwechselbare Zeichen, zehn Minuten gültig, einmal verwendbar, an eine Rolle gebunden.
 - QR-Inhalt: `zettel://pair?u=<Adresse>&c=<Code>&f=<SHA-256 des Zertifikats>`; `f` fehlt hinter einem Reverse Proxy. `f` ist SHA-256 über das DER des Zertifikats als 64 kleine Hex-Ziffern ohne Trenner; so zeigt ihn auch das Protokoll des Servers beim Start.
 - Token: 32 zufällige Bytes, im Kopf `Authorization: Bearer`. Gespeichert wird nur der Hash.
-- `state/devices.json`: Kennung, Name, Rolle, Plattform, angelegt, zuletzt gesehen, Token-Hash, gesperrt.
+- `state/devices.json`: Kennung, Name, Rolle, Plattform, angelegt, zuletzt gesehen, Token-Hash, gesperrt. Nur der laufende Server schreibt sie, jeweils ganz (Zwischendatei, dann umbenennen); „zuletzt gesehen“ höchstens alle zehn Minuten.
+- Für die Desktop-App (Rolle „Desktop“, nicht Teil der Mobile-API): `GET /api/v1/devices`, `POST /api/v1/devices/:id/lock` und `…/unlock` (das eigene Gerät lässt sich nicht sperren, 409), `POST /api/v1/pairing-codes` `{ role }` gegen Code, Ablauf, Adresse, Fingerabdruck und Link.
+- Jede Route nennt die Rollen, die sie aufrufen dürfen; ohne Eintrag darf es niemand. Ohne Token 401, gesperrtes Gerät 401 (`DEVICE_LOCKED`), falsche Rolle 403.
+- Fehlversuche (falscher Code, falsches oder gesperrtes Token): zehn je Adresse in 15 Minuten, danach 429 mit `Retry-After`. Ein gültiges Token kommt immer durch, damit Fehlversuche anderer an derselben Adresse keine gekoppelten Geräte aussperren. Hinter einem Proxy zählt der letzte Eintrag von `X-Forwarded-For`, mit eigenem Zertifikat die Verbindung; der Proxy muss die Adresse des Clients dort anhängen (nginx `$proxy_add_x_forwarded_for`, Caddy von sich aus), sonst teilen sich alle Clients beim Koppeln eine Grenze. JSON-Rümpfe höchstens 4 KB, auch ohne `Content-Length`.
+- Verwaltung: eigener Listener auf `127.0.0.1` (Vorgabe Port 8421, ein Proxy reicht ihn nicht weiter). Er prüft den `Host`-Kopf und verlangt für seine API den Schlüssel aus `state/admin.json` (bei jedem Start neu, nur für den Benutzer des Servers lesbar) im Kopf `X-Zettel-Admin`. `zettel-server admin --data <dir>` gibt die Adresse der Seite mit dem Schlüssel im Fragment aus, `zettel-server pair --data <dir> [--role phone|desktop]` den QR-Code im Terminal.
+- Adresse im Link: `--public-url` (hinter einem Proxy Pflicht, immer `https://`, ohne Pfad), sonst die Adresse, auf der der Server hört. Bei `0.0.0.0` rät der Server unter den Adressen der Maschine (192.168 vor 10 vor 172.16/12, nie 169.254) und nennt im Protokoll alle Kandidaten: Virtuelle Adapter von Hyper-V, WSL, Docker oder VPN sehen aus wie jedes andere Netz.
 - Auf dem Handy liegt das Token im Schlüsselspeicher des Systems (Keychain, Keystore), nicht in einer Datei der App.
 
 ### Datenverzeichnis des Servers
@@ -278,11 +283,11 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 ```
 <daten>/zettel.db
 <daten>/documents/{Rechnungen,Angebote,Mahnungen,Eingangsrechnungen,Eingang,Backups}
-<daten>/state/{devices.json,tls/,uploads/,pending_restore/}
+<daten>/state/{devices.json,admin.json,tls/,uploads/,pending_restore/}
 <daten>/cache/pdf-preview/
 ```
 
-Im Begleitbetrieb zeigen `--db` und `--documents` stattdessen auf die Dateien der lokalen Desktop-App; `state/` und `cache/` bleiben beim Server.
+Neue Ordner des Datenverzeichnisses gehören nur dem Benutzer des Servers: unter Linux und macOS Modus `0700`, unter Windows eine Zugriffsliste mit nur diesem Benutzer und SYSTEM. Ein vorhandener Ordner behält seine Rechte, außer `state/` mit Tokens, Verwaltungsschlüssel und TLS-Schlüssel: Den macht der Server bei jedem Start wieder privat. Im Begleitbetrieb zeigen `--db` und `--documents` stattdessen auf die Dateien der lokalen Desktop-App; `state/` und `cache/` bleiben beim Server.
 
 ### Ausgangskorb auf dem Handy
 
@@ -334,7 +339,7 @@ Reihenfolge 1.1, 1.2, 1.3, dann 1.4, dann 1.5 und 1.6. Phase 1 braucht nur S1 un
 | Nr. | Inhalt | Fertig, wenn |
 |---|---|---|
 | 3.1 | **Gerüst.** pnpm-Workspace, `server/` mit Vite-Build, Datenverzeichnis, Start von `zettel-host`, Migration beim Start, Schema-Prüfung, `GET /api/v1/meta`, Protokoll auf stdout. Keine Telemetrie. | `pnpm server:dev` startet gegen ein leeres Verzeichnis und legt eine aktuelle Datenbank an. **Erledigt:** PR #266. `zettel-server serve --data <dir> [--port] [--zettel-host]` legt das Datenverzeichnis an (neue Ordner unter Linux und macOS nur für den eigenen Benutzer), migriert über `zettel-host migrate`, lehnt ein anderes Schema als `CURRENT_DB_SCHEMA_VERSION` ab, startet `zettel-host serve` und hört bis 3.2 nur auf `127.0.0.1` (Port 8420). Neue Dateien sind `wal`; den Journal-Modus stellt der Server nie um. Der Build tauscht `$lib/host` mit Pfaden in `/`-Schreibweise, ein Test prüft am Bündel: ein Host, kein Tauri-Code (Gegenprobe ohne Tausch). Die Tests laufen auf einem Ersatz für `zettel-host` (`server/src/testing/fake-zettel-host.mjs`), weil der Frontend-Job kein Rust baut; die Ausgabe von `migrate` legt ein Rust-Test fest. Gegen den echten `zettel-host` lief `pnpm server:dev` unter Windows. Fund: Mit `@types/node` im Workspace löst Vitest Node-Typen auf, die Typprüfung der App kennt damit `node:`-Module. |
-| 3.2 | **TLS, Koppeln, Geräte, Rollen.** Eigenes Zertifikat oder Betrieb hinter Proxy, `zettel-server pair`, Verwaltungsseite auf `127.0.0.1`, Begrenzung von Fehlversuchen. | Tests: ohne Token 401, gesperrtes Gerät 401, Code nur einmal und nur zehn Minuten, Rolle „Handy“ erreicht nichts außerhalb der Mobile-API. **TLS erledigt:** PR #270. Standard ist HTTPS auf `--listen` (Vorgabe `0.0.0.0`); `zettel-host tls-cert` (rcgen mit `ring`) erzeugt beim ersten Start `state/tls/{cert,key}.pem`, ECDSA P-256, Schlüssel unter Unix `0600`, und ersetzt nie eine vorhandene Datei; fehlt eine der beiden, startet der Server nicht. `--behind-proxy` spricht HTTP nur auf `127.0.0.1`. Tests: HTTPS mit dem protokollierten Fingerabdruck, derselbe nach Neustart, kein Klartext, einzelne Datei abgelehnt. |
+| 3.2 | **TLS, Koppeln, Geräte, Rollen.** Eigenes Zertifikat oder Betrieb hinter Proxy, `zettel-server pair`, Verwaltungsseite auf `127.0.0.1`, Begrenzung von Fehlversuchen. | Tests: ohne Token 401, gesperrtes Gerät 401, Code nur einmal und nur zehn Minuten, Rolle „Handy“ erreicht nichts außerhalb der Mobile-API. **TLS erledigt:** PR #270. Standard ist HTTPS auf `--listen` (Vorgabe `0.0.0.0`); `zettel-host tls-cert` (rcgen mit `ring`) erzeugt beim ersten Start `state/tls/{cert,key}.pem`, ECDSA P-256, Schlüssel unter Unix `0600`, und ersetzt nie eine vorhandene Datei; fehlt eine der beiden, startet der Server nicht. `--behind-proxy` spricht HTTP nur auf `127.0.0.1`. Tests: HTTPS mit dem protokollierten Fingerabdruck, derselbe nach Neustart, kein Klartext, einzelne Datei abgelehnt. **Koppeln, Geräte, Rollen erledigt:** PR #271, Einzelheiten unter „Koppeln und Geräte“. Die vier Gates oben sind HTTP-Tests gegen echtes SQLite mit eingespeister Uhr; ein Test hält die Liste der geschützten Routen vollständig, das Desktop-Token ist die Gegenprobe zur Rolle. |
 | 3.3 | **Migration `client_ops`.** Fünf Sync-Punkte; `danger.ts` leert die Tabelle; sie fehlt im Betriebsprüfungs-Export und in den Audit-Triggern. | Die vorhandenen Wächter (Rust, `audit-log.test.ts`, CLI-Test) sind grün. |
 | 3.4 | **Mobile-API lesen.** `overview`, `projects`, `customers`, `invoices`, `time-entries`, `timer`, aufgebaut auf den vorhandenen Kern-Funktionen. | Tests auf HTTP-Ebene gegen echtes SQLite; „überfällig“ stimmt mit `overdue-count` überein. |
 | 3.5 | **Mobile-API schreiben.** `ops` und `receipts`; Eingangsordner über `zettel-host`. | Tests: derselbe Vorgang zweimal ergibt einen Eintrag; abgerechneter Eintrag wird mit 409 und Text abgelehnt; unzulässige Datei wird abgelehnt. |

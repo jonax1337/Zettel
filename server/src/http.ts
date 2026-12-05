@@ -1,28 +1,214 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { FailureLimiter } from "./attempts";
+import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
+import { displayCode, type PairingCodes } from "./pairing";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
+/** Largest JSON body the server reads; uploads get their own limit (3.5). */
+export const MAX_BODY_BYTES = 4096;
 
-type Reply = { status: number; body: unknown; headers?: Record<string, string> };
+export type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 
-const error = (status: number, code: string, message: string, headers?: Record<string, string>): Reply => ({
+export const error = (status: number, code: string, message: string, headers?: Record<string, string>): Reply => ({
   status,
   body: { error: { code, message } },
   headers,
 });
 
-function route(method: string, path: string): Reply {
-  if (path === "/api/v1/meta") {
-    // Without a token only the supported versions; name, version and role follow with devices (3.2).
-    if (method !== "GET") return error(405, "METHOD_NOT_ALLOWED", "Nur GET ist erlaubt.", { allow: "GET" });
-    return { status: 200, body: { apiVersions: API_VERSIONS } };
+/** A reply decided while reading the request (body too large, not JSON). */
+export class HttpError extends Error {
+  constructor(readonly reply: Reply) {
+    super(`HTTP ${reply.status}`);
   }
-  return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
+}
+
+export type ApiContext = {
+  devices: DeviceStore;
+  codes: PairingCodes;
+  limiter: FailureLimiter;
+  now: () => number;
+  log: Log;
+  server: { name: string; version: string };
+  /** What goes into a pairing link: the address devices use and the certificate's fingerprint (null behind a proxy). */
+  pairing: { address: string; fingerprint: string | null };
+  /** The address failed attempts are counted against. */
+  clientAddress: (req: IncomingMessage) => string;
+};
+
+/** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
+type Access = "public" | readonly Role[];
+type Call = { req: IncomingMessage; params: string[]; device: Device | null; ctx: ApiContext };
+type Route = { method: string; path: RegExp; access: Access; handle: (call: Call) => Reply | Promise<Reply> };
+
+const DESKTOP: readonly Role[] = ["desktop"];
+
+const tooManyAttempts = (wait: number) =>
+  error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
+
+/** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
+export function issueCode(ctx: ApiContext, role: Role) {
+  const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
+  const { address, fingerprint } = ctx.pairing;
+  const link = `zettel://pair?u=${encodeURIComponent(address)}&c=${code}${fingerprint ? `&f=${fingerprint}` : ""}`;
+  return { code: displayCode(code), role, expiresAt: new Date(expiresAt).toISOString(), address, fingerprint, link };
+}
+
+export function setDeviceLocked(ctx: ApiContext, id: string, locked: boolean): Reply {
+  const device = ctx.devices.setLocked(id, locked);
+  if (!device) return error(404, "DEVICE_NOT_FOUND", "Dieses Gerät gibt es nicht.");
+  ctx.log(`Gerät ${locked ? "gesperrt" : "entsperrt"}: ${device.name} (${device.id})`);
+  return { status: 200, body: { device } };
+}
+
+/**
+ * The body, at most MAX_BODY_BYTES. Past the limit it stops reading (pauses, so that the 413 still
+ * goes out; `connection: close` then ends the connection) instead of destroying the request.
+ */
+function readBody(req: IncomingMessage): Promise<Buffer> {
+  const tooLarge = () => new HttpError(error(413, "PAYLOAD_TOO_LARGE", "Die Anfrage ist zu groß.", { connection: "close" }));
+  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) {
+    req.pause();
+    return Promise.reject(tooLarge());
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= MAX_BODY_BYTES) {
+        chunks.push(chunk);
+        return;
+      }
+      req.off("data", onData);
+      req.pause();
+      reject(tooLarge());
+    };
+    req.on("data", onData);
+    req.once("end", () => resolve(Buffer.concat(chunks)));
+    req.once("error", reject);
+  });
+}
+
+/** Reads a JSON object of at most MAX_BODY_BYTES. */
+export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
+    throw new HttpError(error(415, "UNSUPPORTED_MEDIA_TYPE", "Erwartet wird JSON."));
+  }
+  const body = await readBody(req);
+  let value: unknown;
+  try {
+    value = JSON.parse(body.toString("utf8"));
+  } catch {
+    value = null;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new HttpError(error(400, "BAD_REQUEST", "Erwartet wird ein JSON-Objekt."));
+  }
+  return value as Record<string, unknown>;
+}
+
+async function pair({ req, ctx }: Call): Promise<Reply> {
+  // Checked here as well: a valid token passes the limit in authenticate(), and must not open unlimited code guessing.
+  const address = ctx.clientAddress(req);
+  const wait = ctx.limiter.retryAfter(address, ctx.now());
+  if (wait > 0) return tooManyAttempts(wait);
+  const body = await readJson(req);
+  const role = typeof body.code === "string" ? ctx.codes.redeem(body.code, ctx.now()) : null;
+  if (!role) {
+    ctx.limiter.fail(address, ctx.now());
+    return error(401, "PAIRING_FAILED", "Der Code ist ungültig, abgelaufen oder schon verwendet.");
+  }
+  const { device, token } = ctx.devices.add({ name: body.deviceName, role, platform: body.platform }, ctx.now());
+  ctx.log(`Gerät gekoppelt: ${device.name} (${device.role}, ${device.id})`);
+  return { status: 201, body: { token, deviceId: device.id, role } };
+}
+
+async function newCode({ req, ctx }: Call): Promise<Reply> {
+  const { role } = await readJson(req);
+  if (!isRole(role)) return error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.');
+  return { status: 201, body: issueCode(ctx, role) };
+}
+
+const ROUTES: Route[] = [
+  {
+    method: "GET",
+    path: /^\/api\/v1\/meta$/,
+    access: "public",
+    // Without a token only the versions; with one also name, version and the device's role.
+    handle: ({ device, ctx }) => ({
+      status: 200,
+      body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role } : { apiVersions: API_VERSIONS },
+    }),
+  },
+  { method: "POST", path: /^\/api\/v1\/pair$/, access: "public", handle: pair },
+  { method: "GET", path: /^\/api\/v1\/devices$/, access: DESKTOP, handle: ({ ctx }) => ({ status: 200, body: { devices: ctx.devices.list() } }) },
+  {
+    method: "POST",
+    path: /^\/api\/v1\/devices\/([\w-]+)\/(lock|unlock)$/,
+    access: DESKTOP,
+    handle: ({ ctx, device, params: [id, action] }) =>
+      // Locked out of its own settings, a desktop app could not undo it; the admin page still can.
+      device!.id === id && action === "lock"
+        ? error(409, "OWN_DEVICE", "Das eigene Gerät lässt sich nicht sperren.")
+        : setDeviceLocked(ctx, id, action === "lock"),
+  },
+  { method: "POST", path: /^\/api\/v1\/pairing-codes$/, access: DESKTOP, handle: newCode },
+];
+
+/** Who may call what, for the test that keeps the phone inside the Mobile API. */
+export const routeAccess = () => ROUTES.map(({ method, path, access }) => ({ method, path: path.source, access }));
+
+/** The bearer token of the request: none, or the device it belongs to (undefined for an unknown one). */
+function presentedToken(ctx: ApiContext, req: IncomingMessage): { presented: false } | { presented: true; device: Device | undefined } {
+  const header = req.headers.authorization;
+  if (header === undefined) return { presented: false };
+  const token = /^Bearer ([\w-]+)$/.exec(header)?.[1];
+  return { presented: true, device: token === undefined ? undefined : ctx.devices.byToken(token) };
+}
+
+/**
+ * The calling device, or the reply that turns the request away. A valid token passes the failure
+ * limit: the limit guards the eight-character codes and guessed tokens, and must not lock out paired
+ * devices that share an address with whoever failed (one proxy, one home network).
+ */
+function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device | null } | { reply: Reply } {
+  const token = presentedToken(ctx, req);
+  if (token.presented && token.device && !token.device.locked) return { device: token.device };
+  const address = ctx.clientAddress(req);
+  const wait = ctx.limiter.retryAfter(address, ctx.now());
+  if (wait > 0) return { reply: tooManyAttempts(wait) };
+  if (!token.presented) return { device: null };
+  ctx.limiter.fail(address, ctx.now());
+  return {
+    reply: token.device
+      ? error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.")
+      : error(401, "UNAUTHORIZED", "Das Token ist ungültig.", { "www-authenticate": "Bearer" }),
+  };
+}
+
+async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, path: string): Promise<Reply> {
+  const onPath = ROUTES.filter((route) => route.path.test(path));
+  if (onPath.length === 0) return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
+  const route = onPath.find((r) => r.method === method);
+  if (!route) {
+    const allowed = onPath.map((r) => r.method).join(", ");
+    return error(405, "METHOD_NOT_ALLOWED", `Erlaubt ist ${allowed}.`, { allow: allowed });
+  }
+  const auth = authenticate(ctx, req);
+  if ("reply" in auth) return auth.reply;
+  const { device } = auth;
+  if (route.access !== "public") {
+    if (!device) return error(401, "UNAUTHORIZED", "Dafür braucht es ein gekoppeltes Gerät.", { "www-authenticate": "Bearer" });
+    if (!route.access.includes(device.role)) return error(403, "FORBIDDEN", "Das darf ein Gerät dieser Rolle nicht.");
+  }
+  if (device) ctx.devices.seen(device, ctx.now());
+  return route.handle({ req, params: route.path.exec(path)!.slice(1), device, ctx });
 }
 
 /** The path of the request target, or null when it is none (`//`, `http://[`). */
-function requestPath(target: string | undefined): string | null {
+export function requestPath(target: string | undefined): string | null {
   try {
     return new URL(target ?? "/", "http://localhost").pathname;
   } catch {
@@ -30,18 +216,7 @@ function requestPath(target: string | undefined): string | null {
   }
 }
 
-/** Answers one request as JSON and logs method, path, status and duration (never the query or body). */
-export function handleRequest(req: IncomingMessage, res: ServerResponse, log: Log): void {
-  const started = performance.now();
-  const method = req.method ?? "GET";
-  const path = requestPath(req.url);
-  let reply: Reply;
-  try {
-    reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : route(method, path);
-  } catch (e) {
-    log(`Fehler bei ${method} ${path}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-    reply = error(500, "INTERNAL", "Interner Fehler des Servers.");
-  }
+export function send(res: ServerResponse, reply: Reply): void {
   res.writeHead(reply.status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
@@ -49,5 +224,28 @@ export function handleRequest(req: IncomingMessage, res: ServerResponse, log: Lo
     ...reply.headers,
   });
   res.end(JSON.stringify(reply.body));
-  log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);
+}
+
+/** Turns an exception into its reply: an HttpError as decided, anything else as 500 (logged). */
+export function replyForError(e: unknown, log: Log, what: string): Reply {
+  if (e instanceof HttpError) return e.reply;
+  log(`Fehler bei ${what}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  return error(500, "INTERNAL", "Interner Fehler des Servers.");
+}
+
+/** The device API: answers each request as JSON and logs method, path, status and duration (never query, body or token). */
+export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerResponse) => void {
+  return async (req, res) => {
+    const started = performance.now();
+    const method = req.method ?? "GET";
+    const path = requestPath(req.url);
+    let reply: Reply;
+    try {
+      reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await dispatch(ctx, req, method, path);
+    } catch (e) {
+      reply = replyForError(e, ctx.log, `${method} ${path}`);
+    }
+    send(res, reply);
+    ctx.log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);
+  };
 }

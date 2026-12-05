@@ -1,36 +1,51 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LISTEN, DEFAULT_PORT, parseServeArgs, USAGE } from "./args";
+import { DEFAULT_ADMIN_PORT } from "./admin";
+import { DEFAULT_LISTEN, DEFAULT_PORT, parseCommand, USAGE } from "./args";
 
-describe("parseServeArgs", () => {
-  it("serves HTTPS on all interfaces and port 8420 by default", () => {
-    expect(parseServeArgs(["serve", "--data", "/srv/zettel"])).toEqual({
+describe("parseCommand", () => {
+  it("serves HTTPS on all interfaces, port 8420 and the admin page on 8421 by default", () => {
+    expect(parseCommand(["serve", "--data", "/srv/zettel"])).toEqual({
+      command: "serve",
       dataDir: "/srv/zettel",
       port: DEFAULT_PORT,
+      adminPort: DEFAULT_ADMIN_PORT,
       transport: { kind: "tls", listen: DEFAULT_LISTEN },
+      publicUrl: undefined,
       zettelHost: undefined,
     });
-    expect([DEFAULT_PORT, DEFAULT_LISTEN]).toEqual([8420, "0.0.0.0"]);
+    expect([DEFAULT_PORT, DEFAULT_ADMIN_PORT, DEFAULT_LISTEN]).toEqual([8420, 8421, "0.0.0.0"]);
   });
 
-  it("takes an address, a port and the path of zettel-host", () => {
-    expect(parseServeArgs(["serve", "--data", "d", "--listen", "192.168.1.5", "--port", "9000", "--zettel-host", "/opt/zh"])).toEqual({
+  it("takes address, ports, public address and the path of zettel-host", () => {
+    const args = ["serve", "--data", "d", "--listen", "192.168.1.5", "--port", "9000", "--admin-port", "9001"];
+    expect(parseCommand([...args, "--public-url", "https://zettel.lan", "--zettel-host", "/opt/zh"])).toEqual({
+      command: "serve",
       dataDir: "d",
       port: 9000,
+      adminPort: 9001,
       transport: { kind: "tls", listen: "192.168.1.5" },
+      publicUrl: "https://zettel.lan",
       zettelHost: "/opt/zh",
     });
   });
 
   it("behind a proxy leaves the address to the server", () => {
-    expect(parseServeArgs(["serve", "--data", "d", "--behind-proxy"]).transport).toEqual({ kind: "proxy" });
-    expect(() => parseServeArgs(["serve", "--data", "d", "--behind-proxy", "--listen", "0.0.0.0"])).toThrow(
+    expect(parseCommand(["serve", "--data", "d", "--behind-proxy"])).toMatchObject({ transport: { kind: "proxy" } });
+    expect(() => parseCommand(["serve", "--data", "d", "--behind-proxy", "--listen", "0.0.0.0"])).toThrow(
       "--listen und --behind-proxy schließen sich aus",
     );
   });
 
+  it("pairs a phone unless told otherwise and opens the admin page", () => {
+    expect(parseCommand(["pair", "--data", "d"])).toEqual({ command: "pair", dataDir: "d", role: "phone" });
+    expect(parseCommand(["pair", "--data", "d", "--role", "desktop"])).toEqual({ command: "pair", dataDir: "d", role: "desktop" });
+    expect(() => parseCommand(["pair", "--data", "d", "--role", "admin"])).toThrow("Unbekannte Rolle: admin");
+    expect(parseCommand(["admin", "--data", "d"])).toEqual({ command: "admin", dataDir: "d" });
+  });
+
   it("refuses a missing data directory, another command and an invalid port", () => {
-    expect(() => parseServeArgs(["serve"])).toThrow(USAGE);
-    expect(() => parseServeArgs(["start", "--data", "d"])).toThrow(USAGE);
-    expect(() => parseServeArgs(["serve", "--data", "d", "--port", "70000"])).toThrow("Ungültiger Port: 70000");
+    expect(() => parseCommand(["serve"])).toThrow(USAGE);
+    expect(() => parseCommand(["start", "--data", "d"])).toThrow(USAGE);
+    expect(() => parseCommand(["serve", "--data", "d", "--port", "70000"])).toThrow("Ungültiger Port: 70000");
   });
 });
