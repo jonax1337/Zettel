@@ -21,14 +21,23 @@ function route(method: string, path: string): Reply {
   return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
 }
 
+/** The path of the request target, or null when it is none (`//`, `http://[`). */
+function requestPath(target: string | undefined): string | null {
+  try {
+    return new URL(target ?? "/", "http://localhost").pathname;
+  } catch {
+    return null;
+  }
+}
+
 /** Answers one request as JSON and logs method, path, status and duration (never the query or body). */
 export function handleRequest(req: IncomingMessage, res: ServerResponse, log: Log): void {
   const started = performance.now();
   const method = req.method ?? "GET";
-  const path = new URL(req.url ?? "/", "http://localhost").pathname;
+  const path = requestPath(req.url);
   let reply: Reply;
   try {
-    reply = route(method, path);
+    reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : route(method, path);
   } catch (e) {
     log(`Fehler bei ${method} ${path}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
     reply = error(500, "INTERNAL", "Interner Fehler des Servers.");
@@ -40,5 +49,5 @@ export function handleRequest(req: IncomingMessage, res: ServerResponse, log: Lo
     ...reply.headers,
   });
   res.end(JSON.stringify(reply.body));
-  log(`${method} ${path} ${reply.status} ${Math.round(performance.now() - started)} ms`);
+  log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);
 }

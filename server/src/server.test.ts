@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { request } from "node:http";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -103,6 +104,21 @@ describe("HTTP", () => {
 
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: { code: "NOT_FOUND", message: "Diesen Endpunkt gibt es nicht." } });
+  });
+
+  it("answers a request target it cannot parse with 400 and keeps running", async () => {
+    // `//` is no valid path for new URL(); thrown in the handler it would end the process.
+    const status = await new Promise<number>((resolve, reject) => {
+      request({ host: LISTEN_ADDRESS, port: server!.port, path: "//" }, (res) => {
+        res.resume();
+        resolve(res.statusCode!);
+      })
+        .on("error", reject)
+        .end();
+    });
+
+    expect(status).toBe(400);
+    expect((await get("/api/v1/meta")).status).toBe(200);
   });
 
   it("logs method, path, status and duration, but not the query", async () => {
