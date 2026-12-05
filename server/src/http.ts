@@ -1,30 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
+import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
 import { displayCode, type PairingCodes } from "./pairing";
+import { error, HttpError, type Reply } from "./reply";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
 /** Largest JSON body the server reads; uploads get their own limit (3.5). */
 export const MAX_BODY_BYTES = 4096;
 
-export type Reply = { status: number; body: unknown; headers?: Record<string, string> };
-
-export const error = (status: number, code: string, message: string, headers?: Record<string, string>): Reply => ({
-  status,
-  body: { error: { code, message } },
-  headers,
-});
-
-/** A reply decided while reading the request (body too large, not JSON). */
-export class HttpError extends Error {
-  constructor(readonly reply: Reply) {
-    super(`HTTP ${reply.status}`);
-  }
-}
-
 export type ApiContext = {
+  /** The core's database calls, one transaction each. */
+  core: CallQueue;
   devices: DeviceStore;
   codes: PairingCodes;
   limiter: FailureLimiter;
@@ -39,10 +29,12 @@ export type ApiContext = {
 
 /** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
 type Access = "public" | readonly Role[];
-type Call = { req: IncomingMessage; params: string[]; device: Device | null; ctx: ApiContext };
+type Call = { req: IncomingMessage; params: string[]; query: URLSearchParams; device: Device | null; ctx: ApiContext };
 type Route = { method: string; path: RegExp; access: Access; handle: (call: Call) => Reply | Promise<Reply> };
 
 const DESKTOP: readonly Role[] = ["desktop"];
+/** The Mobile API: for the phone, and a desktop app may read the same. */
+const MOBILE: readonly Role[] = ["phone", "desktop"];
 
 const tooManyAttempts = (wait: number) =>
   error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
@@ -155,6 +147,13 @@ const ROUTES: Route[] = [
         : setDeviceLocked(ctx, id, action === "lock"),
   },
   { method: "POST", path: /^\/api\/v1\/pairing-codes$/, access: DESKTOP, handle: newCode },
+  { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
+  { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },
+  { method: "GET", path: /^\/api\/v1\/customers$/, access: MOBILE, handle: ({ ctx }) => customers(ctx.core) },
+  { method: "GET", path: /^\/api\/v1\/customers\/(\d+)$/, access: MOBILE, handle: ({ ctx, params: [id] }) => customer(ctx.core, Number(id)) },
+  { method: "GET", path: /^\/api\/v1\/invoices$/, access: MOBILE, handle: ({ ctx, query }) => invoices(ctx.core, query) },
+  { method: "GET", path: /^\/api\/v1\/time-entries$/, access: MOBILE, handle: ({ ctx, query }) => timeEntries(ctx.core, query) },
+  { method: "GET", path: /^\/api\/v1\/timer$/, access: MOBILE, handle: ({ ctx }) => timer(ctx.core) },
 ];
 
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */
@@ -188,7 +187,8 @@ function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device |
   };
 }
 
-async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, path: string): Promise<Reply> {
+async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, url: URL): Promise<Reply> {
+  const path = url.pathname;
   const onPath = ROUTES.filter((route) => route.path.test(path));
   if (onPath.length === 0) return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
   const route = onPath.find((r) => r.method === method);
@@ -204,17 +204,19 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, p
     if (!route.access.includes(device.role)) return error(403, "FORBIDDEN", "Das darf ein Gerät dieser Rolle nicht.");
   }
   if (device) ctx.devices.seen(device, ctx.now());
-  return route.handle({ req, params: route.path.exec(path)!.slice(1), device, ctx });
+  return route.handle({ req, params: route.path.exec(path)!.slice(1), query: url.searchParams, device, ctx });
 }
 
-/** The path of the request target, or null when it is none (`//`, `http://[`). */
-export function requestPath(target: string | undefined): string | null {
+/** The request target as URL, or null when it is none (`//`, `http://[`). */
+function requestUrl(target: string | undefined): URL | null {
   try {
-    return new URL(target ?? "/", "http://localhost").pathname;
+    return new URL(target ?? "/", "http://localhost");
   } catch {
     return null;
   }
 }
+
+export const requestPath = (target: string | undefined): string | null => requestUrl(target)?.pathname ?? null;
 
 export function send(res: ServerResponse, reply: Reply): void {
   res.writeHead(reply.status, {
@@ -238,10 +240,11 @@ export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerRe
   return async (req, res) => {
     const started = performance.now();
     const method = req.method ?? "GET";
-    const path = requestPath(req.url);
+    const url = requestUrl(req.url);
+    const path = url?.pathname ?? null;
     let reply: Reply;
     try {
-      reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await dispatch(ctx, req, method, path);
+      reply = url === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await dispatch(ctx, req, method, url);
     } catch (e) {
       reply = replyForError(e, ctx.log, `${method} ${path}`);
     }

@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { renderSVG } from "uqr";
 import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE } from "./admin-page";
 import { isRole } from "./devices";
-import { error, issueCode, readJson, replyForError, requestPath, send, setDeviceLocked, type ApiContext, type Reply } from "./http";
+import { issueCode, readJson, replyForError, requestPath, send, setDeviceLocked, type ApiContext } from "./http";
+import { error, type Reply } from "./reply";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
 export const ADMIN_ADDRESS = "127.0.0.1";

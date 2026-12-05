@@ -1,6 +1,6 @@
 /**
  * The db layer on Node (`node:sqlite`), for the Zettel Server: a driver for `client.ts` against a
- * database file, and the rule "one call, one transaction" (`createCallRunner`). The desktop app never
+ * database file, and the rule "one call, one transaction" (`createCallQueue`). The desktop app never
  * loads this file; it uses `driver-tauri.ts`.
  *
  * Settings follow what the desktop app's SQL plugin gets from sqlx (spike S1), so both can write the
@@ -65,27 +65,40 @@ export function nodeDriver(db: Pick<NodeDatabase, "prepare">): DbDriver {
 export type CallRunner = <T>(call: () => Promise<T>) => Promise<T>;
 
 /**
- * Runs core calls one after another, each in `BEGIN IMMEDIATE … COMMIT`: a call that fails leaves
- * nothing behind (ROLLBACK), and no other call's statements run in between. `BEGIN IMMEDIATE` takes
- * the write lock up front, so a second writer makes it wait (up to the busy timeout) instead of failing
- * halfway through the call.
+ * Core calls on one connection, run one after another, each in its own transaction, so that no other
+ * call's statements run in between (core functions await between statements) and a call that fails
+ * leaves nothing behind (ROLLBACK).
+ *
+ * `write` begins with `BEGIN IMMEDIATE`, which takes the write lock up front: a second writer makes it
+ * wait (up to the busy timeout) instead of failing halfway through the call. `read` takes no write
+ * lock, so it does not hold up the desktop app on the same file, and runs with `query_only`, so a read
+ * that tries to write fails instead of writing outside the write lock.
  */
-export function createCallRunner(db: NodeDatabase): CallRunner {
+export type CallQueue = { write: CallRunner; read: CallRunner };
+
+type Transaction = { begin: string; end: string };
+
+const WRITE: Transaction = { begin: "BEGIN IMMEDIATE", end: "" };
+const READ: Transaction = { begin: "BEGIN; PRAGMA query_only = ON", end: "PRAGMA query_only = OFF" };
+
+export function createCallQueue(db: NodeDatabase): CallQueue {
   let queue: Promise<unknown> = Promise.resolve();
-  return <T>(call: () => Promise<T>): Promise<T> => {
+  const enqueue = <T>(call: () => Promise<T>, transaction: Transaction): Promise<T> => {
     const next = queue.then(async () => {
-      db.exec("BEGIN IMMEDIATE");
+      db.exec(transaction.begin);
       try {
         const result = await call();
+        db.exec(transaction.end);
         db.exec("COMMIT");
         return result;
       } catch (e) {
         // A failed COMMIT (deferred constraint) leaves the transaction open, so this covers it too.
-        db.exec("ROLLBACK");
+        db.exec(`${transaction.end}; ROLLBACK`);
         throw e;
       }
     });
     queue = next.catch(() => undefined);
     return next;
   };
+  return { write: (call) => enqueue(call, WRITE), read: (call) => enqueue(call, READ) };
 }

@@ -4,11 +4,12 @@
 //   fake-zettel-host.mjs tls-cert <dir>
 // migrate applies the app's migration files (src/lib/db/migrations) and prints zettel-host's report line;
 // "stale" leaves out the newest one, "fail" fails as zettel-host does (message on stderr, exit 1).
-// serve answers get_documents_root, exits on "exit_now", and reports any other command as unknown.
+// serve answers get_documents_root and list_inbox (the files directly in documents/Eingang, without
+// zettel-host's check of extensions), exits on "exit_now", and reports any other command as unknown.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -36,13 +37,30 @@ function migrate(path) {
   console.log(JSON.stringify({ success: true, applied, latest: wanted }));
 }
 
+function listInbox(dataDir) {
+  const dir = join(dataDir, "documents", "Eingang");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const path = join(dir, entry.name);
+      const { size, mtimeMs } = statSync(path);
+      return { path, name: entry.name, size, modifiedUnix: Math.floor(mtimeMs / 1000) };
+    });
+}
+
+const ANSWERS = {
+  get_documents_root: (dataDir) => join(dataDir, "documents"),
+  list_inbox: listInbox,
+};
+
 function serve(dataDir) {
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
     const response =
-      command === "get_documents_root"
-        ? { id, success: true, result: join(dataDir, "documents") }
+      command in ANSWERS
+        ? { id, success: true, result: ANSWERS[command](dataDir) }
         : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
     process.stdout.write(`${JSON.stringify(response)}\n`);
   });

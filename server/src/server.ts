@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { host } from "$lib/host";
-import { openNodeDatabase, type NodeDatabase } from "$lib/db/driver-node";
+import { setDbDriver } from "$lib/db/client";
+import { createCallQueue, nodeDriver, openNodeDatabase, type NodeDatabase } from "$lib/db/driver-node";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
 import { guessNetworkAddress } from "./addresses";
@@ -155,37 +156,45 @@ async function createListener(options: ServerOptions, tlsDir: string, handler: (
 
 /**
  * Starts the server on its data directory: migrates the database through `zettel-host` (the journal
- * mode stays what the file has; a new file comes out as `wal`), checks the schema, starts
- * `zettel-host serve` for the host commands and listens, with TLS or behind a proxy.
+ * mode stays what the file has; a new file comes out as `wal`), checks the schema, connects the core
+ * to it, starts `zettel-host serve` for the host commands and listens, with TLS or behind a proxy.
  */
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const { log } = options;
   const now = options.now ?? Date.now;
   const dir = prepareDataDir(options.dataDir);
   const publicUrl = checkedPublicUrl(options);
-  const pairing = { address: "", fingerprint: null as string | null };
-  const ctx: ApiContext = {
-    devices: DeviceStore.open(join(dir.state, "devices.json")),
-    codes: new PairingCodes(),
-    limiter: new FailureLimiter(),
-    now,
-    log,
-    server: { name: hostname(), version },
-    pairing,
-    clientAddress: clientAddressFor(options.transport),
-  };
-  const listener = await createListener(options, dir.tls, createApi(ctx));
-  const { server } = listener;
-  pairing.fingerprint = listener.fingerprint;
 
   const { applied, latest } = await migrateDatabase(options.zettelHost, dir.database);
   log(applied.length > 0 ? `Datenbank auf Schema ${latest} gebracht (${applied.length} Migrationen).` : `Datenbank aktuell (Schema ${latest}).`);
   const db = openCurrentDatabase(dir.database);
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
+  setDbDriver(nodeDriver(db));
+  const closeDatabase = () => {
+    setDbDriver(null);
+    db.close();
+  };
 
-  const hostProcess = HostProcess.start(options.zettelHost, dir.root);
-  useHostProcess(hostProcess);
+  let hostProcess: HostProcess | null = null;
   try {
+    const pairing = { address: "", fingerprint: null as string | null };
+    const ctx: ApiContext = {
+      core: createCallQueue(db),
+      devices: DeviceStore.open(join(dir.state, "devices.json")),
+      codes: new PairingCodes(),
+      limiter: new FailureLimiter(),
+      now,
+      log,
+      server: { name: hostname(), version },
+      pairing,
+      clientAddress: clientAddressFor(options.transport),
+    };
+    const listener = await createListener(options, dir.tls, createApi(ctx));
+    const { server } = listener;
+    pairing.fingerprint = listener.fingerprint;
+
+    hostProcess = HostProcess.start(options.zettelHost, dir.root);
+    useHostProcess(hostProcess);
     log(`Dokumente: ${await host.call("get_documents_root")}`);
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
@@ -201,6 +210,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         : `Adresse für Geräte: ${pairing.address}`,
     );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
+    const running = hostProcess;
     return {
       port,
       adminPort: admin.port,
@@ -210,14 +220,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         await admin.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         useHostProcess(null);
-        await hostProcess.stop();
-        db.close();
+        await running.stop();
+        closeDatabase();
       },
     };
   } catch (e) {
     useHostProcess(null);
-    await hostProcess.stop();
-    db.close();
+    await hostProcess?.stop();
+    closeDatabase();
     throw e;
   }
 }

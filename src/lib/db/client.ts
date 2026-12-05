@@ -15,7 +15,8 @@ export type DbDriver = {
 
 let driver: DbDriver | null = null;
 
-export function setDbDriver(next: DbDriver): void {
+/** `null` disconnects, so that a later call fails instead of reaching a closed database. */
+export function setDbDriver(next: DbDriver | null): void {
   driver = next;
 }
 

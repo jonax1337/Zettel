@@ -5,7 +5,7 @@ import { setDbDriver } from "./client";
 import {
   bindValue,
   BUSY_TIMEOUT_MS,
-  createCallRunner,
+  createCallQueue,
   nodeDriver,
   openNodeDatabase,
   type NodeDatabase,
@@ -91,10 +91,10 @@ describe("nodeDriver", () => {
   });
 });
 
-describe("createCallRunner", () => {
+describe("createCallQueue", () => {
   it("runs the real db layer, one transaction per call", async () => {
     const db = connect();
-    const run = createCallRunner(db);
+    const run = createCallQueue(db).write;
     setDbDriver(nodeDriver(db));
 
     const id = await run(() => createInvoice(FORM));
@@ -106,7 +106,7 @@ describe("createCallRunner", () => {
 
   it("leaves nothing behind when a call fails halfway", async () => {
     const db = connect();
-    const run = createCallRunner(db);
+    const run = createCallQueue(db).write;
     const driver = nodeDriver(db);
 
     const failing = run(async () => {
@@ -120,7 +120,7 @@ describe("createCallRunner", () => {
 
   it("rolls back a call whose COMMIT fails", async () => {
     const db = connect();
-    const run = createCallRunner(db);
+    const run = createCallQueue(db).write;
 
     const failing = run(async () => {
       db.exec("PRAGMA defer_foreign_keys = ON");
@@ -134,7 +134,7 @@ describe("createCallRunner", () => {
 
   it("runs calls one after another, even when they are started together", async () => {
     const db = connect();
-    const run = createCallRunner(db);
+    const run = createCallQueue(db).write;
     const order: string[] = [];
     const call = (name: string) => async () => {
       order.push(`${name} start`);
@@ -149,7 +149,7 @@ describe("createCallRunner", () => {
 
   it("waits for a second writer and gives up after the busy timeout", async () => {
     const app = connect();
-    const run = createCallRunner(connect({ timeoutMs: 200 }));
+    const run = createCallQueue(connect({ timeoutMs: 200 })).write;
     app.exec("BEGIN IMMEDIATE");
 
     const started = Date.now();
@@ -158,5 +158,57 @@ describe("createCallRunner", () => {
 
     app.exec("COMMIT");
     expect(await run(async () => "after the app")).toBe("after the app");
+  });
+
+  it("reads without the write lock: in WAL mode another writer gets through, and the read keeps its snapshot", async () => {
+    const app = connect({ timeoutMs: 200 });
+    app.exec("PRAGMA journal_mode = WAL");
+    const db = connect();
+    const { read } = createCallQueue(db);
+    const count = () => nodeDriver(db).select<{ n: number }>("SELECT COUNT(*) AS n FROM customers", []);
+
+    const seen = await read(async () => {
+      const before = await count();
+      // Under BEGIN IMMEDIATE this would wait for the write lock and fail after 200 ms.
+      app.exec("INSERT INTO customers (customer_number, name) VALUES ('K-0002', 'Beta')");
+      return [before, await count()];
+    });
+
+    expect(seen).toEqual([[{ n: 1 }], [{ n: 1 }]]);
+    expect(one(app, "SELECT COUNT(*) AS n FROM customers")).toEqual({ n: 2 });
+  });
+
+  it("refuses a write inside a read and leaves the connection writable afterwards", async () => {
+    const db = connect();
+    const { read, write } = createCallQueue(db);
+    const driver = nodeDriver(db);
+
+    const writing = read(() => driver.execute("INSERT INTO customers (customer_number, name) VALUES ('K-0002', 'Beta')", []));
+
+    await expect(writing).rejects.toThrow(/readonly|read-only/i);
+    await write(() => driver.execute("INSERT INTO customers (customer_number, name) VALUES ('K-0003', 'Gamma')", []));
+    expect(one(db, "SELECT COUNT(*) AS n FROM customers")).toEqual({ n: 2 });
+  });
+
+  it("runs a read only after the write before it, never in the middle", async () => {
+    const db = connect();
+    const { read, write } = createCallQueue(db);
+    const driver = nodeDriver(db);
+    const count = () => driver.select<{ n: number }>("SELECT COUNT(*) AS n FROM customers", []);
+
+    let inserted!: () => void;
+    const insertedSignal = new Promise<void>((resolve) => (inserted = resolve));
+
+    const writing = write(async () => {
+      await driver.execute("INSERT INTO customers (customer_number, name) VALUES ('K-0002', 'Beta')", []);
+      inserted();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      throw new Error("Abbruch");
+    });
+    await insertedSignal;
+    const seen = await read(count);
+
+    await expect(writing).rejects.toThrow("Abbruch");
+    expect(seen).toEqual([{ n: 1 }]);
   });
 });
