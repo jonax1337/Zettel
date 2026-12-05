@@ -2,7 +2,7 @@
   "bundle": {
     "resources": {
       "../sidecar/dist/zettel-sidecar": "sidecar",
-      "../cli/dist": "cli",
+      "../cli/dist/zettel-cli": "cli",
       "../tools/kosit-validator": "kosit-validator",
       "../tools/jre": "jre",
       "../tools/eric": "eric"

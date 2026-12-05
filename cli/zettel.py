@@ -472,9 +472,8 @@ def resolve_sidecar() -> tuple[str | None, str | None]:
                 return str(p), None
             return str(p), str(_find_main_py())
     if getattr(sys, "frozen", False):
-        # Installed CLI: <install>/cli/zettel-cli(.exe) next to <install>/sidecar/, and only there. In a onefile
-        # binary __file__ lies in the unpack dir (/tmp/_MEI…), so the repo paths below would point into a temp
-        # dir other users can write to.
+        # Installed CLI: <install>/cli/zettel-cli(.exe) next to <install>/sidecar/, and only there. Frozen,
+        # __file__ lies inside the bundle (cli/_internal/), so the repo paths below would point at nothing real.
         name = "zettel-sidecar.exe" if sys.platform == "win32" else "zettel-sidecar"
         sibling = Path(sys.executable).resolve().parent.parent / "sidecar" / name
         return (str(sibling), None) if sibling.is_file() else (None, None)

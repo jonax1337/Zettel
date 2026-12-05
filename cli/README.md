@@ -123,7 +123,7 @@ Der CLI repliziert bewusst die App-Logik aus `src/lib/db/{invoices,offers,remind
   installierte App, `sidecar/.venv` im Repo. `ZETTEL_SIDECAR` nimmt das Sidecar-Binary oder einen
   Python-Interpreter (Dateiname beginnt mit `python`), der dann `sidecar/main.py` ausführt. Die installierte
   `zettel-cli` nimmt nur `ZETTEL_SIDECAR` (als Binary) oder den Sidecar ihrer Installation (`../sidecar/`),
-  nie Repo-Pfade: das onefile-Binary entpackt sich nach `/tmp`, Pfade relativ dazu wären fremd beschreibbar
+  nie Repo-Pfade: `__file__` liegt in der gebauten CLI in `cli/_internal/`, Repo-Pfade relativ dazu gibt es dort nicht
 
 Bei Änderungen an der App-Logik (Migrationen, Payload-Format) müssen beide
 Stellen angefasst werden.
