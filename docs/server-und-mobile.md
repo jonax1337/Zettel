@@ -1,6 +1,6 @@
 # Zettel Server, Desktop als Client und Mobile-App: Plan
 
-Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Geprüft sind beide Phasen in der CI und unter Linux; der Build und der Start der Desktop-App unter Windows und macOS stehen noch aus und kommen vor Phase 3.
+Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Geprüft sind beide Phasen in der CI und unter Linux, am 2026-12-05 auch unter Windows (Abschnitt „Windows-Prüfung nach Phase 2“); der Start der Desktop-App unter macOS steht noch aus.
 
 ## Entschieden
 
@@ -392,3 +392,14 @@ Gelaufen am 2026-12-05 in einem Linux-Container (x86_64, vier Kerne), Node 22.23
 Die Datei ist fast genau das Node-Programm (das Bündel macht 0,6 MB aus); gepackt sind es unter Linux 41,6 MB (gzip -9) bzw. 28,6 MB (xz). Funde: Auf Windows lag der `host.ts`-Ersatz zuerst zweimal im Bündel, weil Vite Pfade mit `\` und `/` als zwei Module zählt; `server/` muss den Tausch mit normalisierten Pfaden machen (in 3.x). `postject` macht die Authenticode-Signatur von `node.exe` ungültig („signature seems corrupted“) und auf macOS bleibt nur eine Ad-hoc-Signatur: Für die Auslieferung muss die Datei unter Windows neu signiert (oder als unsigniert mit SmartScreen-Hinweis ausgeliefert) und unter macOS mit Developer ID signiert und notarisiert werden; ein Start nach Download (Gatekeeper, SmartScreen) ist nicht geprüft, nur auf den Runnern. Nicht geprüft: Container-Image und macOS Intel. **Was sich ändert:** nichts an den Entscheidungen; 3.7 nimmt die Signatur der Server-Datei auf beiden Systemen in seine Schritte auf, und `server/` setzt Node 24 voraus (CI läuft schon darauf).
 
 Phase 1 braucht S1 und S2; beide sind bestanden.
+
+## Windows-Prüfung nach Phase 2
+
+Am 2026-12-05 auf Windows 11 (Node 26, Rust stable) mit `release/v0.30` nach #261. Geprüft:
+
+- **Build:** `pnpm tauri:build` baut Sidecar, CLI, App und den NSIS-Installer. Lokal scheitern nur zwei bekannte Schritte: MSI kann keine Version mit `-rc`, und ohne `TAURI_SIGNING_PRIVATE_KEY` entstehen keine Update-Signaturen.
+- **Start mit echten Daten:** Die Release-App lief mit dem echten Identifier gegen Kopien der Datenbanken des Maintainers (Mandant mit Schema 51 und Journal `delete`, Standard-DB mit `wal`); die Originale blieben unberührt. Migrationen 52 und 53 liefen über die Registrierung in `zettel-core`, die Zeilen 1 bis 51 in `_sqlx_migrations` blieben byte-gleich, `integrity_check` und Fremdschlüssel ok, die Siegelkette intakt. Die Mandanten-Auflösung über den festen Identifier (`active_custom_db_url_static`) und den Dokumente-Ordner (OneDrive) stimmt. Alle 45 Routen laden ohne Fehler in der Konsole, das Blatt rendert, PDF-Vorschau, Validator, ERiC-Status und CLI-Pfad antworten.
+- **Dev-Modus:** `pnpm tauri dev` (eigener Identifier) mit PDF erzeugen, PDF-Versionen, KoSIT-Prüfung, Eingangsordner, Beleg-, Vorgangs- und Protokoll-Import, ZUGFeRD-Auslesen und Wechselkurs über `host.call`.
+- **Suite:** `pnpm check`, `pnpm test` (gleiche Zahlen wie die Linux-CI, `transport` mit 59 Dateien), `cargo fmt`, `clippy`, `cargo test --workspace`, `pytest`. Jede Wächter-Regel einmal gebrochen: Der zuständige Test schlägt an.
+
+Funde und Korrekturen: Die Testbinaries der App scheiterten mit `STATUS_ENTRYPOINT_NOT_FOUND` (Mock-Laufzeit aus 2.3 braucht Common Controls v6, jetzt per Manifest für alle Ziele), der Wächter gegen synchrone Kern-Exporte war unter Windows wirkungslos (Pfade mit `\` gegen `/`), ein Test von `zettel-host` verglich Pfade mit `/` (alle drei #262). Unabhängig von Phase 1 und 2: Der eingefrorene Sidecar brauchte unter Windows 30 bis 40 Sekunden je Aufruf, weil Windows die exe bei jedem Modul-Import neu prüfte (#263). Die CI läuft nur unter Linux und sieht solche Fehler nicht.
