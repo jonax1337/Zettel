@@ -20,6 +20,11 @@ export function openPreviewPdf(path: string): Promise<void> {
   return device.call("open_pdf_preview", { path });
 }
 
+/** Removes every preview file, e.g. after "Daten löschen" wiped the drafts they show. */
+export function discardPdfPreviews(): Promise<void> {
+  return host.call("discard_pdf_previews");
+}
+
 export const SETTINGS_MISSING_MESSAGE =
   "Die Einstellungen sind noch nicht angelegt. Bitte zuerst die Firmendaten unter Einstellungen erfassen.";
 

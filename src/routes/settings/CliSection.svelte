@@ -1,14 +1,14 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { device } from "$lib/device/commands";
+  import { cliPath as installedCliPath } from "$lib/device/cli";
   import { Button, toast, FormSection } from "$lib/ui";
   import { Copy } from "$lib/brand-icons";
 
   let cliPath = $state<string | null>(null);
 
   onMount(async () => {
-    cliPath = await device.call("cli_path").catch(() => null);
+    cliPath = await installedCliPath().catch(() => null);
   });
 
   async function copyPath() {

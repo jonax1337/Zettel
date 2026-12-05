@@ -1,4 +1,6 @@
-import { device } from "./commands";
+import { device, type TenantEntry } from "./commands";
+
+export type { TenantEntry };
 
 // Must match a migration registration in lib.rs byte-for-byte.
 export const PRODUCTION_DB_URL = "sqlite:zettel.db";
@@ -20,4 +22,52 @@ export async function activeDbUrl(): Promise<string> {
     console.warn("get_active_db_url fehlgeschlagen, falle auf Sandbox-Flag zurück:", e);
     return (await isSandboxActive()) ? SANDBOX_DB_URL : PRODUCTION_DB_URL;
   }
+}
+
+/**
+ * Identifies the open data set (sandbox or one tenant) for what this computer remembers per data
+ * set in `localStorage`: recent searches, the last DATEV export, the dismissed onboarding.
+ * Rejects when the app cannot tell; callers then keep nothing.
+ */
+export function dataSetKey(): Promise<string> {
+  return device.call("get_active_db_url");
+}
+
+/** Reads the sandbox flag afresh; unlike `isSandboxActive` it reports a failure instead of assuming no sandbox. */
+export function readSandboxFlag(): Promise<boolean> {
+  return device.call("is_sandbox");
+}
+
+/** Takes effect after a restart (`relaunchApp`). */
+export function setSandbox(enabled: boolean): Promise<void> {
+  return device.call("set_sandbox", { enabled });
+}
+
+export function listTenants(): Promise<TenantEntry[]> {
+  return device.call("list_tenants");
+}
+
+/** Registers an existing or new database file as a tenant; returns its id. */
+export function addTenant(label: string, path: string): Promise<string> {
+  return device.call("add_tenant", { label, path });
+}
+
+/** Takes effect after a restart (`relaunchApp`). */
+export function setActiveTenant(id: string): Promise<void> {
+  return device.call("set_active_tenant", { id });
+}
+
+/** Points the active tenant at a copy of its database at `path` (see `writeDatabaseCopy`). */
+export function relocateActiveTenant(path: string, label: string): Promise<void> {
+  return device.call("relocate_active_tenant", { path, label });
+}
+
+/** Forgets the tenant; its database file stays where it is. */
+export function removeTenant(id: string): Promise<void> {
+  return device.call("remove_tenant", { id });
+}
+
+/** Opens the Eingang folder of the open data set in the file manager; it is created on first use. */
+export function openInboxFolder(): Promise<void> {
+  return device.call("open_inbox_folder");
 }

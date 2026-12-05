@@ -1,8 +1,13 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { open, save } from "$lib/device/dialog";
-  import { host } from "$lib/host";
-  import { writeBackupZip, writeSafetyBackup } from "$lib/utils/backup";
+  import {
+    applyPendingPartialRestore,
+    discardPendingRestore,
+    stageRestore as stageBackup,
+    writeBackupZip,
+    writeSafetyBackup,
+  } from "$lib/utils/backup";
   import { relaunchApp } from "$lib/device/relaunch";
   import { Button, Input, Label, Card, ConfirmDialog, toast, PERSISTENT_TOAST, FormSection, CheckField, Field, Segmented } from "$lib/ui";
   import { Download, Upload } from "$lib/brand-icons";
@@ -71,11 +76,7 @@
   }
 
   function stageRestore(sourceZip: string) {
-    return host.call("stage_restore", {
-      sourceZip,
-      sections: restoreSections(restoreScope),
-      password: restorePassword || null,
-    });
+    return stageBackup(sourceZip, restoreSections(restoreScope), restorePassword || null);
   }
 
   async function attemptRestore(restore: () => Promise<void>): Promise<RestoreOutcome> {
@@ -119,10 +120,10 @@
       try {
         safetyBackup = await writeSafetyBackup(SAFETY_BACKUP_PREFIX);
       } catch (e) {
-        await host.call("discard_pending_restore");
+        await discardPendingRestore();
         throw new Error(`Sicherheits-Backup fehlgeschlagen, nichts wurde verändert: ${errorMessage(e)}`);
       }
-      await host.call("apply_pending_partial_restore");
+      await applyPendingPartialRestore();
     });
     if (outcome === "done") {
       toast.success(

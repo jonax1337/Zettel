@@ -1,5 +1,5 @@
-import { device } from "$lib/device/commands";
 import { save } from "$lib/device/dialog";
+import { saveBinaryFile, saveTextFile } from "$lib/device/save-file";
 
 type SaveDialogOptions = { defaultPath: string; filterName: string; extension: string };
 
@@ -14,7 +14,7 @@ async function askTargetPath(options: SaveDialogOptions): Promise<string | null>
 export async function saveBinaryFileWithDialog(options: SaveDialogOptions & { content: Uint8Array }): Promise<boolean> {
   const targetPath = await askTargetPath(options);
   if (!targetPath) return false;
-  await device.call("save_binary_file", { path: targetPath, content: Array.from(options.content) });
+  await saveBinaryFile(targetPath, options.content);
   return true;
 }
 
@@ -22,6 +22,6 @@ export async function saveBinaryFileWithDialog(options: SaveDialogOptions & { co
 export async function saveTextFileWithDialog(options: SaveDialogOptions & { content: string }): Promise<boolean> {
   const targetPath = await askTargetPath(options);
   if (!targetPath) return false;
-  await device.call("save_text_file", { path: targetPath, content: options.content });
+  await saveTextFile(targetPath, options.content);
   return true;
 }
