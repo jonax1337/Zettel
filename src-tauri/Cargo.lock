@@ -6809,7 +6809,27 @@ dependencies = [
  "walkdir",
  "windows",
  "zeroize",
+ "zettel-core",
  "zip",
+]
+
+[[package]]
+name = "zettel-core"
+version = "0.29.0-rc.3"
+dependencies = [
+ "futures-core",
+ "serde",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
+name = "zettel-host"
+version = "0.29.0-rc.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zettel-core",
 ]
 
 [[package]]

@@ -6,35 +6,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::fs_export::{file_mtime, first_free_path, move_file, resolved, sanitize_segment};
+use crate::fs_export::{first_free_path, move_file, resolved, sanitize_segment};
 use crate::tenants::active_documents_root_for;
+use zettel_core::inbox::{is_receipt, InboxFile};
 
 pub(crate) const INBOX_DIR: &str = "Eingang";
 const SET_ASIDE_DIR: &str = "Aussortiert";
 const DEFAULT_STEM: &str = "beleg";
-
-/// What Zettel can read as a receipt: PDFs, e-invoice XML and images the
-/// operating system's text recognition decodes. Mirrors \`RECEIPT_EXTENSIONS\`
-/// in src/lib/expense-documents.ts.
-const RECEIPT_EXTENSIONS: [&str; 10] = [
-    "pdf", "xml", "png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "webp",
-];
-
-/// Names sync clients, browsers and Office give files they are still writing.
-const UNFINISHED_SUFFIXES: [&str; 4] = [".tmp", ".part", ".crdownload", ".download"];
-
-#[derive(Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct InboxFile {
-    pub path: String,
-    pub name: String,
-    pub size: u64,
-    pub modified_unix: u64,
-}
 
 fn inbox_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(active_documents_root_for(app)?.join(INBOX_DIR))
@@ -60,11 +41,9 @@ pub async fn open_inbox_folder(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn list_inbox(app: AppHandle) -> Result<Vec<InboxFile>, String> {
-    let dir = inbox_dir(&app)?;
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    list(&dir)
+    zettel_core::inbox::list_inbox(&zettel_core::Context {
+        documents_root: active_documents_root_for(&app)?,
+    })
 }
 
 /// Copies dropped files into the folder; returns the new paths. Files Zettel
@@ -91,45 +70,6 @@ pub async fn remove_inbox_file(app: AppHandle, path: String) -> Result<(), Strin
 #[tauri::command]
 pub async fn set_aside_inbox_file(app: AppHandle, path: String) -> Result<String, String> {
     set_aside(&inbox_dir(&app)?, Path::new(&path))
-}
-
-fn is_receipt(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let lower = name.to_lowercase();
-    let unfinished = name.starts_with('.')
-        || name.starts_with("~$")
-        || UNFINISHED_SUFFIXES.iter().any(|s| lower.ends_with(s));
-    let readable = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| RECEIPT_EXTENSIONS.contains(&e.to_lowercase().as_str()));
-    readable && !unfinished
-}
-
-fn list(dir: &Path) -> Result<Vec<InboxFile>, String> {
-    let entries = fs::read_dir(dir).map_err(|e| format!("Eingangsordner nicht lesbar: {e}"))?;
-    // `file_type` does not follow links: a link could be listed but never removed or set aside.
-    let mut files: Vec<InboxFile> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
-        .map(|entry| entry.path())
-        .filter(|path| is_receipt(path))
-        .map(|path| InboxFile {
-            name: path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            size: path.metadata().map(|m| m.len()).unwrap_or(0),
-            modified_unix: file_mtime(&path),
-            path: path.to_string_lossy().into_owned(),
-        })
-        .collect();
-    files.sort_by(|a, b| {
-        a.modified_unix
-            .cmp(&b.modified_unix)
-            .then(a.name.cmp(&b.name))
-    });
-    Ok(files)
 }
 
 fn add(dir: &Path, paths: &[String]) -> Result<Vec<String>, String> {
@@ -182,6 +122,7 @@ fn set_aside(dir: &Path, path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+    use zettel_core::inbox::list;
 
     fn touch(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
