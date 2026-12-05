@@ -10,6 +10,7 @@ mod context;
 pub mod exchange;
 pub mod files;
 pub mod inbox;
+pub mod migrations;
 pub mod paths;
 pub mod tenants;
 #[cfg(test)]

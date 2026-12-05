@@ -44,7 +44,7 @@ Zum Ausprobieren ohne Echtdaten: unter Einstellungen → Daten und Backup den Sa
 ## Architektur in 60 Sekunden
 
 - **Frontend** (`src/`) — Svelte 5 (Runes), hash-Routing via `svelte-spa-router`, Bits UI als Component-Layer.
-- **Persistenz** (`src/lib/db/`) — SQLite direkt über `@tauri-apps/plugin-sql`. Schema-Typen in `schema.ts` (Drizzle, nur compile-time), Queries als raw parameterized SQL in den Domain-Modulen (`invoices.ts`, `expenses.ts`, …). Migrations in `migrations/*.sql` werden compile-time in `src-tauri/src/lib.rs` via `include_str!` eingebettet.
+- **Persistenz** (`src/lib/db/`) — SQLite direkt über `@tauri-apps/plugin-sql`. Schema-Typen in `schema.ts` (Drizzle, nur compile-time), Queries als raw parameterized SQL in den Domain-Modulen (`invoices.ts`, `expenses.ts`, …). Migrations in `migrations/*.sql` werden compile-time in `src-tauri/core/src/migrations.rs` via `include_str!` eingebettet; App und `zettel-host` nutzen dieselbe Liste.
 - **Rust-Backend** (Cargo-Workspace in `src-tauri/`: App in `src/`, Host-Logik ohne Tauri in `core/`, `zettel-host` in `host/`) — Tauri-Commands, Sidecar-Bridge (`sidecar.rs`), E-Rechnungs-Validierung über Java/KoSIT (`validator.rs`), Mail-Übergabe an das lokale Mail-Programm (`mail.rs`), Mandanten und Dokumente-Root (`tenants.rs`, Auflösung in `core/src/tenants.rs`), Update-Kanäle (`updates.rs`), Backup (`backup.rs`), Crypto (`crypto.rs`), Sandbox (`sandbox.rs`).
 - **Python-Sidecar** (`sidecar/`) — JSON-RPC über stdin/stdout. Rendert HTML via Jinja2 + WeasyPrint, bettet ZUGFeRD-XML via `factur-x` in PDF/A-3 ein, erzeugt XRechnung-XML, parsed eingehende PDFs via `factur-x.extract` und `pypdf`, liest CAMT.053-/MT940-Kontoauszüge.
 - **CLI** (`cli/zettel.py`) — headless-Zugriff auf dieselbe DB; spiegelt Teile der App-Logik, siehe [`cli/README.md`](./cli/README.md).
@@ -70,7 +70,7 @@ Eine neue Migration `000N_<name>.sql` braucht **vier** synchrone Änderungen —
 1. `PRAGMA user_version = <N+1>;` am Ende der neuen Migration.
 2. `CURRENT_SCHEMA` in `src-tauri/src/backup.rs` bumpen.
 3. `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts`.
-4. Eine Zeile `(version, "beschreibung", "000N_<name>")` im `up_migrations!`-Makro in `build_migrations()` in `lib.rs`.
+4. Eine Zeile `(version, "beschreibung", "000N_<name>")` im `up_migrations!`-Makro in `build_migrations()` in `src-tauri/core/src/migrations.rs`.
 
 Fügt eine Migration eine Spalte zu einer auditierten Tabelle hinzu (Liste in `tools/gen_audit_triggers.py`), müssen die Audit-Trigger dieser Tabelle in derselben Migration neu erzeugt werden; der Test `src/lib/db/audit-log.test.ts` schlägt sonst fehl.
 
