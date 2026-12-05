@@ -23,7 +23,9 @@ async function testProjects() {
     {
       extends: true,
       plugins: [coreHostSwap(import.meta.dirname)],
-      test: { name: "server", include: ["server/src/**/*.test.ts"] },
+      // Each test starts the server with real processes (node, zettel-host stand-in, 53 migrations);
+      // in the full parallel run that takes longer than Vitest's 5 s.
+      test: { name: "server", include: ["server/src/**/*.test.ts"], testTimeout: 30_000, hookTimeout: 30_000 },
     },
   ];
 }
