@@ -5,7 +5,7 @@
   import DangerSection from "./DangerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
   import { writeSafetyBackup } from "$lib/utils/backup";
-  import { isSandboxActive } from "$lib/db/client";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
   import {
     resetNumberingCounters,

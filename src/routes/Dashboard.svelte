@@ -8,7 +8,7 @@
   import { isRunning, loadDefaultPeriod, type Period } from "$lib/dashboard/period";
   import { computeTaxRücklage, type TaxRücklageResult } from "$lib/dashboard/tax";
   import { buildSetupChecklist, isSetupComplete } from "$lib/dashboard/setup-checklist";
-  import { isSandboxActive } from "$lib/db/client";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { getInvoiceYears } from "$lib/db/invoices";
   import { loadSettings } from "$lib/db/queries";
   import { missingCompanyData } from "$lib/utils/company-completeness";

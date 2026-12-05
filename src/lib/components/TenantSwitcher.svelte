@@ -3,7 +3,8 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import { execute, isSandboxActive } from "$lib/db/client";
+  import { execute } from "$lib/db/client";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { loadSettings } from "$lib/db/queries";
   import { relaunchApp } from "$lib/utils/relaunch";
   import { version as appVersion } from "../../../package.json";
