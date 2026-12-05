@@ -59,23 +59,44 @@ export function setDeviceLocked(ctx: ApiContext, id: string, locked: boolean): R
   return { status: 200, body: { device } };
 }
 
+/**
+ * The body, at most MAX_BODY_BYTES. Past the limit it stops reading (pauses, so that the 413 still
+ * goes out; `connection: close` then ends the connection) instead of destroying the request.
+ */
+function readBody(req: IncomingMessage): Promise<Buffer> {
+  const tooLarge = () => new HttpError(error(413, "PAYLOAD_TOO_LARGE", "Die Anfrage ist zu groß.", { connection: "close" }));
+  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) {
+    req.pause();
+    return Promise.reject(tooLarge());
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= MAX_BODY_BYTES) {
+        chunks.push(chunk);
+        return;
+      }
+      req.off("data", onData);
+      req.pause();
+      reject(tooLarge());
+    };
+    req.on("data", onData);
+    req.once("end", () => resolve(Buffer.concat(chunks)));
+    req.once("error", reject);
+  });
+}
+
 /** Reads a JSON object of at most MAX_BODY_BYTES. */
 export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
     throw new HttpError(error(415, "UNSUPPORTED_MEDIA_TYPE", "Erwartet wird JSON."));
   }
-  const tooLarge = () => new HttpError(error(413, "PAYLOAD_TOO_LARGE", "Die Anfrage ist zu groß.", { connection: "close" }));
-  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) throw tooLarge();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw tooLarge();
-    chunks.push(chunk);
-  }
+  const body = await readBody(req);
   let value: unknown;
   try {
-    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    value = JSON.parse(body.toString("utf8"));
   } catch {
     value = null;
   }
@@ -132,16 +153,29 @@ const ROUTES: Route[] = [
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */
 export const routeAccess = () => ROUTES.map(({ method, path, access }) => ({ method, path: path.source, access }));
 
-/** The device behind the bearer token; a wrong or locked one counts as a failed attempt. */
-function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device | null } | { reply: Reply } {
+/** The bearer token of the request: none, or the device it belongs to (undefined for an unknown one). */
+function presentedToken(ctx: ApiContext, req: IncomingMessage): { presented: false } | { presented: true; device: Device | undefined } {
   const header = req.headers.authorization;
-  if (header === undefined) return { device: null };
+  if (header === undefined) return { presented: false };
   const token = /^Bearer ([\w-]+)$/.exec(header)?.[1];
-  const device = token === undefined ? undefined : ctx.devices.byToken(token);
-  if (device && !device.locked) return { device };
-  ctx.limiter.fail(ctx.clientAddress(req), ctx.now());
+  return { presented: true, device: token === undefined ? undefined : ctx.devices.byToken(token) };
+}
+
+/**
+ * The calling device, or the reply that turns the request away. A valid token passes the failure
+ * limit: the limit guards the eight-character codes and guessed tokens, and must not lock out paired
+ * devices that share an address with whoever failed (one proxy, one home network).
+ */
+function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device | null } | { reply: Reply } {
+  const token = presentedToken(ctx, req);
+  if (token.presented && token.device && !token.device.locked) return { device: token.device };
+  const address = ctx.clientAddress(req);
+  const wait = ctx.limiter.retryAfter(address, ctx.now());
+  if (wait > 0) return { reply: error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) }) };
+  if (!token.presented) return { device: null };
+  ctx.limiter.fail(address, ctx.now());
   return {
-    reply: device
+    reply: token.device
       ? error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.")
       : error(401, "UNAUTHORIZED", "Das Token ist ungültig.", { "www-authenticate": "Bearer" }),
   };
@@ -155,9 +189,6 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, p
     const allowed = onPath.map((r) => r.method).join(", ");
     return error(405, "METHOD_NOT_ALLOWED", `Erlaubt ist ${allowed}.`, { allow: allowed });
   }
-  const wait = ctx.limiter.retryAfter(ctx.clientAddress(req), ctx.now());
-  if (wait > 0) return error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
-
   const auth = authenticate(ctx, req);
   if ("reply" in auth) return auth.reply;
   const { device } = auth;

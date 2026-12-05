@@ -273,9 +273,9 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 - `state/devices.json`: Kennung, Name, Rolle, Plattform, angelegt, zuletzt gesehen, Token-Hash, gesperrt. Nur der laufende Server schreibt sie, jeweils ganz (Zwischendatei, dann umbenennen); „zuletzt gesehen“ höchstens alle zehn Minuten.
 - Für die Desktop-App (Rolle „Desktop“, nicht Teil der Mobile-API): `GET /api/v1/devices`, `POST /api/v1/devices/:id/lock` und `…/unlock` (das eigene Gerät lässt sich nicht sperren, 409), `POST /api/v1/pairing-codes` `{ role }` gegen Code, Ablauf, Adresse, Fingerabdruck und Link.
 - Jede Route nennt die Rollen, die sie aufrufen dürfen; ohne Eintrag darf es niemand. Ohne Token 401, gesperrtes Gerät 401 (`DEVICE_LOCKED`), falsche Rolle 403.
-- Fehlversuche (falscher Code, falsches oder gesperrtes Token): zehn je Adresse in 15 Minuten, danach 429 mit `Retry-After`. Hinter einem Proxy zählt der letzte Eintrag von `X-Forwarded-For`, mit eigenem Zertifikat die Verbindung. JSON-Rümpfe höchstens 4 KB.
+- Fehlversuche (falscher Code, falsches oder gesperrtes Token): zehn je Adresse in 15 Minuten, danach 429 mit `Retry-After`. Ein gültiges Token kommt immer durch, damit Fehlversuche anderer an derselben Adresse keine gekoppelten Geräte aussperren. Hinter einem Proxy zählt der letzte Eintrag von `X-Forwarded-For`, mit eigenem Zertifikat die Verbindung; der Proxy muss die Adresse des Clients dort anhängen (nginx `$proxy_add_x_forwarded_for`, Caddy von sich aus), sonst teilen sich alle Clients beim Koppeln eine Grenze. JSON-Rümpfe höchstens 4 KB, auch ohne `Content-Length`.
 - Verwaltung: eigener Listener auf `127.0.0.1` (Vorgabe Port 8421, ein Proxy reicht ihn nicht weiter). Er prüft den `Host`-Kopf und verlangt für seine API den Schlüssel aus `state/admin.json` (bei jedem Start neu, nur für den Benutzer des Servers lesbar) im Kopf `X-Zettel-Admin`. `zettel-server admin --data <dir>` gibt die Adresse der Seite mit dem Schlüssel im Fragment aus, `zettel-server pair --data <dir> [--role phone|desktop]` den QR-Code im Terminal.
-- Adresse im Link: `--public-url` (hinter einem Proxy Pflicht, immer `https://`), sonst die Adresse, auf der der Server hört, bei `0.0.0.0` die erste Netzwerkadresse der Maschine.
+- Adresse im Link: `--public-url` (hinter einem Proxy Pflicht, immer `https://`, ohne Pfad), sonst die Adresse, auf der der Server hört. Bei `0.0.0.0` rät der Server unter den Adressen der Maschine (192.168 vor 10 vor 172.16/12, nie 169.254) und nennt im Protokoll alle Kandidaten: Virtuelle Adapter von Hyper-V, WSL, Docker oder VPN sehen aus wie jedes andere Netz.
 - Auf dem Handy liegt das Token im Schlüsselspeicher des Systems (Keychain, Keystore), nicht in einer Datei der App.
 
 ### Datenverzeichnis des Servers
@@ -287,7 +287,7 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 <daten>/cache/pdf-preview/
 ```
 
-Im Begleitbetrieb zeigen `--db` und `--documents` stattdessen auf die Dateien der lokalen Desktop-App; `state/` und `cache/` bleiben beim Server.
+Neue Ordner des Datenverzeichnisses gehören nur dem Benutzer des Servers: unter Linux und macOS Modus `0700`, unter Windows eine Zugriffsliste mit nur diesem Benutzer und SYSTEM (ein vorhandener Ordner behält seine Rechte). Im Begleitbetrieb zeigen `--db` und `--documents` stattdessen auf die Dateien der lokalen Desktop-App; `state/` und `cache/` bleiben beim Server.
 
 ### Ausgangskorb auf dem Handy
 

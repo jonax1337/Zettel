@@ -7,6 +7,7 @@ import { host } from "$lib/host";
 import { openNodeDatabase, type NodeDatabase } from "$lib/db/driver-node";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
+import { guessNetworkAddress } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import { useHostProcess } from "./core-host";
@@ -102,16 +103,19 @@ function checkedPublicUrl(options: ServerOptions): string | null {
     throw new Error(`Ungültige --public-url: ${options.publicUrl}`);
   }
   if (url.protocol !== "https:") throw new Error(`--public-url muss mit https:// beginnen: ${options.publicUrl}`);
+  // The apps put /api/v1/… right behind it; a path would silently be dropped.
+  if (url.pathname !== "/" || url.search || url.hash) throw new Error(`--public-url ohne Pfad angeben: ${options.publicUrl}`);
   return url.origin;
 }
 
-/** `https://<listen>:<port>`; on all interfaces the first network address of this machine. */
-function listenAddressUrl(listen: string, port: number): string {
-  const everywhere = listen === "0.0.0.0" || listen === "::";
-  const lan = Object.values(networkInterfaces())
+/** `https://<listen>:<port>`; on all interfaces a guess among this machine's addresses, with the candidates. */
+function listenAddressUrl(listen: string, port: number): { url: string; candidates: string[] | null } {
+  if (listen !== "0.0.0.0" && listen !== "::") return { url: `https://${urlHost(listen)}:${port}`, candidates: null };
+  const candidates = Object.values(networkInterfaces())
     .flat()
-    .find((a) => a && a.family === "IPv4" && !a.internal)?.address;
-  return `https://${urlHost(everywhere ? (lan ?? LOOPBACK) : listen)}:${port}`;
+    .filter((a) => a && a.family === "IPv4" && !a.internal)
+    .map((a) => a!.address);
+  return { url: `https://${guessNetworkAddress(candidates) ?? LOOPBACK}:${port}`, candidates };
 }
 
 /**
@@ -184,13 +188,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     log(`Dokumente: ${await host.call("get_documents_root")}`);
     const port = await listen(server, options.port, listener.address);
-    pairing.address = publicUrl ?? listenAddressUrl(listener.address, port);
+    const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
+    pairing.address = listening.url;
     const admin = await startAdmin(ctx, options.adminPort, dir.state).catch(async (e: unknown) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       throw e;
     });
     log(`Bereit auf ${listener.url(port)}`);
-    log(`Adresse für Geräte: ${pairing.address}`);
+    log(
+      listening.candidates
+        ? `Adresse für Geräte: ${pairing.address} (geraten aus ${listening.candidates.join(", ") || "keiner Netzwerkadresse"}; festlegen mit --public-url)`
+        : `Adresse für Geräte: ${pairing.address}`,
+    );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
     return {
       port,

@@ -76,6 +76,17 @@ describe("startServer", () => {
     );
   });
 
+  it("refuses a public address that is not https or has a path", async () => {
+    const withPublicUrl = (publicUrl: string) =>
+      startServer({ dataDir, port: 0, adminPort: 0, transport: BEHIND_PROXY, publicUrl, zettelHost: fakeZettelHost(), log: () => {} });
+
+    await expect(withPublicUrl("http://zettel.example.test")).rejects.toThrow("--public-url muss mit https:// beginnen");
+    await expect(withPublicUrl("https://example.test/zettel")).rejects.toThrow("--public-url ohne Pfad angeben");
+    await expect(startServer({ dataDir, port: 0, adminPort: 0, transport: BEHIND_PROXY, zettelHost: fakeZettelHost(), log: () => {} })).rejects.toThrow(
+      "Hinter einem Proxy braucht der Server --public-url",
+    );
+  });
+
   it("stops with zettel-host's message when the migration fails", async () => {
     await expect(start("fail")).rejects.toThrow("Migration fehlgeschlagen: error returned from database: unable to open database file");
   });

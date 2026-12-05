@@ -149,6 +149,24 @@ describe("pairing", () => {
     expect(paired.body.role).toBe("phone");
   });
 
+  it("refuses a body over 4 KB that comes without Content-Length, and still answers", async () => {
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        { host: LOOPBACK, port: server.port, path: "/api/v1/pair", method: "POST", headers: { "content-type": "application/json" } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode!);
+        },
+      ).on("error", reject);
+      // Written in pieces, so Node sends it chunked and the server only learns the size while reading.
+      req.write('{"code":"ABCDEFGH","deviceName":"');
+      for (let i = 0; i < 5; i++) req.write("x".repeat(1024));
+      req.end('"}');
+    });
+
+    expect(status).toBe(413);
+  });
+
   it("refuses a body over 4 KB and one that is not JSON", async () => {
     const big = await call("POST", "/api/v1/pair", { body: { code: "x", deviceName: "y".repeat(MAX_BODY_BYTES) } });
     const text = await call("POST", "/api/v1/pair", { body: "code=ABCD", headers: { "content-type": "text/plain" } });
@@ -230,6 +248,15 @@ describe("failed attempts", () => {
 
     clock = T0 + FAILURE_WINDOW_MS;
     expect((await call("POST", "/api/v1/pair", { body: { code: await newCode("phone"), deviceName: "Pixel" } })).status).toBe(201);
+  });
+
+  it("lets a paired device through after ten failures from its address, but not a request without token", async () => {
+    const desktop = await pairDevice("desktop");
+    for (let i = 0; i < MAX_FAILURES; i++) await failPairing();
+
+    expect((await call("GET", "/api/v1/devices", { token: desktop.token })).status).toBe(200);
+    expect((await call("GET", "/api/v1/meta")).status).toBe(429);
+    expect((await call("GET", "/api/v1/meta", { token: "C".repeat(43) })).status).toBe(429);
   });
 
   it("counts wrong tokens as failures", async () => {
