@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { builtinModules } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { resolveFile, sourceImports } from "$lib/testing/imports";
-import { browserGlobalUses, classifyExports, createProjectProgram, localExportsUsingSeams } from "./exports";
+import { browserGlobalUses, classifyExports, createProjectProgram, localExportsUsingSeams, nodeGlobalUses } from "./exports";
 import { CORE_MODULES, CORE_SEAMS, NOT_CORE } from "./manifest";
 
 const SOURCES = import.meta.glob<string>(["/src/**/*.{ts,svelte}", "!/src/**/*.test.ts", "!/src/**/*.d.ts"], {
@@ -140,6 +144,63 @@ describe("core manifest", () => {
     // Used only inside the core, so the test above lets it pass; the detection itself must see it.
     expect(localExportsUsingSeams(typed(), `${ROOT}/src/lib/sidecar/render-document.ts`, seams)).toEqual(["storePdfPath"]);
     expect(localExportsUsingSeams(typed(), `${ROOT}/src/lib/db/doc-queries.ts`, seams)).toEqual([]);
+  }, 60_000);
+});
+
+/** Everything the window loads at runtime, from `src/main.ts` on, with one importer each. */
+function windowClosure(): Map<string, string> {
+  const reachedFrom = new Map<string, string>([["/src/main.ts", "(entry)"]]);
+  const queue = ["/src/main.ts"];
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    for (const imported of runtimeImports(file)) {
+      if (reachedFrom.has(imported)) continue;
+      reachedFrom.set(imported, file);
+      if (FILES.has(imported)) queue.push(imported);
+    }
+  }
+  return reachedFrom;
+}
+
+const NODE_MODULES = new Set(builtinModules);
+const isNodeModule = (specifier: string) => specifier.startsWith("node:") || NODE_MODULES.has(specifier.split("/")[0]);
+
+/** Node globals in the script of a component; components are not in the TypeScript program. */
+const NODE_GLOBAL_IN_SCRIPT = /\b(?:process\s*\.|Buffer\s*\.|__dirname\b|__filename\b|require\s*\()/;
+const componentScripts = (source: string) =>
+  [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join("\n");
+
+describe("the window", () => {
+  it("loads no Node module, directly or through a helper", () => {
+    const offenders = [...windowClosure()].filter(([file]) => isNodeModule(file)).map(([file, importer]) => `${importer} -> ${file}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it("uses no Node globals in its TypeScript", () => {
+    const files = [...windowClosure().keys()].filter((f) => f.endsWith(".ts") && FILES.has(f));
+    const program = createProjectProgram(files.map((f) => ROOT + f));
+    const uses = files.flatMap((f) => nodeGlobalUses(program, ROOT + f));
+    expect(uses.map((u) => `${u.file.slice(ROOT.length)}:${u.line} ${u.name}`)).toEqual([]);
+  }, 60_000);
+
+  it("uses no Node globals in its components", () => {
+    const components = [...windowClosure().keys()].filter((f) => f.endsWith(".svelte") && FILES.has(f));
+    expect(components.length).toBeGreaterThan(50);
+    expect(components.filter((f) => NODE_GLOBAL_IN_SCRIPT.test(componentScripts(SOURCES[f])))).toEqual([]);
+  });
+
+  it("would see Node where it is used (control)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "zettel-node-globals-"));
+    const file = join(dir, "uses-node.ts").replaceAll("\\", "/");
+    writeFileSync(file, 'export const cwd = () => process.cwd();\nexport const bytes = Buffer.from("x");\nexport const local = (process: number, o: { require: number }) => process + o.require;\n');
+    try {
+      expect(nodeGlobalUses(createProjectProgram([file]), file).map((u) => `${u.line} ${u.name}`)).toEqual(["1 process", "2 Buffer"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(isNodeModule("node:fs") && isNodeModule("path") && !isNodeModule("svelte")).toBe(true);
+    expect(NODE_GLOBAL_IN_SCRIPT.test(componentScripts('<script lang="ts">const dir = process.cwd();</script>'))).toBe(true);
+    expect(NODE_GLOBAL_IN_SCRIPT.test(componentScripts("<script>let processing = true;</script><p>process.</p>"))).toBe(false);
   }, 60_000);
 });
 
