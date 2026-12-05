@@ -3,11 +3,11 @@ import { defineConfig } from "vite";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
-const shim = resolve(import.meta.dirname, "host-shim.ts");
+const shim = resolve(import.meta.dirname, "host-shim.ts").replaceAll("\\", "/");
 
 export default defineConfig({
   root,
-  resolve: { alias: { $lib: resolve(root, "src/lib"), "./host-shim": shim } },
+  resolve: { alias: { $lib: resolve(root, "src/lib") } },
   plugins: [
     {
       name: "swap-host",
