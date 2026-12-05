@@ -1,13 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { link, router } from "svelte-spa-router";
-  import { host } from "$lib/host";
   import { save } from "$lib/device/dialog";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
   import { EUER_KZ } from "$lib/reports/euer-form";
   import { PROCEDURE_DOC_ARCHIVE_NOTE } from "$lib/reports/procedure-doc";
-  import { loadAuditExport } from "$lib/reports/audit-export";
-  import { loadYearArchive } from "$lib/reports/year-archive";
+  import { writeAuditExport } from "$lib/reports/audit-export";
+  import { writeYearArchive } from "$lib/reports/year-archive";
   import { loadYearEndFacts } from "$lib/reports/year-end";
   import { nowUnix } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
@@ -58,8 +57,7 @@
     if (!target) return;
     archiving = true;
     try {
-      const { texts, files } = await loadYearArchive(year, new Date());
-      const summary = await host.call("write_year_archive", { target, texts, files });
+      const summary = await writeYearArchive(target, year, new Date());
       if (summary.missing.length > 0) {
         toast.error(
           "Archiv gespeichert, aber unvollständig",
@@ -80,8 +78,7 @@
     if (!target) return;
     exporting = true;
     try {
-      const { texts, files } = await loadAuditExport(year, new Date());
-      const summary = await host.call("write_year_archive", { target, texts, files });
+      const summary = await writeAuditExport(target, year, new Date());
       toast.success("Export für die Betriebsprüfung gespeichert", `${summary.written} Dateien mit Prüfsummen, darunter index.xml.`);
     } catch (e) {
       toast.error("Export nicht gespeichert", errorMessage(e));

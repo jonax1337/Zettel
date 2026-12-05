@@ -1,4 +1,3 @@
-import { device } from "$lib/device/commands";
 import { host } from "$lib/host";
 
 /** A receipt waiting in the Eingang folder below the documents root. */
@@ -11,11 +10,6 @@ export function listInbox(): Promise<InboxFile[]> {
 /** Whether the path is a receipt lying in the folder, as opposed to a file dropped from elsewhere. */
 export function inboxContains(path: string): Promise<boolean> {
   return host.call("inbox_contains", { path });
-}
-
-/** Opens the folder in the file manager; it is created on first use. */
-export function openInboxFolder(): Promise<void> {
-  return device.call("open_inbox_folder");
 }
 
 /** Copies files into the folder; returns the copies' paths. Files Zettel cannot read are skipped. */

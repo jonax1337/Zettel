@@ -1,10 +1,17 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { device, type TenantEntry } from "$lib/device/commands";
   import { open, save } from "$lib/device/dialog";
-  import { execute } from "$lib/db/client";
-  import { isSandboxActive } from "$lib/device/data-set";
+  import { writeDatabaseCopy } from "$lib/db/database-copy";
+  import {
+    addTenant,
+    isSandboxActive,
+    listTenants,
+    relocateActiveTenant,
+    removeTenant as forgetTenant,
+    setActiveTenant,
+    type TenantEntry,
+  } from "$lib/device/data-set";
   import { loadSettings } from "$lib/db/queries";
   import { relaunchApp } from "$lib/device/relaunch";
   import { version as appVersion } from "../../../package.json";
@@ -59,7 +66,7 @@
 
   async function loadTenants() {
     try {
-      tenants = await device.call("list_tenants");
+      tenants = await listTenants();
     } catch (e) {
       tenants = [];
       toast.error("Mandanten konnten nicht geladen werden", errorMessage(e));
@@ -96,9 +103,7 @@
     if (actionsLocked) return;
     const target = tenants.find((t) => t.id === id);
     if (!target || target.current) return;
-    await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () =>
-      device.call("set_active_tenant", { id }),
-    );
+    await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () => setActiveTenant(id));
   }
 
   async function pickNew() {
@@ -123,11 +128,8 @@
   async function addAndSwitch() {
     if (actionsLocked || !newLabel.trim() || !newPath) return;
     await changeTenantAndRelaunch("Mandant konnte nicht angelegt werden", async () => {
-      const id = await device.call("add_tenant", {
-        label: newLabel.trim(),
-        path: newPath,
-      });
-      await device.call("set_active_tenant", { id });
+      const id = await addTenant(newLabel.trim(), newPath);
+      await setActiveTenant(id);
     });
   }
 
@@ -144,15 +146,15 @@
     });
     if (!dest) return;
     await changeTenantAndRelaunch("Verschieben fehlgeschlagen", async () => {
-      await execute("VACUUM INTO ?", [dest]);
-      await device.call("relocate_active_tenant", { path: dest, label });
+      await writeDatabaseCopy(dest);
+      await relocateActiveTenant(dest, label);
     });
   }
 
   async function removeTenant(id: string) {
     if (actionsLocked) return;
     try {
-      await device.call("remove_tenant", { id });
+      await forgetTenant(id);
       await loadTenants();
       toast.success("Mandant entfernt", "Die DB-Datei selbst bleibt erhalten.");
     } catch (e) {

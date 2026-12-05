@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { host } from "$lib/host";
   import { errorMessage } from "$lib/utils/error-message";
   import SettingsShell from "./SettingsShell.svelte";
   import DangerSection from "./DangerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
   import { writeSafetyBackup } from "$lib/utils/backup";
+  import { discardPdfPreviews as discardPreviewFiles } from "$lib/sidecar/pdf-preview";
   import { isSandboxActive } from "$lib/device/data-set";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
   import {
@@ -62,7 +62,7 @@
   /** Draft PDFs of the wiped invoices and offers should not stay in the cache folder; a file a viewer still holds goes at the next start. */
   async function discardPdfPreviews() {
     try {
-      await host.call("discard_pdf_previews");
+      await discardPreviewFiles();
     } catch (e) {
       toast.warning("Vorschau-Dateien konnten nicht entfernt werden", errorMessage(e));
     }

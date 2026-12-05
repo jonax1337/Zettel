@@ -49,10 +49,10 @@
     addToInbox,
     inboxContains,
     listInbox,
-    openInboxFolder,
     setAsideInboxFile,
     type InboxFile,
   } from "$lib/inbox";
+  import { openInboxFolder } from "$lib/device/data-set";
   import { onMount } from "svelte";
 
   const VENDOR_COUNTERPARTY = { label: "Lieferant", allLabel: "Alle Lieferanten" };

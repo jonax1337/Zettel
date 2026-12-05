@@ -8,6 +8,7 @@ import { periodForYear } from "$lib/dashboard/period";
 import { select } from "$lib/db/client";
 import { loadSettings } from "$lib/db/queries";
 import { ustvaXmlFileName } from "$lib/elster/ustva-xml";
+import { host, type ArchiveSummary } from "$lib/host";
 import { hasRealNumberSql } from "$lib/utils/invoice-number";
 import { euerToCsv } from "./euer";
 import { buildEuerReport } from "./euer-load";
@@ -125,4 +126,14 @@ export async function loadYearArchive(year: number, createdAt: Date): Promise<Ye
     ],
     files,
   };
+}
+
+/** Packs texts and files into the ZIP at `target` with SHA-256 checksums; missing files are listed, not fatal. */
+export function writeArchiveZip(target: string, archive: YearArchive): Promise<ArchiveSummary> {
+  return host.call("write_year_archive", { target, texts: archive.texts, files: archive.files });
+}
+
+/** Loads the Jahresarchiv of `year` and writes it to `target`. */
+export async function writeYearArchive(target: string, year: number, createdAt: Date): Promise<ArchiveSummary> {
+  return writeArchiveZip(target, await loadYearArchive(year, createdAt));
 }

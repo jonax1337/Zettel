@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { device } from "$lib/device/commands";
+  import { readSandboxFlag, setSandbox } from "$lib/device/data-set";
   import { Button, ConfirmDialog, toast, FormSection } from "$lib/ui";
   import { relaunchApp } from "$lib/device/relaunch";
 
@@ -12,7 +12,7 @@
 
   onMount(async () => {
     try {
-      sandbox = await device.call("is_sandbox");
+      sandbox = await readSandboxFlag();
     } catch (e) {
       toast.error("Sandbox-Status konnte nicht gelesen werden", errorMessage(e));
     }
@@ -26,7 +26,7 @@
   async function applyToggle() {
     busy = true;
     try {
-      await device.call("set_sandbox", { enabled: pendingSandbox });
+      await setSandbox(pendingSandbox);
       await relaunchApp();
     } catch (e) {
       toast.error("Sandbox konnte nicht umgeschaltet werden", errorMessage(e));
