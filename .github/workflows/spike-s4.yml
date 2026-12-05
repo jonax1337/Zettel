@@ -1,0 +1,54 @@
+name: Spike S4 (server as one executable)
+
+# Throwaway: runs only on the spike branch, never merged.
+on:
+  push:
+    branches: ['spike/s4-node-sea']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sea:
+    name: SEA ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.23.0'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Build zettel-host
+        working-directory: src-tauri
+        run: cargo build -p zettel-host --release --locked
+      - name: Bundle the server
+        run: |
+          node spike/s4/gen-core.mjs
+          pnpm exec vite build -c spike/s4/vite.config.ts
+      - name: Make one executable
+        run: node spike/s4/build.mjs
+      - name: Start and measure
+        shell: bash
+        run: |
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          node spike/s4/measure.mjs "$PWD/spike/s4/dist/zettel-server-s4$ext" "$PWD/src-tauri/target/release/zettel-host$ext" "$RUNNER_TEMP/s4" 20 | tee s4-result.json
+          { echo '```json'; cat s4-result.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          uname -a || true
+      - uses: actions/upload-artifact@v6
+        with:
+          name: s4-${{ matrix.os }}
+          path: s4-result.json
