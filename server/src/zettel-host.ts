@@ -22,26 +22,34 @@ function ensureExists(launcher: HostLauncher): void {
   }
 }
 
+/** Runs a one-shot subcommand of zettel-host; `failure` prefixes its stderr when it fails. */
+function runOnce(launcher: HostLauncher, args: string[], failure: string): Promise<string> {
+  ensureExists(launcher);
+  return new Promise((resolve, reject) => {
+    execFile(launcher.command, [...(launcher.args ?? []), ...args], (error, stdout, stderr) => {
+      if (error) reject(new Error(`${failure}: ${stderr.trim() || error.message}`));
+      else resolve(stdout);
+    });
+  });
+}
+
 /**
  * Brings the database to the current schema with the desktop app's migration registry
  * (`zettel-host migrate`), creating the file if it is missing.
  */
 export async function migrateDatabase(launcher: HostLauncher, database: string): Promise<MigrateResult> {
-  ensureExists(launcher);
-  return new Promise((resolve, reject) => {
-    execFile(launcher.command, [...(launcher.args ?? []), "migrate", database], (error, stdout, stderr) => {
-      if (error) {
-        reject(new Error(`Migration fehlgeschlagen: ${stderr.trim() || error.message}`));
-        return;
-      }
-      try {
-        const report = JSON.parse(stdout) as MigrateResult;
-        resolve({ applied: report.applied, latest: report.latest });
-      } catch {
-        reject(new Error(`zettel-host migrate antwortet unverständlich: ${stdout.trim()}`));
-      }
-    });
-  });
+  const stdout = await runOnce(launcher, ["migrate", database], "Migration fehlgeschlagen");
+  try {
+    const report = JSON.parse(stdout) as MigrateResult;
+    return { applied: report.applied, latest: report.latest };
+  } catch {
+    throw new Error(`zettel-host migrate antwortet unverständlich: ${stdout.trim()}`);
+  }
+}
+
+/** Writes a new self-signed certificate as `cert.pem` and `key.pem` into `dir` (`zettel-host tls-cert`, never replaces). */
+export async function createCertificate(launcher: HostLauncher, dir: string): Promise<void> {
+  await runOnce(launcher, ["tls-cert", dir], "Zertifikat lässt sich nicht erzeugen");
 }
 
 /** A running `zettel-host serve`: one JSON line per request on stdin, one per response on stdout. */

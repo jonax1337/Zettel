@@ -19,3 +19,5 @@ path = "src/main.rs"
 zettel-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Default features: ring (already in the app through rustls), not aws-lc-rs.
+rcgen = "0.14"

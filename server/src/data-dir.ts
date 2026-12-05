@@ -7,6 +7,8 @@ export type DataDir = {
   database: string;
   documents: string;
   state: string;
+  /** Certificate and key of the TLS mode; zettel-host creates the folder with them. */
+  tls: string;
   cache: string;
 };
 
@@ -16,6 +18,7 @@ function dataDirAt(root: string): DataDir {
     database: join(root, "zettel.db"),
     documents: join(root, "documents"),
     state: join(root, "state"),
+    tls: join(root, "state", "tls"),
     cache: join(root, "cache"),
   };
 }

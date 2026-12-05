@@ -66,6 +66,7 @@ Sollte eine Lizenz hier fehlerhaft oder veraltet sein: bitte ein Issue öffnen o
 | `zip` | 9.5.1 | MIT | Backup-Archiv |
 | `walkdir` | 2.5.0 | Unlicense/MIT | Verzeichnisse durchlaufen (Backup) |
 | `dirs` | 7.0.0 | MIT OR Apache-2.0 | Dokumente-Ordner ermitteln |
+| `rcgen` | 0.14.11 | MIT OR Apache-2.0 | Selbst signiertes TLS-Zertifikat des Zettel Servers (`zettel-host tls-cert`, Backend `ring`) |
 
 Vollständige Auflistung inkl. transitiver Crates: `cargo tree --manifest-path src-tauri/Cargo.toml` bzw. `cargo about generate`.
 

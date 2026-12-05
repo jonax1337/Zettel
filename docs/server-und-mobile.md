@@ -1,6 +1,6 @@
 # Zettel Server, Desktop als Client und Mobile-App: Plan
 
-Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Phase 3 läuft: 3.1 #266. Geprüft sind beide Phasen in der CI und unter Linux, am 2026-12-05 auch unter Windows (Abschnitt „Windows-Prüfung nach Phase 2“); der Start der Desktop-App unter macOS steht noch aus.
+Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Phase 3 läuft: 3.1 #266, von 3.2 TLS #270. Geprüft sind beide Phasen in der CI und unter Linux, am 2026-12-05 auch unter Windows (Abschnitt „Windows-Prüfung nach Phase 2“); der Start der Desktop-App unter macOS steht noch aus.
 
 ## Entschieden
 
@@ -268,7 +268,7 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 ### Koppeln und Geräte
 
 - Einmal-Code: acht Zeichen aus einem Alphabet ohne verwechselbare Zeichen, zehn Minuten gültig, einmal verwendbar, an eine Rolle gebunden.
-- QR-Inhalt: `zettel://pair?u=<Adresse>&c=<Code>&f=<SHA-256 des Zertifikats>`; `f` fehlt hinter einem Reverse Proxy.
+- QR-Inhalt: `zettel://pair?u=<Adresse>&c=<Code>&f=<SHA-256 des Zertifikats>`; `f` fehlt hinter einem Reverse Proxy. `f` ist SHA-256 über das DER des Zertifikats als 64 kleine Hex-Ziffern ohne Trenner; so zeigt ihn auch das Protokoll des Servers beim Start.
 - Token: 32 zufällige Bytes, im Kopf `Authorization: Bearer`. Gespeichert wird nur der Hash.
 - `state/devices.json`: Kennung, Name, Rolle, Plattform, angelegt, zuletzt gesehen, Token-Hash, gesperrt.
 - Auf dem Handy liegt das Token im Schlüsselspeicher des Systems (Keychain, Keystore), nicht in einer Datei der App.
@@ -334,7 +334,7 @@ Reihenfolge 1.1, 1.2, 1.3, dann 1.4, dann 1.5 und 1.6. Phase 1 braucht nur S1 un
 | Nr. | Inhalt | Fertig, wenn |
 |---|---|---|
 | 3.1 | **Gerüst.** pnpm-Workspace, `server/` mit Vite-Build, Datenverzeichnis, Start von `zettel-host`, Migration beim Start, Schema-Prüfung, `GET /api/v1/meta`, Protokoll auf stdout. Keine Telemetrie. | `pnpm server:dev` startet gegen ein leeres Verzeichnis und legt eine aktuelle Datenbank an. **Erledigt:** PR #266. `zettel-server serve --data <dir> [--port] [--zettel-host]` legt das Datenverzeichnis an (neue Ordner unter Linux und macOS nur für den eigenen Benutzer), migriert über `zettel-host migrate`, lehnt ein anderes Schema als `CURRENT_DB_SCHEMA_VERSION` ab, startet `zettel-host serve` und hört bis 3.2 nur auf `127.0.0.1` (Port 8420). Neue Dateien sind `wal`; den Journal-Modus stellt der Server nie um. Der Build tauscht `$lib/host` mit Pfaden in `/`-Schreibweise, ein Test prüft am Bündel: ein Host, kein Tauri-Code (Gegenprobe ohne Tausch). Die Tests laufen auf einem Ersatz für `zettel-host` (`server/src/testing/fake-zettel-host.mjs`), weil der Frontend-Job kein Rust baut; die Ausgabe von `migrate` legt ein Rust-Test fest. Gegen den echten `zettel-host` lief `pnpm server:dev` unter Windows. Fund: Mit `@types/node` im Workspace löst Vitest Node-Typen auf, die Typprüfung der App kennt damit `node:`-Module. |
-| 3.2 | **TLS, Koppeln, Geräte, Rollen.** Eigenes Zertifikat oder Betrieb hinter Proxy, `zettel-server pair`, Verwaltungsseite auf `127.0.0.1`, Begrenzung von Fehlversuchen. | Tests: ohne Token 401, gesperrtes Gerät 401, Code nur einmal und nur zehn Minuten, Rolle „Handy“ erreicht nichts außerhalb der Mobile-API. |
+| 3.2 | **TLS, Koppeln, Geräte, Rollen.** Eigenes Zertifikat oder Betrieb hinter Proxy, `zettel-server pair`, Verwaltungsseite auf `127.0.0.1`, Begrenzung von Fehlversuchen. | Tests: ohne Token 401, gesperrtes Gerät 401, Code nur einmal und nur zehn Minuten, Rolle „Handy“ erreicht nichts außerhalb der Mobile-API. **TLS erledigt:** PR #270. Standard ist HTTPS auf `--listen` (Vorgabe `0.0.0.0`); `zettel-host tls-cert` (rcgen mit `ring`) erzeugt beim ersten Start `state/tls/{cert,key}.pem`, ECDSA P-256, Schlüssel unter Unix `0600`, und ersetzt nie eine vorhandene Datei; fehlt eine der beiden, startet der Server nicht. `--behind-proxy` spricht HTTP nur auf `127.0.0.1`. Tests: HTTPS mit dem protokollierten Fingerabdruck, derselbe nach Neustart, kein Klartext, einzelne Datei abgelehnt. |
 | 3.3 | **Migration `client_ops`.** Fünf Sync-Punkte; `danger.ts` leert die Tabelle; sie fehlt im Betriebsprüfungs-Export und in den Audit-Triggern. | Die vorhandenen Wächter (Rust, `audit-log.test.ts`, CLI-Test) sind grün. |
 | 3.4 | **Mobile-API lesen.** `overview`, `projects`, `customers`, `invoices`, `time-entries`, `timer`, aufgebaut auf den vorhandenen Kern-Funktionen. | Tests auf HTTP-Ebene gegen echtes SQLite; „überfällig“ stimmt mit `overdue-count` überein. |
 | 3.5 | **Mobile-API schreiben.** `ops` und `receipts`; Eingangsordner über `zettel-host`. | Tests: derselbe Vorgang zweimal ergibt einen Eintrag; abgerechneter Eintrag wird mit 409 und Text abgelehnt; unzulässige Datei wird abgelehnt. |
