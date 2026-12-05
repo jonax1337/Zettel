@@ -1,6 +1,6 @@
 # Zettel Server, Desktop als Client und Mobile-App: Plan
 
-Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 liegt als Pull Requests vor (2.1 #258, 2.2 #259, 2.3 #260, gestapelt), noch nicht gemergt; der Maintainer prüft zuerst den Desktop-Build.
+Stand 2026-12-05, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 steht aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Geprüft sind beide Phasen in der CI und unter Linux; der Build und der Start der Desktop-App unter Windows und macOS stehen noch aus und kommen vor Phase 3.
 
 ## Entschieden
 
