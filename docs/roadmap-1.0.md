@@ -25,7 +25,7 @@ Die gesamte Zettelwirtschaft eines Solo-Selbstständigen in einem Tool: vom Bele
 | Meldezeitraum von Umsätzen ins EU-Ausland | entschieden (2026-12-02, vom Maintainer an Claude delegiert): Rechnungsdatum | Kennzahl 41 und 21 der UStVA und die ZM ordnen jede Rechnung nach ihrem Datum ein, wie Zettel bei Soll-Versteuerung alle Umsätze einordnet. Nach § 18b Satz 3 und § 18a Abs. 8 UStG gehören sonstige Leistungen in den Zeitraum ihrer Ausführung, Lieferungen spätestens in den des Folgemonats. Die ZM nennt Rechnungen, bei denen das auseinanderfällt, in beiden Meldezeiträumen; umstellen müsste UStVA und ZM zugleich, damit das BZSt beide abgleichen kann, und würde abgegebene Voranmeldungen ändern. Deshalb bleibt es beim Rechnungsdatum; der Hinweis der ZM auf abweichende Zeiträume bleibt. |
 | Skonto bei Reverse Charge (2.2) | entschieden (2026-12-02, vom Maintainer an Claude delegiert): draußen | Bei § 13b und innergemeinschaftlichem Erwerb müsste ein Skonto Steuer und Vorsteuer zugleich berichtigen (Kz 46/47, 84/85, 89/61 und 67/61). Der Fall ist selten; Zettel lehnt den Skonto dort ab und sagt das. |
 | Eingangsordner (2.5) | entschieden (2026-12-02, vom Maintainer an Claude delegiert): ohne Überwachung | Zettel liest `Eingang/` beim Öffnen der Ausgabenliste und wenn das Fenster den Fokus bekommt. Ein Datei-Watcher im Hintergrund bringt keinen Vorteil, solange niemand ohne offene Liste auf neue Belege wartet, und wäre auf Cloud-Ordnern unzuverlässig. |
-| Server | entschieden (2026-11-28): nach 1.0 | Bis dahin die Naht offenhalten und einen Eingangsordner bauen. Details unter „Server“. |
+| Server | entschieden (2026-12-05, ersetzt „nach 1.0“ vom 2026-11-28): Begleitserver und Mobile-App jetzt | Der Server läuft neben der Desktop-App auf derselben Datenbank und bedient eine Handy-App für Belege und Zeiterfassung. Der zentrale Server (Desktop-App als Client) bleibt hinter 1.0. Plan und offene Punkte in `docs/server-und-mobile.md`. |
 | Kostenpflichtiges (Code-Signing, Apple-Konto, Steuerberatung) | vertagt | 7.1 und 5.6 sind damit für 1.0 nicht zugesagt; die Entscheidung muss vor 1.0 fallen. |
 
 Arbeitsannahmen sind so gewählt, dass die Arbeit anfangen kann; jede lässt sich noch kippen.
@@ -167,18 +167,17 @@ Sobald Zettel Erklärungen abgibt, ist das ein fester Release-Schritt pro Jahr:
 
 ## Nicht Teil von 1.0
 
-Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererklärung, Kassenbuch, mitgeliefertes OCR (Tesseract), SMTP-Versand, englische Oberfläche, Server, Live-Bankabruf, OSS-Verfahren für EU-Privatkunden, Investitionsabzugsbetrag. Die Sonderabschreibung nach § 7g ist seit 1.1 drin.
+Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererklärung, Kassenbuch, mitgeliefertes OCR (Tesseract), SMTP-Versand, englische Oberfläche, zentraler Server (der Begleitserver für die Handy-App läuft parallel, siehe „Server“), Live-Bankabruf, OSS-Verfahren für EU-Privatkunden, Investitionsabzugsbetrag. Die Sonderabschreibung nach § 7g ist seit 1.1 drin.
 
 ## Server
 
-Ein Server ist nicht falsch, aber er gehört hinter 1.0.
+Seit dem 2026-12-05 wird der Server gebaut, zuerst als Begleitserver: Er läuft neben der Desktop-App auf derselben Datenbank und bedient eine Handy-App für Belege und Zeiterfassung. Phasen, Technik und offene Entscheidungen stehen in `docs/server-und-mobile.md`. Die Arbeitspakete oben laufen parallel weiter; die Abgabe hängt ohnehin an der Hersteller-ID.
 
-- **Was er bringt:** Belege vom Handy, mehrere Geräte, Lesezugang für die Steuerberatung, Bankabruf und wiederkehrende Vorgänge im Hintergrund.
-- **Was er kostet:** Anmeldung, TLS, Updates und Backups eines Dienstes mit Finanzdaten. Er widerspricht dem heutigen Versprechen („kein Server, an den etwas gesendet werden könnte“) und der Regel „Keine Backend-HTTP-Server“.
-- **Lage im Code:** Die DB-Schicht ist TypeScript hinter drei Funktionen (`select`, `execute`, `insert` in `src/lib/db/client.ts`) und läuft in den Tests bereits auf `node:sqlite` (`src/lib/db/sqlite-test-db.ts`). Sidecar und Validator sind eigene Prozesse. Die Routen rufen die DB-Schicht aber direkt aus dem WebView auf, und rund 35 Tauri-Commands (Backup, Mandanten, Mail, Dateien) sind für den Desktop geschrieben. Mit einem Server darf die Logik nicht im Browser bleiben.
-- **Bis 1.0 offenhalten:** DB-Zugriffe nur über `client.ts`, Fachlogik in `src/lib` statt in Komponenten.
-- **Zwischenlösung:** der Eingangsordner (2.5).
-- **Danach:** „Zettel Server“ als dieselbe Fachlogik ohne Fenster, für eine Person auf eigenem Rechner oder NAS. Die Desktop-App bleibt der Standard.
+- **Was er bringt:** Belege und Zeiten vom Handy; später mehrere Geräte, Lesezugang für die Steuerberatung, Bankabruf und wiederkehrende Vorgänge im Hintergrund.
+- **Was er kostet:** Anmeldung, TLS und ein Netzwerkdienst mit Finanzdaten. Das bisherige Versprechen („kein Server, an den etwas gesendet werden könnte“) wird enger: kein Dienst des Herstellers, der Server ist der eigene Rechner und bis zur Kopplung aus. Die Regel „Keine Backend-HTTP-Server“ gilt weiter für die Desktop-App.
+- **Lage im Code:** Die DB-Schicht ist TypeScript hinter drei Funktionen (`select`, `execute`, `insert` in `src/lib/db/client.ts`) und läuft in den Tests bereits auf `node:sqlite` (`src/lib/db/sqlite-test-db.ts`). Sidecar und Validator sind eigene Prozesse. Die Routen rufen die DB-Schicht direkt aus dem WebView auf, und die Tauri-Commands (Backup, Mandanten, Mail, Dateien) sind für den Desktop geschrieben. Der Begleitserver lässt das so und benutzt dieselbe Fachlogik auf Node.
+- **Weiter offenhalten:** DB-Zugriffe nur über `client.ts`, Fachlogik in `src/lib` statt in Komponenten, kein SQL über das Netz.
+- **Hinter 1.0:** „Zettel Server“ ohne Desktop-App auf eigenem Rechner oder NAS, mit der Desktop-App als Client. Dafür muss die Logik aus dem WebView hinter die API. Die Desktop-App bleibt der Standard.
 
 ## Einordnung gegen Haben
 
