@@ -24,6 +24,7 @@ export const CORE_MODULES = [
   "db/bank",
   "db/bank-statements",
   "db/catalog",
+  "db/client-ops",
   "db/customer-overview",
   "db/danger",
   "db/database-copy",

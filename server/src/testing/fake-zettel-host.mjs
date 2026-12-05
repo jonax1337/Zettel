@@ -4,13 +4,14 @@
 //   fake-zettel-host.mjs tls-cert <dir>
 // migrate applies the app's migration files (src/lib/db/migrations) and prints zettel-host's report line;
 // "stale" leaves out the newest one, "fail" fails as zettel-host does (message on stderr, exit 1).
-// serve answers get_documents_root and list_inbox (the files directly in documents/Eingang, without
-// zettel-host's check of extensions), exits on "exit_now", and reports any other command as unknown.
+// serve answers get_documents_root, list_inbox (the files directly in documents/Eingang) and
+// add_to_inbox (copies under a free name; without zettel-host's check of extensions), exits on
+// "exit_now", and reports any other command as unknown.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 
@@ -49,18 +50,32 @@ function listInbox(dataDir) {
     });
 }
 
+function addToInbox(dataDir, { paths }) {
+  const dir = join(dataDir, "documents", "Eingang");
+  mkdirSync(dir, { recursive: true });
+  return paths.map((source) => {
+    const ext = extname(source);
+    const stem = basename(source, ext);
+    let target = join(dir, `${stem}${ext}`);
+    for (let n = 2; existsSync(target); n++) target = join(dir, `${stem} (${n})${ext}`);
+    copyFileSync(source, target);
+    return target;
+  });
+}
+
 const ANSWERS = {
   get_documents_root: (dataDir) => join(dataDir, "documents"),
   list_inbox: listInbox,
+  add_to_inbox: addToInbox,
 };
 
 function serve(dataDir) {
   createInterface({ input: process.stdin }).on("line", (line) => {
-    const { id, command } = JSON.parse(line);
+    const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
     const response =
       command in ANSWERS
-        ? { id, success: true, result: ANSWERS[command](dataDir) }
+        ? { id, success: true, result: ANSWERS[command](dataDir, payload) }
         : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
     process.stdout.write(`${JSON.stringify(response)}\n`);
   });
