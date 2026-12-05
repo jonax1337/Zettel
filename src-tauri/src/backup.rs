@@ -40,8 +40,8 @@ use crate::tenants::{self, active_documents_root_for};
 
 /// Newest DB schema this app can restore. Must stay in sync with
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
-/// highest migration version in `lib.rs` (a test in `lib.rs` checks the
-/// latter).
+/// highest migration version in `zettel_core::migrations` (a test in `lib.rs`
+/// checks the latter).
 pub(crate) const CURRENT_SCHEMA: u32 = 53;
 
 const MANIFEST_NAME: &str = "manifest.json";

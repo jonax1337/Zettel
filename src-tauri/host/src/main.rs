@@ -1,17 +1,26 @@
 //! `zettel-host serve --data <dir> [--documents <dir>] [--resources <dir>]`
+//! `zettel-host migrate <db>`
 //!
-//! Answers host commands as JSON lines on stdin/stdout until stdin closes
+//! `serve` answers host commands as JSON lines on stdin/stdout until stdin closes
 //! (protocol in `lib.rs`). `--data` is the server's data directory; documents
 //! default to `<data>/documents`, the cache to `<data>/cache`. `--documents`
 //! points elsewhere, for instance at a desktop app's documents folder.
+//!
+//! `migrate` brings a database (created if missing) to the current schema with
+//! the desktop app's migration registry and prints one JSON line,
+//! `{"success": true, "applied": [<versions>], "latest": <version>}`; on failure
+//! it prints the error to stderr and exits with 1.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use serde_json::json;
+use zettel_core::migrations;
 use zettel_core::{Context, Documents};
 
-const USAGE: &str =
-    "usage: zettel-host serve --data <dir> [--documents <dir>] [--resources <dir>] | --version";
+const USAGE: &str = "usage: zettel-host serve --data <dir> [--documents <dir>] [--resources <dir>]
+       zettel-host migrate <db>
+       zettel-host --version";
 
 fn context(args: &[String]) -> Result<Context, String> {
     let mut data = None;
@@ -38,6 +47,23 @@ fn context(args: &[String]) -> Result<Context, String> {
     })
 }
 
+fn migrate(db: &Path) -> ExitCode {
+    match migrations::migrate(db) {
+        Ok(applied) => {
+            let latest = migrations::build_migrations().last().map(|m| m.version);
+            println!(
+                "{}",
+                json!({ "success": true, "applied": applied, "latest": latest })
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("zettel-host migrate: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -45,6 +71,7 @@ fn main() -> ExitCode {
             println!("zettel-host {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Some("migrate") if args.len() == 2 => migrate(Path::new(&args[1])),
         Some("serve") => match context(&args[1..]) {
             Ok(ctx) => {
                 let stdin = std::io::stdin().lock();

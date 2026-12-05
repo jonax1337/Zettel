@@ -13,6 +13,11 @@ members = [".", "core", "host"]
 name = "zettel_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Mock runtime for the tests that open a database with the real SQL plugin
+# (src/plugin_migrations_test.rs). Dev-only: `tauri build` does not see it.
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
