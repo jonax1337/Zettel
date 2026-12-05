@@ -20,6 +20,7 @@ const entry = (overrides: Partial<FlatRateEntry> = {}): FlatRateEntry => ({
   quantity: 1,
   listPriceCent: null,
   listPricePercent: null,
+  vatBaseCent: null,
   isKleinunternehmer: false,
   ...overrides,
 });
@@ -69,6 +70,20 @@ describe("private use of the company car", () => {
       { kz: "106", cents: 120_000 },
       { kz: "140", cents: 72_960 },
       { kz: "122", cents: 192_960 },
+    ]);
+  });
+});
+
+describe("private use of an asset", () => {
+  it("takes the saved VAT base, nothing as Kleinunternehmer, and books Kz 108", () => {
+    const notebook = entry({ type: "asset_private_use", quantity: 20, amountCent: 11_111, vatBaseCent: 6_667 });
+
+    expect([privateUseVatBaseCent(notebook), privateUseVatCent(notebook)]).toEqual([6_667, 1_267]);
+    expect(privateUseVatCent({ ...notebook, isKleinunternehmer: true })).toBe(0);
+    expect(euerAmountsOf(capFlatRates([notebook])[0])).toEqual([
+      { kz: "108", cents: 11_111 },
+      { kz: "140", cents: 1_267 },
+      { kz: "122", cents: 12_378 },
     ]);
   });
 });

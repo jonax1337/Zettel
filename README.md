@@ -106,10 +106,10 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Teilzahlungen** mit eigener Tabelle und automatischem `partial`-Status für teil-bezahlte Rechnungen
 - **Bank-Import** für CAMT.053 (XML) und MT940 (Text) mit Auto-Match auf Rechnungsnummer / Betrag / Kunde
 - **DATEV-Export** (Format 700, SKR03/SKR04) — Erlöse, Aufwände, Stornos und Vorgänge gegen Bank oder Kasse in einem Buchungsstapel
-- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/47/84/85/89/61/66/67 je Monat oder Quartal, mit Dauerfristverlängerung und Sondervorauszahlung in Kennzahl 39) als XML-Datei für den Import in Mein ELSTER, mit Abgabevermerk samt Übermittlungsprotokoll
-- **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026) von der Einkunftsart bis zum steuerpflichtigen Gewinn (Kz 219), zum Abtippen in ELSTER, mit Abgabevermerk; Export als CSV
-- **Umsatzsteuererklärung** in der Ordnung des Vordrucks USt 2 A (2025/2026) zum Abtippen in ELSTER, mit Abschlusszahlung und Abgabevermerk
-- **Zusammenfassende Meldung** je Quartal oder Monat aus den EU-Reverse-Charge-Rechnungen (USt-IdNr., Summe, Lieferung oder sonstige Leistung) zum Abtippen in ELSTER oder im BZSt-Online-Portal, mit Termin, Abgabevermerk und den Zeilen einer Berichtigung
+- **UStVA-Vorbereitung** (Kennzahlen 81/86/41/21/43/45/46/47/84/85/89/61/66/67 je Monat oder Quartal, mit Dauerfristverlängerung und Sondervorauszahlung in Kennzahl 39) mit Versand an ELSTER direkt aus Zettel oder als XML-Datei für den Import in Mein ELSTER, mit Abgabevermerk samt Übermittlungsprotokoll
+- **Anlage EÜR** nach Zahlungsdatum, sortiert nach den Zeilen des amtlichen Vordrucks (Formular 2025/2026) von der Einkunftsart bis zum steuerpflichtigen Gewinn (Kz 219), für 2025 mit AVEÜR direkt an ELSTER gesendet, sonst zum Abtippen, mit Abgabevermerk; Export als CSV
+- **Umsatzsteuererklärung** in der Ordnung des Vordrucks USt 2 A (2025/2026), direkt an ELSTER gesendet, mit Abschlusszahlung und Abgabevermerk
+- **Zusammenfassende Meldung** je Quartal oder Monat aus den EU-Reverse-Charge-Rechnungen (USt-IdNr., Summe, Lieferung oder sonstige Leistung) zum Senden an ELSTER (weiter an das BZSt) oder zum Abtippen, mit Termin, Abgabevermerk und den Zeilen einer Berichtigung
 - **Jahresabschluss**: Prüfliste vor der Anlage EÜR (offene Kontoumsätze, Salden der Kontoauszüge, Entwürfe, Ausgaben ohne Beleg, Voranmeldungen, ZM, Hinweise der EÜR, Abgaben) und Jahresarchiv als ZIP mit Anlage EÜR, Voranmeldungen, Umsatzsteuererklärung, ZM, Belegen, Übermittlungsprotokollen, einer vorausgefüllten Verfahrensdokumentation (Fassung vom Tag der Archiverstellung; die ergänzte und unterschriebene Fassung bewahrst du gesondert auf) und SHA-256-Prüfsummen; dazu der Export für die Betriebsprüfung (Datenüberlassung Z3: `index.xml` und CSV-Tabellen im Beschreibungsstandard der Finanzverwaltung)
 - **Zeiterfassung** mit Projekten je Kunde, Timer oder Handeingabe und Abrechnung der Zeiten als Rechnungsentwurf; „Offene Zeiten abrechnen“ rechnet alle noch nicht abgerechneten Einträge der aktuellen Ansicht in einem Schritt ab
 - **Mahnungen** als eigene Dokumentenklasse mit Nummernkreis `MA-…`, Eskalations-Strip pro Rechnung; Mahnungen und wiederkehrende Rechnungen sind Reiter im Bereich Rechnungen
@@ -188,7 +188,7 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 - **Kein mitgeliefertes OCR** — Fotos und Scans liest die Texterkennung des Betriebssystems (Windows, macOS); unter Linux trägst du die Werte von Hand ein
 - **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
 
-Noch nicht drin, aber das Ziel für 1.0: die Abgabe an ELSTER direkt aus Zettel. Bis dahin lädst du die UStVA als XML-Datei in Mein ELSTER hoch, tippst die Anlage EÜR ab oder gibst die Werte dem Steuerberater (siehe [Roadmap bis 1.0](./docs/roadmap-1.0.md)).
+Umsatzsteuer-Voranmeldung, Umsatzsteuererklärung, Anlage EÜR mit AVEÜR und Zusammenfassende Meldung sendet Zettel direkt an ELSTER (die Anlage EÜR für 2025). Was bis 1.0 noch fehlt, steht in der [Roadmap bis 1.0](./docs/roadmap-1.0.md).
 
 ## Architektur
 
@@ -275,7 +275,7 @@ Gute Einstiegspunkte: Issues mit Label [`good first issue`](https://github.com/j
 
 ## Disclaimer
 
-Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA und Anlage EÜR bereiten Werte für ELSTER vor (die UStVA auch als XML-Datei für Mein ELSTER) (ohne Finanzanlagen, Investitionsabzugsbeträge und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
+Zettel ist keine Rechts- oder Steuerberatung. Die erzeugten Rechnungen sind nach bestem Wissen EN-16931-konform, aber **ohne Garantie**. Die ersten Rechnungen vor dem Versand vom Steuerberater prüfen lassen. Die Steuer-Rücklage-Berechnung ist eine Vorhersage, kein Steuerbescheid — individuelle Sonderausgaben und außergewöhnliche Belastungen werden nicht berücksichtigt. UStVA, Umsatzsteuererklärung und Anlage EÜR bereiten Werte für ELSTER vor und gehen auf Wunsch direkt dorthin (ohne Finanzanlagen, Investitionsabzugsbeträge und Sonderfälle) und ersetzen weder die Steuererklärung noch den Steuerberater. Details zu den Grenzen (insbesondere GoBD, Änderungsprotokoll, E-Rechnungspflicht, Aufbewahrungsfristen): [`COMPLIANCE.md`](./COMPLIANCE.md).
 
 ## Lizenz
 

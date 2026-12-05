@@ -2,7 +2,7 @@
  * Zusammenfassende Meldung (§ 18a UStG): per Meldezeitraum the USt-IdNr. of every customer in another
  * EU state with the sum of the innergemeinschaftliche Lieferungen (L) and of the sonstige Leistungen
  * under § 3a Abs. 2 (S) that Zettel invoiced with reverse charge intra_eu. A filling aid for the form
- * in Mein ELSTER or the BZSt-Online-Portal; Zettel transmits nothing.
+ * in Mein ELSTER or the BZSt-Online-Portal, and the content of the ERiC submission (`zm-xml.ts`).
  *
  * The Meldezeitraum is the quarter. Once deliveries of goods pass 50 000 euros in a quarter, each
  * month is one for the four quarters after it, and in that quarter the months up to the one in

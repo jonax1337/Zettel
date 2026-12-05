@@ -3,9 +3,16 @@
   import { Button, Field, Input, QueryBoundary, Select, Stat, StatRow, toast } from "$lib/ui";
   import { loadSettings } from "$lib/db/queries";
   import type { Settings } from "$lib/db/schema";
-  import { listVatFilings, recordVatFiling, VAT_FILING_CHANNEL_LABELS, type VatFiling } from "$lib/db/vat-filings";
+  import {
+    listVatFilings,
+    MANUAL_VAT_FILING_CHANNEL_LABELS,
+    recordVatFiling,
+    VAT_FILING_CHANNEL_LABELS,
+    type VatFiling,
+  } from "$lib/db/vat-filings";
   import {
     ANNUAL_FILING_CHANNEL_LABELS,
+    MANUAL_ANNUAL_FILING_CHANNEL_LABELS,
     listAnnualFilings,
     recordAnnualFiling,
     type AnnualFiling,
@@ -51,8 +58,10 @@
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
   import { saveBinaryFileWithDialog, saveTextFileWithDialog } from "./parts/reports/save-text-file";
-  import { isEmptyUstvaRow, isUstvaPeriodRunning, manualEntryHint, payableLabel } from "./parts/reports/ustva-view";
+  import { isEmptyUstvaRow, isUstvaPeriodRunning, payableLabel } from "./parts/reports/ustva-view";
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
+  import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
+  import { ericStatus, ustvaEricFiling, type EricStatus } from "$lib/elster/eric";
   import { openFilingProtocol } from "./parts/reports/filing-protocol";
   import { intQueryParam } from "./invoice/route-query";
 
@@ -76,6 +85,8 @@
   let saving = $state(false);
   let showEmptyRows = $state(false);
   let filingDialogOpen = $state(false);
+  let ericDialogOpen = $state(false);
+  let eric = $state<EricStatus | null>(null);
   let prepaymentDialogOpen = $state(false);
   /** Whole euros as announced; the dialog starts from Zettel's proposal. */
   let announcedPrepaymentEuros = $state<number | null>(null);
@@ -101,6 +112,14 @@
       .then((loaded) => (settings = loaded))
       .catch((e) => toast.error("Einstellungen nicht geladen", errorMessage(e)));
   });
+
+  function loadEricStatus() {
+    ericStatus()
+      .then((loaded) => (eric = loaded))
+      .catch((e) => toast.error("ELSTER-Schnittstelle nicht geprüft", errorMessage(e)));
+  }
+  $effect(loadEricStatus);
+  const canSend = $derived(eric?.available === true);
 
   type SpecialPrepayment = { proposal: SpecialPrepaymentProposal; filings: AnnualFiling[] };
   type PageData = LoadedUstva & { filings: VatFiling[]; specialPrepayment: SpecialPrepayment | null };
@@ -202,6 +221,7 @@
         Als CSV speichern
       </Button>
       <Button
+        variant={canSend ? "outline" : "default"}
         size="sm"
         onclick={() => ustva.data && settings && onSaveXml(ustva.data, settings)}
         disabled={saving || !exportable || xmlProblems.length > 0}
@@ -209,6 +229,11 @@
         <Download />
         {saving ? "Speichere…" : "XML für Mein ELSTER"}
       </Button>
+      {#if canSend}
+        <Button size="sm" onclick={() => (ericDialogOpen = true)} disabled={saving || !exportable || xmlProblems.length > 0}>
+          {isCorrection ? "Berichtigung senden" : "An ELSTER senden"}
+        </Button>
+      {/if}
     {/snippet}
   </ReportToolbar>
 
@@ -224,7 +249,6 @@
       {@const { report, summary, filings } = ustva.data}
       {@const running = isUstvaPeriodRunning(report, nowUnix())}
       {@const noun = vatPeriodNoun(report.period)}
-      {@const manualHint = manualEntryHint(ustva.data)}
       {#if summary.kind === "computed"}
         <StatRow>
           <Stat label="Umsatzsteuer" value={centsToEur(summary.outputVatCent)} hint="aus KZ 81, 86, 47, 85 und 89" />
@@ -251,9 +275,6 @@
           Im ganzen {noun} Kleinunternehmer (§ 19 UStG): Du schuldest keine Umsatzsteuer und kannst keine Vorsteuer abziehen.
           Umsatzsteuer, Vorsteuer und Zahllast entfallen deshalb.
         </Notice>
-      {/if}
-      {#if manualHint}
-        <Notice tone="warn">{manualHint}</Notice>
       {/if}
 
       <div class="mb-2.5 flex flex-wrap items-baseline gap-x-2.5">
@@ -359,12 +380,27 @@
           bind:open={filingDialogOpen}
           title={isCorrection ? "Berichtigte Abgabe vermerken" : "Abgabe vermerken"}
           description={`Voranmeldung ${vatPeriodLabel(report.period)}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Im Übermittlungsprotokoll muss Kennzahl 83 ${centsToEur(values.payableCent)} lauten.`}
-          channelLabels={VAT_FILING_CHANNEL_LABELS}
+          channelLabels={MANUAL_VAT_FILING_CHANNEL_LABELS}
           protocolForm="ustva"
           year={report.period.year}
           record={(entry) => recordVatFiling({ ...values, ...entry, period: report.period })}
           onRecorded={() => ustva.reload()}
         />
+        {#if eric && settings && canSend}
+          {@const shownSettings = settings}
+          <EricSendDialog
+            bind:open={ericDialogOpen}
+            status={eric}
+            title={isCorrection ? "Berichtigte Voranmeldung senden" : "An ELSTER senden"}
+            description={`Voranmeldung ${vatPeriodLabel(report.period)}, Kennzahl 83: ${centsToEur(values.payableCent)}.`}
+            noun="Anmeldung"
+            sentMessage="Voranmeldung gesendet"
+            prepare={() => ustvaEricFiling({ report, summary, settings: shownSettings, isCorrection, createdOn: new Date() })}
+            protocolStem={`${ustvaXmlFileName(report.period, isCorrection).replace(/\.xml$/, "")}_Protokoll`}
+            onConsented={loadEricStatus}
+            onSent={() => ustva.reload()}
+          />
+        {/if}
       {/if}
 
       {#if ustva.data.specialPrepayment}
@@ -433,7 +469,7 @@
           bind:open={prepaymentDialogOpen}
           title={announcements.length > 0 ? "Berichtigte Anmeldung vermerken" : "Anmeldung vermerken"}
           description={`Sondervorauszahlung ${proposal.year}. Trag den Betrag ein, den du angemeldet hast; die Voranmeldung für Dezember zieht ihn ab. Ein Vermerk lässt sich danach nicht mehr ändern.`}
-          channelLabels={ANNUAL_FILING_CHANNEL_LABELS}
+          channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
           protocolForm="ustva"
           year={proposal.year}
           complete={isWholeEuroAmount(announcedPrepaymentEuros)}
@@ -468,8 +504,8 @@
           ELSTER auf volle Euro abgeschnitten, Steuerbeträge mit Cent.
         </p>
         <p>
-          Sach- und Nutzungsentnahmen zählen nur, soweit sie als Pauschale (private Kfz-Nutzung) oder als Abgang im
-          Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorzeiträumen sind nicht enthalten. Eine
+          Sach- und Nutzungsentnahmen zählen nur, soweit sie als Pauschale (private Nutzung von Firmenwagen und
+          Anlagegütern) oder als Abgang im Anlageverzeichnis erfasst sind. Sonderfälle und Korrekturen aus Vorzeiträumen sind nicht enthalten. Eine
           Sondervorauszahlung (Kennzahl 39) zieht Zettel ab, wenn unter Einstellungen › Steuern eine
           Dauerfristverlängerung steht und ihre Anmeldung vermerkt ist. Lass die Werte vor der Abgabe von deiner
           Steuerberatung prüfen.

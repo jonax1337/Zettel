@@ -346,7 +346,7 @@ describe("buildUstvaReport", () => {
     const amounts = amountsByKz(report);
 
     expect([amounts["47"], amounts["85"], amounts["67"]]).toEqual([760, 285, 1_045]);
-    expect(report.rows.map((r) => r.kz)).toEqual(["81", "86", "41", "21", "43", "45", "46", "47", "84", "85", "89", "93", "61", "66", "67"]);
+    expect(report.rows.map((r) => r.kz)).toEqual(["81", "86", "41", "21", "43", "45", "48", "46", "47", "84", "85", "89", "93", "61", "66", "67"]);
   });
 
   it("takes Kennzahl 81 from the issue date under Soll-Versteuerung", async () => {
@@ -386,7 +386,7 @@ describe("buildUstvaReport", () => {
     expect(amounts["46"]).toBe(4_000);
     expect(amounts["66"]).toBe(1_999);
     expect(report.rows.filter((r) => r.wholeEuros).map((r) => r.kz)).toEqual([
-      "81", "86", "41", "21", "43", "45", "46", "84", "89", "93",
+      "81", "86", "41", "21", "43", "45", "48", "46", "84", "89", "93",
     ]);
     expect(report.rows.find((r) => r.kz === "66")?.wholeEuros).toBe(false);
     expect(amounts["47"]).toBe(779);

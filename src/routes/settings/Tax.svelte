@@ -6,6 +6,7 @@
   import { CheckField, Input, Select, Textarea, FormSection, FieldGrid, Field } from "$lib/ui";
   import { centsToEur, eurStringToCents } from "$lib/utils/money";
   import { FEDERAL_STATES, toElsterTaxNumber } from "$lib/elster/tax-number";
+  import { economicIdProblem, ELSTER_LEGAL_FORMS, elsterLegalFormOf, normalizeEconomicId } from "$lib/elster/company";
 
   type Choice<T> = { value: T; label: string }[];
 
@@ -47,6 +48,7 @@
 <SettingsFormPage
   page="/settings/tax"
   description="Grundlage für Rechnungen, die UStVA und die Schätzung der Steuer-Rücklage."
+  validate={(s) => economicIdProblem(s.economicId)}
 >
   {#snippet children(s)}
     {@const kleinunternehmer = isKleinunternehmer ?? s.isKleinunternehmer}
@@ -99,6 +101,32 @@
             />
           {/if}
         {/if}
+      </FieldGrid>
+    </FormSection>
+
+    <FormSection
+      level={3}
+      title="Für ELSTER"
+      description="Angaben, die Anlage EÜR, Umsatzsteuererklärung und Voranmeldung beim Senden aus Zettel mitnehmen."
+    >
+      <FieldGrid>
+        <Field
+          label="Wirtschafts-Identifikationsnummer"
+          error={economicIdProblem(s.economicId)}
+          hint="Steht im Schreiben des Bundeszentralamts für Steuern. Für die Anlage EÜR mit Unterscheidungsmerkmal, z. B. DE123456788-00001."
+        >
+          <Input bind:value={s.economicId} onblur={() => (s.economicId = normalizeEconomicId(s.economicId))} placeholder="DE123456788-00001" />
+        </Field>
+        <Field label="Art des Betriebs" hint="Schwerpunkt der Tätigkeit, z. B. Softwareentwicklung. Pflicht in der Anlage EÜR.">
+          <Input bind:value={s.businessActivity} />
+        </Field>
+        <Field label="Rechtsform für ELSTER" wide hint="Schlüssel der Anlage EÜR; folgt der Rechtsform unten.">
+          <Select
+            items={ELSTER_LEGAL_FORMS[s.legalForm]}
+            value={elsterLegalFormOf(s)}
+            onValueChange={(v) => (s.elsterLegalForm = v as Settings["elsterLegalForm"])}
+          />
+        </Field>
       </FieldGrid>
     </FormSection>
 

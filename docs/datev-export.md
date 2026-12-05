@@ -186,6 +186,8 @@ geht nicht in den Stapel). Belegfeld 1 ist die Nummer der Pauschale (`PA-…`).
 | Entfernungspauschale | 4678 | 1890 | 6688 | 2180 |
 | Firmenwagen, private Nutzung: 80 % mit 19 % USt | 1800 | 8921 | 2100 | 4645 |
 | Firmenwagen, private Nutzung: 20 % ohne USt | 1800 | 8924 | 2100 | 4639 |
+| Anlagegut, private Nutzung: Bemessungsgrundlage mit 19 % USt | 1800 | 8920 | 2100 | 4640 |
+| Anlagegut, private Nutzung: übriger Wert ohne USt | 1800 | 8906 | 2100 | 4637 |
 | Firmenwagen, Wege: 0,03 % abzüglich Entfernungspauschale | 4679 | 4680 | 6689 | 6690 |
 
 Die private Nutzung bucht Zettel brutto auf die Erlöskonten mit automatischer
@@ -193,7 +195,9 @@ Umsatzsteuer; als Kleinunternehmer geht der ganze Wert auf das Konto ohne
 Umsatzsteuer. Bei Elektro- und Hybridautos rechnet die Umsatzsteuer mit dem vollen
 Listenpreis (UStAE 15.23 Abs. 5): Das Konto mit Umsatzsteuer bekommt 80 % des Werts
 aus dem vollen Preis, das Konto ohne Umsatzsteuer den Rest bis zum gekürzten Wert der
-Einkommensteuer, also oft einen Betrag im Haben (Soll und Haben gedreht). Übersteigt die Entfernungspauschale die 0,03-%-Kürzung, dreht die
+Einkommensteuer, also oft einen Betrag im Haben (Soll und Haben gedreht). Beim Anlagegut bekommt das Konto mit
+Umsatzsteuer die gespeicherte Bemessungsgrundlage samt Steuer, das Konto ohne Umsatzsteuer den übrigen Wert; ist die
+Bemessungsgrundlage höher als der Wert (lange Nutzungsdauer), steht die Differenz dort im Haben. Übersteigt die Entfernungspauschale die 0,03-%-Kürzung, dreht die
 Wege-Buchung Soll und Haben.
 
 ### Anlagevermögen

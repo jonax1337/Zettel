@@ -41,6 +41,8 @@ const STANDARD_RATE = 19;
 const REDUCED_RATE = 7;
 const CENTS_PER_EURO = 100;
 
+export type VatReturnLineKey = LineKey;
+
 type LineKey =
   | "switchDate"
   | "accounting"
@@ -70,6 +72,7 @@ type LineKey =
   | "subtotal"
   | "deductible"
   | "remainingAmount"
+  | "taxOrSurplus"
   | "remaining"
   | "prepayments"
   | "balance";
@@ -82,7 +85,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
     reverseChargeEu: 65, reverseChargeOther: 67, reverseChargeTaxSum: 68, nonTaxableEuServices: 74,
     otherNonTaxable: 75, inputVat: 79, inputVatEuAcquisition: 80, inputVatReverseCharge: 83, inputVatSum: 87,
     suppliesTax: 103, euAcquisitionTax: 104, reverseChargeTax: 107, subtotal: 108, deductible: 109,
-    remainingAmount: 111, remaining: 118, prepayments: 119, balance: 120,
+    remainingAmount: 111, taxOrSurplus: 116, remaining: 118, prepayments: 119, balance: 120,
   },
   2026: {
     switchDate: 18, accounting: 21, supplies19: 24, withdrawals19: 25, privateUse19: 26, supplies7: 27,
@@ -90,7 +93,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
     reverseChargeEu: 71, reverseChargeOther: 73, reverseChargeTaxSum: 74, nonTaxableEuServices: 80,
     otherNonTaxable: 81, inputVat: 85, inputVatEuAcquisition: 86, inputVatReverseCharge: 89, inputVatSum: 93,
     suppliesTax: 109, euAcquisitionTax: 110, reverseChargeTax: 113, subtotal: 114, deductible: 115,
-    remainingAmount: 117, remaining: 124, prepayments: 125, balance: 126,
+    remainingAmount: 117, taxOrSurplus: 122, remaining: 124, prepayments: 125, balance: 126,
   },
 };
 
@@ -98,6 +101,7 @@ const LINES: Record<VatReturnFormYear, Record<LineKey, number>> = {
 export const VAT_RETURN_RESULT_KZ = "816";
 
 export type VatReturnLine = {
+  key: LineKey;
   line: number;
   /** Kennzahl of the field; null for lines without one (sums and the calculation). */
   kz: string | null;
@@ -126,6 +130,8 @@ export type VatAnnualReturn =
       formYear: VatReturnFormYear | null;
       /** A Kleinunternehmer for the whole year, filing for the tax on purchases and Vorsteuer corrections only. */
       kleinunternehmerOnly: boolean;
+      /** The day the Kleinunternehmer status ended within the year (Kz 136). */
+      switchedOn: number | null;
       sections: VatReturnSection[];
       /** Kennzahl 816: Umsatzsteuer less Vorsteuer for the year. */
       remainingCent: number;
@@ -187,11 +193,15 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
   const deductible = figures.inputVat + inputVatEuAcquisition + purchases.deductibleTax;
   const subtotal = suppliesTax + euAcquisitionTax + reverseChargeTax;
   const remainingCent = subtotal - deductible;
+  // § 18 Abs. 4a UStG asks a Kleinunternehmer for a return for tax on purchases, not for a Skonto that takes back Vorsteuer.
+  const filesForPurchases = input.kleinunternehmerOnly && recipientTaxCent(input.figures) !== 0;
+  const switchYear = input.partlyKleinunternehmer && !input.kleinunternehmerOnly;
+  const smallBusinessSupplies = filesForPurchases || switchYear ? base(input.figures.smallBusinessNet) : 0;
 
   const entry = (key: LineKey, kz: string | null, label: string, baseCent: number | null, amountCent: number | null, hint?: string): VatReturnLine =>
-    ({ line: lineOf(key), kz, label, baseCent, amountCent, hint, kind: "entry" });
+    ({ key, line: lineOf(key), kz, label, baseCent, amountCent, hint, kind: "entry" });
   const sum = (key: LineKey, label: string, amountCent: number, hint?: string): VatReturnLine =>
-    ({ line: lineOf(key), kz: null, label, baseCent: null, amountCent, hint, kind: "sum" });
+    ({ key, line: lineOf(key), kz: null, label, baseCent: null, amountCent, hint, kind: "sum" });
 
   const general: VatReturnLine[] = [
     ...(input.switchedOn === null
@@ -220,6 +230,13 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
   const taxFree: VatReturnLine[] = [
     entry("intraEuSupplies", "741", "Innergemeinschaftliche Lieferungen an Abnehmer mit USt-IdNr.", base(figures.outgoing.netIntraEuGoods), null),
     entry("exports", "752", "Ausfuhrlieferungen (§ 4 Nr. 1 Buchst. a UStG)", base(figures.outgoing.netExportGoods), null),
+    // Kennzahl 236 is in the Vordrucke 2025 and 2026; the Vordruck 2024 has Kennzahlen 238/239 instead.
+    ...(formYear === null
+      ? []
+      : [
+          entry("smallBusinessSupplies", "236", "Umsätze nach § 19 Abs. 1 UStG (Kleinunternehmer)", smallBusinessSupplies, null,
+            "Rechnungen als Kleinunternehmer:in an Kunden im Inland (Rechnungsdatum) und sonstige Einnahmen aus dieser Zeit (Zahlungsdatum); nur in einer Erklärung wegen Steuer auf Bezüge und im Jahr eines Statuswechsels."),
+        ]),
   ];
   const acquisitions: VatReturnLine[] = [
     entry("euAcquisition19", "781", "Innergemeinschaftliche Erwerbe zu 19 %", euAcquisition19, acquisitionTaxCent(euAcquisition19, STANDARD_RATE)),
@@ -250,33 +267,27 @@ export function vatAnnualReturnOf(input: Inputs): Extract<VatAnnualReturn, { kin
     sum("subtotal", "Zwischensumme", subtotal),
     sum("deductible", "Abziehbare Vorsteuerbeträge", deductible),
     sum("remainingAmount", "Verbleibender Betrag", remainingCent),
+    sum("taxOrSurplus", "Umsatzsteuer / Überschuss", remainingCent),
     { ...entry("remaining", VAT_RETURN_RESULT_KZ, "Verbleibende Umsatzsteuer / verbleibender Überschuss", null, remainingCent), kind: "sum" },
     { ...entry("prepayments", null, `Vorauszahlungssoll ${year} (einschließlich Sondervorauszahlung)`, null, input.prepaymentsCent,
       "Summe der Voranmeldungen des Jahres, wie Zettel sie rechnet; stimmt sie nicht mit dem Kontoauszug des Finanzamts überein, gilt der."), kind: "sum" },
     { ...entry("balance", "820", balanceCent < 0 ? "Erstattungsanspruch" : "Noch an die Finanzkasse zu entrichten (Abschlusszahlung)", null, balanceCent), kind: "sum" },
   ];
 
-  // Kennzahl 236 is in the Vordrucke 2025 and 2026; the Vordruck 2024 has Kennzahlen 238/239 instead, later ones Zettel does not know yet.
+  // Years without a known Vordruck have no Kennzahl 236 line; the user enters the Umsätze where the form asks.
   const manualSupplies = (supplies: string) =>
-    formYear
-      ? `${supplies} sind nach § 19 Abs. 1 UStG steuerfrei und gehören in Kennzahl 236 (Zeile ${lineOf("smallBusinessSupplies")}), in vollen Euro nach dem Zeitpunkt der Leistung. Die trägt Zettel noch nicht ein; trag sie in Mein ELSTER von Hand ein.`
-      : `${supplies} trägt Zettel nicht ein; in den Vordrucken 2025 und 2026 gehören sie in Kennzahl 236, für ${year} sagt es die Anleitung.`;
-  // § 18 Abs. 4a UStG asks a Kleinunternehmer for a return for tax on purchases, not for a Skonto that takes back Vorsteuer.
-  const filesForPurchases = input.kleinunternehmerOnly && recipientTaxCent(input.figures) !== 0;
+    `${supplies} trägt Zettel nicht ein; in den Vordrucken 2025 und 2026 gehören sie in Kennzahl 236, für ${year} sagt es die Anleitung.`;
   const hints = [
     ...(formYear === null ? [`Für ${year} kennt Zettel die Zeilen des Vordrucks nicht; die Kennzahlen stimmen trotzdem.`] : []),
-    ...(filesForPurchases
-      ? [
-          `${manualSupplies("Deine Umsätze als Kleinunternehmer:in")} Einen Anhalt gibt der Umsatz als Kleinunternehmer:in auf der Übersicht (im Folgejahr dort als „Vorjahr“, solange du Kleinunternehmer:in bleibst); er zählt nach Zahlungseingang.`,
-        ]
-      : []),
-    ...(input.partlyKleinunternehmer && !input.kleinunternehmerOnly ? [manualSupplies("Die Umsätze aus der Zeit als Kleinunternehmer:in")] : []),
+    ...(formYear === null && filesForPurchases ? [manualSupplies("Deine Umsätze als Kleinunternehmer:in")] : []),
+    ...(formYear === null && switchYear ? [manualSupplies("Die Umsätze aus der Zeit als Kleinunternehmer:in")] : []),
   ];
   return {
     kind: "return",
     year,
     formYear,
     kleinunternehmerOnly: input.kleinunternehmerOnly,
+    switchedOn: input.switchedOn,
     sections: [
       { title: "Allgemeine Angaben", lines: general },
       { title: "Steuerpflichtige Lieferungen, sonstige Leistungen und unentgeltliche Wertabgaben", lines: supplies },

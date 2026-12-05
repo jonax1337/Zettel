@@ -122,3 +122,31 @@ describe("wiping recurring expenses with the expenses and vendors that own them"
     expect(counts()).toEqual([1, 1, 1]);
   });
 });
+
+describe("wiping the assets", () => {
+  beforeEach(() => {
+    database().exec(`
+      INSERT INTO assets (id, name, asset_group, method, acquired_on, cost_cent, useful_life_years)
+        VALUES (1, 'Notebook', 'office', 'linear', 1741993200, 200000, 3);
+      INSERT INTO flat_rates (type, entry_date, quantity, amount_cent, asset_id, vat_base_cent, vat_on_use)
+        VALUES ('asset_private_use', 1767135600, 20, 11111, 1, 6667, 1);
+      INSERT INTO flat_rates (type, entry_date, quantity, amount_cent) VALUES ('home_office_day', 1767135600, 10, 6000);
+    `);
+  });
+
+  it("removes the private use of the assets with them and keeps the other Pauschalen", async () => {
+    await wipeTables(["assets"]);
+
+    expect([count("assets"), count("flat_rates")]).toEqual([0, 1]);
+  });
+
+  it("cannot leave an entry pointing at a deleted asset", () => {
+    expect(() => database().exec("DELETE FROM assets")).toThrow(/FOREIGN KEY/);
+  });
+
+  it("is part of wiping all business data", async () => {
+    await wipeAllBusinessData();
+
+    expect([count("assets"), count("flat_rates")]).toEqual([0, 0]);
+  });
+});

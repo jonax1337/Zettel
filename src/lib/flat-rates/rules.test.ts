@@ -19,6 +19,8 @@ const input = (overrides: Partial<FlatRateInput> = {}): FlatRateInput => ({
   listPriceCent: null,
   listPricePercent: null,
   workDays: null,
+  assetId: null,
+  vatOnPrivateUse: false,
   description: null,
   notes: null,
   ...overrides,
@@ -68,7 +70,7 @@ describe("computeFlatRateAmounts", () => {
       listPricePercent: 100,
       workDays: 220,
     });
-    expect(computeFlatRateAmounts(entry)).toEqual({ amountCent: 216_000, allowanceCent: 220 * 20 * 38 });
+    expect(computeFlatRateAmounts(entry)).toEqual({ amountCent: 216_000, allowanceCent: 220 * 20 * 38, vatBaseCent: null });
   });
 });
 

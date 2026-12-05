@@ -104,20 +104,35 @@ fn import_protocol(
     if !src.is_file() {
         return Err(format!("Quelldatei nicht gefunden: {}", src.display()));
     }
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let destination = new_protocol_path(documents_root, form, year, stem, extension_of(src))?;
+    fs::copy(src, &destination).map_err(|e| e.to_string())?;
+    relative_to_root(&destination, documents_root)
+}
+
+/// A free path for a filing protocol in `Steuer/<form>/<year>/`, with that
+/// folder created.
+pub(crate) fn new_protocol_path(
+    documents_root: &Path,
+    form: FilingForm,
+    year: i32,
+    stem: &str,
+    ext: &str,
+) -> Result<PathBuf, String> {
     let dest_dir = documents_root
         .join(TAX_FILINGS_DIR)
         .join(form.dir())
         .join(year.to_string());
     fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let stem = src
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(sanitize_segment)
+    let stem = Some(sanitize_segment(stem))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_PROTOCOL_STEM.to_string());
-    let destination = first_free_path(&dest_dir, &stem, extension_of(src));
-    fs::copy(src, &destination).map_err(|e| e.to_string())?;
-    let relative = destination
+    Ok(first_free_path(&dest_dir, &stem, ext))
+}
+
+/// The path below the documents root with forward slashes, as filing rows keep it.
+pub(crate) fn relative_to_root(path: &Path, documents_root: &Path) -> Result<String, String> {
+    let relative = path
         .strip_prefix(documents_root)
         .map_err(|e| e.to_string())?;
     Ok(relative.to_string_lossy().replace('\\', "/"))

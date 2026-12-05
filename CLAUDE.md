@@ -4,7 +4,7 @@ Offline-first invoice generator for German freelancers / Kleinunternehmer. **Tau
 
 ## Karte
 - **Frontend** `src/`: `routes/` (ein Screen pro Route, Teile in Unterordnern: `routes/time/`, `routes/settings/`, `routes/invoice/` mit `invoice/detail/` für die Beleg-Seiten, `routes/parts/` mit `list/` (Listenmuster, Rechnungs-Reiter), `editor/` (Blatt-Editoren), `customer/`, `dashboard/`, `expense/`, `bank/`, `reports/`, `entity/`), `lib/ui/` (Wrapper über Bits UI), `lib/components/` (u. a. `DocumentSheet.svelte`, Charts), `lib/db/` (SQLite-Queries, Migrationen, Audit/Siegel), Fachlogik in `lib/{tax,reports,elster,export,dashboard,time,mail,xrechnung,bank,sidecar,transactions,flat-rates,assets,utils}`. Seitenleiste, Befehlspalette und Einstellungsseiten leiten sich aus `src/lib/navigation.ts` ab; neue Seiten dort eintragen, nicht an mehreren Stellen.
-- **Rust** `src-tauri/src/`: `lib.rs` (Plugin-Init, Migrations-Registry, Command-Registrierung), `sidecar.rs`, `validator.rs` (KoSIT/Java), `backup.rs` + `crypto.rs`, `tenants.rs` + `sandbox.rs` + `paths.rs`, `mail.rs`, `updates.rs`, `exchange.rs`, `fs_export.rs`, `year_archive.rs` (Jahresarchiv-ZIP).
+- **Rust** `src-tauri/src/`: `lib.rs` (Plugin-Init, Migrations-Registry, Command-Registrierung), `sidecar.rs`, `validator.rs` (KoSIT/Java), `backup.rs` + `crypto.rs`, `tenants.rs` + `sandbox.rs` + `paths.rs`, `mail.rs`, `updates.rs`, `exchange.rs`, `fs_export.rs`, `year_archive.rs` (Jahresarchiv-ZIP), `eric/` (ELSTER-Versand über ERiC, per `libloading`; Aufbau, Testmerker und Abnahmetest in `docs/elster-eric.md`).
 - **Sidecar** `sidecar/`: `main.py` (JSON-RPC über stdin/stdout), `invoice/` (PDF, ZUGFeRD/XRechnung-XML, Extraktion), `templates/`, `bank/` (CAMT/MT940).
 - **CLI** `cli/zettel.py`: headless-DB-Steuerung (Details `cli/README.md`).
 - **Docs**: `COMPLIANCE.md`, `PRIVACY.md`, `SECURITY.md`, `docs/` (Verfahrensdokumentation, DATEV, Auto-Update). Ändert sich Verhalten, das dort beschrieben ist, die Doku mitziehen.
@@ -128,7 +128,7 @@ Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Rei
 - Kein React, kein SvelteKit, kein styled-components.
 - Money niemals als float.
 - Kein Tesseract und kein anderes mitgeliefertes OCR; Texterkennung für Belege nur über das Betriebssystem (Roadmap 2.4).
-- ERiC (ELSTER-Bibliothek) und Material aus seinem Doku-Paket (Schemas, Beispiele, Finanzamtsliste) nie ins Repo: Der Lizenzvertrag erlaubt die Auslieferung im Installer, aber keine Unterlizenz (`docs/roadmap-1.0.md`, Abschnitt ELSTER). Die Hersteller-ID kommt als Build-Secret, nicht in den Code.
+- ERiC (ELSTER-Bibliothek) und Material aus seinem Doku-Paket (Schemas, Beispiele, Finanzamtsliste) nie ins Repo: Der Lizenzvertrag erlaubt die Auslieferung im Installer, aber keine Unterlizenz (`docs/roadmap-1.0.md`, Abschnitt ELSTER). Die Hersteller-ID kommt als Build-Secret (`ERIC_HERSTELLER_ID`), nicht in Code, Tests, Doku oder Commits. Lokal liegt ERiC gitignored in `tools/eric/` (`scripts/prepare-eric.mjs`), die Release-Builds holen es aus dem privaten Repo `jonax1337/zettel-eric` (Deploy-Key-Secret `ERIC_DEPLOY_KEY`); Debug-Builds senden immer mit Testmerker.
 - Kein SMTP; Versand nur per Übergabe an das Mail-Programm (`mail.rs`).
 - Die DTD des Beschreibungsstandards (`gdpdu-01-09-2004.dtd`) nie committen oder in den Export legen.
 - Inhalt einer geshippten Migration niemals nachträglich ändern.

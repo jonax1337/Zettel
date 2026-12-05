@@ -27,7 +27,7 @@ describe("euerFiledValues", () => {
   it("leaves out the Allgemeine Angaben, so a filing from before Kz 104 still matches", () => {
     const report: EuerReport = {
       ...reportWith([["112", 500_000]], 500_000),
-      general: [{ line: "9", kz: "104", label: "Betriebsinhaber", amountCent: null, text: "1 = Steuerpflichtige Person" }],
+      general: [{ key: "owner", line: "9", kz: "104", label: "Betriebsinhaber", amountCent: null, text: "1 = Steuerpflichtige Person" }],
     };
 
     expect(euerFiledValues(report).kennzahlen).toEqual({ "112": 500_000 });
@@ -48,5 +48,14 @@ describe("sameAnnualFiledValues", () => {
     ["another result", { resultCent: 0, kennzahlen: { "112": 500_000, "199": 120_000 } }],
   ])("rejects %s", (_, current) => {
     expect(sameAnnualFiledValues(filed, current)).toBe(false);
+  });
+
+  it("does not count Kennzahl 236 as changed against a filing recorded before Zettel filled it", () => {
+    const vatReturn = { resultCent: 4_560, kennzahlen: { "846": 24_000, "847": 4_560 } };
+    const current = { resultCent: 4_560, kennzahlen: { "846": 24_000, "847": 4_560, "236": 824_500 } };
+
+    expect(sameAnnualFiledValues(vatReturn, current)).toBe(true);
+    expect(sameAnnualFiledValues(current, current)).toBe(true);
+    expect(sameAnnualFiledValues(current, { ...current, kennzahlen: { ...current.kennzahlen, "236": 800_000 } })).toBe(false);
   });
 });
