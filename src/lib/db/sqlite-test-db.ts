@@ -1,9 +1,11 @@
 /**
  * Test harness that runs the real migrations and the real SQL of the db layer on
- * node:sqlite. A test mocks "./client" with `sqliteClient(state)` (see seals.test.ts).
+ * node:sqlite, through the server's driver. A test mocks "./client" with
+ * `sqliteClient(state)` (see seals.test.ts).
  */
 // @ts-expect-error The project has no @types/node; node:sqlite is only used to run the real SQL in tests.
 import { DatabaseSync } from "node:sqlite";
+import { nodeDriver } from "./driver-node";
 
 export type SqliteValue = string | number | null;
 
@@ -43,16 +45,16 @@ export function applyMigration(db: SqliteDatabase, prefix: string): void {
   db.exec(MIGRATIONS[path]);
 }
 
+/** `client.ts` on the test database, through the server's driver (`driver-node.ts`). */
 export function sqliteClient(state: SqliteState) {
-  const database = () => state.current!;
-  const execute = async (query: string, bindings: SqliteValue[] = []) => {
+  const driver = () => nodeDriver(state.current!);
+  const execute = async (query: string, bindings: unknown[] = []) => {
     state.beforeExecute?.(query);
-    const result = database().prepare(query).run(...bindings);
-    return { rowsAffected: Number(result.changes), lastInsertId: Number(result.lastInsertRowid) };
+    return driver().execute(query, bindings);
   };
   return {
-    select: async (query: string, bindings: SqliteValue[] = []) => database().prepare(query).all(...bindings),
+    select: async <T>(query: string, bindings: unknown[] = []) => driver().select<T>(query, bindings),
     execute,
-    insert: async (query: string, bindings: SqliteValue[] = []) => (await execute(query, bindings)).lastInsertId,
+    insert: async (query: string, bindings: unknown[] = []) => (await execute(query, bindings)).lastInsertId!,
   };
 }
