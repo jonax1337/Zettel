@@ -60,9 +60,9 @@ const PROCEDURE_DOC_NAME = "Verfahrensdokumentation.md";
 const PROCEDURE_DOC_MISSING_NOTE = PROCEDURE_DOC_NAME + " fehlt: Die Verfahrensdokumentation konnte nicht erzeugt werden.";
 
 /** The archive is worth more than its procedure description: a failure here leaves the file out and says so. */
-async function loadProcedureDocOrNull(createdAt: Date): Promise<string | null> {
+async function loadProcedureDocOrNull(createdAt: Date, sandbox: boolean): Promise<string | null> {
   try {
-    return await loadProcedureDoc(createdAt);
+    return await loadProcedureDoc(createdAt, sandbox);
   } catch (e) {
     console.error("Generating the Verfahrensdokumentation for the Jahresarchiv failed", e);
     return null;
@@ -99,7 +99,8 @@ function zmArchiveName({ period }: ZmReport): string {
   return `ZM/ZM_${period.year}_${period.firstMonth === period.lastMonth ? months[0] : months.join("-")}.csv`;
 }
 
-export async function loadYearArchive(year: number, createdAt: Date): Promise<YearArchive> {
+/** `sandbox` goes into the Verfahrensdokumentation (see `loadProcedureDocFacts`). */
+export async function loadYearArchive(year: number, createdAt: Date, sandbox: boolean): Promise<YearArchive> {
   const { vatFilingPeriod } = await loadSettings();
   const periods = vatPeriodsOfYear(year, vatPeriodKind(vatFilingPeriod));
   const [euer, ustvas, vatAnnualReturn, zms, files, procedureDoc] = await Promise.all([
@@ -108,7 +109,7 @@ export async function loadYearArchive(year: number, createdAt: Date): Promise<Ye
     loadVatAnnualReturn(year),
     zmReportsOfYear(year),
     documentPaths(year),
-    loadProcedureDocOrNull(createdAt),
+    loadProcedureDocOrNull(createdAt, sandbox),
   ]);
   return {
     texts: [
@@ -134,6 +135,11 @@ export function writeArchiveZip(target: string, archive: YearArchive): Promise<A
 }
 
 /** Loads the Jahresarchiv of `year` and writes it to `target`. */
-export async function writeYearArchive(target: string, year: number, createdAt: Date): Promise<ArchiveSummary> {
-  return writeArchiveZip(target, await loadYearArchive(year, createdAt));
+export async function writeYearArchive(
+  target: string,
+  year: number,
+  createdAt: Date,
+  sandbox: boolean,
+): Promise<ArchiveSummary> {
+  return writeArchiveZip(target, await loadYearArchive(year, createdAt, sandbox));
 }

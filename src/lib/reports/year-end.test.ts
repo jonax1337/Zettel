@@ -8,7 +8,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (command: string) => (command === "is_sandbox" ? false : "/docs")),
+  invoke: vi.fn(async () => "/docs"),
 }));
 
 const procedureDoc = vi.hoisted(() => ({ failure: null as Error | null }));
@@ -16,9 +16,9 @@ vi.mock("./procedure-doc-load", async (importOriginal) => {
   const original = await importOriginal<typeof import("./procedure-doc-load")>();
   return {
     ...original,
-    loadProcedureDoc: async (generatedAt: Date) => {
+    loadProcedureDoc: async (generatedAt: Date, sandbox: boolean) => {
       if (procedureDoc.failure) throw procedureDoc.failure;
-      return original.loadProcedureDoc(generatedAt);
+      return original.loadProcedureDoc(generatedAt, sandbox);
     },
   };
 });
@@ -166,7 +166,7 @@ describe("loadYearArchive", () => {
       .prepare("INSERT INTO vat_filings (year, period, filed_at, channel, payable_cent, kennzahlen, protocol_path) VALUES (?, '41', 1, 'other', 0, '{}', ?)")
       .run(YEAR - 1, "Steuer/UStVA/2024/q1.pdf");
 
-    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30), false);
 
     expect(archive.files).toEqual([
       "/docs/Eingangsrechnungen/paid-next-year.pdf",
@@ -197,7 +197,7 @@ describe("loadYearArchive", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     invoice("sent", at(YEAR, 2, 1), "/docs/Rechnungen/issued.pdf");
 
-    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30), false);
 
     expect(archive.texts.map((t) => t.name)).not.toContain("Verfahrensdokumentation.md");
     expect(archive.texts.map((t) => t.name)).toContain("Anlage-EUER_2025.csv");
@@ -215,7 +215,7 @@ describe("loadYearArchive", () => {
     discount.run(at(YEAR, 1, 4), `EX-${seq - 1}`);
     discount.run(at(YEAR - 1, 11, 25), `EX-${seq}`);
 
-    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30), false);
 
     expect(archive.files).toEqual(["/docs/Eingangsrechnungen/discounted.pdf"]);
   });
@@ -234,7 +234,7 @@ describe("loadYearArchive", () => {
       .prepare("INSERT INTO zm_filings (year, first_month, last_month, filed_at, channel, lines, protocol_path) VALUES (?, 7, 9, 1, 'other', '[]', ?)")
       .run(YEAR, "Steuer/ZM/2025/q3.pdf");
 
-    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30));
+    const archive = await loadYearArchive(YEAR, new Date(2026, 10, 30), false);
 
     expect(archive.files).toContain("Steuer/ZM/2025/q3.pdf");
     const zm = archive.texts.filter((t) => t.name.startsWith("ZM/"));

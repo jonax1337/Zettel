@@ -1,4 +1,3 @@
-import { device } from "$lib/device/commands";
 import { host } from "$lib/host";
 import type { SidecarErrorInfo } from "./types";
 
@@ -101,17 +100,6 @@ export async function extractEinvoiceXml(xmlPath: string): Promise<ExtractResult
 /** The heuristics of `extractTextPdf` applied to text the operating system recognized. */
 export async function extractTextFields(text: string): Promise<ExtractTextResult> {
   return host.call("extract_text_fields", { text });
-}
-
-export type RecognizedText = {
-  /** False where the operating system offers no text recognition (Linux). */
-  supported: boolean;
-  text: string;
-};
-
-/** Text recognition of the operating system for a photo, a scan or the first pages of a PDF. */
-export async function recognizeDocumentText(path: string): Promise<RecognizedText> {
-  return device.call("recognize_document_text", { path });
 }
 
 /** Copies the Beleg of a Vorgang (PDF, XML or image) into Vorgaenge/<year of payment>; returns the copy's path. */

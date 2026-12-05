@@ -16,28 +16,13 @@ vi.mock("$lib/db/queries", () => ({
 vi.mock("./backup", () => ({ writeBackupZip: mocks.writeBackupZip }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 
-const { maybeRunAutoBackup, lastAutoBackupFailure } = await import("./auto-backup");
-
-function memoryStorage(): Storage {
-  const items = new Map<string, string>();
-  return {
-    get length() {
-      return items.size;
-    },
-    clear: () => items.clear(),
-    getItem: (key) => items.get(key) ?? null,
-    key: (index) => [...items.keys()][index] ?? null,
-    removeItem: (key) => void items.delete(key),
-    setItem: (key, value) => void items.set(key, value),
-  };
-}
+const { maybeRunAutoBackup } = await import("./auto-backup");
 
 const DUE = { autoBackupIntervalDays: 7, lastAutoBackupAt: null, invoiceNumberCounter: 3 };
 
 describe("maybeRunAutoBackup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubGlobal("localStorage", memoryStorage());
   });
 
   it("stamps only the backup time, never the whole settings row with its counters", async () => {
@@ -50,7 +35,7 @@ describe("maybeRunAutoBackup", () => {
     expect(mocks.saveSettings).not.toHaveBeenCalled();
   });
 
-  it("reports a failed backup and remembers it until the next success", async () => {
+  it("reports a failed backup", async () => {
     mocks.loadSettings.mockResolvedValue(DUE);
     mocks.writeBackupZip.mockRejectedValueOnce(new Error("Datenträger voll"));
 
@@ -58,11 +43,6 @@ describe("maybeRunAutoBackup", () => {
 
     expect(failed).toEqual({ status: "failed", message: "Datenträger voll" });
     expect(mocks.saveLastAutoBackupAt).not.toHaveBeenCalled();
-    expect(lastAutoBackupFailure()?.message).toBe("Datenträger voll");
-
-    await maybeRunAutoBackup();
-
-    expect(lastAutoBackupFailure()).toBeNull();
   });
 
   it("skips when auto-backup is switched off", async () => {

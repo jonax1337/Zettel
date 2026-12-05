@@ -1,8 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   comparisonPeriod,
   isRunning,
-  loadDefaultPeriod,
   monthKey,
   monthsIn,
   oneYearEarlier,
@@ -10,20 +9,8 @@ import {
   periodForMonth,
   periodForQuarter,
   periodForYear,
-  saveDefaultPeriod,
 } from "./period";
 import { SECONDS_PER_DAY, toUnix } from "$lib/utils/date";
-
-function stubLocalStorage(initial: Record<string, string> = {}) {
-  const store = new Map(Object.entries(initial));
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => void store.set(key, value),
-  });
-  return store;
-}
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe("period constructors", () => {
   it("builds half-open ranges that tile without gaps", () => {
@@ -60,30 +47,6 @@ describe("monthsIn", () => {
   it("includes the month a custom period ends in", () => {
     const p = periodCustom(periodForMonth(2026, 1).start + SECONDS_PER_DAY * 10, periodForMonth(2026, 3).start + SECONDS_PER_DAY * 5);
     expect(monthsIn(p).map((m) => m.month)).toEqual([1, 2, 3]);
-  });
-});
-
-describe("default period persistence", () => {
-  it("round-trips a quarter", () => {
-    stubLocalStorage();
-    saveDefaultPeriod(periodForQuarter(2025, 3));
-    expect(loadDefaultPeriod()).toEqual(periodForQuarter(2025, 3));
-  });
-
-  it("round-trips a custom period", () => {
-    stubLocalStorage();
-    const custom = periodCustom(1_700_000_000, 1_710_000_000);
-    saveDefaultPeriod(custom);
-    expect(loadDefaultPeriod()).toEqual(custom);
-  });
-
-  it("falls back to the current year on corrupt JSON", () => {
-    stubLocalStorage({ dashboard_period_default: "{not json" });
-    expect(loadDefaultPeriod().type).toBe("year");
-  });
-
-  it("falls back to the current year when storage is unavailable", () => {
-    expect(loadDefaultPeriod().type).toBe("year");
   });
 });
 
