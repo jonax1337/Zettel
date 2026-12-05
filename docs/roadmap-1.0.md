@@ -177,7 +177,7 @@ Seit dem 2026-12-05 wird der Server gebaut (ab 0.30, parallel zu den Arbeitspake
 - **Was er kostet:** Anmeldung, TLS und ein Netzwerkdienst mit Finanzdaten. Das bisherige Versprechen („kein Server, an den etwas gesendet werden könnte“) wird enger: kein Dienst des Herstellers; wer keinen Server betreibt, hat keinen, und wie er erreichbar ist, bestimmt der Betreiber. Die Regel „Keine Backend-HTTP-Server“ gilt weiter für die Desktop-App.
 - **Lage im Code:** Die DB-Schicht ist TypeScript hinter drei Funktionen (`select`, `execute`, `insert` in `src/lib/db/client.ts`) und läuft in den Tests bereits auf `node:sqlite` (`src/lib/db/sqlite-test-db.ts`). Sidecar und Validator sind eigene Prozesse. Die Routen rufen die DB-Schicht direkt aus dem WebView auf, die Tauri-Commands (Backup, Mandanten, Mail, Dateien) sind für den Desktop geschrieben, und zwischen Fenster und Rust wandern Dateipfade. Der Umbau zieht drei Grenzen: Oberfläche ruft Fachlogik, Fachlogik ruft den Host (Dateien, Sidecar), und was am Gerät hängt (Dateidialoge, Mail, Texterkennung, ELSTER-Versand), bleibt dort.
 - **Regeln für neuen Code schon jetzt:** DB-Zugriffe nur über `client.ts`, Fachlogik in `src/lib` statt in Komponenten, keine neuen direkten Tauri-Aufrufe aus Routen, kein SQL über das Netz.
-- **Die lokale Desktop-App** (Doppelklick, SQLite auf dem Rechner, kein Server) soll als Standard bleiben; das ist Vorschlag, noch nicht entschieden.
+- **Die lokale Desktop-App** (Doppelklick, SQLite auf dem Rechner, kein Server) bleibt dauerhaft und ist der Standard (entschieden 2026-12-05). Ebenso entschieden: Die Handy-App kommt vor dem Desktop-Umbau, der ELSTER-Versand bleibt auf dem Gerät, ein Mandant je Server.
 
 ## Einordnung gegen Haben
 
