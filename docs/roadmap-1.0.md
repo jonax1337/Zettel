@@ -25,7 +25,7 @@ Die gesamte Zettelwirtschaft eines Solo-Selbstständigen in einem Tool: vom Bele
 | Meldezeitraum von Umsätzen ins EU-Ausland | entschieden (2026-12-02, vom Maintainer an Claude delegiert): Rechnungsdatum | Kennzahl 41 und 21 der UStVA und die ZM ordnen jede Rechnung nach ihrem Datum ein, wie Zettel bei Soll-Versteuerung alle Umsätze einordnet. Nach § 18b Satz 3 und § 18a Abs. 8 UStG gehören sonstige Leistungen in den Zeitraum ihrer Ausführung, Lieferungen spätestens in den des Folgemonats. Die ZM nennt Rechnungen, bei denen das auseinanderfällt, in beiden Meldezeiträumen; umstellen müsste UStVA und ZM zugleich, damit das BZSt beide abgleichen kann, und würde abgegebene Voranmeldungen ändern. Deshalb bleibt es beim Rechnungsdatum; der Hinweis der ZM auf abweichende Zeiträume bleibt. |
 | Skonto bei Reverse Charge (2.2) | entschieden (2026-12-02, vom Maintainer an Claude delegiert): draußen | Bei § 13b und innergemeinschaftlichem Erwerb müsste ein Skonto Steuer und Vorsteuer zugleich berichtigen (Kz 46/47, 84/85, 89/61 und 67/61). Der Fall ist selten; Zettel lehnt den Skonto dort ab und sagt das. |
 | Eingangsordner (2.5) | entschieden (2026-12-02, vom Maintainer an Claude delegiert): ohne Überwachung | Zettel liest `Eingang/` beim Öffnen der Ausgabenliste und wenn das Fenster den Fokus bekommt. Ein Datei-Watcher im Hintergrund bringt keinen Vorteil, solange niemand ohne offene Liste auf neue Belege wartet, und wäre auf Cloud-Ordnern unzuverlässig. |
-| Server | entschieden (2026-11-28): nach 1.0 | Bis dahin die Naht offenhalten und einen Eingangsordner bauen. Details unter „Server“. |
+| Server | entschieden (2026-12-05, ersetzt „nach 1.0“ vom 2026-11-28): jetzt, ab 0.30 | Der Server ist ein eigener Download und hält Datenbank und Belege. Die Desktop-App wird sein Client, dazu kommt eine Handy-App (Android und iOS) für Belege und Zeiterfassung. Erreichbarkeit (Heimnetz, VPN, öffentlich) ist Sache des Betreibers. Plan und offene Punkte in `docs/server-und-mobile.md`. |
 | Kostenpflichtiges (Code-Signing, Apple-Konto, Steuerberatung) | vertagt | 7.1 und 5.6 sind damit für 1.0 nicht zugesagt; die Entscheidung muss vor 1.0 fallen. |
 
 Arbeitsannahmen sind so gewählt, dass die Arbeit anfangen kann; jede lässt sich noch kippen.
@@ -167,18 +167,17 @@ Sobald Zettel Erklärungen abgibt, ist das ein fester Release-Schritt pro Jahr:
 
 ## Nicht Teil von 1.0
 
-Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererklärung, Kassenbuch, mitgeliefertes OCR (Tesseract), SMTP-Versand, englische Oberfläche, Server, Live-Bankabruf, OSS-Verfahren für EU-Privatkunden, Investitionsabzugsbetrag. Die Sonderabschreibung nach § 7g ist seit 1.1 drin.
+Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererklärung, Kassenbuch, mitgeliefertes OCR (Tesseract), SMTP-Versand, englische Oberfläche, Live-Bankabruf, OSS-Verfahren für EU-Privatkunden, Investitionsabzugsbetrag. Die Sonderabschreibung nach § 7g ist seit 1.1 drin.
 
 ## Server
 
-Ein Server ist nicht falsch, aber er gehört hinter 1.0.
+Seit dem 2026-12-05 wird der Server gebaut (ab 0.30, parallel zu den Arbeitspaketen oben). Er ist ein eigener Download und hält Datenbank und Belege; die Desktop-App wird sein Client, dazu kommt eine Handy-App für Belege und Zeiterfassung. Ob er zu 1.0 gehört, ist damit nicht gesagt: 1.0 bleibt über die Arbeitspakete definiert. Phasen, Technik und offene Entscheidungen stehen in `docs/server-und-mobile.md`.
 
-- **Was er bringt:** Belege vom Handy, mehrere Geräte, Lesezugang für die Steuerberatung, Bankabruf und wiederkehrende Vorgänge im Hintergrund.
-- **Was er kostet:** Anmeldung, TLS, Updates und Backups eines Dienstes mit Finanzdaten. Er widerspricht dem heutigen Versprechen („kein Server, an den etwas gesendet werden könnte“) und der Regel „Keine Backend-HTTP-Server“.
-- **Lage im Code:** Die DB-Schicht ist TypeScript hinter drei Funktionen (`select`, `execute`, `insert` in `src/lib/db/client.ts`) und läuft in den Tests bereits auf `node:sqlite` (`src/lib/db/sqlite-test-db.ts`). Sidecar und Validator sind eigene Prozesse. Die Routen rufen die DB-Schicht aber direkt aus dem WebView auf, und rund 35 Tauri-Commands (Backup, Mandanten, Mail, Dateien) sind für den Desktop geschrieben. Mit einem Server darf die Logik nicht im Browser bleiben.
-- **Bis 1.0 offenhalten:** DB-Zugriffe nur über `client.ts`, Fachlogik in `src/lib` statt in Komponenten.
-- **Zwischenlösung:** der Eingangsordner (2.5).
-- **Danach:** „Zettel Server“ als dieselbe Fachlogik ohne Fenster, für eine Person auf eigenem Rechner oder NAS. Die Desktop-App bleibt der Standard.
+- **Was er bringt:** Belege und Zeiten vom Handy, mehrere Geräte; später Lesezugang für die Steuerberatung, Bankabruf und wiederkehrende Vorgänge im Hintergrund.
+- **Was er kostet:** Anmeldung, TLS und ein Netzwerkdienst mit Finanzdaten. Das bisherige Versprechen („kein Server, an den etwas gesendet werden könnte“) wird enger: kein Dienst des Herstellers; wer keinen Server betreibt, hat keinen, und wie er erreichbar ist, bestimmt der Betreiber. Die Regel „Keine Backend-HTTP-Server“ gilt weiter für die Desktop-App.
+- **Lage im Code:** Die DB-Schicht ist TypeScript hinter drei Funktionen (`select`, `execute`, `insert` in `src/lib/db/client.ts`) und läuft in den Tests bereits auf `node:sqlite` (`src/lib/db/sqlite-test-db.ts`). Sidecar und Validator sind eigene Prozesse. Die Routen rufen die DB-Schicht direkt aus dem WebView auf, die Tauri-Commands (Backup, Mandanten, Mail, Dateien) sind für den Desktop geschrieben, und zwischen Fenster und Rust wandern Dateipfade. Der Umbau zieht drei Grenzen: Oberfläche ruft Fachlogik, Fachlogik ruft den Host (Dateien, Sidecar), und was am Gerät hängt (Dateidialoge, Mail, Texterkennung, ELSTER-Versand), bleibt dort.
+- **Regeln für neuen Code schon jetzt:** DB-Zugriffe nur über `client.ts`, Fachlogik in `src/lib` statt in Komponenten, keine neuen direkten Tauri-Aufrufe aus Routen, kein SQL über das Netz.
+- **Die lokale Desktop-App** (Doppelklick, SQLite auf dem Rechner, kein Server) bleibt dauerhaft und ist der Standard (entschieden 2026-12-05). Ebenso entschieden: Die Handy-App kommt vor dem Desktop-Umbau, der ELSTER-Versand bleibt auf dem Gerät, ein Mandant je Server.
 
 ## Einordnung gegen Haben
 

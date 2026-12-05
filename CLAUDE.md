@@ -126,7 +126,7 @@ Dev-Python-Lookup: `ZETTEL_PYTHON` → `sidecar/.venv` → `python` im PATH. **G
 Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Reihenfolge und Arbeitsannahmen stehen in `docs/roadmap-1.0.md`; schließt eine Änderung dort eine Lücke oder kippt eine Annahme, die Roadmap mitziehen. Die Tabelle „Entscheidungen“ dort trennt Entschiedenes von Arbeitsannahmen; Arbeitsannahmen nicht als Regel behandeln. Bis eine Abgabe gebaut ist, sagen UI und Doku weiter „bereitet vor“.
 
 ## Don't
-- Keine Backend-HTTP-Server — alles ist Tauri-Commands oder direkt SQLite. Keine Telemetrie.
+- Keine Backend-HTTP-Server in der Desktop-App — dort ist alles Tauri-Commands oder direkt SQLite. Einzige Ausnahme ist der geplante Zettel Server (`server/`, eigener Download, nicht im Desktop-Installer), dessen Client die Desktop-App und die Handy-App werden; Plan in `docs/server-und-mobile.md`. Neuer Code ruft Tauri und `client.ts` nicht mehr direkt aus Routen und Komponenten, sondern über `src/lib`. Keine Telemetrie.
 - Kein React, kein SvelteKit, kein styled-components.
 - Money niemals als float.
 - Kein Tesseract und kein anderes mitgeliefertes OCR; Texterkennung für Belege nur über das Betriebssystem (Roadmap 2.4).
@@ -137,4 +137,4 @@ Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Rei
 - Niemals ein neues `WebviewWindow` für Formulare öffnen.
 
 ## Further reading
-`CHANGELOG.md` · `docs/roadmap-1.0.md` · `docs/datev-export.md` · `docs/auto-update-setup.md` · `docs/verfahrensdokumentation.md` · `CONTRIBUTING.md`
+`CHANGELOG.md` · `docs/roadmap-1.0.md` · `docs/server-und-mobile.md` · `docs/datev-export.md` · `docs/auto-update-setup.md` · `docs/verfahrensdokumentation.md` · `CONTRIBUTING.md`
