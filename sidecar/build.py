@@ -51,14 +51,19 @@ def clean() -> None:
             path.unlink()
 
 
-def run_pyinstaller() -> None:
+def pyinstaller_args() -> list[str]:
     sep = ";" if sys.platform == "win32" else ":"
-    args = [
+    return [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm",
         "--clean",
         "--onedir",
         "--console",
+        # Modules as .pyc files instead of an archive inside the executable. With
+        # the archive, every import reopens the .exe, and Windows scans an
+        # executable on each open (~75 ms here): 630 imports made each sidecar
+        # call (one process per request) take 40 s, a PDF over a minute.
+        "--debug", "noarchive",
         "--name", APP_NAME,
         "--add-data", f"templates{sep}templates",
         "--collect-all", "weasyprint",
@@ -74,6 +79,10 @@ def run_pyinstaller() -> None:
         "--hidden-import", "lxml.etree",
         "main.py",
     ]
+
+
+def run_pyinstaller() -> None:
+    args = pyinstaller_args()
     print(">>", " ".join(args))
     subprocess.run(args, cwd=ROOT, check=True)
 
