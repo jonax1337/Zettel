@@ -1,5 +1,6 @@
 import { select } from "$lib/db/client";
-import { creditedCentSql, notSettledByCreditNoteSql } from "$lib/db/invoice-lifecycle";
+import { MISSING_NAME } from "$lib/db/doc-queries";
+import { creditedCentSql, notSettledByCreditNoteSql, openBalanceCent } from "$lib/db/invoice-lifecycle";
 import type { InvoiceStatus } from "$lib/db/schema";
 import { nowUnix, SECONDS_PER_DAY } from "$lib/utils/date";
 import { displayInvoiceNumber } from "$lib/utils/invoice-number";
@@ -233,6 +234,57 @@ export async function openInvoiceRows(): Promise<OpenInvoiceRow[]> {
      WHERE ${OPEN_RECEIVABLE_SQL}`,
   );
   return rows.map((r) => ({ dueDate: r.due_date, balance: r.t }));
+}
+
+/** An open receivable with what is still owed, in the invoice's currency and in EUR cents. */
+export type OpenInvoice = {
+  id: number;
+  number: string;
+  status: InvoiceStatus;
+  customerId: number;
+  customerName: string;
+  dueDate: number;
+  total: number;
+  currency: string;
+  openCent: number;
+  openEurCent: number;
+};
+
+/** The open receivables `openInvoiceRows` sums, one by one, earliest due date first. */
+export async function listOpenInvoices(): Promise<OpenInvoice[]> {
+  const rows = await select<{
+    id: number;
+    number: string;
+    status: InvoiceStatus;
+    customer_id: number;
+    customer_name: string | null;
+    due_date: number;
+    total: number;
+    currency: string;
+    amount_paid_cent: number;
+    credited_cent: number;
+    open_eur_cent: number;
+  }>(
+    `SELECT id, number, status, customer_id, due_date, total, currency, amount_paid_cent,
+            (SELECT name FROM customers c WHERE c.id = invoices.customer_id) AS customer_name,
+            ${creditedCentSql("invoices")} AS credited_cent,
+            ${OPEN_BALANCE_SQL} AS open_eur_cent
+     FROM invoices
+     WHERE ${OPEN_RECEIVABLE_SQL}
+     ORDER BY due_date ASC, id ASC`,
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    number: r.number,
+    status: r.status,
+    customerId: r.customer_id,
+    customerName: r.customer_name ?? MISSING_NAME,
+    dueDate: r.due_date,
+    total: r.total,
+    currency: r.currency,
+    openCent: openBalanceCent({ total: r.total, amountPaidCent: r.amount_paid_cent, creditedCent: r.credited_cent }),
+    openEurCent: r.open_eur_cent,
+  }));
 }
 
 // --- Wiedervorlage (follow-ups) ---

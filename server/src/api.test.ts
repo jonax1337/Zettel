@@ -1,16 +1,17 @@
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { request } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { version } from "../package.json";
 import { ADMIN_HEADER, adminAccessFile, readAdminAccess } from "./admin";
 import { FAILURE_WINDOW_MS, MAX_FAILURES } from "./attempts";
-import type { Role } from "./devices";
 import { MAX_BODY_BYTES, routeAccess } from "./http";
 import { CODE_VALIDITY_MS } from "./pairing";
 import { formatPairing, requestPairingCode } from "./pair-command";
 import { LOOPBACK, startServer, type RunningServer } from "./server";
+import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
 
 const PUBLIC_URL = "https://zettel.example.test";
@@ -40,47 +41,34 @@ afterEach(async () => {
   rmSync(join(dataDir, ".."), { recursive: true, force: true });
 });
 
-type CallOptions = { token?: string; body?: unknown; headers?: Record<string, string> };
+const { call, admin, newCode, pairDevice } = apiClient(() => server, state);
 
-async function call(method: string, path: string, { token, body, headers = {} }: CallOptions = {}) {
-  const res = await fetch(`http://${LOOPBACK}:${server.port}${path}`, {
-    method,
-    headers: {
-      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-      ...headers,
-    },
-    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
-  });
-  return { status: res.status, headers: res.headers, body: (await res.json()) as Record<string, any> };
+function seedCustomer(): void {
+  const db = new DatabaseSync(join(dataDir, "zettel.db"));
+  db.exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')");
+  db.close();
 }
 
-async function admin(method: string, path: string, body?: unknown) {
-  const { port, key } = readAdminAccess(state());
-  const res = await fetch(`http://${LOOPBACK}:${port}${path}`, {
-    method,
-    headers: { [ADMIN_HEADER]: key, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  return { status: res.status, body: (await res.json()) as Record<string, any> };
-}
+type ConcreteCall = { method: string; path: string; body?: unknown };
 
-async function newCode(role: Role): Promise<string> {
-  return (await admin("POST", "/api/codes", { role })).body.code;
-}
-
-async function pairDevice(role: Role, name = `Gerät ${role}`): Promise<{ id: string; token: string }> {
-  const { status, body } = await call("POST", "/api/v1/pair", { body: { code: await newCode(role), deviceName: name, platform: "android" } });
-  expect(status).toBe(201);
-  return { id: body.deviceId, token: body.token };
-}
-
-/** A concrete request for every route that needs a token; the test below checks that none is missing. */
-const PROTECTED_CALLS: Record<string, { method: string; path: string; body?: unknown }> = {
+/** A concrete request for every route of the desktop app only. */
+const DESKTOP_CALLS: Record<string, ConcreteCall> = {
   "GET ^\\/api\\/v1\\/devices$": { method: "GET", path: "/api/v1/devices" },
   "POST ^\\/api\\/v1\\/devices\\/([\\w-]+)\\/(lock|unlock)$": { method: "POST", path: "/api/v1/devices/some-id/lock" },
   "POST ^\\/api\\/v1\\/pairing-codes$": { method: "POST", path: "/api/v1/pairing-codes", body: { role: "phone" } },
 };
+/** …and for every route of the Mobile API. Customer 1 is seeded in the role test. */
+const MOBILE_CALLS: Record<string, ConcreteCall> = {
+  "GET ^\\/api\\/v1\\/overview$": { method: "GET", path: "/api/v1/overview" },
+  "GET ^\\/api\\/v1\\/projects$": { method: "GET", path: "/api/v1/projects" },
+  "GET ^\\/api\\/v1\\/customers$": { method: "GET", path: "/api/v1/customers" },
+  "GET ^\\/api\\/v1\\/customers\\/(\\d+)$": { method: "GET", path: "/api/v1/customers/1" },
+  "GET ^\\/api\\/v1\\/invoices$": { method: "GET", path: "/api/v1/invoices?filter=overdue" },
+  "GET ^\\/api\\/v1\\/time-entries$": { method: "GET", path: "/api/v1/time-entries?from=2026-12-01&to=2026-12-07" },
+  "GET ^\\/api\\/v1\\/timer$": { method: "GET", path: "/api/v1/timer" },
+};
+/** The test below checks that none is missing. */
+const PROTECTED_CALLS = { ...DESKTOP_CALLS, ...MOBILE_CALLS };
 const protectedRoutes = routeAccess().filter((r) => r.access !== "public");
 
 describe("pairing", () => {
@@ -216,22 +204,29 @@ describe("tokens", () => {
 });
 
 describe("roles", () => {
-  it("keeps the phone out of every route outside the Mobile API, where the desktop gets through", async () => {
+  it("keeps the phone inside the Mobile API, where the desktop gets through everywhere", async () => {
+    seedCustomer();
     const desktop = await pairDevice("desktop");
     const phone = await pairDevice("phone");
+    const concrete = (calls: Record<string, ConcreteCall>) => Object.values(calls).map((c) => ({ ...c, path: c.path.replace("some-id", phone.id) }));
 
-    const calls = Object.values(PROTECTED_CALLS).map((c) => ({ ...c, path: c.path.replace("some-id", phone.id) }));
-    for (const { method, path, body } of calls) {
+    for (const { method, path, body } of concrete(DESKTOP_CALLS)) {
       expect(await call(method, path, { token: phone.token, body }), `phone ${method} ${path}`).toMatchObject({ status: 403 });
     }
+    for (const { method, path } of concrete(MOBILE_CALLS)) {
+      expect((await call(method, path, { token: phone.token })).status, `phone ${method} ${path}`).toBe(200);
+    }
     // Afterwards, since the desktop's calls include locking the phone.
-    for (const { method, path, body } of calls) {
+    for (const { method, path, body } of concrete(PROTECTED_CALLS)) {
       expect((await call(method, path, { token: desktop.token, body })).status, `desktop ${method} ${path}`).toBeLessThan(300);
     }
   });
 
-  it("admits the phone to no route that needs a token yet (the Mobile API follows in 3.4)", () => {
-    expect(protectedRoutes.filter((r) => r.access !== "public" && r.access.includes("phone"))).toEqual([]);
+  it("admits the phone to exactly the Mobile API, which only reads so far (writing follows in 3.5)", () => {
+    const phoneRoutes = protectedRoutes.filter((r) => r.access !== "public" && r.access.includes("phone"));
+
+    expect(phoneRoutes.map((r) => `${r.method} ${r.path}`).sort()).toEqual(Object.keys(MOBILE_CALLS).sort());
+    expect(new Set(phoneRoutes.map((r) => r.method))).toEqual(new Set(["GET"]));
   });
 });
 
