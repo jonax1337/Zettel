@@ -4,7 +4,7 @@
     import { Label, Select, toast, FormSection } from "$lib/ui";
   import { loadSettings, saveAutoBackupInterval } from "$lib/db/queries";
   import { formatDateTime } from "$lib/utils/date";
-  import { lastAutoBackupFailure, type AutoBackupFailure } from "$lib/utils/auto-backup";
+  import { lastAutoBackupFailure, type AutoBackupFailure } from "$lib/components/auto-backup-run";
   import { backupFolder } from "$lib/utils/backup";
 
   // A fresh installation starts with auto-backup switched off (DB default 0).

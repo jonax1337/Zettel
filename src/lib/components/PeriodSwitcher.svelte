@@ -4,7 +4,8 @@
   import { Calendar, ChevronDown } from "$lib/brand-icons";
   import { Button, Select, DatePicker } from "$lib/ui";
   import { buttonVariants } from "$lib/ui/Button.svelte";
-  import { type Period, type PeriodType, type Quarter, saveDefaultPeriod } from "$lib/dashboard/period";
+  import { type Period, type PeriodType, type Quarter } from "$lib/dashboard/period";
+  import { saveDefaultPeriod } from "./default-period";
   import { addDaysUnix, MONTHS_DE, toIsoDate } from "$lib/utils/date";
   import { periodFromSelection } from "./period-selection";
   import { cn } from "$lib/utils";

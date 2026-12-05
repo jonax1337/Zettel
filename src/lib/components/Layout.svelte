@@ -8,7 +8,7 @@
   import { isSandboxActive } from "$lib/device/data-set";
   import { loadSettings } from "$lib/db/queries";
   import { sealPendingInvoices } from "$lib/db/seals";
-  import { maybeRunAutoBackup } from "$lib/utils/auto-backup";
+  import { runAutoBackup } from "./auto-backup-run";
   import { isMac } from "$lib/utils/platform";
   import { leavePage, pendingNavigation, stayOnPage } from "$lib/utils/unsaved-guard.svelte";
   import OnboardingWizard from "./OnboardingWizard.svelte";
@@ -63,7 +63,7 @@
     sealUnsealedInvoices();
     // Sandbox data is disposable, so it is never backed up.
     if (!sandbox) {
-      maybeRunAutoBackup()
+      runAutoBackup()
         .then((outcome) => {
           if (outcome.status === "failed") {
             toast.error("Auto-Backup fehlgeschlagen", outcome.message);

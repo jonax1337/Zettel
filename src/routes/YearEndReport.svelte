@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { link, router } from "svelte-spa-router";
   import { save } from "$lib/device/dialog";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
   import { EUER_KZ } from "$lib/reports/euer-form";
   import { PROCEDURE_DOC_ARCHIVE_NOTE } from "$lib/reports/procedure-doc";
@@ -57,7 +58,7 @@
     if (!target) return;
     archiving = true;
     try {
-      const summary = await writeYearArchive(target, year, new Date());
+      const summary = await writeYearArchive(target, year, new Date(), await isSandboxActive());
       if (summary.missing.length > 0) {
         toast.error(
           "Archiv gespeichert, aber unvollständig",

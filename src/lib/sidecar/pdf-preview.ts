@@ -1,4 +1,3 @@
-import { device } from "$lib/device/commands";
 import { readSettings } from "$lib/db/queries";
 import { host } from "$lib/host";
 import type { Settings } from "$lib/db/schema";
@@ -13,11 +12,6 @@ export type PreviewKind = "invoice" | "offer";
  */
 export function renderPreviewPdf(kind: PreviewKind, id: number, payload: object): Promise<SidecarResponse> {
   return host.call("generate_pdf_preview", { kind, id, payload });
-}
-
-/** Opens a preview in the system's PDF viewer; the host only opens its own preview files. */
-export function openPreviewPdf(path: string): Promise<void> {
-  return device.call("open_pdf_preview", { path });
 }
 
 /** Removes every preview file, e.g. after "Daten löschen" wiped the drafts they show. */

@@ -29,3 +29,11 @@ export function sourceImports(fromPath: string, source: string): SourceImport[] 
     return { specifier, resolved: resolveSpecifier(fromPath, specifier), typeOnly: Boolean(match[1]) };
   });
 }
+
+/** The file an import resolves to among `files` (paths below `/src`), or null for packages and unknown paths. */
+export function resolveFile(resolved: string, files: ReadonlySet<string>): string | null {
+  for (const candidate of [resolved, `${resolved}.ts`, `${resolved}/index.ts`]) {
+    if (files.has(candidate)) return candidate;
+  }
+  return null;
+}

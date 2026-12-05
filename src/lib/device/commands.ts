@@ -12,7 +12,7 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { EricResult, EricStatus, EricSubmission } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
-import type { RecognizedText } from "$lib/sidecar/extract";
+import type { RecognizedText } from "./text-recognition";
 import type { UpdateChannel, UpdateMetadata } from "./updater";
 
 /** A data set the desktop app can switch to; the built-in one has the id `default`. */

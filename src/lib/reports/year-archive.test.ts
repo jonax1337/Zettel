@@ -30,7 +30,7 @@ describe("the Belege of the Jahresarchiv", () => {
   it("takes an invoice that was reopened for editing and keeps its real number", async () => {
     seedInvoice("RE-2025-0001", "draft", "/docs/RE-2025-0001.pdf");
 
-    const { files } = await loadYearArchive(2025, new Date(2026, 0, 2));
+    const { files } = await loadYearArchive(2025, new Date(2026, 0, 2), false);
 
     expect(files).toEqual(["/docs/RE-2025-0001.pdf"]);
   });
@@ -40,7 +40,7 @@ describe("the Belege of the Jahresarchiv", () => {
     seedInvoice("DRAFT-4d5e6f", "cancelled", "/docs/discarded.pdf");
     seedInvoice("RE-2025-0002", "sent", "/docs/RE-2025-0002.pdf");
 
-    const { files } = await loadYearArchive(2025, new Date(2026, 0, 2));
+    const { files } = await loadYearArchive(2025, new Date(2026, 0, 2), false);
 
     expect(files).toEqual(["/docs/RE-2025-0002.pdf"]);
   });

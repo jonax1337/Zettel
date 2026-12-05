@@ -3,6 +3,7 @@
   import { Button, toast, FormSection } from "$lib/ui";
   import { FileText } from "$lib/brand-icons";
   import { loadProcedureDoc } from "$lib/reports/procedure-doc-load";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { toIsoDate, nowUnix } from "$lib/utils/date";
   import { saveTextFileWithDialog } from "../parts/reports/save-text-file";
 
@@ -15,7 +16,7 @@
         defaultPath: `Zettel_Verfahrensdokumentation_${toIsoDate(nowUnix())}.md`,
         filterName: "Markdown",
         extension: "md",
-        content: await loadProcedureDoc(new Date()),
+        content: await loadProcedureDoc(new Date(), await isSandboxActive()),
       });
       if (saved) toast.success("Verfahrensdokumentation gespeichert");
     } catch (e) {
