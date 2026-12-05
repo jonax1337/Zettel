@@ -3,7 +3,6 @@
  * (`cargo test --manifest-path src-tauri/Cargo.toml eric_accepts -- --ignored`, see docs/elster-eric.md).
  * Runs only with ZETTEL_ERIC_CASES set to the folder the Rust test reads.
  */
-// @ts-expect-error The project has no @types/node; this generator only runs under Vitest on Node.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Settings } from "$lib/db/schema";

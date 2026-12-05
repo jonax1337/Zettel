@@ -9,7 +9,6 @@
  * versions before 24.12 ignore it. Migrations run through `zettel-host`, not here, so the server can
  * keep it on.
  */
-// @ts-expect-error The project has no @types/node; this file only runs on Node.
 import { DatabaseSync } from "node:sqlite";
 import type { DbDriver, QueryResult } from "./client";
 

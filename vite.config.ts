@@ -2,12 +2,14 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
+import { coreHostSwap } from "./server/core-host-swap.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
 /**
- * Two runs under Vitest: "unit" is every test as before; "transport" runs the DB tests a second time
- * with each core call encoded and decoded like a call to the Zettel Server (src/lib/testing/transport.ts).
+ * Three runs under Vitest: "unit" is every test of the app; "transport" runs the DB tests a second time
+ * with each core call encoded and decoded like a call to the Zettel Server (src/lib/testing/transport.ts);
+ * "server" tests `server/` with `$lib/host` swapped as in its bundle.
  */
 async function testProjects() {
   const { coreTransportWrappers, transportTestFiles } = await import("./src/lib/testing/transport.ts");
@@ -17,6 +19,11 @@ async function testProjects() {
       extends: true,
       plugins: [coreTransportWrappers(import.meta.dirname)],
       test: { name: "transport", include: transportTestFiles(import.meta.dirname), provide: { transport: true } },
+    },
+    {
+      extends: true,
+      plugins: [coreHostSwap(import.meta.dirname)],
+      test: { name: "server", include: ["server/src/**/*.test.ts"] },
     },
   ];
 }

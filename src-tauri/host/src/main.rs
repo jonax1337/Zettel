@@ -47,14 +47,17 @@ fn context(args: &[String]) -> Result<Context, String> {
     })
 }
 
+/// The report line of `migrate`; the Zettel server reads it (`server/src/zettel-host.ts`).
+fn migrate_report(db: &Path) -> Result<String, String> {
+    let applied = migrations::migrate(db)?;
+    let latest = migrations::build_migrations().last().map(|m| m.version);
+    Ok(json!({ "success": true, "applied": applied, "latest": latest }).to_string())
+}
+
 fn migrate(db: &Path) -> ExitCode {
-    match migrations::migrate(db) {
-        Ok(applied) => {
-            let latest = migrations::build_migrations().last().map(|m| m.version);
-            println!(
-                "{}",
-                json!({ "success": true, "applied": applied, "latest": latest })
-            );
+    match migrate_report(db) {
+        Ok(line) => {
+            println!("{line}");
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -124,6 +127,28 @@ mod tests {
         assert_eq!(
             ctx.documents_root().unwrap(),
             PathBuf::from("/home/a/Zettel")
+        );
+    }
+
+    #[test]
+    fn migrate_reports_the_applied_versions_and_the_latest_as_the_server_reads_them() {
+        let dir = std::env::temp_dir().join(format!("zettel-host-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("zettel.db");
+        let latest = migrations::build_migrations().last().unwrap().version;
+
+        let first: serde_json::Value = serde_json::from_str(&migrate_report(&db).unwrap()).unwrap();
+        let again: serde_json::Value = serde_json::from_str(&migrate_report(&db).unwrap()).unwrap();
+        // Best effort, like zettel-core's TempDir: on Windows SQLite may still hold the file a moment.
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            first,
+            json!({ "success": true, "applied": (1..=latest).collect::<Vec<_>>(), "latest": latest })
+        );
+        assert_eq!(
+            again,
+            json!({ "success": true, "applied": [], "latest": latest })
         );
     }
 
