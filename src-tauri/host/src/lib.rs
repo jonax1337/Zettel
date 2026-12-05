@@ -1,0 +1,125 @@
+//! `zettel-host`: the host commands of `zettel-core` for the Zettel server.
+//!
+//! The server starts it once and keeps it running. Each request is one line of
+//! JSON on stdin, each response one line on stdout, in the order of the
+//! requests. The envelope is the Python sidecar's (`sidecar/main.py`) plus an
+//! id the response echoes:
+//!
+//! ```text
+//! → {"id": 1, "command": "list_inbox", "payload": {}}
+//! ← {"id": 1, "success": true, "result": [...]}
+//! ← {"id": 1, "success": false, "error": {"code": "FAILED", "message": "..."}}
+//! ```
+//!
+//! `command` is the name of the desktop app's Tauri command and `payload` the
+//! object of its arguments as `invoke` takes them (camelCase), so `host.call`
+//! sends the same thing to Tauri and to `zettel-host`.
+
+mod commands;
+
+use std::io::{self, BufRead, Write};
+
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use zettel_core::Context;
+
+pub use commands::{CommandSpec, COMMANDS, PENDING};
+
+/// Error codes of the envelope.
+pub mod code {
+    /// The line is not a JSON request.
+    pub const INVALID_JSON: &str = "INVALID_JSON";
+    /// No host command of that name.
+    pub const UNKNOWN_COMMAND: &str = "UNKNOWN_COMMAND";
+    /// A host command `zettel-host` does not offer yet (`PENDING`).
+    pub const NOT_AVAILABLE: &str = "NOT_AVAILABLE";
+    /// The payload does not match the command's arguments.
+    pub const INVALID_ARGS: &str = "INVALID_ARGS";
+    /// The command ran and failed; `message` is its (German) error text.
+    pub const FAILED: &str = "FAILED";
+}
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(default)]
+    id: Value,
+    command: String,
+    #[serde(default)]
+    payload: Value,
+}
+
+/// Failure of one request: an envelope code and a message.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl Failure {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Runs one command by its Tauri name.
+pub fn dispatch(ctx: &Context, command: &str, payload: Value) -> Result<Value, Failure> {
+    let payload = match payload {
+        Value::Null => Value::Object(Map::new()),
+        other => other,
+    };
+    if let Some(spec) = COMMANDS.iter().find(|c| c.name == command) {
+        return (spec.run)(ctx, payload);
+    }
+    if let Some((_, follows)) = PENDING.iter().find(|(name, _)| *name == command) {
+        return Err(Failure::new(
+            code::NOT_AVAILABLE,
+            format!("{command} ist im Server noch nicht verfügbar (folgt in {follows})."),
+        ));
+    }
+    Err(Failure::new(
+        code::UNKNOWN_COMMAND,
+        format!("Unbekannter Host-Befehl: {command}"),
+    ))
+}
+
+/// The response line to one request line.
+pub fn respond(ctx: &Context, line: &str) -> Value {
+    let request = match serde_json::from_str::<Request>(line) {
+        Ok(request) => request,
+        Err(e) => {
+            // Echo the id if the line was JSON with one, so the caller can match the answer.
+            let id = serde_json::from_str::<Value>(line)
+                .ok()
+                .and_then(|v| v.get("id").cloned())
+                .unwrap_or(Value::Null);
+            return failure(id, Failure::new(code::INVALID_JSON, e.to_string()));
+        }
+    };
+    match dispatch(ctx, &request.command, request.payload) {
+        Ok(result) => json!({ "id": request.id, "success": true, "result": result }),
+        Err(f) => failure(request.id, f),
+    }
+}
+
+fn failure(id: Value, f: Failure) -> Value {
+    json!({ "id": id, "success": false, "error": { "code": f.code, "message": f.message } })
+}
+
+/// Answers every line of `input` on `output` until `input` ends. Blank lines are skipped.
+pub fn serve(ctx: &Context, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        writeln!(output, "{}", respond(ctx, &line))?;
+        output.flush()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -6790,7 +6790,6 @@ version = "0.29.0-rc.3"
 dependencies = [
  "aes-gcm",
  "argon2",
- "dirs",
  "libloading 0.9.1",
  "rand 0.10.4",
  "rusqlite",
@@ -6805,7 +6804,6 @@ dependencies = [
  "tauri-plugin-sql",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
- "ureq",
  "walkdir",
  "windows",
  "zeroize",
@@ -6820,12 +6818,15 @@ dependencies = [
  "dirs",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]
 name = "zettel-host"
 version = "0.29.0-rc.3"
 dependencies = [
+ "serde",
+ "serde_json",
  "zettel-core",
 ]
 

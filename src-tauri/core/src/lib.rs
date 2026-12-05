@@ -7,6 +7,7 @@
 //! stdin/stdout to the server.
 
 mod context;
+pub mod exchange;
 pub mod files;
 pub mod inbox;
 pub mod paths;
