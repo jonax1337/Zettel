@@ -7,8 +7,8 @@ const sandbox = vi.hoisted(() => ({ active: false }));
 vi.mock("$lib/db/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("$lib/db/client")>()),
   ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
-  isSandboxActive: async () => sandbox.active,
 }));
+vi.mock("$lib/device/data-set", () => ({ isSandboxActive: async () => sandbox.active }));
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));

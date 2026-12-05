@@ -5,7 +5,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { FlaskConical } from "$lib/brand-icons";
   import { Toaster, Titlebar, CommandPalette, ConfirmDialog, toast } from "$lib/ui";
-  import { isSandboxActive } from "$lib/db/client";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { loadSettings } from "$lib/db/queries";
   import { sealPendingInvoices } from "$lib/db/seals";
   import { maybeRunAutoBackup } from "$lib/utils/auto-backup";

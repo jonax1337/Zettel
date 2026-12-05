@@ -1,3 +1,5 @@
+// Installs the database driver before anything below can query.
+import "./lib/db/use-tauri-driver";
 import { mount } from "svelte";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 // Must load before the router so its hashchange listener runs first and can hold back a blocked navigation.

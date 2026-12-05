@@ -3,7 +3,8 @@
  * periods, the documents root and which optional features have data. Read-only.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { isSandboxActive, select } from "$lib/db/client";
+import { select } from "$lib/db/client";
+import { isSandboxActive } from "$lib/device/data-set";
 import { listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
 import type { Settings } from "$lib/db/schema";
