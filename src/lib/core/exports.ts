@@ -122,6 +122,33 @@ export function browserGlobalUses(program: ts.Program, file: string): GlobalUse[
   return uses;
 }
 
+/** Globals of Node; in the window they do not exist. */
+const NODE_GLOBALS = new Set(["process", "Buffer", "global", "__dirname", "__filename", "require"]);
+
+/**
+ * Every use of a Node global (`process`, `Buffer`, …) in the file: such a name that the project does
+ * not declare itself. The app's type check cannot catch them since @types/node is in the workspace
+ * (server/) and the type definitions of Vite and Vitest pull it in.
+ */
+export function nodeGlobalUses(program: ts.Program, file: string): GlobalUse[] {
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(file);
+  if (!source) throw new Error(`Not in the program: ${file}`);
+  const uses: GlobalUse[] = [];
+  const visit = (node: ts.Node) => {
+    const isMemberName = (id: ts.Identifier) => ts.isPropertyAccessExpression(id.parent) && id.parent.name === id;
+    if (ts.isIdentifier(node) && NODE_GLOBALS.has(node.text) && !isMemberName(node)) {
+      const declarations = checker.getSymbolAtLocation(node)?.declarations ?? [];
+      if (!declarations.some((d) => !d.getSourceFile().isDeclarationFile)) {
+        uses.push({ file, line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1, name: node.text });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return uses;
+}
+
 /**
  * Local (synchronous) exports that reach a seam directly, i.e. use an async value declared in one of
  * `seamFiles` (`select`, `host.call`). Imported from outside the core they would run without a
