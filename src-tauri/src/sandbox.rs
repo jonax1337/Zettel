@@ -5,7 +5,7 @@ use tauri::AppHandle;
 
 use crate::paths::app_data_dir;
 
-pub const FLAG_FILE: &str = "sandbox.flag";
+pub use zettel_core::tenants::SANDBOX_FLAG_FILE as FLAG_FILE;
 
 #[tauri::command]
 pub async fn is_sandbox(app: AppHandle) -> Result<bool, String> {

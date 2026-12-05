@@ -9,7 +9,7 @@
 ## Checks
 
 - [ ] `pnpm check` und `pnpm test` sind grün
-- [ ] Falls Rust betroffen: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib` (in `src-tauri/`)
+- [ ] Falls Rust betroffen: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --lib --bins` (in `src-tauri/`)
 - [ ] Falls Sidecar/CLI betroffen: `pytest` in `sidecar/`
 - [ ] Manuell getestet (mind. Happy-Path)
 - [ ] Falls Sidecar/ZUGFeRD betroffen: Beispiel-Rechnung gegen einen Validator geprüft
