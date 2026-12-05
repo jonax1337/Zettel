@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { link, router } from "svelte-spa-router";
-  import { invoke } from "@tauri-apps/api/core";
+  import { host } from "$lib/host";
   import { save } from "@tauri-apps/plugin-dialog";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
   import { EUER_KZ } from "$lib/reports/euer-form";
@@ -51,8 +51,6 @@
     return facts.data?.euer.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
   }
 
-  type ZipSummary = { written: number; missing: string[] };
-
   const askZipTarget = (defaultPath: string) => save({ defaultPath, filters: [{ name: "ZIP", extensions: ["zip"] }] });
 
   async function saveArchive(year: number) {
@@ -61,7 +59,7 @@
     archiving = true;
     try {
       const { texts, files } = await loadYearArchive(year, new Date());
-      const summary = await invoke<ZipSummary>("write_year_archive", { target, texts, files });
+      const summary = await host.call("write_year_archive", { target, texts, files });
       if (summary.missing.length > 0) {
         toast.error(
           "Archiv gespeichert, aber unvollständig",
@@ -83,7 +81,7 @@
     exporting = true;
     try {
       const { texts, files } = await loadAuditExport(year, new Date());
-      const summary = await invoke<ZipSummary>("write_year_archive", { target, texts, files });
+      const summary = await host.call("write_year_archive", { target, texts, files });
       toast.success("Export für die Betriebsprüfung gespeichert", `${summary.written} Dateien mit Prüfsummen, darunter index.xml.`);
     } catch (e) {
       toast.error("Export nicht gespeichert", errorMessage(e));

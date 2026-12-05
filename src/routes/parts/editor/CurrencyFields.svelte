@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
-  import { invoke } from "@tauri-apps/api/core";
+  import { host } from "$lib/host";
   import { Button, Field, Input, Select, toast } from "$lib/ui";
   import { SUPPORTED_CURRENCIES, computeEurTotalCent, parseExchangeRateScaled } from "$lib/utils/currency";
   import { centsToEur } from "$lib/utils/money";
@@ -33,7 +33,7 @@
   async function fetchEcbRate() {
     fetchingRate = true;
     try {
-      const rate = await invoke<string>("fetch_ecb_exchange_rate", { currency });
+      const rate = await host.call("fetch_ecb_exchange_rate", { currency });
       exchangeRate = rate.replace(".", ",");
       toast.success("EZB-Tageskurs übernommen", `1 EUR = ${exchangeRate} ${currency}`);
     } catch (e) {

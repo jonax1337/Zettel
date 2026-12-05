@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { open, save } from "@tauri-apps/plugin-dialog";
-  import { invoke } from "@tauri-apps/api/core";
+  import { host } from "$lib/host";
   import { writeBackupZip, writeSafetyBackup } from "$lib/utils/backup";
   import { relaunchApp } from "$lib/utils/relaunch";
   import { Button, Input, Label, Card, ConfirmDialog, toast, PERSISTENT_TOAST, FormSection, CheckField, Field, Segmented } from "$lib/ui";
@@ -70,9 +70,9 @@
     restorePassword = "";
   }
 
-  function stageRestore() {
-    return invoke<string>("stage_restore", {
-      sourceZip: pendingRestoreZip,
+  function stageRestore(sourceZip: string) {
+    return host.call("stage_restore", {
+      sourceZip,
       sections: restoreSections(restoreScope),
       password: restorePassword || null,
     });
@@ -110,18 +110,19 @@
 
   async function onConfirmPartialRestore() {
     if (!pendingRestoreZip) return;
+    const sourceZip = pendingRestoreZip;
     let safetyBackup = "";
     const outcome = await attemptRestore(async () => {
       // Staging first: it rejects a wrong or missing password before any
       // safety backup gets written.
-      await stageRestore();
+      await stageRestore(sourceZip);
       try {
         safetyBackup = await writeSafetyBackup(SAFETY_BACKUP_PREFIX);
       } catch (e) {
-        await invoke<void>("discard_pending_restore");
+        await host.call("discard_pending_restore");
         throw new Error(`Sicherheits-Backup fehlgeschlagen, nichts wurde verändert: ${errorMessage(e)}`);
       }
-      await invoke<void>("apply_pending_partial_restore");
+      await host.call("apply_pending_partial_restore");
     });
     if (outcome === "done") {
       toast.success(
@@ -133,8 +134,9 @@
 
   async function onConfirmFullRestore() {
     if (!pendingRestoreZip) return;
+    const sourceZip = pendingRestoreZip;
     const outcome = await attemptRestore(async () => {
-      await stageRestore();
+      await stageRestore(sourceZip);
     });
     if (outcome === "done") {
       restartPending = true;

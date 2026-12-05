@@ -1,6 +1,6 @@
 <script lang="ts" generics="Channel extends string">
   import type { Snippet } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { host } from "$lib/host";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { Button, DatePicker, Dialog, Field, Input, Select, Textarea, toast } from "$lib/ui";
   import { fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
@@ -73,7 +73,7 @@
     busy = true;
     try {
       const protocolPath = protocolSource
-        ? await invoke<string>("import_filing_protocol", { srcPath: protocolSource, form: protocolForm, year })
+        ? await host.call("import_filing_protocol", { srcPath: protocolSource, form: protocolForm, year })
         : null;
       await record({ filedAt: fromIsoDate(filedOn), channel: chosen, transferTicket, protocolPath, note });
       toast.success("Abgabe vermerkt");

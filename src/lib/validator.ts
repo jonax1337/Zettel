@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 
 type ValidationFinding = {
   severity: "error" | "warning" | "info" | string;
@@ -20,13 +20,13 @@ export type ValidatorStatus = {
   javaVersion: string | null;
 };
 
-type RustReport = {
+export type RustReport = {
   valid: boolean;
   scenario: string | null;
   findings: ValidationFinding[];
 };
 
-type RustStatus = {
+export type RustStatus = {
   installed: boolean;
   validator_dir: string;
   has_java: boolean;
@@ -42,7 +42,7 @@ function mapReport(r: RustReport): ValidationReport {
 }
 
 export async function getValidatorStatus(): Promise<ValidatorStatus> {
-  const r = await invoke<RustStatus>("validator_status");
+  const r = await host.call("validator_status");
   return {
     installed: r.installed,
     validatorDir: r.validator_dir,
@@ -52,11 +52,11 @@ export async function getValidatorStatus(): Promise<ValidatorStatus> {
 }
 
 export async function validatePdf(pdfPath: string): Promise<ValidationReport> {
-  const r = await invoke<RustReport>("validate_einvoice_pdf", { pdfPath });
+  const r = await host.call("validate_einvoice_pdf", { pdfPath });
   return mapReport(r);
 }
 
 export async function validateXml(xmlPath: string): Promise<ValidationReport> {
-  const r = await invoke<RustReport>("validate_einvoice_xml", { xmlPath });
+  const r = await host.call("validate_einvoice_xml", { xmlPath });
   return mapReport(r);
 }

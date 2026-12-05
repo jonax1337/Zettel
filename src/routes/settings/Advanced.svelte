@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
+  import { host } from "$lib/host";
   import { errorMessage } from "$lib/utils/error-message";
   import SettingsShell from "./SettingsShell.svelte";
   import DangerSection from "./DangerSection.svelte";
@@ -62,7 +62,7 @@
   /** Draft PDFs of the wiped invoices and offers should not stay in the cache folder; a file a viewer still holds goes at the next start. */
   async function discardPdfPreviews() {
     try {
-      await invoke("discard_pdf_previews");
+      await host.call("discard_pdf_previews");
     } catch (e) {
       toast.warning("Vorschau-Dateien konnten nicht entfernt werden", errorMessage(e));
     }

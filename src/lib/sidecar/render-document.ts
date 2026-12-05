@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import { execute } from "$lib/db/client";
 import type { SidecarResponse, SidecarSuccess } from "./types";
 
@@ -17,7 +17,7 @@ async function archivePreviousPdf(
   storedPdfPath?: string | null,
 ): Promise<string | null> {
   try {
-    return await invoke<string | null>("archive_pdf_version", {
+    return await host.call("archive_pdf_version", {
       path: outputPath,
       previous: storedPdfPath,
     });
@@ -34,7 +34,7 @@ async function archivePreviousPdf(
 async function restoreArchivedPdf(archivedPath: string | null, outputPath: string): Promise<void> {
   if (!archivedPath) return;
   try {
-    await invoke("restore_pdf_version", { archived: archivedPath, path: outputPath });
+    await host.call("restore_pdf_version", { archived: archivedPath, path: outputPath });
   } catch (error) {
     console.warn(`Could not restore ${outputPath} from ${archivedPath}:`, error);
   }
@@ -53,7 +53,7 @@ export async function renderDocumentPdf(
   const archivedPath = await archivePreviousPdf(payload.outputPath, storedPdfPath);
   let response: SidecarResponse;
   try {
-    response = await invoke<SidecarResponse>(command, { payload });
+    response = await host.call(command, { payload });
   } catch (error) {
     await restoreArchivedPdf(archivedPath, payload.outputPath);
     throw error;

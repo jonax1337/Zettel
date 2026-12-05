@@ -10,7 +10,7 @@
  * nicht abgelaufen ist, passiert nichts.
  */
 import { errorMessage } from "$lib/utils/error-message";
-import { invoke } from "@tauri-apps/api/core";
+import { host } from "$lib/host";
 import { loadSettings, saveLastAutoBackupAt } from "$lib/db/queries";
 import type { Settings } from "$lib/db/schema";
 import { writeBackupZip } from "./backup";
@@ -42,7 +42,7 @@ function skipReason(settings: Settings, now: number): string | null {
 }
 
 async function writeAutoBackup(filename: string): Promise<string> {
-  const targetPath = await invoke<string>("auto_backup_target", { filename });
+  const targetPath = await host.call("auto_backup_target", { filename });
   await writeBackupZip(targetPath, null);
   return targetPath;
 }
