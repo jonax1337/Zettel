@@ -134,10 +134,18 @@ export function localExportsUsingSeams(program: ts.Program, file: string, seamFi
   const moduleSymbol = checker.getSymbolAtLocation(source);
   if (!moduleSymbol) return [];
   const local = new Set(classifyExports(program, file).local);
+  // Compared as source files: on Windows the caller's paths carry `\` while TypeScript's file names use `/`.
+  const seams = new Set(
+    seamFiles.map((seam) => {
+      const seamSource = program.getSourceFile(seam);
+      if (!seamSource) throw new Error(`Not in the program: ${seam}`);
+      return seamSource;
+    }),
+  );
   const inSeam = (symbol: ts.Symbol | undefined) => {
     const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
     if (!target || !(target.flags & ts.SymbolFlags.Value)) return false;
-    const declaration = target.declarations?.find((d) => seamFiles.includes(d.getSourceFile().fileName));
+    const declaration = target.declarations?.find((d) => seams.has(d.getSourceFile()));
     if (!declaration) return false;
     // Pure helpers of a seam (`toSqlBool`, `containsPattern`) are fine; what reaches the outside is async.
     const type = checker.getTypeOfSymbolAtLocation(target, declaration);
