@@ -1,0 +1,116 @@
+//! The dispatch table: every host command `zettel-host` offers, under the name
+//! and with the arguments of the desktop app's Tauri command, and the host
+//! commands that follow later (`PENDING`). `tests.rs` checks both against
+//! `src/lib/host-commands.json`, the list the frontend's `host.ts` keeps.
+
+use serde::Deserialize;
+use serde_json::Value;
+use zettel_core::files::{self, FilingForm};
+use zettel_core::{exchange, inbox, Context};
+
+use crate::{code, Failure};
+
+pub struct CommandSpec {
+    /// The Tauri command's name.
+    pub name: &'static str,
+    /// Its arguments as the Rust function names them (snake_case); the payload
+    /// carries them in camelCase, as `invoke` does.
+    pub args: &'static [&'static str],
+    pub run: fn(&Context, Value) -> Result<Value, Failure>,
+}
+
+/// Declares each command once: its arguments become a struct read from the
+/// payload, and the body returns the `Result<_, String>` of the Tauri command.
+macro_rules! host_commands {
+    ($( $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) => |$ctx:ident, $a:ident| $body:expr; )*) => {
+        pub static COMMANDS: &[CommandSpec] = &[$(
+            CommandSpec {
+                name: stringify!($name),
+                args: &[$(stringify!($arg)),*],
+                run: {
+                    #[allow(unused_variables)]
+                    fn $name($ctx: &Context, payload: Value) -> Result<Value, Failure> {
+                        #[derive(Deserialize)]
+                        #[serde(rename_all = "camelCase")]
+                        struct Args { $($arg: $ty),* }
+                        let $a: Args = serde_json::from_value(payload)
+                            .map_err(|e| Failure::new(code::INVALID_ARGS, e.to_string()))?;
+                        let result: Result<_, String> = $body;
+                        let value = result.map_err(|e| Failure::new(code::FAILED, e))?;
+                        serde_json::to_value(value)
+                            .map_err(|e| Failure::new(code::FAILED, e.to_string()))
+                    }
+                    $name
+                },
+            }
+        ),*];
+    };
+}
+
+host_commands! {
+    get_documents_root() => |ctx, a| ctx
+        .documents_root()
+        .map(|root| root.to_string_lossy().into_owned());
+
+    list_inbox() => |ctx, a| inbox::list_inbox(ctx);
+    inbox_contains(path: String) => |ctx, a| inbox::inbox_contains(ctx, &a.path);
+    add_to_inbox(paths: Vec<String>) => |ctx, a| inbox::add_to_inbox(ctx, &a.paths);
+    remove_inbox_file(path: String) => |ctx, a| inbox::remove_inbox_file(ctx, &a.path);
+    set_aside_inbox_file(path: String) => |ctx, a| inbox::set_aside_inbox_file(ctx, &a.path);
+
+    import_expense_pdf(src_path: String, vendor_slug: Option<String>) => |ctx, a| {
+        files::import_expense_pdf(ctx, &a.src_path, a.vendor_slug.as_deref())
+    };
+    import_transaction_document(src_path: String, year: i32) => |ctx, a| {
+        files::import_transaction_document(ctx, &a.src_path, a.year)
+    };
+    import_filing_protocol(src_path: String, form: FilingForm, year: i32) => |ctx, a| {
+        files::import_filing_protocol(ctx, &a.src_path, a.form, a.year)
+    };
+
+    archive_pdf_version(path: String, previous: Option<String>) => |ctx, a| {
+        files::archive_pdf_version(&a.path, a.previous.as_deref())
+    };
+    restore_pdf_version(archived: String, path: String) => |ctx, a| {
+        files::restore_pdf_version(&a.archived, &a.path)
+    };
+    list_pdf_versions(path: String) => |ctx, a| files::list_pdf_versions(&a.path);
+    discard_pdf_previews() => |ctx, a| {
+        files::discard_pdf_previews(ctx);
+        Ok(())
+    };
+
+    fetch_ecb_exchange_rate(currency: String) => |ctx, a| {
+        exchange::fetch_ecb_exchange_rate(&a.currency)
+    };
+}
+
+/// Host commands that still run only inside the desktop app, with the cut of
+/// docs/server-und-mobile.md that brings them to `zettel-host`.
+pub static PENDING: &[(&str, &str)] = &[
+    // Python sidecar: PDF, ZUGFeRD, XRechnung, extraction, bank statements.
+    ("generate_invoice", "5c"),
+    ("generate_offer", "5c"),
+    ("generate_reminder", "5c"),
+    ("generate_xrechnung", "5c"),
+    ("generate_pdf_preview", "5c"),
+    ("render_document_html", "5c"),
+    ("extract_zugferd", "5c"),
+    ("extract_text_pdf", "5c"),
+    ("extract_einvoice_xml", "5c"),
+    ("extract_text_fields", "5c"),
+    ("parse_bank_statement", "5c"),
+    // Year archive.
+    ("write_year_archive", "5c"),
+    // Backup and restore.
+    ("snapshot_db_path", "5c"),
+    ("auto_backup_target", "5c"),
+    ("bundle_backup", "5c"),
+    ("stage_restore", "5c"),
+    ("apply_pending_partial_restore", "5c"),
+    ("discard_pending_restore", "5c"),
+    // KoSIT validator.
+    ("validator_status", "5c"),
+    ("validate_einvoice_xml", "5c"),
+    ("validate_einvoice_pdf", "5c"),
+];
