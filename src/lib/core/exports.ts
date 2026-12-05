@@ -5,13 +5,17 @@
  * What a wrapper sends is decided by the type, not the spelling (spike S2): every exported function
  * whose type returns a Promise is sent, aliases (`markSent`) and arrow functions without `async`
  * (`getInvoiceYears`) included. Synchronous functions and values stay local and must therefore get
- * by without the database.
+ * by without the database. A Promise-returning function that takes or returns a function (a callback,
+ * a `revert` in its result) cannot cross the wire at all: it is internal to the core, and only core
+ * modules may call it (package 1.6).
  */
 import ts from "typescript";
 
 export type ModuleExports = {
   /** Exported functions whose type returns a Promise: these cross the transport. */
   sent: string[];
+  /** Promise-returning functions with a function among their parameters or in their result: callable only inside the core. */
+  internal: string[];
   /** Synchronous functions and values: they run where they are imported. */
   local: string[];
 };
@@ -49,17 +53,54 @@ export function classifyExports(program: ts.Program, file: string): ModuleExport
   const source = program.getSourceFile(file);
   if (!source) throw new Error(`Not in the program: ${file}`);
   const moduleSymbol = checker.getSymbolAtLocation(source);
-  const result: ModuleExports = { sent: [], local: [] };
+  const result: ModuleExports = { sent: [], internal: [], local: [] };
   if (!moduleSymbol) return result;
   for (const exported of checker.getExportsOfModule(moduleSymbol)) {
     const target = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
     if (!(target.flags & ts.SymbolFlags.Value)) continue;
     const type = checker.getTypeOfSymbolAtLocation(target, source);
-    (returnsPromise(checker, type) ? result.sent : result.local).push(exported.getName());
+    const bucket = !returnsPromise(checker, type)
+      ? result.local
+      : signaturesCarryFunctions(program, type, source)
+        ? result.internal
+        : result.sent;
+    bucket.push(exported.getName());
   }
   result.sent.sort();
+  result.internal.sort();
   result.local.sort();
   return result;
+}
+
+/** Whether a parameter or the (awaited) result of any call signature contains a function. */
+function signaturesCarryFunctions(program: ts.Program, type: ts.Type, at: ts.Node): boolean {
+  const checker = program.getTypeChecker();
+  const seen = new Set<ts.Type>();
+  const fromLibrary = (t: ts.Type) =>
+    (t.getSymbol()?.declarations ?? []).some((d) => program.isSourceFileDefaultLibrary(d.getSourceFile()));
+  const typeArguments = (t: ts.Type) =>
+    t.flags & ts.TypeFlags.Object && (t as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference
+      ? checker.getTypeArguments(t as ts.TypeReference)
+      : [];
+  const carries = (t: ts.Type): boolean => {
+    if (seen.has(t)) return false;
+    seen.add(t);
+    if (t.getCallSignatures().length > 0) return true;
+    if (t.isUnionOrIntersection()) return t.types.some(carries);
+    // Promise, Array, Map, Set, Date and friends: their methods do not travel, their contents do.
+    if (fromLibrary(t)) return typeArguments(t).some(carries);
+    if (!(t.flags & ts.TypeFlags.Object)) return false;
+    if (checker.isTupleType(t)) return typeArguments(t).some(carries);
+    return (
+      t.getProperties().some((p) => carries(checker.getTypeOfSymbolAtLocation(p, at))) ||
+      checker.getIndexInfosOfType(t).some((info) => carries(info.type))
+    );
+  };
+  return type.getCallSignatures().some(
+    (signature) =>
+      signature.getParameters().some((p) => carries(checker.getTypeOfSymbolAtLocation(p, at))) ||
+      carries(checker.getReturnTypeOfSignature(signature)),
+  );
 }
 
 /** Every use of a browser global (`window`, `localStorage`, …) in the file; local names that merely look alike do not count. */

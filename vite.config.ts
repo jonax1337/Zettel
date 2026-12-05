@@ -5,6 +5,22 @@ import { resolve } from "node:path";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/**
+ * Two runs under Vitest: "unit" is every test as before; "transport" runs the DB tests a second time
+ * with each core call encoded and decoded like a call to the Zettel Server (src/lib/testing/transport.ts).
+ */
+async function testProjects() {
+  const { coreTransportWrappers, transportTestFiles } = await import("./src/lib/testing/transport.ts");
+  return [
+    { extends: true, test: { name: "unit", include: ["src/**/*.{test,spec}.ts"] } },
+    {
+      extends: true,
+      plugins: [coreTransportWrappers(import.meta.dirname)],
+      test: { name: "transport", include: transportTestFiles(import.meta.dirname), provide: { transport: true } },
+    },
+  ];
+}
+
 export default defineConfig(async () => ({
   plugins: [svelte(), tailwindcss()],
   resolve: {
@@ -25,7 +41,7 @@ export default defineConfig(async () => ({
     },
   },
   test: {
-    include: ["src/**/*.{test,spec}.ts"],
+    projects: process.env.VITEST ? await testProjects() : undefined,
     environment: "node",
     globals: false,
     // The DST regression tests (date, skonto, follow-up) only bite in a zone with daylight saving.

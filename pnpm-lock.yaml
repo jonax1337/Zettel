@@ -35,6 +35,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      devalue:
+        specifier: 6.0.4
+        version: 6.0.4
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4

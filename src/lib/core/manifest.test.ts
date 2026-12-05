@@ -104,7 +104,10 @@ describe("core manifest", () => {
     );
     const unplaced = candidates
       .filter((f) => runtimeImports(f).some((imported) => CORE_FILES.has(imported)))
-      .filter((f) => classifyExports(typed(), ROOT + f).sent.length > 0)
+      .filter((f) => {
+        const { sent, internal } = classifyExports(typed(), ROOT + f);
+        return sent.length + internal.length > 0;
+      })
       .map(moduleOf);
     expect(unplaced).toEqual([]);
   }, 60_000);
@@ -116,6 +119,17 @@ describe("core manifest", () => {
       const importers = outside.filter((f) => runtimeImports(f).includes(coreFile));
       return localExportsUsingSeams(typed(), ROOT + coreFile, seams)
         .filter((name) => importers.some((f) => new RegExp(`\\b${name}\\b`).test(SOURCES[f])))
+        .map((name) => `${moduleOf(coreFile)}.${name}`);
+    });
+    expect(offenders).toEqual([]);
+  }, 60_000);
+
+  it("keeps exports that cannot cross the wire inside the core", () => {
+    const outside = [...FILES].filter((f) => !CORE_FILES.has(f) && !SEAM_FILES.has(f));
+    const offenders = [...CORE_FILES].flatMap((coreFile) => {
+      const importers = outside.filter((f) => runtimeImports(f).includes(coreFile));
+      return classifyExports(typed(), ROOT + coreFile)
+        .internal.filter((name) => importers.some((f) => new RegExp(`\\b${name}\\b`).test(SOURCES[f])))
         .map((name) => `${moduleOf(coreFile)}.${name}`);
     });
     expect(offenders).toEqual([]);
@@ -134,9 +148,21 @@ describe("what a wrapper sends", () => {
     const invoices = classifyExports(typed(), `${ROOT}/src/lib/db/invoices.ts`);
     // An alias of an async function and an arrow function without `async` are sent like any other.
     expect(invoices.sent).toEqual(expect.arrayContaining(["markSent", "issueInvoice", "getInvoiceYears"]));
+    expect(invoices.internal).toEqual([]);
     const money = classifyExports(typed(), `${ROOT}/src/lib/utils/money.ts`);
     expect(money.sent).toEqual([]);
     expect(money.local.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("keeps a function with a function among its parameters or in its result out of it", () => {
+    const internal = (module: string) => classifyExports(typed(), `${ROOT}/src/lib/${module}.ts`).internal;
+    // A callback parameter, a `revert` in the result, a function deep inside the result.
+    expect(internal("db/doc-queries")).toEqual(["writeLineItems"]);
+    expect(internal("db/recurring-expenses")).toEqual(["generateExpenseDatedAt"]);
+    expect(internal("reports/ustva")).toEqual(["loadVatFigures"]);
+    expect(internal("sidecar/render-document")).toEqual(["renderDocumentPdf"]);
+    // A Map in the result travels; its methods do not count.
+    expect(classifyExports(typed(), `${ROOT}/src/lib/db/annual-filings.ts`).sent).toContain("latestAnnualFilings");
   }, 60_000);
 
   it("leaves type exports out", () => {
