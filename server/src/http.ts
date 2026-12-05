@@ -44,6 +44,9 @@ type Route = { method: string; path: RegExp; access: Access; handle: (call: Call
 
 const DESKTOP: readonly Role[] = ["desktop"];
 
+const tooManyAttempts = (wait: number) =>
+  error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
+
 /** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
 export function issueCode(ctx: ApiContext, role: Role) {
   const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
@@ -107,10 +110,14 @@ export async function readJson(req: IncomingMessage): Promise<Record<string, unk
 }
 
 async function pair({ req, ctx }: Call): Promise<Reply> {
+  // Checked here as well: a valid token passes the limit in authenticate(), and must not open unlimited code guessing.
+  const address = ctx.clientAddress(req);
+  const wait = ctx.limiter.retryAfter(address, ctx.now());
+  if (wait > 0) return tooManyAttempts(wait);
   const body = await readJson(req);
   const role = typeof body.code === "string" ? ctx.codes.redeem(body.code, ctx.now()) : null;
   if (!role) {
-    ctx.limiter.fail(ctx.clientAddress(req), ctx.now());
+    ctx.limiter.fail(address, ctx.now());
     return error(401, "PAIRING_FAILED", "Der Code ist ungültig, abgelaufen oder schon verwendet.");
   }
   const { device, token } = ctx.devices.add({ name: body.deviceName, role, platform: body.platform }, ctx.now());
@@ -171,7 +178,7 @@ function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device |
   if (token.presented && token.device && !token.device.locked) return { device: token.device };
   const address = ctx.clientAddress(req);
   const wait = ctx.limiter.retryAfter(address, ctx.now());
-  if (wait > 0) return { reply: error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) }) };
+  if (wait > 0) return { reply: tooManyAttempts(wait) };
   if (!token.presented) return { device: null };
   ctx.limiter.fail(address, ctx.now());
   return {

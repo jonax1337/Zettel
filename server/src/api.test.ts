@@ -259,6 +259,16 @@ describe("failed attempts", () => {
     expect((await call("GET", "/api/v1/meta", { token: "C".repeat(43) })).status).toBe(429);
   });
 
+  it("limits code guessing for a paired device as well, so a phone cannot guess its way to a desktop code", async () => {
+    const phone = await pairDevice("phone");
+    const guess = () => call("POST", "/api/v1/pair", { token: phone.token, body: { code: "ZZZZZZZZ" } });
+    for (let i = 0; i < MAX_FAILURES; i++) expect((await guess()).status).toBe(401);
+    const desktopCode = await newCode("desktop");
+
+    expect((await call("POST", "/api/v1/pair", { token: phone.token, body: { code: desktopCode } })).status).toBe(429);
+    expect((await call("GET", "/api/v1/meta", { token: phone.token })).status).toBe(200);
+  });
+
   it("counts wrong tokens as failures", async () => {
     for (let i = 0; i < MAX_FAILURES; i++) await call("GET", "/api/v1/meta", { token: "B".repeat(43) });
 

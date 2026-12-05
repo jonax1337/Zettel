@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,6 +38,26 @@ describe("prepareDataDir", () => {
     expect(root.every((e) => !e.includes("(I)"))).toBe(true);
     // Inside it everything inherits exactly these two.
     expect(accessEntries(dir.state).map((e) => e.replace("(I)", ""))).toEqual(root);
+  });
+
+  it.skipIf(process.platform === "win32")("makes an existing state folder private again", () => {
+    const state = join(parent, "daten", "state");
+    mkdirSync(state, { recursive: true });
+    chmodSync(state, 0o755);
+
+    prepareDataDir(join(parent, "daten"));
+
+    expect(statSync(state).mode & 0o777).toBe(0o700);
+  });
+
+  it.skipIf(process.platform !== "win32")("restricts an existing state folder on Windows on every start", () => {
+    const state = join(parent, "daten", "state");
+    mkdirSync(state, { recursive: true });
+    expect(accessEntries(state).length).toBeGreaterThan(2);
+
+    prepareDataDir(join(parent, "daten"));
+
+    expect(accessEntries(state)).toHaveLength(2);
   });
 
   it.skipIf(process.platform !== "win32")("leaves the permissions of an existing folder alone", () => {

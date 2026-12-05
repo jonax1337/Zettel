@@ -287,7 +287,7 @@ Ein abgelehnter Vorgang (zum Beispiel Projekt inzwischen archiviert, Eintrag inz
 <daten>/cache/pdf-preview/
 ```
 
-Neue Ordner des Datenverzeichnisses gehören nur dem Benutzer des Servers: unter Linux und macOS Modus `0700`, unter Windows eine Zugriffsliste mit nur diesem Benutzer und SYSTEM (ein vorhandener Ordner behält seine Rechte). Im Begleitbetrieb zeigen `--db` und `--documents` stattdessen auf die Dateien der lokalen Desktop-App; `state/` und `cache/` bleiben beim Server.
+Neue Ordner des Datenverzeichnisses gehören nur dem Benutzer des Servers: unter Linux und macOS Modus `0700`, unter Windows eine Zugriffsliste mit nur diesem Benutzer und SYSTEM. Ein vorhandener Ordner behält seine Rechte, außer `state/` mit Tokens, Verwaltungsschlüssel und TLS-Schlüssel: Den macht der Server bei jedem Start wieder privat. Im Begleitbetrieb zeigen `--db` und `--documents` stattdessen auf die Dateien der lokalen Desktop-App; `state/` und `cache/` bleiben beim Server.
 
 ### Ausgangskorb auf dem Handy
 

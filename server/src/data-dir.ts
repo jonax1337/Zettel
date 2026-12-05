@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** What the server keeps in its data directory (plan: "Datenverzeichnis des Servers"). */
@@ -50,8 +50,9 @@ function restrictToUser(path: string): void {
 
 /**
  * Creates the data directory and its folders where missing. New folders are private to the server's
- * user (mode 0700, on Windows an ACL with the user and SYSTEM): the database, the device tokens, the
- * admin key and the TLS key live here. Existing folders keep their permissions.
+ * user (mode 0700, on Windows an ACL with the user and SYSTEM): the database and the documents live
+ * here. Existing folders keep their permissions, except `state/`: it holds the device tokens, the
+ * admin key and the TLS key and belongs to the server alone, so it is made private on every start.
  */
 export function prepareDataDir(root: string): DataDir {
   const dir = dataDirAt(root);
@@ -64,7 +65,9 @@ export function prepareDataDir(root: string): DataDir {
   for (const path of [dir.documents, dir.state, dir.cache]) {
     if (existsSync(path)) continue;
     mkdirSync(path, { mode: 0o700 });
-    if (!newRoot) restrictToUser(path);
+    if (!newRoot && path !== dir.state) restrictToUser(path);
   }
+  if (process.platform === "win32") restrictToUser(dir.state);
+  else chmodSync(dir.state, 0o700);
   return dir;
 }
