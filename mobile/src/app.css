@@ -23,3 +23,12 @@
     font-size: 16px;
   }
 }
+
+/* While the QR scanner runs the camera sits behind the webview: only the overlay stays visible. */
+html.scanning,
+html.scanning body {
+  background: transparent;
+}
+html.scanning #app > :not(.scan-overlay) {
+  visibility: hidden;
+}

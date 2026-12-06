@@ -2,6 +2,10 @@
   import { link, router } from "svelte-spa-router";
   import { cn } from "$lib/utils";
   import { TABS } from "../tabs";
+
+  // A tab stays marked on its sub-pages (/mehr/koppeln under /mehr); "/" is only the start page.
+  const isCurrent = (path: string) =>
+    router.location === path || (path !== "/" && router.location.startsWith(`${path}/`));
 </script>
 
 <nav
@@ -9,7 +13,7 @@
   class="grid shrink-0 grid-cols-4 border-t bg-background pb-(--inset-bottom)"
 >
   {#each TABS as tab (tab.path)}
-    {@const current = router.location === tab.path}
+    {@const current = isCurrent(tab.path)}
     <a
       href={tab.path}
       use:link

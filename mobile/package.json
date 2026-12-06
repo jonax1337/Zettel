@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-barcode-scanner": "^2.5.3",
     "svelte-spa-router": "^5.1.1"
   },
   "devDependencies": {

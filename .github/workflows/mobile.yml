@@ -29,6 +29,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # gradlew runs the checked-in wrapper jar; it has to be one Gradle published.
+      - uses: gradle/actions/wrapper-validation@v6
+
+
       - uses: pnpm/action-setup@v6
         with:
           version: 9
@@ -71,6 +75,11 @@ jobs:
       - name: cargo clippy
         working-directory: mobile/src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
+
+      # Pairing and pinning against a TLS test server on the host.
+      - name: cargo test
+        working-directory: mobile/src-tauri
+        run: cargo test --locked
 
       # The newest NDK of the runner image.
       - name: Build APK

@@ -62,6 +62,7 @@ const PHOSPHOR_BY_EXPORT = {
   Pencil: "pencil-simple",
   Plus: "plus",
   Power: "power",
+  QrCode: "qr-code",
   PowerOff: "plugs",
   RefreshCw: "arrows-clockwise",
   Repeat: "repeat",
