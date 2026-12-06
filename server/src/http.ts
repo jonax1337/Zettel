@@ -27,7 +27,8 @@ export type ApiContext = {
   limiter: FailureLimiter;
   now: () => number;
   log: Log;
-  server: { name: string; version: string };
+  /** What meta tells a paired device; the core computes day boundaries in this time zone. */
+  server: { name: string; version: string; timeZone: string };
   /** What goes into a pairing link: the address devices use and the certificate's fingerprint (null behind a proxy). */
   pairing: { address: string; fingerprint: string | null };
   /** The address failed attempts are counted against. */
@@ -137,7 +138,7 @@ const ROUTES: Route[] = [
     method: "GET",
     path: /^\/api\/v1\/meta$/,
     access: "public",
-    // Without a token only the versions; with one also name, version and the device's role.
+    // Without a token only the versions; with one also name, version, time zone and the device's role.
     handle: ({ device, ctx }) => ({
       status: 200,
       body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role } : { apiVersions: API_VERSIONS },

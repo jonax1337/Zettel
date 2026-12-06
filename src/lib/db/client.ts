@@ -6,7 +6,8 @@ export type QueryResult = {
 
 /**
  * Where the SQL of the db layer runs. The desktop app installs the Tauri driver
- * (`driver-tauri.ts`) in `main.ts`; nothing in here knows about Tauri.
+ * (`driver-tauri.ts`) at start (`data-source.ts`), unless it works on a Zettel Server;
+ * nothing in here knows about Tauri.
  */
 export type DbDriver = {
   select<T>(query: string, bindings: unknown[]): Promise<T[]>;
