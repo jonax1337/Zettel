@@ -433,10 +433,21 @@ pub fn preview_pdf_path(ctx: &Context, kind: PreviewKind, id: i64) -> Result<Pat
 }
 
 fn preview_dir(cache_dir: &Path, documents_root: &Path) -> Result<PathBuf, String> {
-    let dir = cache_dir.join(PREVIEW_DIR);
+    cache_subdir(cache_dir, documents_root, PREVIEW_DIR, "Die Vorschau")
+}
+
+/// `name` below the cache directory, which must not lie in the documents root: what the cache
+/// holds is no document of the books and must not reach their folders, versions or a backup.
+pub fn cache_subdir(
+    cache_dir: &Path,
+    documents_root: &Path,
+    name: &str,
+    what: &str,
+) -> Result<PathBuf, String> {
+    let dir = cache_dir.join(name);
     if resolved(&dir).starts_with(resolved(documents_root)) {
         return Err(format!(
-            "Die Vorschau kann nicht angelegt werden: der Cache-Ordner {} liegt im Dokumente-Ordner.",
+            "{what} kann nicht angelegt werden: der Cache-Ordner {} liegt im Dokumente-Ordner.",
             cache_dir.display()
         ));
     }
@@ -537,6 +548,62 @@ fn is_preview_file(path: &Path) -> bool {
         && path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case(DEFAULT_EXTENSION))
+}
+
+/// The file a preview that a connected app downloaded from its server is written to: in the
+/// preview directory under the name the server gave it, so that opening, replacing and clearing it
+/// are those of any preview. Only a name that is a preview's is taken (`open_pdf_preview` opens
+/// nothing else), and an earlier download of the same preview is replaced like a new preview.
+pub fn downloaded_preview_path(ctx: &Context, name: &str) -> Result<PathBuf, String> {
+    let name = sanitize_segment(name);
+    let named = Path::new(&name);
+    let stem = file_stem(named).filter(|_| is_preview_file(named));
+    let Some(stem) = stem else {
+        return Err(format!("Das ist keine Vorschau-Datei: {name}"));
+    };
+    let dir = preview_dir(&ctx.cache_dir, &ctx.documents_root()?)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    remove_previews_of(&dir, stem);
+    Ok(first_free_path(&dir, stem, DEFAULT_EXTENSION))
+}
+
+/// Where the host writes what an export (the year archive, the audit export) packs for a connected
+/// app to download, below the cache directory.
+const EXPORT_DIR: &str = "exports";
+
+/// The file an export is written to, `<cache>/exports/<filename>`. Earlier exports are removed: the
+/// app fetches the one it asked for right away, and a ZIP of the year's documents is not to stay
+/// behind on the server. The folder is emptied again when the server starts and stops.
+pub fn export_target(ctx: &Context, filename: &str) -> Result<PathBuf, String> {
+    let dir = export_dir(ctx)?;
+    let name = sanitize_segment(filename);
+    if name.is_empty() {
+        return Err(format!("Ungültiger Dateiname für den Export: {filename}"));
+    }
+    clear_dir(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(name))
+}
+
+/// Removes the exports left in the cache directory.
+pub fn clear_exports(ctx: &Context) {
+    if let Ok(dir) = export_dir(ctx) {
+        clear_dir(&dir);
+    }
+}
+
+fn export_dir(ctx: &Context) -> Result<PathBuf, String> {
+    cache_subdir(
+        &ctx.cache_dir,
+        &ctx.documents_root()?,
+        EXPORT_DIR,
+        "Der Export",
+    )
+}
+
+/// Removes the folder with everything in it; a file a program still holds open stays.
+fn clear_dir(dir: &Path) {
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// The preview file at `path`, for the device to open: only a preview in the preview
@@ -943,6 +1010,121 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["Rechnung.pdf", "Vorschau-notes.txt"]);
+    }
+
+    fn context(dir: &TempDir) -> Context {
+        Context {
+            data_dir: dir.path().join("data"),
+            config_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+            resource_dir: None,
+            documents: crate::Documents::Fixed(dir.path().join("documents")),
+        }
+    }
+
+    #[test]
+    fn a_downloaded_preview_lands_in_the_preview_dir_under_its_own_name() {
+        let dir = TempDir::new("preview-download");
+        let ctx = context(&dir);
+
+        let first = downloaded_preview_path(&ctx, "Vorschau-Rechnung-12.pdf").unwrap();
+        fs::write(&first, b"first").unwrap();
+        let second = downloaded_preview_path(&ctx, "Vorschau-Rechnung-12.pdf").unwrap();
+
+        assert_eq!(
+            first,
+            dir.path()
+                .join("cache")
+                .join(PREVIEW_DIR)
+                .join("Vorschau-Rechnung-12.pdf")
+        );
+        assert_eq!(second, first);
+        assert!(!second.exists(), "the earlier download is replaced");
+        assert!(preview_file(&ctx, &first.to_string_lossy()).is_err());
+        fs::write(&second, b"second").unwrap();
+        assert!(preview_file(&ctx, &second.to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn a_downloaded_preview_takes_a_name_of_a_preview_only_and_only_its_last_segment() {
+        let dir = TempDir::new("preview-download-names");
+        let ctx = context(&dir);
+
+        for name in [
+            "Rechnung.pdf",
+            "Vorschau-Rechnung-1.exe",
+            "Vorschau.txt",
+            "",
+            "../x.pdf",
+        ] {
+            let err = downloaded_preview_path(&ctx, name).unwrap_err();
+            assert!(err.contains("keine Vorschau-Datei"), "{name}: {err}");
+        }
+        let flattened = downloaded_preview_path(&ctx, "..\\..\\Vorschau-Angebot-3.pdf");
+        assert!(
+            flattened.is_err(),
+            "a path is no preview name: {flattened:?}"
+        );
+    }
+
+    #[test]
+    fn an_export_is_written_to_the_cache_and_replaces_the_one_before() {
+        let dir = TempDir::new("export-target");
+        let ctx = context(&dir);
+
+        let first = export_target(&ctx, "Jahresarchiv_2025.zip").unwrap();
+        fs::write(&first, b"zip").unwrap();
+        let second = export_target(&ctx, "Betriebspruefung_2025.zip").unwrap();
+
+        let exports = dir.path().join("cache").join(EXPORT_DIR);
+        assert_eq!(first, exports.join("Jahresarchiv_2025.zip"));
+        assert_eq!(second, exports.join("Betriebspruefung_2025.zip"));
+        assert!(!first.exists());
+        assert!(exports.is_dir());
+    }
+
+    #[test]
+    fn an_export_takes_a_file_name_and_never_a_path() {
+        let dir = TempDir::new("export-names");
+        let ctx = context(&dir);
+
+        let flattened = export_target(&ctx, "../../etc/passwd").unwrap();
+
+        assert_eq!(
+            flattened.parent().unwrap(),
+            dir.path().join("cache").join(EXPORT_DIR)
+        );
+        assert!(export_target(&ctx, "  ").is_err());
+    }
+
+    #[test]
+    fn an_export_is_refused_where_the_cache_lies_in_the_documents_root() {
+        let dir = TempDir::new("export-in-root");
+        let mut ctx = context(&dir);
+        ctx.documents = crate::Documents::Fixed(dir.path().to_path_buf());
+
+        let err = export_target(&ctx, "a.zip").unwrap_err();
+
+        assert!(err.contains("liegt im Dokumente-Ordner"), "{err}");
+    }
+
+    #[test]
+    fn clearing_the_exports_leaves_the_rest_of_the_cache() {
+        let dir = TempDir::new("export-clear");
+        let ctx = context(&dir);
+        let export = export_target(&ctx, "a.zip").unwrap();
+        fs::write(&export, b"zip").unwrap();
+        let preview = ctx
+            .cache_dir
+            .join(PREVIEW_DIR)
+            .join("Vorschau-Rechnung-1.pdf");
+        fs::create_dir_all(preview.parent().unwrap()).unwrap();
+        fs::write(&preview, b"x").unwrap();
+
+        clear_exports(&ctx);
+
+        assert!(!export.exists());
+        assert!(preview.exists());
     }
 
     #[test]

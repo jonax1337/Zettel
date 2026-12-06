@@ -312,6 +312,36 @@ fn the_sidecar_commands_refuse_arguments_they_cannot_read_before_any_sidecar_sta
 }
 
 #[test]
+fn an_export_is_written_below_the_cache_and_removed_when_the_session_ends() {
+    let data = Data::new("exports");
+    let ctx = data.ctx();
+    let exports = data.root.join("cache").join("exports");
+    fs::create_dir_all(&exports).unwrap();
+    fs::write(exports.join("left-over.zip"), b"PK").unwrap();
+
+    let mut output = Vec::new();
+    let input = format!(
+        "{}\n",
+        request(
+            1,
+            "export_target",
+            json!({ "filename": "Jahresarchiv_2025.zip" })
+        )
+    );
+    serve(&ctx, input.as_bytes(), &mut output).unwrap();
+
+    let answer: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(
+        answer["result"],
+        json!(exports.join("Jahresarchiv_2025.zip").to_string_lossy())
+    );
+    assert!(
+        !exports.join("left-over.zip").exists(),
+        "left over from an earlier session"
+    );
+}
+
+#[test]
 fn previews_are_removed_when_a_session_starts_and_when_it_ends() {
     let data = Data::new("previews");
     let ctx = data.ctx();

@@ -335,6 +335,7 @@ export const CORE_TABLE: ReadonlyMap<string, ReadonlyMap<string, CoreFunction>> 
   ])],
   ["documents", new Map<string, CoreFunction>([
     ["documentPath", documents.documentPath],
+    ["exportPath", documents.exportPath],
     ["importFilingProtocol", documents.importFilingProtocol],
   ])],
   ["exchange-rate", new Map<string, CoreFunction>([

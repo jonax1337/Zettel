@@ -145,6 +145,12 @@
       "args": []
     },
     {
+      "name": "export_target",
+      "args": [
+        "filename"
+      ]
+    },
+    {
       "name": "write_year_archive",
       "args": [
         "target",

@@ -52,6 +52,7 @@ export type HostCommands = {
   restore_pdf_version: [{ archived: string; path: string }, void];
   list_pdf_versions: [{ path: string }, PdfVersion[]];
   discard_pdf_previews: [NoArgs, void];
+  export_target: [{ filename: string }, string];
   write_year_archive: [{ target: string; texts: ArchiveText[]; files: string[] }, ArchiveSummary];
   snapshot_db_path: [NoArgs, string];
   auto_backup_target: [{ filename: string }, string];
@@ -104,6 +105,7 @@ export const HOST_COMMAND_ARGS = {
   restore_pdf_version: ["archived", "path"],
   list_pdf_versions: ["path"],
   discard_pdf_previews: [],
+  export_target: ["filename"],
   write_year_archive: ["target", "texts", "files"],
   snapshot_db_path: [],
   auto_backup_target: ["filename"],

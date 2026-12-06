@@ -111,12 +111,18 @@ fn failure(id: Value, f: Failure) -> Value {
 /// Answers every line of `input` on `output` until `input` ends. Blank lines are skipped.
 ///
 /// The PDF previews, drafts of customer documents in the cache folder, are removed when this starts
-/// and when it ends, as the desktop app does: nothing of them stays on the server.
+/// and when it ends, as the desktop app does: nothing of them stays on the server. The same goes
+/// for the exports a connected app has not fetched.
 pub fn serve(ctx: &Context, input: impl BufRead, output: impl Write) -> io::Result<()> {
-    files::clear_pdf_previews(ctx);
+    clear_cache_files(ctx);
     let served = answer_lines(ctx, input, output);
-    files::clear_pdf_previews(ctx);
+    clear_cache_files(ctx);
     served
+}
+
+fn clear_cache_files(ctx: &Context) {
+    files::clear_pdf_previews(ctx);
+    files::clear_exports(ctx);
 }
 
 fn answer_lines(ctx: &Context, input: impl BufRead, mut output: impl Write) -> io::Result<()> {

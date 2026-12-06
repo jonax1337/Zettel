@@ -102,6 +102,8 @@ host_commands! {
         files::discard_pdf_previews(ctx);
         Ok(())
     };
+    export_target(filename: String) => |ctx, a| files::export_target(ctx, &a.filename)
+        .map(|path| path.to_string_lossy().into_owned());
 
     fetch_ecb_exchange_rate(currency: String) => |ctx, a| {
         exchange::fetch_ecb_exchange_rate(&a.currency)
