@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { checkedDocument, isWin32Ambiguous, refusedArgument, rootsOf } from "./core-host";
 import { storedStem, sweepUploads, UPLOAD_MAX_AGE_MS } from "./desktop-upload";
@@ -192,9 +192,20 @@ describe("the stored file name", () => {
     ["COM1.pdf", "_COM1"],
     ["aux.backup.pdf", "_aux.backup"],
     [`${"ä".repeat(150)}.pdf`, "ä".repeat(100)],
+    [`${"字".repeat(150)}.pdf`, "字".repeat(66)],
     ["", "datei"],
   ])("%j becomes %j", (name, stem) => {
     expect(storedStem(name)).toBe(stem);
+  });
+
+  it("is at most 200 bytes, so that it stays a name the file system takes, whatever the script", async () => {
+    const stem = storedStem(`${"字".repeat(150)}.pdf`);
+    const reply = await upload(await desktopToken(), "document", `${"字".repeat(150)}.pdf`);
+
+    expect(Buffer.byteLength(stem)).toBeLessThanOrEqual(200);
+    expect(reply.status).toBe(201);
+    expect(Buffer.byteLength(basename(reply.body.path!))).toBeLessThanOrEqual(255);
+    expect(storedStem(`${"😀".repeat(150)}.pdf`)).toBe("😀".repeat(50));
   });
 
   it("is a name no host path check or the Eingang folder passes over, on every system", () => {

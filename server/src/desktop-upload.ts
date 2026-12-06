@@ -25,7 +25,9 @@ export type DesktopUploads = { dir: string; logoDir: string };
 
 /** An upload nobody used within this long is deleted. */
 export const UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const MAX_NAME_LENGTH = 100;
+const MAX_STEM_CHARACTERS = 100;
+/** A file name is limited in bytes (255 on Linux), and a name of CJK text is three bytes a character. */
+const MAX_STEM_BYTES = 200;
 const MAX_REQUEST_NAME_LENGTH = 255;
 const LOGO_HASH_LENGTH = 8;
 const DEFAULT_STEM = "datei";
@@ -47,6 +49,18 @@ export const PURPOSES: Record<string, Purpose> = {
   logo: { types: [...byExtension("png", "jpg"), MARKUP("svg")], keep: "logo" },
 };
 
+/** The code points joined up to the last one that still fits `maxBytes` of UTF-8. */
+function cutToBytes(codePoints: string[], maxBytes: number): string {
+  let bytes = 0;
+  const kept: string[] = [];
+  for (const codePoint of codePoints) {
+    bytes += Buffer.byteLength(codePoint);
+    if (bytes > maxBytes) break;
+    kept.push(codePoint);
+  }
+  return kept.join("");
+}
+
 /** The text of the name that goes into the stored file name: no folder, no character a file system or `is_receipt` treats specially. */
 export function storedStem(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "";
@@ -54,7 +68,7 @@ export function storedStem(name: string): string {
   const stem = (dot > 0 ? base.slice(0, dot) : base)
     .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, "_")
     .replace(/^[\s.~]+|[\s.]+$/g, "");
-  const cut = [...stem].slice(0, MAX_NAME_LENGTH).join("").replace(/[\s.]+$/, "");
+  const cut = cutToBytes([...stem].slice(0, MAX_STEM_CHARACTERS), MAX_STEM_BYTES).replace(/[\s.]+$/, "");
   if (cut === "") return DEFAULT_STEM;
   return WIN32_DEVICE.test(cut) ? `_${cut}` : cut;
 }
