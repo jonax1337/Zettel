@@ -4,14 +4,9 @@
  */
 import type { CoreSend } from "$lib/core/transport";
 import { device } from "./commands";
+import type { ConnectionState, ServerDevice, ServerInfo } from "./server-types";
 
-/** The paired server; name, version and time zone are what the server says about itself. */
-export type ServerInfo = {
-  address: string;
-  name: string | null;
-  version: string | null;
-  timeZone: string | null;
-};
+export type { ConnectionState, ServerDevice, ServerInfo };
 
 /** The transport of a connected app. */
 export const sendCoreCalls: CoreSend = (calls) => device.call("core_calls", { calls });
@@ -28,6 +23,18 @@ export function coreServerAddress(): Promise<string | null> {
 
 export function coreServerInfo(): Promise<ServerInfo> {
   return device.call("core_server_info");
+}
+
+export function coreServerState(): Promise<ConnectionState> {
+  return device.call("core_server_state");
+}
+
+export function coreServerDevices(): Promise<ServerDevice[]> {
+  return device.call("core_server_devices");
+}
+
+export function setServerDeviceLocked(id: string, locked: boolean): Promise<ServerDevice> {
+  return device.call("core_server_set_device_locked", { id, locked });
 }
 
 export function unpairCoreServer(): Promise<void> {

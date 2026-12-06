@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::redirect::Policy;
-use reqwest::{Response, StatusCode};
+use reqwest::{Method, Response, StatusCode};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::async_runtime::{self, Mutex};
@@ -70,6 +71,15 @@ const INFO: Wording = Wording {
     no_answer: "Der Zettel Server hat nicht geantwortet.",
     too_large: "Die Beschreibung des Zettel Servers ist zu groß.",
 };
+const DEVICES: Wording = Wording {
+    no_answer: "Der Zettel Server hat nicht geantwortet.",
+    too_large: "Die Geräteliste des Zettel Servers ist zu groß.",
+};
+const LOCK: Wording = Wording {
+    no_answer: "Der Zettel Server hat nicht geantwortet. Ob das Gerät gesperrt oder entsperrt ist, zeigt die Geräteliste nach dem Neuladen.",
+    too_large: "Die Antwort des Zettel Servers ist zu groß.",
+};
+const INVALID_DEVICE_ID: &str = "Das ist keine Gerätekennung des Zettel Servers.";
 
 const CODE_SPENT: &str = "Die Kopplung ist beim Server angelegt, ließ sich aber nicht speichern, und der Code ist verbraucht: Am Server das neue Gerät in der Geräteverwaltung sperren und einen neuen Code erzeugen.";
 
@@ -111,7 +121,7 @@ struct Limits {
 }
 
 /// The paired server as the settings show it; name, version and time zone are the server's answer.
-#[derive(Serialize)]
+#[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
     address: String,
@@ -119,6 +129,8 @@ pub struct ServerInfo {
     version: Option<String>,
     /// The server computes day boundaries in its own time zone.
     time_zone: Option<String>,
+    /// This app's own entry in the server's device list.
+    device_id: Option<String>,
 }
 
 impl ServerInfo {
@@ -129,6 +141,7 @@ impl ServerInfo {
             name: None,
             version: None,
             time_zone: None,
+            device_id: None,
         }
     }
 }
@@ -139,6 +152,98 @@ struct Meta {
     name: Option<String>,
     version: Option<String>,
     time_zone: Option<String>,
+    device_id: Option<String>,
+}
+
+/// What the app can say about its link to the paired server. Only `Unreachable` (also: the server
+/// or a proxy in front of it answers with a 5xx while it restarts) is worth asking again by itself:
+/// a locked or unknown device is turned away (and counted against the address's failed attempts)
+/// each time, and a refusal has to be read first.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ConnectionState {
+    Connected {
+        info: ServerInfo,
+    },
+    Unreachable {
+        message: String,
+    },
+    /// The server locked this device; unlocking it there makes the pairing work again.
+    Locked {
+        message: String,
+    },
+    /// There is no usable pairing: none stored, or the server does not know the device or its
+    /// certificate any more. Only pairing again helps.
+    Unpaired {
+        message: String,
+    },
+    /// The server answered, but not with a description of itself.
+    Refused {
+        message: String,
+    },
+}
+
+impl ConnectionState {
+    /// Sorts a failed request by what the app does about it.
+    fn failed(Failure { message, status }: Failure) -> Self {
+        let unpaired = [NOT_PAIRED, UNREADABLE_PAIRING, UNKNOWN_DEVICE, NOT_PINNED];
+        if message == LOCKED {
+            Self::Locked { message }
+        } else if unpaired.contains(&message.as_str()) {
+            Self::Unpaired { message }
+        } else if message == UNREACHABLE
+            || message == INFO.no_answer
+            || status.is_some_and(|status| status.is_server_error())
+        {
+            Self::Unreachable { message }
+        } else {
+            Self::Refused { message }
+        }
+    }
+}
+
+/// A device of the server's list, as the device management shows it.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    id: String,
+    name: String,
+    role: String,
+    platform: String,
+    created: String,
+    last_seen: Option<String>,
+    locked: bool,
+}
+
+/// A failed request: what to tell the user, and the status of the answer when there was one.
+struct Failure {
+    message: String,
+    status: Option<StatusCode>,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            status: None,
+        }
+    }
+}
+
+impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        failure.message
+    }
+}
+
+#[derive(Deserialize)]
+struct DeviceList {
+    devices: Vec<DeviceInfo>,
+}
+
+#[derive(Deserialize)]
+struct LockedDevice {
+    device: DeviceInfo,
 }
 
 #[derive(Serialize)]
@@ -243,6 +348,52 @@ pub async fn core_server_info<R: Runtime>(
     server: State<'_, CoreServer>,
 ) -> Result<ServerInfo, String> {
     server.client(&app).await?.info().await
+}
+
+/// How the paired server is doing; the reason it is not reachable, locked or usable is part of the
+/// answer, so this never fails.
+#[tauri::command]
+pub async fn core_server_state<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, CoreServer>,
+) -> Result<ConnectionState, String> {
+    let version = app.package_info().version.to_string();
+    Ok(server_state(&server, KeyStore::of(&app), version).await)
+}
+
+async fn server_state(
+    server: &CoreServer,
+    store: impl PairingStore,
+    version: String,
+) -> ConnectionState {
+    match server.client_from(store, version).await {
+        Ok(client) => client.state().await,
+        Err(message) => ConnectionState::failed(message.into()),
+    }
+}
+
+/// The server's devices with role and lock, for the device management (role "desktop" only).
+#[tauri::command]
+pub async fn core_server_devices<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, CoreServer>,
+) -> Result<Vec<DeviceInfo>, String> {
+    server.client(&app).await?.devices().await
+}
+
+/// Locks or unlocks a device of the server. The server refuses to lock the calling device itself.
+#[tauri::command]
+pub async fn core_server_set_device_locked<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, CoreServer>,
+    id: String,
+    locked: bool,
+) -> Result<DeviceInfo, String> {
+    server
+        .client(&app)
+        .await?
+        .set_device_locked(&id, locked)
+        .await
 }
 
 /// Removes the pairing from the key store. The server keeps the device until it is locked there.
@@ -530,27 +681,81 @@ impl CoreClient {
         Err(refusal(status, &body))
     }
 
-    async fn info(&self) -> Result<ServerInfo, String> {
+    /// A short request with the pairing's token whose answer is a short JSON document.
+    async fn short_json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        wording: &Wording,
+    ) -> Result<T, Failure> {
         let url = self
             .server
-            .join("api/v1/meta")
-            .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
+            .join(path)
+            .map_err(|_| Failure::from(UNREADABLE_PAIRING.to_owned()))?;
         let response = self
             .client
-            .get(url)
+            .request(method, url)
             .bearer_auth(&self.token)
             .timeout(self.short_timeout)
             .send()
             .await
-            .map_err(|e| request_error(e, &INFO))?;
-        let body = success_body(response, SHORT_BODY_BYTES, &INFO).await?;
-        let meta: Meta = serde_json::from_slice(&body).map_err(|_| UNEXPECTED.to_owned())?;
+            .map_err(|e| request_error(e, wording))?;
+        let body = success_body(response, SHORT_BODY_BYTES, wording).await?;
+        serde_json::from_slice(&body).map_err(|_| UNEXPECTED.to_owned().into())
+    }
+
+    async fn info(&self) -> Result<ServerInfo, String> {
+        Ok(self.described().await?)
+    }
+
+    async fn described(&self) -> Result<ServerInfo, Failure> {
+        let meta: Meta = self.short_json(Method::GET, "api/v1/meta", &INFO).await?;
         Ok(ServerInfo {
             address: self.server.to_string(),
             name: meta.name,
             version: meta.version,
             time_zone: meta.time_zone,
+            device_id: meta.device_id,
         })
+    }
+
+    /// The server runs core calls only for the version of this app, so another version is no
+    /// working link, however well it answers.
+    async fn state(&self) -> ConnectionState {
+        match self.described().await {
+            Ok(info) => match info.version.as_deref() {
+                Some(server) if server != self.version => ConnectionState::Refused {
+                    message: format!(
+                        "Der Zettel Server hat Version {server}, diese Desktop-App Version {}. Beide müssen aus demselben Release stammen.",
+                        self.version
+                    ),
+                },
+                _ => ConnectionState::Connected { info },
+            },
+            Err(failure) => ConnectionState::failed(failure),
+        }
+    }
+
+    async fn devices(&self) -> Result<Vec<DeviceInfo>, String> {
+        let list: DeviceList = self
+            .short_json(Method::GET, "api/v1/devices", &DEVICES)
+            .await?;
+        Ok(list.devices)
+    }
+
+    async fn set_device_locked(&self, id: &str, locked: bool) -> Result<DeviceInfo, String> {
+        // The id becomes a path segment: only what the server hands out as an id may pass.
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(INVALID_DEVICE_ID.to_owned());
+        }
+        let action = if locked { "lock" } else { "unlock" };
+        let path = format!("api/v1/devices/{id}/{action}");
+        let answer: LockedDevice = self.short_json(Method::POST, &path, &LOCK).await?;
+        Ok(answer.device)
     }
 }
 
@@ -559,15 +764,18 @@ async fn success_body(
     response: Response,
     limit: usize,
     wording: &Wording,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Failure> {
     let status = response.status();
     if !status.is_success() {
         let body = body(response, SHORT_BODY_BYTES, wording)
             .await
             .unwrap_or_default();
-        return Err(refusal(status, &body));
+        return Err(Failure {
+            message: refusal(status, &body),
+            status: Some(status),
+        });
     }
-    body(response, limit, wording).await
+    Ok(body(response, limit, wording).await?)
 }
 
 /// The body, at most `limit` bytes.
@@ -650,6 +858,14 @@ mod tests {
         timeout: Duration::from_secs(1),
         max_reply_bytes: 64,
         short_timeout: Duration::from_secs(1),
+    };
+
+    /// SHORT's reply limit with the real timeouts: a test that gets an answer must not lose it to a
+    /// second's timeout on a loaded machine (that reads as "no answer" instead of the case under test).
+    const SMALL_REPLIES: Limits = Limits {
+        timeout: LIMITS.timeout,
+        short_timeout: LIMITS.short_timeout,
+        ..SHORT
     };
 
     /// A request as the fake server got it: the request and header lines, and the body.
@@ -859,9 +1075,9 @@ mod tests {
 
     #[test]
     fn a_reply_over_the_limit_is_not_read() {
-        let large = "x".repeat(SHORT.max_reply_bytes + 1);
+        let large = "x".repeat(SMALL_REPLIES.max_reply_bytes + 1);
         let (pairing, _) = serve(json_response("200 OK", &large));
-        assert_eq!(call(&pairing, SHORT).unwrap_err(), CALLS.too_large);
+        assert_eq!(call(&pairing, SMALL_REPLIES).unwrap_err(), CALLS.too_large);
 
         let chunked = format!("{:x}\r\n{large}\r\n0\r\n\r\n", large.len());
         let (pairing, _) = serve(response(
@@ -869,7 +1085,7 @@ mod tests {
             "transfer-encoding: chunked\r\n",
             &chunked,
         ));
-        assert_eq!(call(&pairing, SHORT).unwrap_err(), CALLS.too_large);
+        assert_eq!(call(&pairing, SMALL_REPLIES).unwrap_err(), CALLS.too_large);
     }
 
     #[test]
@@ -1202,7 +1418,7 @@ mod tests {
 
         assert_eq!(
             serde_json::to_value(info).unwrap(),
-            json!({ "address": pairing.server.as_str(), "name": null, "version": null, "timeZone": null })
+            json!({ "address": pairing.server.as_str(), "name": null, "version": null, "timeZone": null, "deviceId": null })
         );
         let kept = store.kept().expect("the pairing is stored");
         assert!(kept.contains("new-token"), "{kept}");
@@ -1387,7 +1603,7 @@ mod tests {
 
     #[test]
     fn the_server_describes_itself_with_its_time_zone() {
-        let reply = r#"{"apiVersions":[1],"name":"nas","version":"9.9.9","role":"desktop","timeZone":"Europe/Berlin"}"#;
+        let reply = r#"{"apiVersions":[1],"name":"nas","version":"9.9.9","role":"desktop","timeZone":"Europe/Berlin","deviceId":"d1"}"#;
         let (pairing, received) = serve(json_response("200 OK", reply));
         let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
 
@@ -1408,7 +1624,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(info).unwrap(),
-            json!({ "address": pairing.server.as_str(), "name": "nas", "version": "9.9.9", "timeZone": "Europe/Berlin" })
+            json!({ "address": pairing.server.as_str(), "name": "nas", "version": "9.9.9", "timeZone": "Europe/Berlin", "deviceId": "d1" })
         );
     }
 
@@ -1424,12 +1640,277 @@ mod tests {
         );
     }
 
+    fn state_of(pairing: &Pairing, limits: Limits) -> ConnectionState {
+        let client = CoreClient::new(pairing, SERVER_VERSION.to_owned(), limits).unwrap();
+        async_runtime::block_on(client.state())
+    }
+
+    fn state_after(status: &str, body: &str) -> ConnectionState {
+        let (pairing, _) = serve(json_response(status, body));
+        state_of(&pairing, LIMITS)
+    }
+
+    fn device_json(id: &str, locked: bool) -> String {
+        format!(
+            r#"{{"id":"{id}","name":"Büro-PC","role":"desktop","platform":"windows","created":"2026-12-01T10:00:00.000Z","lastSeen":null,"locked":{locked}}}"#
+        )
+    }
+
+    #[test]
+    fn a_server_that_describes_itself_is_connected() {
+        let reply = r#"{"apiVersions":[1],"name":"nas","version":"9.9.9","role":"desktop","timeZone":"Europe/Berlin","deviceId":"d1"}"#;
+
+        let state = state_after("200 OK", reply);
+
+        let ConnectionState::Connected { info } = state else {
+            panic!("{state:?}");
+        };
+        assert_eq!(info.name.as_deref(), Some("nas"));
+        assert_eq!(info.device_id.as_deref(), Some("d1"));
+    }
+
+    #[test]
+    fn a_server_of_another_version_is_no_working_link() {
+        let reply = r#"{"apiVersions":[1],"name":"nas","version":"1.0.0","role":"desktop","timeZone":"Europe/Berlin","deviceId":"d1"}"#;
+
+        assert_eq!(
+            state_after("200 OK", reply),
+            ConnectionState::Refused {
+                message: "Der Zettel Server hat Version 1.0.0, diese Desktop-App Version 9.9.9. Beide müssen aus demselben Release stammen.".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_locked_device_is_locked_and_an_unknown_one_must_pair_again() {
+        let locked = r#"{"error":{"code":"DEVICE_LOCKED","message":"Dieses Gerät ist gesperrt."}}"#;
+        assert_eq!(
+            state_after("401 Unauthorized", locked),
+            ConnectionState::Locked {
+                message: LOCKED.to_owned()
+            }
+        );
+
+        let unknown = r#"{"error":{"code":"UNAUTHORIZED","message":"Das Token ist ungültig."}}"#;
+        assert_eq!(
+            state_after("401 Unauthorized", unknown),
+            ConnectionState::Unpaired {
+                message: UNKNOWN_DEVICE.to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_server_out_of_reach_is_unreachable_and_asked_again_by_the_app() {
+        let (_listener, nobody_home) = unreachable_pairing();
+        assert_eq!(
+            state_of(&nobody_home, LIMITS),
+            ConnectionState::Unreachable {
+                message: UNREACHABLE.to_owned()
+            }
+        );
+
+        let (silent, _) = serve(None);
+        assert_eq!(
+            state_of(&silent, SHORT),
+            ConnectionState::Unreachable {
+                message: INFO.no_answer.to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn another_certificate_means_pairing_again() {
+        let (mut pairing, _) = serve(json_response("200 OK", "{}"));
+        pairing.fingerprint = Some("0".repeat(64));
+
+        assert_eq!(
+            state_of(&pairing, LIMITS),
+            ConnectionState::Unpaired {
+                message: NOT_PINNED.to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn an_answer_that_is_none_of_these_is_a_refusal_and_not_asked_again() {
+        let too_many = r#"{"error":{"code":"TOO_MANY_ATTEMPTS","message":"Zu viele Fehlversuche. Später erneut versuchen."}}"#;
+        assert_eq!(
+            state_after("429 Too Many Requests", too_many),
+            ConnectionState::Refused {
+                message: "Zu viele Fehlversuche. Später erneut versuchen.".to_owned()
+            }
+        );
+        assert_eq!(
+            state_after("404 Not Found", ""),
+            ConnectionState::Refused {
+                message: "Der Zettel Server hat mit Fehler 404 geantwortet.".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_server_that_is_restarting_is_asked_again_by_the_app() {
+        assert_eq!(
+            state_after("502 Bad Gateway", ""),
+            ConnectionState::Unreachable {
+                message: "Der Zettel Server hat mit Fehler 502 geantwortet.".to_owned()
+            }
+        );
+        let busy = r#"{"error":{"code":"BUSY","message":"Die Datenbank ist belegt."}}"#;
+        assert_eq!(
+            state_after("503 Service Unavailable", busy),
+            ConnectionState::Unreachable {
+                message: "Die Datenbank ist belegt.".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn without_a_pairing_the_state_is_unpaired_and_a_broken_key_store_a_refusal() {
+        let server = CoreServer::default();
+        let state = |store: FakeStore| {
+            async_runtime::block_on(server_state(&server, store, SERVER_VERSION.to_owned()))
+        };
+
+        assert_eq!(
+            state(FakeStore::default()),
+            ConnectionState::Unpaired {
+                message: NOT_PAIRED.to_owned()
+            }
+        );
+        let ConnectionState::Refused { message } = state(FakeStore::without_key_store()) else {
+            panic!("a key store that cannot be used is no missing pairing");
+        };
+        assert!(
+            message.starts_with("Ohne den Schlüsselspeicher"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_state_goes_to_the_webview_as_a_tagged_object() {
+        let refused = ConnectionState::Locked {
+            message: "gesperrt".to_owned(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(refused).unwrap(),
+            json!({ "state": "locked", "message": "gesperrt" })
+        );
+    }
+
+    #[test]
+    fn the_device_list_is_asked_with_the_token_and_read() {
+        let reply = format!(r#"{{"devices":[{}]}}"#, device_json("d1", false));
+        let (pairing, received) = serve(json_response("200 OK", &reply));
+        let client = CoreClient::new(&pairing, SERVER_VERSION.to_owned(), LIMITS).unwrap();
+
+        let devices = async_runtime::block_on(client.devices()).unwrap();
+
+        let request = received.recv().unwrap();
+        assert!(
+            request.head.starts_with("GET /api/v1/devices HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+        assert!(
+            request
+                .head
+                .contains(&format!("authorization: Bearer {TOKEN}\r\n")),
+            "{}",
+            request.head
+        );
+        assert_eq!(
+            serde_json::to_value(devices).unwrap(),
+            json!([{ "id": "d1", "name": "Büro-PC", "role": "desktop", "platform": "windows", "created": "2026-12-01T10:00:00.000Z", "lastSeen": null, "locked": false }])
+        );
+    }
+
+    #[test]
+    fn locking_and_unlocking_post_to_the_device() {
+        for (locked, action) in [(true, "lock"), (false, "unlock")] {
+            let reply = format!(r#"{{"device":{}}}"#, device_json("d1", locked));
+            let (pairing, received) = serve(json_response("200 OK", &reply));
+            let client = CoreClient::new(&pairing, SERVER_VERSION.to_owned(), LIMITS).unwrap();
+
+            let device = async_runtime::block_on(client.set_device_locked("d1", locked)).unwrap();
+
+            let request = received.recv().unwrap();
+            assert!(
+                request
+                    .head
+                    .starts_with(&format!("POST /api/v1/devices/d1/{action} HTTP/1.1\r\n")),
+                "{}",
+                request.head
+            );
+            assert!(
+                request
+                    .head
+                    .contains(&format!("authorization: Bearer {TOKEN}\r\n")),
+                "{}",
+                request.head
+            );
+            assert_eq!(device.locked, locked);
+        }
+    }
+
+    #[test]
+    fn the_message_of_the_server_shows_when_the_own_device_cannot_be_locked() {
+        let refusal = r#"{"error":{"code":"OWN_DEVICE","message":"Das eigene Gerät lässt sich nicht sperren."}}"#;
+        let (pairing, _) = serve(json_response("409 Conflict", refusal));
+        let client = CoreClient::new(&pairing, SERVER_VERSION.to_owned(), LIMITS).unwrap();
+
+        assert_eq!(
+            async_runtime::block_on(client.set_device_locked("d1", true))
+                .err()
+                .unwrap(),
+            "Das eigene Gerät lässt sich nicht sperren."
+        );
+    }
+
+    #[test]
+    fn an_id_that_is_no_device_id_sends_nothing() {
+        let (listener, pairing) = unreachable_pairing();
+        let client = CoreClient::new(&pairing, SERVER_VERSION.to_owned(), LIMITS).unwrap();
+
+        for id in ["", "../pairing-codes", "d1/lock", "d1?x", "d 1"] {
+            assert_eq!(
+                async_runtime::block_on(client.set_device_locked(id, true))
+                    .err()
+                    .unwrap(),
+                INVALID_DEVICE_ID,
+                "{id:?}"
+            );
+        }
+        assert!(nobody_connected(&listener));
+    }
+
+    #[test]
+    fn a_device_list_and_a_lock_have_their_own_words_for_a_lost_answer() {
+        let (silent, _) = serve(None);
+        let client = CoreClient::new(&silent, SERVER_VERSION.to_owned(), SHORT).unwrap();
+        assert_eq!(
+            async_runtime::block_on(client.devices()).err().unwrap(),
+            DEVICES.no_answer
+        );
+
+        let (silent, _) = serve(None);
+        let client = CoreClient::new(&silent, SERVER_VERSION.to_owned(), SHORT).unwrap();
+        assert_eq!(
+            async_runtime::block_on(client.set_device_locked("d1", true))
+                .err()
+                .unwrap(),
+            LOCK.no_answer
+        );
+    }
+
     #[test]
     fn a_file_is_asked_for_by_its_path_in_the_body_with_the_token() {
         let (pairing, received) = serve(response("200 OK", "content-length: 4\r\n", "%PDF"));
         let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
 
-        let mut reply = async_runtime::block_on(client.file("/daten/documents/RE-1.pdf")).unwrap();
+        let reply = async_runtime::block_on(client.file("/daten/documents/RE-1.pdf")).unwrap();
 
         let request = received.recv().unwrap();
         assert!(
@@ -1447,8 +1928,10 @@ mod tests {
             request.head
         );
         assert_eq!(request.body, json!({ "path": "/daten/documents/RE-1.pdf" }));
-        let chunk = async_runtime::block_on(reply.chunk()).unwrap().unwrap();
-        assert_eq!(&chunk[..], b"%PDF");
+        assert_eq!(
+            &async_runtime::block_on(reply.bytes()).unwrap()[..],
+            b"%PDF"
+        );
     }
 
     #[test]

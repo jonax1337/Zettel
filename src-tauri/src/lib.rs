@@ -175,6 +175,9 @@ pub fn run() {
             core_server::pair_core_server,
             core_server::core_server_address,
             core_server::core_server_info,
+            core_server::core_server_state,
+            core_server::core_server_devices,
+            core_server::core_server_set_device_locked,
             core_server::unpair_core_server,
         ])
         .build(tauri::generate_context!())
