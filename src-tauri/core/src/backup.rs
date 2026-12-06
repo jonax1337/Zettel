@@ -32,7 +32,7 @@ use crate::files::{
     pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR, TRANSACTION_DOCUMENTS_DIR,
 };
 use crate::tenants;
-use crate::{crypto, Context};
+use crate::{crypto, Context, Documents};
 
 /// Newest DB schema this app can restore. Must stay in sync with
 /// `CURRENT_DB_SCHEMA_VERSION` in `src/lib/utils/schema-version.ts` and the
@@ -429,11 +429,28 @@ impl StoredPdf {
             .to_path_buf()
     }
 
-    /// Where a backup restores this PDF to below `documents_root`.
+    /// Where a backup restores this PDF to below `documents_root`: the layout
+    /// below the nearest folder above it named like its PDF folder, else the
+    /// file name. The stored path can come from another system (the backup of a
+    /// Windows app restored on a Linux server, or the other way round), where
+    /// `Path` would take `C:\Users\…\RE-1.pdf` for one file name, so it is split
+    /// at both separators by hand.
     fn restored_path(&self, documents_root: &Path) -> Option<PathBuf> {
-        let relative = self.path.strip_prefix(self.folder_base()).ok()?;
+        let stored = self.path.to_string_lossy();
+        let segments: Vec<&str> = stored
+            .split(['/', '\\'])
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        let (_, folders) = segments.split_last()?;
+        let relative = match folders.iter().rposition(|folder| *folder == self.dir) {
+            Some(layout_folder) => &segments[layout_folder + 1..],
+            None => &segments[segments.len() - 1..],
+        };
+        if relative.contains(&"..") {
+            return None;
+        }
         let mut restored = documents_root.join(self.dir);
-        restored.extend(relative.components());
+        restored.extend(relative);
         Some(restored)
     }
 }
@@ -504,18 +521,19 @@ fn repoint_restored_pdfs(db: &Path, documents_root: &Path) -> Result<(), String>
 
 /// Restores the PDF folders staged in `pending_root` into `documents_root`
 /// and points the rows of `db` at them. Best-effort: the DB part of the
-/// restore already happened, so failures are only logged.
-fn restore_pdfs(pending_root: &Path, documents_root: Option<&Path>, db: &Path) {
+/// restore already happened, so failures come back as warnings.
+fn restore_pdfs(pending_root: &Path, documents_root: Option<&Path>, db: &Path) -> Vec<String> {
     let Some(documents_root) = documents_root else {
-        eprintln!("[backup] documents dir unavailable, PDFs not restored");
-        return;
+        return vec!["documents dir unavailable, PDFs not restored".into()];
     };
+    let mut warnings = Vec::new();
     if let Err(e) = copy_pdf_dirs(pending_root, documents_root) {
-        eprintln!("[backup] could not restore PDFs: {e}");
+        warnings.push(format!("could not restore PDFs: {e}"));
     }
     if let Err(e) = repoint_restored_pdfs(db, documents_root) {
-        eprintln!("[backup] could not point restored rows at their PDFs: {e}");
+        warnings.push(format!("could not point restored rows at their PDFs: {e}"));
     }
+    warnings
 }
 
 fn add_file(
@@ -772,35 +790,77 @@ fn clear_pending(data_dir: &Path) {
     }
 }
 
+/// What applying a staged full restore did.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct RestoreOutcome {
+    /// False when nothing was staged to apply: no restore waiting, or a partial
+    /// one left over from an earlier session, which is discarded.
+    pub applied: bool,
+    /// Documents that could not be restored. The database was replaced all the
+    /// same: the previous PDFs stay where they were, and the staged copies of
+    /// the ones listed here are gone.
+    pub warnings: Vec<String>,
+}
+
 /// Applies a staged full restore. The desktop app calls it at startup, BEFORE
 /// the SQL plugin opens the DB, so it takes the directories instead of a
-/// [`Context`] (the builder hasn't initialized yet). Best-effort:
-/// errors are logged to stderr and the marker is removed so the app can still
-/// boot. `documents_dir` is the user's documents folder, only consulted when
-/// the staged restore did not record a documents root.
+/// [`Context`] (the builder hasn't initialized yet). Best-effort: errors are
+/// logged to stderr, and a restore that cannot be applied is dropped or kept
+/// for the next start as [`apply_pending_restore`] describes, so the app can
+/// still boot. `documents_dir` is the user's documents folder, only consulted
+/// when the staged restore did not record a documents root.
 pub fn apply_pending_full_restore(
     data_dir: &Path,
     config_dir: &Path,
     documents_dir: Option<&Path>,
 ) {
+    match apply_full_restore(data_dir, config_dir, documents_dir) {
+        Ok(outcome) => {
+            for warning in outcome.warnings {
+                eprintln!("[backup] {warning}");
+            }
+        }
+        Err(e) => eprintln!("[backup] {e}"),
+    }
+}
+
+/// Applies a staged full restore to the database and documents of `ctx` and
+/// says what happened; the server calls it (`zettel-host apply-restore`) at
+/// startup and for a restore it runs itself, with its database closed.
+///
+/// An error means the database was not replaced, and the staged restore is
+/// dropped if it cannot be read at all (it is not guessed at) and kept
+/// otherwise, for the next try. The previous database stays in place and points
+/// at the previous PDFs, so they are not overwritten.
+pub fn apply_pending_restore(ctx: &Context) -> Result<RestoreOutcome, String> {
+    let documents_dir = match &ctx.documents {
+        Documents::FollowActiveDataSet { documents_dir } => documents_dir.as_deref(),
+        Documents::Fixed(_) => None,
+    };
+    apply_full_restore(&ctx.data_dir, &ctx.config_dir, documents_dir)
+}
+
+fn apply_full_restore(
+    data_dir: &Path,
+    config_dir: &Path,
+    documents_dir: Option<&Path>,
+) -> Result<RestoreOutcome, String> {
     if !data_dir.join(PENDING_MARKER).exists() {
-        return;
+        return Ok(RestoreOutcome::default());
     }
     let pending_root = data_dir.join(PENDING_DIR);
     if !pending_root.is_dir() {
         clear_pending(data_dir);
-        return;
+        return Ok(RestoreOutcome::default());
     }
     let staged = match read_staged_restore(data_dir) {
         Ok(staged) => staged,
         Err(StagedRestoreError::Unreadable(e)) => {
-            eprintln!("[backup] staged restore kept for the next start: {e}");
-            return;
+            return Err(format!("staged restore kept for the next start: {e}"));
         }
         Err(StagedRestoreError::Invalid(e)) => {
-            eprintln!("[backup] discarding the staged restore: {e}");
             clear_pending(data_dir);
-            return;
+            return Err(format!("discarding the staged restore: {e}"));
         }
     };
     // The frontend applies a partial restore right after staging it, in the
@@ -809,25 +869,26 @@ pub fn apply_pending_full_restore(
     // refuses; it goes together with the (possibly decrypted) backup.
     if matches!(staged.mode, RestoreMode::Partial { .. }) {
         clear_pending(data_dir);
-        return;
+        return Ok(RestoreOutcome::default());
     }
 
     let target = staged.resolve_target(data_dir, config_dir);
     let pending_db = pending_root.join(DB_ENTRY);
     if pending_db.is_file() {
-        // The previous DB stays in place and points at the previous PDFs, so
-        // they are not overwritten; the next start tries again.
-        if let Err(e) = place_restored_db(&pending_db, &target) {
-            eprintln!(
-                "[backup] could not place restored DB at {}, keeping the staged restore: {e}",
+        place_restored_db(&pending_db, &target).map_err(|e| {
+            format!(
+                "could not place restored DB at {}, keeping the staged restore: {e}",
                 target.display()
-            );
-            return;
-        }
+            )
+        })?;
     }
     let documents_root = staged.resolve_documents_root(data_dir, documents_dir);
-    restore_pdfs(&pending_root, documents_root.as_deref(), &target);
+    let warnings = restore_pdfs(&pending_root, documents_root.as_deref(), &target);
     clear_pending(data_dir);
+    Ok(RestoreOutcome {
+        applied: true,
+        warnings,
+    })
 }
 
 /// Moves the staged DB over the live one. The previous DB moves to `.db.bak`
@@ -1146,6 +1207,9 @@ fn table_columns(
 fn path_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
+
+#[cfg(test)]
+mod portable_tests;
 
 #[cfg(test)]
 mod tests {

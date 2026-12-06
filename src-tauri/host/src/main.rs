@@ -1,16 +1,27 @@
 //! `zettel-host serve --data <dir> [--documents <dir>] [--resources <dir>]`
 //! `zettel-host migrate <db>`
+//! `zettel-host apply-restore --data <dir> [--documents <dir>]`
 //! `zettel-host tls-cert <dir>`
 //!
 //! `serve` answers host commands as JSON lines on stdin/stdout until stdin closes
 //! (protocol in `lib.rs`). `--data` is the server's data directory; documents
-//! default to `<data>/documents`, the cache to `<data>/cache`. `--documents`
-//! points elsewhere, for instance at a desktop app's documents folder.
+//! default to `<data>/documents`, the cache to `<data>/cache`, the database
+//! is `<data>/zettel.db` and what the server keeps for itself (a staged restore)
+//! lies in `<data>/state`. `--documents` points elsewhere, for instance at a
+//! desktop app's documents folder.
 //!
 //! `migrate` brings a database (created if missing) to the current schema with
 //! the desktop app's migration registry and prints one JSON line,
 //! `{"success": true, "applied": [<versions>], "latest": <version>}`; on failure
 //! it prints the error to stderr and exits with 1.
+//!
+//! `apply-restore` applies the full restore that `stage_restore` staged: it moves the
+//! staged database over `<data>/zettel.db` (the previous one stays as `zettel.db.bak`) and
+//! restores the documents, and prints one JSON line,
+//! `{"success": true, "applied": <bool>, "warnings": [<text>]}`. The server runs it with its
+//! database closed, at startup (a restore a desktop app staged) and for a restore it runs
+//! itself; `applied` is false when nothing was staged. A restore that cannot be applied prints
+//! the error to stderr and exits with 1.
 //!
 //! `tls-cert` writes a new self-signed certificate as `cert.pem` and `key.pem` into a directory and
 //! fails, changing nothing, if one of them exists (`tls.rs`).
@@ -19,13 +30,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::json;
-use zettel_core::migrations;
+use zettel_core::{backup, migrations};
 use zettel_core::{Context, Documents};
 
 mod tls;
 
+/// The folders of the data directory that `zettel-host` uses (`server/src/data-dir.ts` creates them).
+const STATE_DIR: &str = "state";
+const CACHE_DIR: &str = "cache";
+
 const USAGE: &str = "usage: zettel-host serve --data <dir> [--documents <dir>] [--resources <dir>]
        zettel-host migrate <db>
+       zettel-host apply-restore --data <dir> [--documents <dir>]
        zettel-host tls-cert <dir>
        zettel-host --version";
 
@@ -46,12 +62,12 @@ fn context(args: &[String]) -> Result<Context, String> {
     }
     let data: PathBuf = data.ok_or("--data is required")?;
     Ok(Context {
-        config_dir: data.clone(),
-        cache_dir: data.join("cache"),
-        snapshot_dir: data.join("cache"),
+        data_dir: data.join(STATE_DIR),
+        cache_dir: data.join(CACHE_DIR),
+        snapshot_dir: data.join(CACHE_DIR),
         documents: Documents::Fixed(documents.unwrap_or_else(|| data.join("documents"))),
         resource_dir: resources,
-        data_dir: data,
+        config_dir: data,
     })
 }
 
@@ -62,14 +78,23 @@ fn migrate_report(db: &Path) -> Result<String, String> {
     Ok(json!({ "success": true, "applied": applied, "latest": latest }).to_string())
 }
 
-fn migrate(db: &Path) -> ExitCode {
-    match migrate_report(db) {
+/// The report line of `apply-restore`; the Zettel server reads it (`server/src/zettel-host.ts`).
+fn apply_restore_report(ctx: &Context) -> Result<String, String> {
+    let outcome = backup::apply_pending_restore(ctx)?;
+    Ok(
+        json!({ "success": true, "applied": outcome.applied, "warnings": outcome.warnings })
+            .to_string(),
+    )
+}
+
+fn print_report(command: &str, report: Result<String, String>) -> ExitCode {
+    match report {
         Ok(line) => {
             println!("{line}");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("zettel-host migrate: {e}");
+            eprintln!("zettel-host {command}: {e}");
             ExitCode::FAILURE
         }
     }
@@ -82,7 +107,16 @@ fn main() -> ExitCode {
             println!("zettel-host {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some("migrate") if args.len() == 2 => migrate(Path::new(&args[1])),
+        Some("migrate") if args.len() == 2 => {
+            print_report("migrate", migrate_report(Path::new(&args[1])))
+        }
+        Some("apply-restore") => match context(&args[1..]) {
+            Ok(ctx) => print_report("apply-restore", apply_restore_report(&ctx)),
+            Err(e) => {
+                eprintln!("zettel-host: {e}\n{USAGE}");
+                ExitCode::from(2)
+            }
+        },
         Some("tls-cert") if args.len() == 2 => match tls::create_certificate(Path::new(&args[1])) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -124,6 +158,12 @@ mod tests {
 
     #[test]
     fn the_data_directory_holds_documents_and_cache_unless_documents_point_elsewhere() {
+        // The server keeps a staged restore in state/, its database next to it.
+        let ctx = context(&args(&["--data", "/srv/zettel"])).unwrap();
+        assert_eq!(ctx.data_dir, PathBuf::from("/srv/zettel/state"));
+        assert_eq!(ctx.config_dir, PathBuf::from("/srv/zettel"));
+        assert_eq!(ctx.snapshot_dir, PathBuf::from("/srv/zettel/cache"));
+
         let ctx = context(&args(&["--data", "/srv/zettel"])).unwrap();
         assert_eq!(
             ctx.documents_root().unwrap(),
@@ -165,6 +205,30 @@ mod tests {
             again,
             json!({ "success": true, "applied": [], "latest": latest })
         );
+    }
+
+    #[test]
+    fn apply_restore_reports_what_it_did_as_the_server_reads_it() {
+        let dir = std::env::temp_dir().join(format!("zettel-host-apply-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        let ctx = context(&args(&["--data", &dir.to_string_lossy()])).unwrap();
+
+        let nothing_staged: serde_json::Value =
+            serde_json::from_str(&apply_restore_report(&ctx).unwrap()).unwrap();
+        // A restore that is staged but unreadable is an error, not a report.
+        std::fs::create_dir_all(dir.join("state/pending_restore")).unwrap();
+        std::fs::write(dir.join("state/RESTORE_PENDING"), b"pending").unwrap();
+        std::fs::write(dir.join("state/restore_mode.json"), b"{ not json").unwrap();
+        let unreadable = apply_restore_report(&ctx);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(
+            nothing_staged,
+            json!({ "success": true, "applied": false, "warnings": [] })
+        );
+        assert!(unreadable
+            .unwrap_err()
+            .starts_with("discarding the staged restore"));
     }
 
     #[test]
