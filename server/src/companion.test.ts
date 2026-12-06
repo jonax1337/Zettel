@@ -79,6 +79,15 @@ describe("companion mode", () => {
     expect(events).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
   });
 
+  it("makes and restores no backups: the desktop app does, on its own files", async () => {
+    server = await start();
+
+    const answers = [await client.admin("GET", "/api/backups"), await client.admin("POST", "/api/backups", {}), await client.admin("POST", "/api/restore", { file: "auto-mon.zip" })];
+
+    expect(server.backups).toBeNull();
+    expect(answers.map((a) => [a.status, a.body.error.code])).toEqual([[409, "COMPANION"], [409, "COMPANION"], [409, "COMPANION"]]);
+  });
+
   it("works on the desktop app's files and keeps only its own state in the data directory", async () => {
     server = await start();
     const { token } = await client.pairDevice("phone");

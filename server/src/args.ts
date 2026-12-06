@@ -13,9 +13,13 @@ export const USAGE = [
   "  zettel-server serve --data <Verzeichnis> [--port <Port>] [--listen <Adresse> | --behind-proxy --public-url <https-Adresse>]",
   "                      [--public-url <https-Adresse>] [--admin-port <Port>] [--zettel-host <Pfad>]",
   "                      [--db <zettel.db der Desktop-App> --documents <Dokumente-Ordner der Desktop-App>]  (Begleitbetrieb, Vorschau)",
+  "                      [--no-auto-backup]",
   "  zettel-server pair --data <Verzeichnis> [--role phone|desktop]",
   "  zettel-server devices --data <Verzeichnis> [--lock <Kennung> | --unlock <Kennung>]",
   "  zettel-server admin --data <Verzeichnis>",
+  "  zettel-server backups --data <Verzeichnis>",
+  "  zettel-server backup --data <Verzeichnis>",
+  "  zettel-server restore --data <Verzeichnis> --file <Backup aus dem Backup-Ordner | Pfad>   (Passwort: Umgebungsvariable ZETTEL_BACKUP_PASSWORD)",
 ].join("\n");
 
 export type ServeArgs = {
@@ -28,9 +32,14 @@ export type ServeArgs = {
   zettelHost: string | undefined;
   /** Companion mode: the files of a desktop app on this machine. */
   desktop: DesktopFiles | undefined;
+  /** The automatic backup (plan 5.6); off with `--no-auto-backup`. */
+  autoBackup: boolean;
 };
 export type PairArgs = { command: "pair"; dataDir: string; role: Role };
 export type AdminArgs = { command: "admin"; dataDir: string };
+export type BackupsArgs = { command: "backups"; dataDir: string };
+export type BackupArgs = { command: "backup"; dataDir: string };
+export type RestoreArgs = { command: "restore"; dataDir: string; file: string };
 export type DevicesArgs = { command: "devices"; dataDir: string; lock: { id: string; locked: boolean } | undefined };
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -41,7 +50,7 @@ function parsePort(value: string | undefined, fallback: number): number {
 }
 
 /** One of the commands with its options; behind a proxy the address is fixed to 127.0.0.1. */
-export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs | DevicesArgs {
+export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs | DevicesArgs | BackupsArgs | BackupArgs | RestoreArgs {
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -58,6 +67,8 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs |
       role: { type: "string" },
       lock: { type: "string" },
       unlock: { type: "string" },
+      file: { type: "string" },
+      "no-auto-backup": { type: "boolean" },
     },
   });
   const [command] = positionals;
@@ -67,7 +78,11 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs |
     if (!isRole(role)) throw new Error(`Unbekannte Rolle: ${role} (phone oder desktop)`);
     return { command, dataDir: values.data, role };
   }
-  if (command === "admin") return { command, dataDir: values.data };
+  if (command === "admin" || command === "backups" || command === "backup") return { command, dataDir: values.data };
+  if (command === "restore") {
+    if (!values.file) throw new Error("restore braucht --file: den Namen eines Backups aus dem Backup-Ordner (zettel-server backups) oder einen Pfad.");
+    return { command, dataDir: values.data, file: values.file };
+  }
   if (command === "devices") {
     if (values.lock !== undefined && values.unlock !== undefined) throw new Error("--lock und --unlock schließen sich aus.");
     const id = values.lock ?? values.unlock;
@@ -89,5 +104,6 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs |
     publicUrl: values["public-url"],
     zettelHost: values["zettel-host"],
     desktop: values.db === undefined ? undefined : { database: values.db, documents: values.documents! },
+    autoBackup: !values["no-auto-backup"],
   };
 }

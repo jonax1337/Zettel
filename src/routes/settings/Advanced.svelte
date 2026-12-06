@@ -1,20 +1,15 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
+  import { isConnected } from "$lib/core/transport";
   import SettingsShell from "./SettingsShell.svelte";
   import DangerSection from "./DangerSection.svelte";
   import ServerSection from "./ServerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
-  import { writeSafetyBackup } from "$lib/utils/backup";
   import { discardPdfPreviews as discardPreviewFiles } from "$lib/sidecar/pdf-preview";
   import { isSandboxActive } from "$lib/device/data-set";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
-  import {
-    resetNumberingCounters,
-    wipeAllBusinessData,
-    wipeTables,
-    WIPEABLE_TABLE_LABELS,
-    type WipeableTable,
-  } from "$lib/db/danger";
+  import { WIPEABLE_TABLE_LABELS, type WipeableTable } from "$lib/db/danger";
+  import { runDangerAction } from "./danger-run";
   import {
     DANGER_CONFIRM_WORD,
     dangerActionDescription,
@@ -26,7 +21,7 @@
     type DangerAction,
   } from "./danger-actions";
 
-  const SAFETY_BACKUP_PREFIX = "pre-wipe";
+  const connected = isConnected();
   const tableLabels = displayTableLabels(WIPEABLE_TABLE_LABELS);
   const wipeableTables = Object.entries(tableLabels) as [WipeableTable, string][];
 
@@ -69,19 +64,16 @@
     }
   }
 
-  /** Runs the action and returns the success message to show. */
-  async function performDangerAction(action: DangerAction): Promise<string> {
+  /** Cleans up after the action and returns the success message to show. */
+  async function finishDangerAction(action: DangerAction): Promise<string> {
     switch (action.kind) {
       case "wipeAll":
-        await wipeAllBusinessData();
         await discardPdfPreviews();
         return "Alle Geschäftsdaten gelöscht.";
       case "wipeTables":
-        await wipeTables(action.tables);
         await discardPdfPreviews();
         return `Geleert: ${joinTableLabels(action.tables, tableLabels)}`;
       case "resetCounters":
-        await resetNumberingCounters();
         return "Nummernzähler zurückgesetzt.";
     }
   }
@@ -92,10 +84,11 @@
     busy = true;
     let phase: string = "backup";
     try {
-      const backupPath = await writeSafetyBackup(SAFETY_BACKUP_PREFIX);
-      toast.success("Sicherheits-Backup angelegt", backupPath);
-      phase = action.kind;
-      toast.success(await performDangerAction(action));
+      await runDangerAction(action, (backupPath) => {
+        toast.success("Sicherheits-Backup angelegt", backupPath);
+        phase = action.kind;
+      });
+      toast.success(await finishDangerAction(action));
       refreshOverdueCount();
       selectedTables = new Set();
       busy = false;
@@ -114,8 +107,14 @@
   description="Diese Aktionen lassen sich nicht rückgängig machen. Zettel legt vorher automatisch ein Backup an."
 >
   <p class="mb-5 text-[13px] text-muted-foreground">
-    Das unverschlüsselte Backup <code>pre-wipe-…zip</code> landet im Backup-Ordner der aktiven Datenbank
-    (zum Beispiel <code>Dokumente/Zettel/Backups/</code>). Das Änderungsprotokoll und die
+    {#if connected}
+      Das unverschlüsselte Backup <code>pre-wipe-…zip</code> legt der Zettel Server in seinem Backup-Ordner an
+      (<code>documents/Backups/</code> in seinem Datenverzeichnis, aufgelistet von <code>zettel-server backups</code>).
+    {:else}
+      Das unverschlüsselte Backup <code>pre-wipe-…zip</code> landet im Backup-Ordner der aktiven Datenbank
+      (zum Beispiel <code>Dokumente/Zettel/Backups/</code>).
+    {/if}
+    Das Änderungsprotokoll und die
     Rechnungssiegel werden nie gelöscht: Ausgestellte Rechnungen bleiben im Protokoll erhalten, die
     Integritätsprüfung meldet sie nach dem Löschen als gelöscht.
   </p>

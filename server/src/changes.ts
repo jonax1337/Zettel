@@ -6,8 +6,9 @@
  *
  * The feed learns of a change where it happens: every write call of the core (desktop app and Mobile
  * API alike) through `publishWrites`, the Eingang folder, which is no table, from the calls and
- * uploads that change it. The CLI and, in companion mode, the desktop app write to the file directly;
- * the feed does not see those.
+ * uploads that change it, what `zettel-host` writes on a connection of its own (a partial restore)
+ * from the call that runs it, and a restore by the admin or the automatic backup from `BackupService`.
+ * The CLI and, in companion mode, the desktop app write to the file directly; the feed does not see those.
  */
 import { randomBytes } from "node:crypto";
 import { constants } from "node:sqlite";

@@ -5,7 +5,7 @@ Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du se
 Stand dieser Fassung (Release 0.30):
 
 - Der Server hat einen Mandanten, keine Sandbox.
-- Er kann PDFs und E-Rechnungs-XML erzeugen (der Python-Sidecar liegt im Archiv und im Image), aber nichts im Server stößt das von sich aus an: Es geschieht erst, wenn die Desktop-App als Client verbunden ist (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)). Automatische Backups macht er nicht; sie kommen mit demselben Umbau.
+- Er kann PDFs und E-Rechnungs-XML erzeugen (der Python-Sidecar liegt im Archiv und im Image), aber nichts im Server stößt das von sich aus an: Es geschieht erst, wenn die Desktop-App als Client verbunden ist (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)). Backups macht er selbst (unten).
 - Die Handy-App (Android als APK am Release, iOS über Apple) liest Übersicht, Kunden, Rechnungen, Projekte und Zeiten, erfasst Zeiten und lädt Belege hoch; was sie ohne Verbindung erfasst, sendet sie beim nächsten Kontakt.
 - Der **Begleitbetrieb** auf den Dateien einer vorhandenen Desktop-App ist eine **Vorschau** (unten).
 
@@ -273,11 +273,25 @@ Danach `launchctl load ~/Library/LaunchAgents/de.zettel.server.plist`.
 
 ## Backup
 
-Automatische Backups macht der Server in dieser Fassung noch nicht. Bis dahin sicherst du das ganze Datenverzeichnis:
+Der Server macht Backups seines Datenbestands im Format der Desktop-App: eine ZIP-Datei mit der Datenbank und den Belegen, im Ordner `documents/Backups`. Ein Backup der Desktop-App lässt sich auf dem Server einspielen und umgekehrt, auch ein verschlüsseltes (mit seinem Passwort).
+
+**Automatisch:** Der Server schaut beim Start und dann jede Stunde, ob ein Backup fällig ist, und legt es als `auto-mon.zip` … `auto-sun.zip` ab, je Wochentag eine Datei; die nächste Woche überschreibt sie, es bleiben also sieben Stände. Wie oft, bestimmt die Einstellung „Auto-Backup“ (Einstellungen, Daten und Backup, in Tagen) im Datenbestand des Servers, die eine mit dem Server verbundene Desktop-App ändert; steht sie auf 0, so wie sie anfangs ist, macht der Server **täglich** eins. Abschalten: `zettel-server serve … --no-auto-backup`. Die Backups sind nicht verschlüsselt und liegen im Datenverzeichnis, das nur der Benutzer des Servers lesen darf; sie belegen so viel Platz wie Datenbank und Belege zusammen, siebenmal.
+
+**Von Hand:**
+
+```
+zettel-server backups --data <Datenverzeichnis>
+zettel-server backup --data <Datenverzeichnis>
+zettel-server restore --data <Datenverzeichnis> --file <Backup aus dem Backup-Ordner | Pfad>
+```
+
+`backups` listet die Dateien, `backup` legt jetzt eine als `manual-<Zeit>.zip` an. `restore` ersetzt den **ganzen Datenbestand** durch das Backup (`--file`: der Name aus `backups` oder ein Pfad; ein verschlüsseltes Backup braucht sein Passwort in der Umgebungsvariable `ZETTEL_BACKUP_PASSWORD`). Das läuft bei laufendem Server: Er hält Anfragen mit einer Meldung an (Handy und Desktop-App versuchen es später noch einmal), prüft das Backup und bringt es auf das Schema dieses Servers, sichert den jetzigen Stand als `pre-restore-<Zeit>.zip`, tauscht die Datenbank (die bisherige bleibt als `zettel.db.bak` daneben) und die Belege und nimmt dann wieder Anfragen an. Der Befehl wartet, bis der Server fertig ist, auch wenn das bei vielen Belegen dauert. Wird der Server mittendrin beendet, spielt der nächste Start das Backup fertig ein, sofern der Stand davor schon gesichert war; sonst verwirft er die Vorbereitung (steht im Protokoll), und der Datenbestand bleibt, wie er war. Scheitert das Einspielen beim Start (etwa weil ein anderes Programm `zettel.db` geöffnet hält), verwirft er die Vorbereitung ebenfalls und startet mit dem vorhandenen Datenbestand; ein späterer Start spielt das alte Backup also nicht über das, was inzwischen dazukam. Dann `restore` noch einmal aufrufen. Geräte bleiben gekoppelt, denn `state/` gehört nicht zum Backup. Ein Backup, das neuer ist als dieser Server, wird abgelehnt; dann zuerst den Server aktualisieren. Eine verbundene Desktop-App legt vor dem Löschen im Gefahrenbereich ihr Sicherheits-Backup hier als `pre-wipe-<Zeit>.zip` an (in der Liste als „andere“); gelingt das nicht, löscht sie nichts. `manual-`, `pre-restore-` und `pre-wipe-` löscht niemand für dich. Im Begleitbetrieb macht und spielt die Desktop-App die Backups, der Server nicht.
+
+Das Backup deckt Datenbank und Belege ab. Willst du den ganzen Server sichern, nimm das Datenverzeichnis:
 
 - **Bei gestopptem Server:** das Verzeichnis kopieren, an einen getrennten Ort. Liegen `zettel.db-wal` und `zettel.db-shm` neben der Datenbank, gehören sie dazu.
 - **Im laufenden Betrieb:** Die Datenbank mit SQLite sichern statt die Datei zu kopieren, die gerade geschrieben wird: `sqlite3 <daten>/zettel.db ".backup '<Ziel>/zettel.db'"`. Dazu `documents/` und `state/` kopieren.
-- **Was dazugehört:** `state/` mit Zertifikat und Geräten. Ohne sie bekommt ein wiederhergestellter Server ein neues Zertifikat, und jedes Gerät muss neu gekoppelt werden.
+- **Was dazugehört, auch wenn `zettel-server backup` es nicht enthält:** `state/` mit Zertifikat und Geräten. Ohne sie bekommt ein wiederhergestellter Server ein neues Zertifikat, und jedes Gerät muss neu gekoppelt werden.
 - **Schutz:** `state/tls/key.pem` ist der private Schlüssel des Servers, `state/devices.json` hält die Hashes der Geräte-Tokens. Ein Backup mit `state/` gehört deshalb verschlüsselt oder an einen Ort, auf den nur du zugreifst, wie die Geschäftsdaten selbst. `state/admin.json` entsteht bei jedem Start neu und braucht kein Backup.
 - **Begleitbetrieb:** Datenbank und Belege gehören dann der Desktop-App und sind Teil von deren Backup; hier sicherst du nur `state/`.
 
