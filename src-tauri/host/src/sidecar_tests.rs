@@ -40,6 +40,12 @@ fn test_payload(name: &str) -> (String, Value) {
 /// Spawned here by hand, so that the host's path to the sidecar is compared with another one; the
 /// interpreter is the one the host picks (`dev_python`), so both sides run the same Python.
 fn run_directly(command: &str, payload: &Value) -> Value {
+    try_run_directly(command, payload).unwrap_or_else(|why| panic!("sidecar {command}: {why}"))
+}
+
+/// `run_directly`, with the reason when the sidecar cannot be started or does not answer in JSON:
+/// what it printed on stderr (a failed library load shows up there) and how it ended.
+fn try_run_directly(command: &str, payload: &Value) -> Result<Value, String> {
     let request = json!({ "command": command, "payload": payload });
     let mut sidecar = match std::env::var_os("ZETTEL_SIDECAR").filter(|p| !p.is_empty()) {
         Some(frozen) => Command::new(frozen),
@@ -53,32 +59,40 @@ fn run_directly(command: &str, payload: &Value) -> Value {
     let mut child = sidecar
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .unwrap();
+        .map_err(|e| format!("could not start {:?}: {e}", sidecar.get_program()))?;
     std::io::Write::write_all(
         &mut child.stdin.take().unwrap(),
         request.to_string().as_bytes(),
     )
-    .unwrap();
-    let output = child.wait_with_output().unwrap();
-    serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("sidecar answer: {e}"))
+    .map_err(|e| format!("could not write the request: {e}"))?;
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    serde_json::from_slice(&output.stdout).map_err(|e| {
+        format!(
+            "no JSON answer ({e}), {}, stdout:\n{}\nstderr:\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
 }
 
 /// Whether the sidecar can render here; says so when it cannot.
 fn sidecar_available(test: &str) -> bool {
-    let ready = std::panic::catch_unwind(|| run_directly("ping", &json!({}))["pong"] == true)
-        .unwrap_or(false);
-    if !ready {
-        assert!(
-            std::env::var_os("ZETTEL_REQUIRE_SIDECAR").is_none(),
-            "{test}: the sidecar cannot run here and ZETTEL_REQUIRE_SIDECAR is set"
-        );
-        eprintln!(
-            "{test}: SKIPPED, no sidecar that can render (venv, ZETTEL_PYTHON or ZETTEL_SIDECAR)"
-        );
-    }
-    ready
+    let why_not = match try_run_directly("ping", &json!({})) {
+        Ok(answer) if answer["pong"] == true => return true,
+        Ok(answer) => format!("ping answered {answer}"),
+        Err(why) => why,
+    };
+    assert!(
+        std::env::var_os("ZETTEL_REQUIRE_SIDECAR").is_none(),
+        "{test}: the sidecar cannot run here and ZETTEL_REQUIRE_SIDECAR is set: {why_not}"
+    );
+    eprintln!(
+        "{test}: SKIPPED, no sidecar that can render (venv, ZETTEL_PYTHON or ZETTEL_SIDECAR): {why_not}"
+    );
+    false
 }
 
 /// The XMP packet and the names of the attached files of a PDF, read with pypdf like
@@ -250,10 +264,12 @@ fn a_preview_lands_in_the_cache_whatever_the_payload_names() {
     )
     .unwrap();
 
+    // The sidecar answers with the resolved path, which on Windows is the long form of a short
+    // temp folder name (`RUNNER~1`); the same folder is meant.
     let preview = written(&answer, "pdfPath");
     assert_eq!(
-        preview.parent().unwrap(),
-        data.root.join("cache/pdf-preview")
+        fs::canonicalize(preview.parent().unwrap()).unwrap(),
+        fs::canonicalize(data.root.join("cache/pdf-preview")).unwrap()
     );
     assert!(!elsewhere.exists());
 }
