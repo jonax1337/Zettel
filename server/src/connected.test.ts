@@ -23,6 +23,8 @@ import { pathForCore, pickFiles, useUploadGate, type PickedFile, type UploadPurp
 import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import { addToInbox, inboxContains } from "$lib/inbox";
 import { importFilingProtocol } from "$lib/documents";
+import type { PendingEricFiling } from "$lib/elster/eric";
+import { recordPendingEricFiling } from "$lib/elster/eric-pending";
 import { parseBankStatement } from "$lib/sidecar/bank";
 import { extractEinvoiceXml, extractTextPdf, extractZugferd, importExpensePdf, importTransactionDocument } from "$lib/sidecar/extract";
 import { writeYearArchive } from "$lib/reports/year-archive";
@@ -45,11 +47,20 @@ const rust = vi.hoisted(() => ({
   chosen: [] as string[],
   pick: null as null | (() => Promise<unknown>),
   upload: null as null | ((args: { handle: string; purpose: string }) => Promise<unknown>),
+  /** The ERiC protocols this computer keeps (`eric/pending.rs`), by the send's id; sent by id, never by a path of the webview. */
+  keptProtocols: new Map<string, string>(),
+  sendFile: null as null | ((path: string, purpose: string) => Promise<unknown>),
+  forgotten: [] as string[],
 }));
 vi.mock("$lib/device/commands", () => ({
   device: {
-    call: (command: string, args: { handle: string; purpose: string }) =>
-      command === "pick_files" ? rust.pick!() : command === "upload_to_server" ? rust.upload!(args) : Promise.reject(new Error(`Kein Geräte-Befehl im Test: ${command}`)),
+    call: (command: string, args: { handle: string; purpose: string } & { id: string }) => {
+      if (command === "pick_files") return rust.pick!();
+      if (command === "upload_to_server") return rust.upload!(args);
+      if (command === "eric_upload_protocol") return rust.sendFile!(rust.keptProtocols.get(args.id)!, "protocol");
+      if (command === "eric_forget_filing") return Promise.resolve(void rust.forgotten.push(args.id));
+      return Promise.reject(new Error(`Kein Geräte-Befehl im Test: ${command}`));
+    },
   },
 }));
 
@@ -91,6 +102,9 @@ beforeAll(async () => {
     const path = handles.get(handle);
     if (!path) throw new Error("Diese Auswahl gibt es nicht mehr; bitte die Datei noch einmal wählen.");
     handles.delete(handle);
+    return rust.sendFile!(path, purpose);
+  };
+  rust.sendFile = async (path, purpose) => {
     const query = new URLSearchParams({ purpose, name: basename(path) });
     const res = await fetch(`http://127.0.0.1:${port}/api/desktop/uploads?${query}`, {
       method: "POST",
@@ -391,6 +405,86 @@ describe("a connected desktop app whose link to the server is not usable", () =>
     await createCustomer(customer("Wieder da GmbH"));
 
     expect((await listCustomers()).map((c) => c.name)).toContain("Wieder da GmbH");
+  });
+});
+
+describe("an ERiC send of a connected app that ELSTER accepted", () => {
+  const ID = "0123456789abcdef0123456789abcdef";
+  const TICKET = "eh33connected";
+  const NOVEMBER = { year: 2026, kind: "month", index: 11 } as const;
+  const keptSend = (): PendingEricFiling => {
+    const protocol = fileOnThisComputer("UStVA_2026-11_Protokoll.pdf", PDF("eric-protokoll"));
+    rust.keptProtocols.set(ID, protocol);
+    return {
+      id: ID,
+      dataSet: `server:https://127.0.0.1:${access.port}/`,
+      record: { table: "vat", filing: { period: NOVEMBER, kennzahlen: { "81": 1_000_000 }, payableCent: 190_000 } },
+      transferTicket: TICKET,
+      acceptedAt: 1_796_000_000,
+      protocolPath: protocol,
+    };
+  };
+  const filingsOnServer = () => {
+    const db = new DatabaseSync(join(tempDir, "daten", "zettel.db"), { readOnly: true });
+    try {
+      return db.prepare("SELECT channel, transfer_ticket, protocol_path, is_correction FROM vat_filings WHERE transfer_ticket = ?").all(TICKET);
+    } finally {
+      db.close();
+    }
+  };
+  const protocolsOnServer = () => {
+    const dir = join(documents(), "Steuer", "USTVA", "2026");
+    return existsSync(dir) ? readdirSync(dir) : [];
+  };
+  const uploads = () => {
+    const dir = join(tempDir, "daten", "cache", "uploads");
+    return existsSync(dir) ? readdirSync(dir).length : 0;
+  };
+
+  afterEach(() => {
+    rust.forgotten.length = 0;
+  });
+
+  it("is recorded once on the server when the answer to the record got lost, and its protocol lies there once", async () => {
+    const pending = keptSend();
+    let lost = false;
+    useCoreTransport(async (calls) => {
+      const results = await send(calls);
+      if (!lost && calls.some((call) => call.module === "db/eric-filings")) {
+        lost = true;
+        throw new Error("Der Zettel Server hat nicht geantwortet.");
+      }
+      return results;
+    });
+    const uploadsBefore = uploads();
+    const importsBefore = hostReads().filter((entry) => entry.command === "import_filing_protocol").length;
+    const protocolsBefore = protocolsOnServer().length;
+
+    await expect(recordPendingEricFiling(pending)).rejects.toThrow("nicht geantwortet");
+    expect(rust.forgotten).toEqual([]);
+    expect(await recordPendingEricFiling(pending)).toBe(false);
+
+    expect(filingsOnServer()).toEqual([{ channel: "eric", transfer_ticket: TICKET, protocol_path: expect.stringMatching(/^Steuer\/USTVA\/2026\//), is_correction: 0 }]);
+    expect(protocolsOnServer()).toHaveLength(protocolsBefore + 1);
+    // The retry sends the protocol again (the server clears its uploads at every start), but the core copies it only once.
+    expect(uploads()).toBe(uploadsBefore + 2);
+    expect(hostReads().filter((entry) => entry.command === "import_filing_protocol")).toHaveLength(importsBefore + 1);
+    expect(rust.forgotten).toEqual([ID]);
+  });
+
+  it("stays on this computer while the link is not usable: no protocol leaves, nothing is recorded or forgotten", async () => {
+    useCoreTransport(send);
+    const pending = { ...keptSend(), transferTicket: "eh33blocked" };
+    const before = uploads();
+    useUploadGate(() => requireUsableLink({ known: async () => ({ state: "unreachable", message: "Der Zettel Server ist nicht erreichbar." }), requestFailed: () => undefined }));
+
+    await expect(recordPendingEricFiling(pending)).rejects.toThrow(NOTHING_SENT);
+
+    expect(uploads()).toBe(before);
+    expect(rust.forgotten).toEqual([]);
+    useUploadGate(null);
+    expect(await recordPendingEricFiling(pending)).toBe(true);
+    expect(rust.forgotten).toEqual([ID]);
   });
 });
 

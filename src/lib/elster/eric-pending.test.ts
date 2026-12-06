@@ -78,8 +78,8 @@ describe("pending ERiC filings", () => {
   it("records only the sends of the open data set", async () => {
     device.pending = [pending("a"), pending("b", { dataSet: "sqlite:zettel-sandbox.db" })];
 
-    expect((await pendingEricFilings()).map((p) => p.id)).toEqual(["a"]);
-    expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [] });
+    expect((await pendingEricFilings()).mine.map((p) => p.id)).toEqual(["a"]);
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [], elsewhere: [device.pending[1]] });
     expect(forgotten()).toEqual(["a"]);
   });
 
@@ -129,7 +129,7 @@ describe("pending ERiC filings", () => {
     core.alreadyRecorded.add("ticket-a");
     device.pending = [pending("a")];
 
-    expect(await recordPendingEricFilings()).toEqual({ recorded: 0, failed: [] });
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 0, failed: [], elsewhere: [] });
     expect(forgotten()).toEqual(["a"]);
   });
 

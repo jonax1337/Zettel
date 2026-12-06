@@ -24,10 +24,16 @@ export async function requireLinkForSending(): Promise<void> {
   if (isConnected()) await linkUsable();
 }
 
-/** The accepted sends of the open data set whose filing is not recorded yet. */
-export async function pendingEricFilings(): Promise<PendingEricFiling[]> {
+/**
+ * The accepted sends whose filing is not recorded yet: those of the open data set, and those of another one (a
+ * tenant, the sandbox, a server this app was paired with before), which are recorded only where they belong.
+ */
+export async function pendingEricFilings(): Promise<{ mine: PendingEricFiling[]; elsewhere: PendingEricFiling[] }> {
   const [dataSet, pending] = await Promise.all([dataSetKey(), device.call("eric_pending_filings")]);
-  return pending.filter((filing) => filing.dataSet === dataSet);
+  return {
+    mine: pending.filter((filing) => filing.dataSet === dataSet),
+    elsewhere: pending.filter((filing) => filing.dataSet !== dataSet),
+  };
 }
 
 /** Records the filing of one accepted send, then has Rust forget it. Returns whether it recorded (false: it was already). */
@@ -49,8 +55,15 @@ async function protocolSource(pending: PendingEricFiling): Promise<string | null
   return (await device.call("eric_upload_protocol", { id: pending.id })).path;
 }
 
-/** How a round of recording ended: how many filings it recorded, and the sends it could not record with the reason. */
-export type PendingOutcome = { recorded: number; failed: { pending: PendingEricFiling; error: unknown }[] };
+/**
+ * How a round of recording ended: how many filings it recorded, the sends it could not record with the reason, and
+ * the sends of another data set, which it left alone.
+ */
+export type PendingOutcome = {
+  recorded: number;
+  failed: { pending: PendingEricFiling; error: unknown }[];
+  elsewhere: PendingEricFiling[];
+};
 
 let running: Promise<PendingOutcome> | null = null;
 
@@ -64,8 +77,9 @@ export function recordPendingEricFilings(): Promise<PendingOutcome> {
 }
 
 async function recordAll(): Promise<PendingOutcome> {
-  const outcome: PendingOutcome = { recorded: 0, failed: [] };
-  for (const pending of await pendingEricFilings()) {
+  const { mine, elsewhere } = await pendingEricFilings();
+  const outcome: PendingOutcome = { recorded: 0, failed: [], elsewhere };
+  for (const pending of mine) {
     try {
       if (await recordPendingEricFiling(pending)) outcome.recorded++;
     } catch (error) {

@@ -147,15 +147,26 @@ pub fn list(dir: &Path) -> Result<Vec<PendingFiling>, String> {
         let Some(id) = name.to_str().filter(|name| is_id(name)) else {
             continue;
         };
-        kept.push(pending(dir, id.to_owned(), read_entry(dir, id)?));
+        match read_entry(dir, id)? {
+            Some(stored) => kept.push(pending(dir, id.to_owned(), stored)),
+            // Forgotten, but its folder could not go (a viewer holds the protocol open): try again.
+            None => remove_folder(&dir.join(id)),
+        }
     }
     Ok(kept)
 }
 
-fn read_entry(dir: &Path, id: &str) -> Result<Stored, String> {
+/// The send in the folder `id`; `None` once it was forgotten.
+fn read_entry(dir: &Path, id: &str) -> Result<Option<Stored>, String> {
     let path = dir.join(id).join(FILING_FILE);
-    let text = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", path.display()))
+    let text = match fs::read(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    serde_json::from_slice(&text)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn pending(dir: &Path, id: String, stored: Stored) -> PendingFiling {
@@ -177,9 +188,8 @@ pub fn protocol_of(dir: &Path, id: &str) -> Result<Option<PathBuf>, String> {
     if !is_id(id) || !dir.join(id).is_dir() {
         return Err(UNKNOWN_ID.to_owned());
     }
-    Ok(read_entry(dir, id)?
-        .protocol
-        .map(|name| dir.join(id).join(name)))
+    let stored = read_entry(dir, id)?.ok_or(UNKNOWN_ID)?;
+    Ok(stored.protocol.map(|name| dir.join(id).join(name)))
 }
 
 /// Removes the send `id` once its filing is recorded; one that is gone already is no error.
@@ -187,10 +197,22 @@ pub fn forget(dir: &Path, id: &str) -> Result<(), String> {
     if !is_id(id) {
         return Err(UNKNOWN_ID.to_owned());
     }
-    match fs::remove_dir_all(dir.join(id)) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.to_string()),
+    // Removing `filing.json` forgets the send in one step; the rest of the folder may stay behind
+    // (a protocol a viewer holds open on Windows), `list` skips such a folder and removes it later.
+    match fs::remove_file(dir.join(id).join(FILING_FILE)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    remove_folder(&dir.join(id));
+    Ok(())
+}
+
+fn remove_folder(folder: &Path) {
+    match fs::remove_dir_all(folder) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!("[eric] could not remove {}: {e}", folder.display()),
     }
 }
 
@@ -316,6 +338,19 @@ mod tests {
 
         assert_eq!(list(dir.path()).unwrap(), vec![]);
         assert_eq!(protocol_of(dir.path(), &id).unwrap_err(), UNKNOWN_ID);
+    }
+
+    #[test]
+    fn a_forgotten_send_whose_folder_stayed_behind_is_not_listed_and_goes_later() {
+        let dir = TempDir::new("eric-pending-half");
+        let kept = keep(dir.path(), &sent("x"), &receipt(Some(b"%PDF"))).unwrap();
+        let folder = dir.path().join(kept.id.as_deref().unwrap());
+        // What a removal that stopped after `filing.json` leaves.
+        fs::remove_file(folder.join(FILING_FILE)).unwrap();
+
+        assert_eq!(list(dir.path()).unwrap(), vec![]);
+        assert!(!folder.exists());
+        forget(dir.path(), kept.id.as_deref().unwrap()).unwrap();
     }
 
     #[test]

@@ -64,6 +64,8 @@
    * whether one is). Another send would be filed after it and read as a correction.
    */
   let earlier = $state<string | null>(null);
+  /** Accepted sends of another data set: recorded only there, named here so they can be recorded by hand. */
+  let elsewhere = $state<PendingEricFiling[]>([]);
 
   $effect(() => {
     if (!open) {
@@ -81,7 +83,9 @@
   async function recordEarlierSends() {
     busy = "record";
     try {
-      const { recorded, failed } = await recordPendingEricFilings();
+      const outcome = await recordPendingEricFilings();
+      const { recorded, failed } = outcome;
+      elsewhere = outcome.elsewhere;
       earlier = failed.length === 0 ? null : earlierNotice(failed[0].pending, failed[0].error);
       if (recorded > 0) onSent();
     } catch (e) {
@@ -205,6 +209,13 @@
     {/if}
     {#if earlier}
       <Notice tone="warn">{earlier}</Notice>
+    {/if}
+    {#if elsewhere.length > 0}
+      <Notice tone="warn">
+        ELSTER hat {elsewhere.length === 1 ? "eine Abgabe" : `${elsewhere.length} Abgaben`} aus einem anderen Datenbestand angenommen, die
+        Zettel erst vermerkt, wenn dieser wieder geöffnet ist ({elsewhere.map((p) => `Transferticket ${p.transferTicket}, Datenbestand ${p.dataSet}`).join("; ")}).
+        Gibt es ihn nicht mehr, vermerke die Abgabe von Hand.
+      </Notice>
     {/if}
     <Field label="Zertifikatsdatei" hint="Die .pfx-Datei deines ELSTER-Kontos.">
       <div class="flex items-center gap-2">
