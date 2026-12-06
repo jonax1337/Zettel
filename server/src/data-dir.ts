@@ -18,7 +18,7 @@ export type DataDir = {
 /** Companion mode: the desktop app's database and documents folder instead of the server's own. */
 export type DesktopFiles = { database: string; documents: string };
 
-function dataDirAt(root: string): DataDir {
+export function dataDirAt(root: string): DataDir {
   return {
     root,
     database: join(root, "zettel.db"),

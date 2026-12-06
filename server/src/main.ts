@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { version } from "../package.json";
 import { adminPageUrl, readAdminAccess } from "./admin";
 import { parseCommand, type ServeArgs } from "./args";
-import { prepareDataDir } from "./data-dir";
+import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
 import { formatPairing, requestPairingCode } from "./pair-command";
 import { startServer } from "./server";
@@ -41,7 +41,8 @@ async function serve(args: ServeArgs): Promise<void> {
 async function main(): Promise<void> {
   const args = parseCommand(process.argv.slice(2));
   if (args.command === "serve") return serve(args);
-  const { state } = prepareDataDir(args.dataDir);
+  // Only asks the running server, which prepared the directory; creates nothing (no documents/ in companion mode).
+  const { state } = dataDirAt(args.dataDir);
   if (args.command === "pair") console.log(formatPairing(await requestPairingCode(state, args.role)));
   else console.log(adminPageUrl(readAdminAccess(state)));
 }
