@@ -33,6 +33,8 @@ const LIMITS: Limits = Limits {
 /// An error body is Zettel's short JSON; a longer one is not read, the status speaks for it. Pairing
 /// and the server's description are as short.
 const SHORT_BODY_BYTES: usize = 64 * 1024;
+/// A file download fails after this much silence from the server; its total time is not limited.
+const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Pairing and asking for the server's description are single short exchanges.
 const SHORT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The role a pairing code has to carry for the desktop app; a phone may not send core calls.
@@ -596,20 +598,33 @@ async fn pair(
 }
 
 /// A client that trusts only the pinned certificate (without a fingerprint, the web PKI), never
-/// follows a redirect and never speaks plain HTTP.
+/// follows a redirect and never speaks plain HTTP; the whole of a request is limited to `timeout`.
 fn http_client(fingerprint: Option<&str>, timeout: Duration) -> Result<reqwest::Client, String> {
+    built(client_builder(fingerprint)?.timeout(timeout))
+}
+
+/// The client for files, which can be as large as 512 MiB: a slow line must not end a download that
+/// is still coming in, so only the silence between two reads is limited, not the whole transfer.
+fn download_client(fingerprint: Option<&str>, idle: Duration) -> Result<reqwest::Client, String> {
+    built(client_builder(fingerprint)?.read_timeout(idle))
+}
+
+fn built(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
+    builder
+        .build()
+        .map_err(|e| format!("Die Verbindung ließ sich nicht einrichten: {e}"))
+}
+
+fn client_builder(fingerprint: Option<&str>) -> Result<reqwest::ClientBuilder, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = tls::client_config(fingerprint, provider)
         .map_err(|e| format!("TLS ließ sich nicht einrichten: {e}"))?;
-    reqwest::Client::builder()
+    Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(config)
         // A redirect could carry the token or the code to plain HTTP or another host.
         .redirect(Policy::none())
         .https_only(true)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(timeout)
-        .build()
-        .map_err(|e| format!("Die Verbindung ließ sich nicht einrichten: {e}"))
+        .connect_timeout(CONNECT_TIMEOUT))
 }
 
 pub struct CoreClient {
@@ -618,6 +633,8 @@ pub struct CoreClient {
     token: String,
     version: String,
     client: reqwest::Client,
+    /// For `file`: limits the silence, not the whole transfer.
+    file_client: reqwest::Client,
     short_timeout: Duration,
     max_reply_bytes: usize,
 }
@@ -626,6 +643,7 @@ impl CoreClient {
     /// `version` is the app's: the server runs the calls only for its own version.
     fn new(pairing: &Pairing, version: String, limits: Limits) -> Result<Self, String> {
         let client = http_client(pairing.fingerprint.as_deref(), limits.timeout)?;
+        let file_client = download_client(pairing.fingerprint.as_deref(), DOWNLOAD_IDLE_TIMEOUT)?;
         let calls_url = pairing
             .server
             .join("api/core/calls")
@@ -636,6 +654,7 @@ impl CoreClient {
             token: pairing.token.clone(),
             version,
             client,
+            file_client,
             short_timeout: limits.short_timeout,
             max_reply_bytes: limits.max_reply_bytes,
         })
@@ -664,7 +683,7 @@ impl CoreClient {
             .join("api/core/files")
             .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
         let response = self
-            .client
+            .file_client
             .post(url)
             .bearer_auth(&self.token)
             .json(&json!({ "path": path }))
@@ -877,6 +896,11 @@ mod tests {
     /// A one-request HTTPS server with a fresh self-signed certificate. It answers with `reply`
     /// (from the status line on), or not at all. The pairing with it, and the request it got.
     fn serve(reply: Option<String>) -> (Pairing, mpsc::Receiver<Received>) {
+        serve_paced(reply.map(|reply| vec![(Duration::ZERO, reply)]))
+    }
+
+    /// Like `serve`, but the reply comes in parts, each after its pause.
+    fn serve_paced(reply: Option<Vec<(Duration, String)>>) -> (Pairing, mpsc::Receiver<Received>) {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
         let cert = certified.cert.der().clone();
         let fingerprint = tls::fingerprint(cert.as_ref());
@@ -900,9 +924,12 @@ mod tests {
             let request = read_request(&mut stream);
             let _ = sent.send(request);
             match reply {
-                Some(reply) => {
-                    let _ = stream.write_all(reply.as_bytes());
-                    let _ = stream.flush();
+                Some(parts) => {
+                    for (pause, part) in parts {
+                        thread::sleep(pause);
+                        let _ = stream.write_all(part.as_bytes());
+                        let _ = stream.flush();
+                    }
                 }
                 None => thread::sleep(Duration::from_secs(10)),
             }
@@ -1905,6 +1932,16 @@ mod tests {
         );
     }
 
+    fn file_client(pairing: &Pairing, idle: Duration) -> CoreClient {
+        let mut client = CoreClient::new(pairing, "9.9.9".to_owned(), SHORT).unwrap();
+        client.file_client = download_client(pairing.fingerprint.as_deref(), idle).unwrap();
+        client
+    }
+
+    fn head(length: usize) -> String {
+        format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n")
+    }
+
     #[test]
     fn a_file_is_asked_for_by_its_path_in_the_body_with_the_token() {
         let (pairing, received) = serve(response("200 OK", "content-length: 4\r\n", "%PDF"));
@@ -1961,6 +1998,40 @@ mod tests {
             NOT_PINNED
         );
         assert_eq!(received.recv().unwrap().head, "");
+    }
+
+    #[test]
+    fn a_file_that_takes_longer_than_a_call_may_is_not_cut_off_while_it_keeps_coming() {
+        // The calls' timeout is one second here; the file takes 1.8 s, but is never silent for long.
+        let pause = Duration::from_millis(600);
+        let (pairing, _) = serve_paced(Some(vec![
+            (Duration::ZERO, format!("{}ab", head(6))),
+            (pause, "cd".to_owned()),
+            (pause, "ef".to_owned()),
+        ]));
+        let client = file_client(&pairing, Duration::from_millis(1500));
+
+        let bytes = async_runtime::block_on(async {
+            client.file("/a.zip").await.unwrap().bytes().await.unwrap()
+        });
+
+        assert_eq!(&bytes[..], b"abcdef");
+    }
+
+    #[test]
+    fn a_file_that_goes_silent_fails_after_the_idle_timeout() {
+        let (pairing, _) = serve_paced(Some(vec![
+            (Duration::ZERO, format!("{}ab", head(6))),
+            (Duration::from_secs(5), "cdef".to_owned()),
+        ]));
+        let client = file_client(&pairing, Duration::from_millis(300));
+        let started = Instant::now();
+
+        let result =
+            async_runtime::block_on(async { client.file("/a.zip").await.unwrap().bytes().await });
+
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     /// Calls a running Zettel Server of this version. `ZETTEL_LIVE_URL`, `ZETTEL_LIVE_FINGERPRINT`
