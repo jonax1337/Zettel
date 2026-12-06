@@ -1,0 +1,76 @@
+/**
+ * Core calls of a connected desktop app (plan 5.1): the app names a module of `CORE_MODULES`, one of
+ * the exports it calls from outside the core (`core-table.ts`) and the arguments, and the server runs the call on its database, each in its own
+ * transaction. Arguments and results are encoded as in the test run through the transport
+ * (`core/codec.ts`).
+ *
+ * Unlike the Mobile API this is no stable interface: the core changes with every release, so app and
+ * server must be the same version. A call the core rejects comes back as its (German) message, next to
+ * the results of the other calls; anything else (a wrong request, another version) answers the whole
+ * request with an error status, before any call runs.
+ */
+import { decode, encode } from "$lib/core/codec";
+import type { CallQueue } from "$lib/db/driver-node";
+import { badRequest } from "./api-values";
+import { asRemoteCall } from "./core-host";
+import { CORE_TABLE, type CoreFunction } from "./core-table";
+import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
+
+/** Larger than the Mobile API's limit: a document with many positions, settings with a logo. */
+export const MAX_CORE_BODY_BYTES = 8 * 1024 * 1024;
+/** The most calls one request may bundle. */
+export const MAX_CALLS = 100;
+
+type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
+export type CallResult = { ok: true; value: string } | { ok: false; message: string };
+
+function decodedArgs(text: unknown, label: string): never[] {
+  let args: unknown;
+  try {
+    args = typeof text === "string" ? decode(text) : undefined;
+  } catch {
+    args = undefined;
+  }
+  if (!Array.isArray(args)) throw badRequest(`Die Argumente von ${label} sind keine kodierte Liste.`);
+  return args as never[];
+}
+
+function parsedCall(value: unknown): CoreCall {
+  const { module, name, args } = (value ?? {}) as Record<string, unknown>;
+  if (typeof module !== "string" || typeof name !== "string") throw badRequest("Jeder Aufruf braucht module und name.");
+  const label = `${module}.${name}`;
+  const fn = CORE_TABLE.get(module)?.get(name);
+  if (!fn) throw badRequest(`Unbekannter Kern-Aufruf: ${label}`);
+  return { module, name, fn, args: decodedArgs(args, label) };
+}
+
+/** Checks the whole request before any call runs, so a wrong one changes nothing. */
+function parsedCalls(body: Record<string, unknown>, serverVersion: string): CoreCall[] {
+  if (typeof body.version !== "string") throw badRequest("version fehlt.");
+  if (body.version !== serverVersion) {
+    throw new HttpError(
+      error(409, "VERSION_MISMATCH", `Die Desktop-App (${body.version}) und der Server (${serverVersion}) haben verschiedene Versionen; verbunden brauchen beide dieselbe.`),
+    );
+  }
+  if (!Array.isArray(body.calls) || body.calls.length === 0 || body.calls.length > MAX_CALLS) {
+    throw badRequest(`calls muss eine Liste mit 1 bis ${MAX_CALLS} Aufrufen sein.`);
+  }
+  return body.calls.map(parsedCall);
+}
+
+/** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */
+async function run(core: CallQueue, { fn, args }: CoreCall): Promise<CallResult> {
+  try {
+    return { ok: true, value: await core.write(async () => encode(await fn(...args))) };
+  } catch (e) {
+    return { ok: false, message: isDatabaseBusy(e) ? BUSY_MESSAGE : e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Runs the calls one after another, in order; a call the core rejects does not stop the ones after it. */
+export async function coreCalls(core: CallQueue, body: Record<string, unknown>, serverVersion: string): Promise<Reply> {
+  const calls = parsedCalls(body, serverVersion);
+  const results: CallResult[] = [];
+  for (const call of calls) results.push(await asRemoteCall(() => run(core, call)));
+  return { status: 200, body: { results } };
+}

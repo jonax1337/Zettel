@@ -70,6 +70,7 @@ Beenden mit Strg+C oder `SIGTERM`.
 - **Rechte:** Neue Ordner gehören nur dem Benutzer des Servers (Linux und macOS Modus `0700`, Windows nur dieser Benutzer und SYSTEM). `state/` macht der Server bei jedem Start wieder privat.
 - **Benutzer:** Den Server unter einem eigenen Benutzer laufen lassen, nicht als Administrator oder root.
 - **Tokens:** Geräte-Tokens liegen nicht in der Datenbank. Sie geraten so weder in Backups noch in Exporte.
+- **Ort:** Unter Windows braucht das Datenverzeichnis einen Laufwerksbuchstaben; ein verbundenes Netzlaufwerk geht, ein Pfad wie `\\nas\freigabe` nicht. Dateipfade außerhalb von `documents/` und `cache/` nimmt der Server von Geräten nicht an.
 
 ## Geräte koppeln und verwalten
 

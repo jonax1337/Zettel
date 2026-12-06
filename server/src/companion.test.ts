@@ -68,6 +68,15 @@ function start(mode: Parameters<typeof fakeZettelHost>[0] = "ok") {
 }
 
 describe("companion mode", () => {
+  it("lets no desktop app connect: the one on this machine works on the database itself", async () => {
+    server = await start();
+    const { token } = await client.pairDevice("desktop");
+
+    const reply = await client.call("POST", "/api/core/calls", { token, body: { version: "0.0.0", calls: [] } });
+
+    expect(reply).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+  });
+
   it("works on the desktop app's files and keeps only its own state in the data directory", async () => {
     server = await start();
     const { token } = await client.pairDevice("phone");

@@ -1,12 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
+import { coreCalls, MAX_CORE_BODY_BYTES } from "./core-calls";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
 import { applyOp, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
-import { error, HttpError, type Reply } from "./reply";
+import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
@@ -30,6 +31,8 @@ export type ApiContext = {
   pairing: { address: string; fingerprint: string | null };
   /** The address failed attempts are counted against. */
   clientAddress: (req: IncomingMessage) => string;
+  /** Companion mode (plan 3.6): the desktop app on this machine works on the database itself, so none connects. */
+  companion: boolean;
 };
 
 /** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
@@ -60,12 +63,12 @@ export function setDeviceLocked(ctx: ApiContext, id: string, locked: boolean): R
 }
 
 /**
- * The body, at most MAX_BODY_BYTES. Past the limit it stops reading (pauses, so that the 413 still
+ * The body, at most `limit` bytes. Past the limit it stops reading (pauses, so that the 413 still
  * goes out; `connection: close` then ends the connection) instead of destroying the request.
  */
-function readBody(req: IncomingMessage): Promise<Buffer> {
+function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const tooLarge = () => new HttpError(error(413, "PAYLOAD_TOO_LARGE", "Die Anfrage ist zu groß.", { connection: "close" }));
-  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES) {
+  if (Number(req.headers["content-length"] ?? 0) > limit) {
     req.pause();
     return Promise.reject(tooLarge());
   }
@@ -74,7 +77,7 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
     let size = 0;
     const onData = (chunk: Buffer) => {
       size += chunk.length;
-      if (size <= MAX_BODY_BYTES) {
+      if (size <= limit) {
         chunks.push(chunk);
         return;
       }
@@ -88,12 +91,12 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-/** Reads a JSON object of at most MAX_BODY_BYTES. */
-export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** Reads a JSON object of at most `limit` bytes. */
+export async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
     throw new HttpError(error(415, "UNSUPPORTED_MEDIA_TYPE", "Erwartet wird JSON."));
   }
-  const body = await readBody(req);
+  const body = await readBody(req, limit);
   let value: unknown;
   try {
     value = JSON.parse(body.toString("utf8"));
@@ -152,6 +155,15 @@ const ROUTES: Route[] = [
         : setDeviceLocked(ctx, id, action === "lock"),
   },
   { method: "POST", path: /^\/api\/v1\/pairing-codes$/, access: DESKTOP, handle: newCode },
+  {
+    method: "POST",
+    path: /^\/api\/core\/calls$/,
+    access: DESKTOP,
+    handle: async ({ ctx, req }) =>
+      ctx.companion
+        ? error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.")
+        : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version),
+  },
   { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/customers$/, access: MOBILE, handle: ({ ctx }) => customers(ctx.core) },
@@ -240,24 +252,13 @@ export function send(res: ServerResponse, reply: Reply): void {
   res.end(JSON.stringify(reply.body));
 }
 
-const SQLITE_BUSY = 5;
-const SQLITE_LOCKED = 6;
 const BUSY_RETRY_SECONDS = 2;
-
-/**
- * Another process held the file longer than the busy timeout (in companion mode the desktop app):
- * nothing was written, and a phone's outbox can send again.
- */
-function isDatabaseBusy(e: unknown): boolean {
-  const errcode = (e as { errcode?: unknown } | null)?.errcode;
-  return e instanceof Error && "code" in e && e.code === "ERR_SQLITE_ERROR" && (errcode === SQLITE_BUSY || errcode === SQLITE_LOCKED);
-}
 
 /** Turns an exception into its reply: an HttpError as decided, anything else as 500 (logged). */
 export function replyForError(e: unknown, log: Log, what: string): Reply {
   if (e instanceof HttpError) return e.reply;
   if (isDatabaseBusy(e)) {
-    return error(503, "BUSY", "Die Datenbank ist gerade belegt. Bitte gleich noch einmal versuchen.", { "retry-after": String(BUSY_RETRY_SECONDS) });
+    return error(503, "BUSY", BUSY_MESSAGE, { "retry-after": String(BUSY_RETRY_SECONDS) });
   }
   log(`Fehler bei ${what}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
   return error(500, "INTERNAL", "Interner Fehler des Servers.");

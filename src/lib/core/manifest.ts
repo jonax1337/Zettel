@@ -105,6 +105,14 @@ export const NOT_CORE: Record<string, string> = {
 };
 
 /**
+ * Sent exports a connected app must not send, with the reason. The server's call table leaves them
+ * out (`server/src/core-table.ts`).
+ */
+export const LOCAL_ONLY_EXPORTS: Record<string, string> = {
+  "db/database-copy.writeDatabaseCopy": "Copies the database of a local tenant to a path of this device; a connected app has no tenants.",
+};
+
+/**
  * Seams the core reaches the outside world through. The server replaces them (a driver on
  * `node:sqlite`, `zettel-host`); the window runs them on Tauri.
  */

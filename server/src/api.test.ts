@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { encode } from "$lib/core/codec";
 import { version } from "../package.json";
 import { ADMIN_HEADER, adminAccessFile, readAdminAccess } from "./admin";
 import { FAILURE_WINDOW_MS, MAX_FAILURES } from "./attempts";
@@ -57,6 +58,11 @@ const DESKTOP_CALLS: Record<string, ConcreteCall> = {
   "GET ^\\/api\\/v1\\/devices$": { method: "GET", path: "/api/v1/devices" },
   "POST ^\\/api\\/v1\\/devices\\/([\\w-]+)\\/(lock|unlock)$": { method: "POST", path: "/api/v1/devices/some-id/lock" },
   "POST ^\\/api\\/v1\\/pairing-codes$": { method: "POST", path: "/api/v1/pairing-codes", body: { role: "phone" } },
+  "POST ^\\/api\\/core\\/calls$": {
+    method: "POST",
+    path: "/api/core/calls",
+    body: { version, calls: [{ module: "db/queries", name: "listCustomers", args: encode([]) }] },
+  },
 };
 /** …and for every route of the Mobile API. Customer 1 is seeded in the role test. */
 const MOBILE_CALLS: Record<string, ConcreteCall> = {

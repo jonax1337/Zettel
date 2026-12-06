@@ -4,7 +4,6 @@ import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { host } from "$lib/host";
 import { setDbDriver } from "$lib/db/client";
 import { createCallQueue, nodeDriver, openNodeDatabase, YIELD_PAUSE_MS, type CallQueue, type CallRunner, type NodeDatabase } from "$lib/db/driver-node";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
@@ -234,14 +233,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       server: { name: hostname(), version },
       pairing,
       clientAddress: clientAddressFor(options.transport),
+      companion: desktop !== undefined,
     };
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
     pairing.fingerprint = listener.fingerprint;
 
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
-    useHostProcess(hostProcess);
-    log(`Dokumente: ${await host.call("get_documents_root")}`);
+    const documents = String(await hostProcess.call("get_documents_root", {}));
+    useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache });
+    log(`Dokumente: ${documents}`);
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
     pairing.address = listening.url;

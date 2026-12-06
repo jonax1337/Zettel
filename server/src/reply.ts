@@ -13,3 +13,17 @@ export class HttpError extends Error {
     super(`HTTP ${reply.status}`);
   }
 }
+
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+
+export const BUSY_MESSAGE = "Die Datenbank ist gerade belegt. Bitte gleich noch einmal versuchen.";
+
+/**
+ * Another process held the file longer than the busy timeout (in companion mode the desktop app):
+ * nothing was written, and a phone's outbox can send again.
+ */
+export function isDatabaseBusy(e: unknown): boolean {
+  const errcode = (e as { errcode?: unknown } | null)?.errcode;
+  return e instanceof Error && "code" in e && e.code === "ERR_SQLITE_ERROR" && (errcode === SQLITE_BUSY || errcode === SQLITE_LOCKED);
+}
