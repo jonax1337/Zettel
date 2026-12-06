@@ -21,7 +21,7 @@ import {
   updateTimeEntry,
   type TimeEntryInput,
 } from "$lib/db/time-entries";
-import { addToInbox } from "$lib/inbox";
+import { addToInbox, removeInboxFile } from "$lib/inbox";
 import type { TimeEntryTiming } from "$lib/time/entry-timing";
 import { nowUnix } from "$lib/utils/date";
 import { badRequest, calendarDay, rowId, text, unixSeconds } from "./api-values";
@@ -246,8 +246,16 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
     renameSync(received, named);
     const [copied] = await addToInbox([named]);
     if (!copied) throw new Error(`zettel-host hat ${named} nicht in den Eingangsordner übernommen.`);
-    const result = { name: basename(copied) };
-    return await exactlyOnce(core, op, async () => result);
+    // The copy stays only with its record: a phone that gets 503 BUSY sends again, and that must not
+    // find the first copy next to its own.
+    let kept = false;
+    try {
+      const reply = await exactlyOnce(core, op, async () => ({ name: basename(copied) }));
+      kept = (reply.body as { status?: string }).status === "applied";
+      return reply;
+    } finally {
+      if (!kept) await removeInboxFile(copied);
+    }
   } finally {
     uploads.inFlight.delete(opId);
     rmSync(dir, { recursive: true, force: true });
