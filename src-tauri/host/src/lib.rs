@@ -135,3 +135,5 @@ fn answer_lines(ctx: &Context, input: impl BufRead, mut output: impl Write) -> i
 mod sidecar_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod validator_tests;

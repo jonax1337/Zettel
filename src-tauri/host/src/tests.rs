@@ -243,7 +243,7 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             "{ not json".to_string(),
             r#"{"id": 7, "payload": {}}"#.to_string(),
             request(8, "bogus", json!({})),
-            request(9, "validator_status", json!({})),
+            request(9, "snapshot_db_path", json!({})),
             request(10, "remove_inbox_file", json!({ "path": 3 })),
             request(11, "remove_inbox_file", json!({})),
             request(12, "remove_inbox_file", json!({ "path": outside })),
@@ -349,4 +349,67 @@ fn previews_are_removed_when_a_session_starts_and_when_it_ends() {
         "left over from an earlier session"
     );
     assert!(!made_during.exists(), "made during this one");
+}
+
+fn entry_names(zip_path: &Path) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_year_archive_through_the_host_holds_what_the_desktop_app_packs() {
+    let data = Data::new("year-archive");
+    let ctx = data.ctx();
+    let documents = data.root.join("documents");
+    fs::create_dir_all(documents.join("Rechnungen")).unwrap();
+    fs::create_dir_all(documents.join("Steuer/UStVA/2025")).unwrap();
+    fs::create_dir_all(data.root.join("cache")).unwrap();
+    let invoice = documents.join("Rechnungen/RE-2025-0001.pdf");
+    fs::write(&invoice, b"%PDF-1").unwrap();
+    fs::write(documents.join("Rechnungen/RE-2025-0001.xml"), b"<Invoice/>").unwrap();
+    fs::write(documents.join("Steuer/UStVA/2025/protokoll.pdf"), b"%PDF-2").unwrap();
+    let texts = json!([{ "name": "Inhalt.txt", "content": "Jahresarchiv 2025" }]);
+    let files = json!([
+        invoice,
+        "Steuer/UStVA/2025/protokoll.pdf",
+        "Steuer/UStVA/2025/fehlt.pdf"
+    ]);
+    let archive = |name: &str| data.root.join("cache").join(name);
+
+    let hosted = dispatch(
+        &ctx,
+        "write_year_archive",
+        json!({ "target": archive("host.zip"), "texts": texts, "files": files }),
+    )
+    .unwrap();
+    let own = zettel_core::year_archive::write_year_archive(
+        &ctx,
+        archive("own.zip").to_str().unwrap(),
+        &serde_json::from_value::<Vec<_>>(texts).unwrap(),
+        &serde_json::from_value::<Vec<String>>(files).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(hosted, serde_json::to_value(&own).unwrap());
+    assert_eq!(
+        hosted,
+        json!({ "written": 4, "missing": ["Steuer/UStVA/2025/fehlt.pdf"] })
+    );
+    assert_eq!(
+        entry_names(&archive("host.zip")),
+        entry_names(&archive("own.zip"))
+    );
+    assert_eq!(
+        entry_names(&archive("host.zip")),
+        [
+            "Inhalt.txt",
+            "Rechnungen/RE-2025-0001.pdf",
+            "Rechnungen/RE-2025-0001.xml",
+            "Steuer/UStVA/2025/protokoll.pdf",
+            "Fehlende-Dateien.txt",
+            "Pruefsummen.sha256"
+        ]
+    );
 }

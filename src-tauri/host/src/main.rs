@@ -6,7 +6,7 @@
 //! (protocol in `lib.rs`). `--data` is the server's data directory; documents
 //! default to `<data>/documents`, the cache to `<data>/cache`. `--documents`
 //! points elsewhere, for instance at a desktop app's documents folder. `--resources` names the
-//! folder with the bundled `sidecar/` (later also the validator and the JRE); by default it is the
+//! folder with the bundled `sidecar/`, `kosit-validator/` and `jre/`; by default it is the
 //! folder `zettel-host` lies in, where the server archive and image put them.
 //!
 //! `migrate` brings a database (created if missing) to the current schema with

@@ -50,7 +50,7 @@ fn recognize(path: &str) -> Result<RecognizedText, String> {
     ensure_file(path)?;
     // StorageFile accepts only plain absolute paths: no "/" separators, no "\\?\" prefix.
     let plain = std::fs::canonicalize(path)
-        .map(crate::validator::simplify)
+        .map(zettel_core::paths::simplify)
         .map_err(|e| format!("Datei nicht lesbar: {path}: {e}"))?;
     let text = windows_ocr::recognize(&plain.to_string_lossy(), is_pdf(path)).map_err(|e| {
         format!(
@@ -215,7 +215,7 @@ mod vision_ocr {
     use std::time::Duration;
 
     use super::{MAX_PDF_PAGES, PDF_RENDER_WIDTH};
-    use crate::process::{background_command, output_within};
+    use zettel_core::process::{background_command, output_within};
 
     const OSASCRIPT: &str = "/usr/bin/osascript";
     const TIMEOUT: Duration = Duration::from_secs(60);

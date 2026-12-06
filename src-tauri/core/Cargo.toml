@@ -18,3 +18,6 @@ ureq = "3"
 sqlx = { version = "=0.8.6", default-features = false, features = ["sqlite", "migrate", "runtime-tokio"] }
 tokio = { version = "1", features = ["rt"] }
 futures-core = "0.3"
+# The Jahresarchiv: the versions and features of the desktop app's own (src-tauri/Cargo.toml).
+zip = { version = "9", default-features = false, features = ["deflate"] }
+sha2 = "0.10"

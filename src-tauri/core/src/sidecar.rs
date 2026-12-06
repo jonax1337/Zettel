@@ -298,7 +298,7 @@ pub fn dev_python(project_root: &Path) -> PathBuf {
 }
 
 /// The repository this crate was built from: `src-tauri/core` is two levels below it.
-fn repository_root() -> PathBuf {
+pub(crate) fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
