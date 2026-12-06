@@ -1,5 +1,5 @@
 // A stand-in for zettel-host in the server's tests, which run without a Rust build:
-//   fake-zettel-host.mjs [--mode ok|stale|fail|slow-restore|slow-migrate] migrate <db>
+//   fake-zettel-host.mjs [--mode ok|stale|fail|slow-restore|slow-migrate|fail-restore] migrate <db>
 //   fake-zettel-host.mjs serve --data <dir> [--documents <dir>]
 //   fake-zettel-host.mjs apply-restore --data <dir>
 //   fake-zettel-host.mjs tls-cert <dir>
@@ -15,6 +15,7 @@
 // ones are tested in src-tauri/core/src/backup/portable_tests.rs and server/src/restore-real-host.test.ts).
 // apply-restore in mode "slow-restore" waits until <data>/state/continue-restore exists; migrate in mode
 // "slow-migrate" waits, for a staged database (in <data>/state/pending_restore), until <data>/state/continue-migrate exists.
+// apply-restore in mode "fail-restore" fails and keeps the staged restore, as zettel-host does when it cannot move the database.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
@@ -143,6 +144,10 @@ async function applyRestore(data) {
   if (!existsSync(marker)) return console.log(JSON.stringify({ success: true, applied: false, warnings: [] }));
   if (!existsSync(join(dir, "zettel.db"))) {
     process.stderr.write("Die vorbereitete Wiederherstellung ließ sich nicht lesen.\n");
+    process.exit(1);
+  }
+  if (mode === "fail-restore") {
+    process.stderr.write("could not place restored DB, keeping the staged restore\n");
     process.exit(1);
   }
   const gate = join(data, "state", "continue-restore");

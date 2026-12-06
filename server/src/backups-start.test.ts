@@ -114,18 +114,19 @@ describe("a restore staged while the server was stopped", () => {
     expect([PENDING_MARKER, RESTORE_REQUEST].filter((name) => existsSync(stateFile(name)))).toEqual([]);
   });
 
-  it("that cannot be applied is logged, and the server starts on the database it has", async () => {
-    await start();
-    addCustomer("Acme GmbH");
-    const { name } = await server!.backups!.create();
+  it("that cannot be applied is discarded: the server starts on the database it has, and so does the next start", async () => {
+    const backup = await backupThenChange();
+    stage(backup);
+    request(backup);
+
+    await start({ zettelHost: fakeZettelHost("fail-restore") });
     await stop();
-    writeFileSync(stateFile(PENDING_MARKER), "pending");
-    request(join(dataDir(), "documents", "Backups", name));
-
+    const left = [PENDING_MARKER, RESTORE_REQUEST, "pending_restore"].filter((name) => existsSync(stateFile(name)));
     await start();
 
-    expect(customers()).toEqual(["Acme GmbH"]);
-    expect(logged.some((line) => line.startsWith("Ein vorbereitetes Backup ließ sich nicht wiederherstellen, der Server startet mit der vorhandenen Datenbank:"))).toBe(true);
+    expect(left).toEqual([]);
+    expect(customers()).toEqual(["Acme GmbH", "Beta KG"]);
+    expect(logged.some((line) => line.startsWith("Ein vorbereitetes Backup ließ sich nicht wiederherstellen; es wird verworfen,"))).toBe(true);
   });
 });
 

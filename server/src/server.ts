@@ -100,12 +100,12 @@ function openCurrentDatabase(path: string, desktop: boolean): NodeDatabase {
 /**
  * A restore that was staged and not applied comes first, before the database opens: the admin's restore,
  * if the server stopped in the middle of it, is finished. Any other (`refusedStagedRestore`) is logged and
- * left for `zettel-host serve` to discard; the result says whether there is one. A restore that cannot be
- * applied is logged and left; the server starts on the database it has.
+ * left for `zettel-host serve` to discard; the result says whether there is one. So is a restore that cannot
+ * be applied: the server starts on the database it has, and a later start must not apply that old backup
+ * over what was written in between.
  */
 async function applyStagedRestore(options: ServerOptions, { root, state }: DataDir): Promise<boolean> {
-  const staged = () => existsSync(join(state, PENDING_MARKER));
-  if (!staged()) {
+  if (!existsSync(join(state, PENDING_MARKER))) {
     forgetRestoreRequest(state);
     return false;
   }
@@ -120,10 +120,13 @@ async function applyStagedRestore(options: ServerOptions, { root, state }: DataD
     if (applied) options.log("Ein vorbereitetes Backup wurde wiederhergestellt; die bisherige Datenbank liegt als zettel.db.bak daneben.");
     for (const warning of warnings) options.log(`Wiederherstellung: ${warning}`);
   } catch (e) {
-    options.log(`Ein vorbereitetes Backup ließ sich nicht wiederherstellen, der Server startet mit der vorhandenen Datenbank: ${e instanceof Error ? e.message : String(e)}`);
+    options.log(
+      `Ein vorbereitetes Backup ließ sich nicht wiederherstellen; es wird verworfen, und der Server startet mit der vorhandenen Datenbank: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    forgetRestoreRequest(state);
+    return true;
   }
-  // zettel-host keeps a restore it could not read for another try; the request stays with it.
-  if (!staged()) forgetRestoreRequest(state);
+  forgetRestoreRequest(state);
   return false;
 }
 
