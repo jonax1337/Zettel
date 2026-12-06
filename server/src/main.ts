@@ -14,6 +14,7 @@ import { parseCommand, type ServeArgs } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
 import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatRestore, listBackups, listDevices, requestPairingCode, restoreBackup } from "./admin-client";
+import { restoreExitCode } from "./backups";
 import { startServer } from "./server";
 
 /** The automatic backup is looked at once an hour; the settings decide how often it is made. */
@@ -58,7 +59,11 @@ async function main(): Promise<void> {
     console.log(formatDevices(await listDevices(state)));
   } else if (args.command === "backups") console.log(formatBackups(await listBackups(state)));
   else if (args.command === "backup") console.log(`Backup gespeichert: ${(await createBackup(state)).name}`);
-  else if (args.command === "restore") console.log(formatRestore(await restoreBackup(state, backupFile(args.file), process.env.ZETTEL_BACKUP_PASSWORD ?? null)));
+  else if (args.command === "restore") {
+    const report = await restoreBackup(state, backupFile(args.file), process.env.ZETTEL_BACKUP_PASSWORD ?? null);
+    console.log(formatRestore(report));
+    process.exitCode = restoreExitCode(report);
+  }
   else console.log(adminPageUrl(readAdminAccess(state)));
 }
 

@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -6,7 +6,7 @@ import { CHANGE_TOPICS } from "$lib/core/change-topics";
 import { decode, encode } from "$lib/core/codec";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
-import { RESTORE_REQUEST } from "./backups";
+import { INTEGRITY_FINDINGS_EXIT_CODE, RESTORE_REQUEST, restoreExitCode, type RestoreReport } from "./backups";
 import { fakeZettelHost } from "./testing/fake-host";
 import { backupFile, createBackup, formatBackups, formatRestore, listBackups, restoreBackup } from "./admin-client";
 import { useServerWithPhone } from "./testing/server-fixture";
@@ -74,7 +74,14 @@ describe("restore over the admin API", () => {
 
     expect(restored).toEqual({
       status: 200,
-      body: { restored: backup, safetyBackup: expect.stringMatching(/pre-restore-2026-12-07_12-01-00\.zip$/), warnings: [] },
+      body: {
+        restored: backup,
+        kept: null,
+        safetyBackup: expect.stringMatching(/pre-restore-2026-12-07_12-01-00\.zip$/),
+        schema: { backup: CURRENT_DB_SCHEMA_VERSION, current: CURRENT_DB_SCHEMA_VERSION },
+        warnings: [],
+        integrity: { checkedAt: expect.any(Number), sealCount: 0, sealedInvoiceCount: 0, problems: [] },
+      },
     });
     expect(await customersOverHttp()).toEqual(["Acme GmbH"]);
     const listed = (await api.admin("GET", "/api/backups")).body.backups as { name: string; kind: string }[];
@@ -147,7 +154,7 @@ describe("restore over the admin API", () => {
     const restored = await restore("aelter.zip");
 
     const db = new DatabaseSync(dataFile("zettel.db"), { readOnly: true });
-    expect(restored.status).toBe(200);
+    expect(restored).toMatchObject({ status: 200, body: { schema: { backup: CURRENT_DB_SCHEMA_VERSION - 1, current: CURRENT_DB_SCHEMA_VERSION } } });
     expect(db.prepare("PRAGMA user_version").all()).toEqual([{ user_version: CURRENT_DB_SCHEMA_VERSION }]);
     db.close();
     expect(await customersOverHttp()).toEqual([]);
@@ -167,6 +174,26 @@ describe("restore over the admin API", () => {
     ];
 
     expect(answers.map((a) => a.status)).toEqual([404, 400, 400, 400, 200]);
+    // The one given by path is kept in the Backup folder, so that the listing shows what the data came from.
+    const kept = answers[4].body.kept as string;
+    expect(kept).toMatch(/^import-.+\.zip$/);
+    expect(readFileSync(join(backups(), kept))).toEqual(readFileSync(elsewhere));
+    const listed = (await api.admin("GET", "/api/backups")).body.backups as { name: string; kind: string }[];
+    expect(listed.find((b) => b.name === kept)?.kind).toBe("import");
+  });
+
+  it("keeps no second copy of a backup that lies in the Backup folder, whatever path names it", async () => {
+    const { name } = (await api.admin("POST", "/api/backups")).body.backup;
+    const alias = dataFile("state", "ablage");
+    symlinkSync(backups(), alias, "junction");
+
+    const answers = [await restore(join(backups(), name)), await restore(join(alias, name))];
+
+    expect(answers.map((a) => [a.status, a.body.kept])).toEqual([
+      [200, null],
+      [200, null],
+    ]);
+    expect(readdirSync(backups()).filter((file) => file.startsWith("import-"))).toEqual([]);
   });
 
   it("is for the admin: without the key nothing is listed, made or restored", async () => {
@@ -196,7 +223,15 @@ describe("the commands backups, backup and restore", () => {
     expect(made).toMatchObject({ kind: "manual", size: expect.any(Number) });
     expect(formatBackups(await listBackups(stateDir)).split("\n")[0]).toMatch(/^Datei +Art +Größe +Stand$/);
     expect(formatBackups(await listBackups(stateDir))).toContain("vor einer Wiederherstellung");
-    expect(formatRestore(report)).toBe(`Wiederhergestellt: ${made.name}\nDer Stand davor liegt als Backup bereit: ${report.safetyBackup}`);
+    expect(formatRestore(report)).toBe(
+      [
+        `Wiederhergestellt: ${made.name}`,
+        `Schema: ${CURRENT_DB_SCHEMA_VERSION}, aktuell.`,
+        `Der Stand davor liegt als Backup bereit: ${report.safetyBackup}`,
+        "Integritätsprüfung: ohne Befund (0 Siegel, 0 versiegelte Rechnungen).",
+      ].join("\n"),
+    );
+    expect(restoreExitCode(report)).toBe(0);
     expect(await customersOverHttp()).toEqual(["Acme GmbH"]);
   });
 
@@ -360,5 +395,51 @@ describe("core calls of a desktop app", () => {
     expect(all).toEqual(none);
     expect(existsSync(state("RESTORE_PENDING"))).toBe(false);
     expect(await customersOverHttp()).toEqual(["Acme GmbH", "Beta KG"]);
+  });
+});
+
+describe("the report of a restore", () => {
+  const report = (changes: Partial<RestoreReport>): RestoreReport => ({
+    restored: "/mnt/usb/umzug.zip",
+    kept: "import-2026-12-07_12-00-00.zip",
+    safetyBackup: "/daten/documents/Backups/pre-restore-2026-12-07_12-00-00.zip",
+    schema: { backup: 52, current: 54 },
+    warnings: ["Logo fehlt: C:\\Bilder\\logo.png"],
+    integrity: { checkedAt: 1, sealCount: 3, sealedInvoiceCount: 3, problems: [] },
+    ...changes,
+  });
+
+  it("names the copy, the schema it came from, what is missing and the integrity check, and ends with 0", () => {
+    expect(formatRestore(report({}))).toBe(
+      [
+        "Wiederhergestellt: /mnt/usb/umzug.zip",
+        "Im Backup-Ordner abgelegt als: import-2026-12-07_12-00-00.zip",
+        "Schema: Backup 52, auf 54 gebracht.",
+        "Der Stand davor liegt als Backup bereit: /daten/documents/Backups/pre-restore-2026-12-07_12-00-00.zip",
+        "Hinweis: Logo fehlt: C:\\Bilder\\logo.png",
+        "Integritätsprüfung: ohne Befund (3 Siegel, 3 versiegelte Rechnungen).",
+      ].join("\n"),
+    );
+    expect(restoreExitCode(report({}))).toBe(0);
+  });
+
+  it("lists each finding of the integrity check and ends with its own exit code on an error", () => {
+    const changed = { kind: "content_changed", severity: "error", invoiceId: 2, invoiceNumber: "RE-2026-0002", sealId: 2 } as const;
+    const unsealed = { kind: "unsealed", severity: "warning", invoiceId: 3, invoiceNumber: "RE-2026-0003", sealId: null } as const;
+    const truncated = { kind: "chain_truncated", severity: "error", invoiceId: 0, invoiceNumber: null, sealId: null } as const;
+    const withFindings = report({ integrity: { checkedAt: 1, sealCount: 3, sealedInvoiceCount: 3, problems: [changed, unsealed, truncated] } });
+
+    expect(formatRestore(withFindings).split("\n").slice(-4)).toEqual([
+      "Integritätsprüfung: 2 Fehler, 1 Hinweise.",
+      "  RE-2026-0002: Inhalt seit dem Versiegeln verändert.",
+      "  RE-2026-0003: Noch nicht versiegelt.",
+      "  Hash-Kette: Die letzten Siegel wurden entfernt.",
+    ]);
+    expect(restoreExitCode(withFindings)).toBe(INTEGRITY_FINDINGS_EXIT_CODE);
+    // A warning alone is said, the restore counts as clean.
+    expect(restoreExitCode(report({ integrity: { checkedAt: 1, sealCount: 0, sealedInvoiceCount: 0, problems: [unsealed] } }))).toBe(0);
+    const unchecked = report({ integrity: { error: "Keine Datenbank verbunden." } });
+    expect(formatRestore(unchecked).split("\n").at(-1)).toBe("Integritätsprüfung nicht möglich: Keine Datenbank verbunden.");
+    expect(restoreExitCode(unchecked)).toBe(INTEGRITY_FINDINGS_EXIT_CODE);
   });
 });

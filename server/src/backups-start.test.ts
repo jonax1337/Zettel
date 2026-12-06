@@ -90,6 +90,7 @@ describe("a restore staged while the server was stopped", () => {
 
     expect(customers()).toEqual(["Acme GmbH"]);
     expect(logged).toContain("Ein vorbereitetes Backup wurde wiederhergestellt; die bisherige Datenbank liegt als zettel.db.bak daneben.");
+    expect(logged).toContain("Integritätsprüfung: ohne Befund (0 Siegel, 0 versiegelte Rechnungen).");
     expect([PENDING_MARKER, RESTORE_REQUEST].filter((name) => existsSync(stateFile(name)))).toEqual([]);
   });
 
@@ -100,6 +101,8 @@ describe("a restore staged while the server was stopped", () => {
 
     expect(customers()).toEqual(["Acme GmbH", "Beta KG"]);
     expect(logged.some((line) => line.startsWith("Ein vorbereitetes Backup wird verworfen, nicht eingespielt: Die Verwaltung hat sie nicht angestoßen"))).toBe(true);
+    // Nothing was restored, so there is nothing to check.
+    expect(logged.filter((line) => line.startsWith("Integritätsprüfung"))).toEqual([]);
     expect([PENDING_MARKER, "pending_restore"].filter((name) => existsSync(stateFile(name)))).toEqual([]);
   });
 

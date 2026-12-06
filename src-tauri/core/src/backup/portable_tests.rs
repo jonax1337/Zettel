@@ -330,13 +330,57 @@ fn rows_with_the_pdf_path_of_another_system_point_at_the_restored_files() {
     assert_eq!(fs::read(restored("RE-5.pdf")).unwrap(), b"five");
 }
 
-fn stored(path: &str) -> StoredPdf {
-    StoredPdf {
-        table: "invoices",
+fn stored(path: &str) -> StoredDocument {
+    StoredDocument {
+        source: &DOCUMENT_COLUMNS[0],
         rowid: 1,
         path: PathBuf::from(path),
-        dir: "Rechnungen",
+        name: None,
     }
+}
+
+#[test]
+fn a_row_below_a_windows_documents_root_is_found_there_whatever_the_case() {
+    let root = Path::new("neuer-root");
+    let stored = stored(r"c:\users\jonas\documents\Zettel\Rechnungen\RE-2026-0001.pdf");
+
+    assert_eq!(
+        stored.below_new_root(r"C:\Users\Jonas\Documents\Zettel", root),
+        Some(root.join("Rechnungen").join("RE-2026-0001.pdf"))
+    );
+}
+
+#[test]
+fn a_row_below_another_documents_root_of_unix_is_found_only_in_the_same_case() {
+    let root = Path::new("neuer-root");
+    let stored = stored("/home/jonas/Zettel/Rechnungen/RE-2026-0001.pdf");
+
+    assert_eq!(
+        [
+            stored.below_new_root("/home/jonas/Zettel", root),
+            stored.below_new_root("/home/Jonas/Zettel", root),
+        ],
+        [Some(root.join("Rechnungen").join("RE-2026-0001.pdf")), None]
+    );
+}
+
+#[test]
+fn reading_the_schema_of_a_staged_database_in_wal_mode_leaves_no_files_behind() {
+    let root = TempDir::new("schema-wal");
+    let db = root.path().join("zettel.db");
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (x); PRAGMA user_version = 41;")
+        .unwrap();
+    drop(conn);
+
+    let schema = database_schema(&db);
+
+    let mut files: Vec<_> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    files.sort();
+    assert_eq!((schema, files), (Ok(41), vec!["zettel.db".into()]));
 }
 
 #[test]
@@ -425,7 +469,7 @@ fn a_restore_without_a_documents_folder_still_replaces_the_database_and_says_so(
     assert!(outcome.applied);
     assert_eq!(
         outcome.warnings,
-        ["documents dir unavailable, PDFs not restored"]
+        ["Kein Dokumente-Ordner verfügbar: Belege und Dokumente wurden nicht wiederhergestellt."]
     );
     assert_eq!(other.invoices()[0].0, "RE-2026-0008");
 }
@@ -484,6 +528,13 @@ fn a_backup_of_the_server_carries_no_file_outside_its_documents_folder() {
     let server = Machine::server(dir.path())
         .with_invoice("RE-2026-0001")
         .with_invoice_row("RE-2026-0002", &key.to_string_lossy());
+    server
+        .connection()
+        .execute(
+            "UPDATE settings SET logo_path = ?1",
+            [key.to_string_lossy()],
+        )
+        .unwrap();
 
     let zip = server.write_backup("server.zip", None);
 
@@ -594,4 +645,331 @@ fn the_weekday_slot_and_a_file_picked_in_the_app_are_replaced() {
     for replaced in [&slot, &picked] {
         assert_eq!(&fs::read(replaced).unwrap()[..2], b"PK");
     }
+}
+
+/// A data set as a move takes it along: two issued and sealed invoices with their PDFs (one with an
+/// archived version), an expense with its receipt, the logo at \`logo\`, a receipt waiting in the
+/// Eingang and the protocol of a filed return.
+fn with_data_set_to_move(machine: Machine, logo: &Path) -> Machine {
+    let machine = machine
+        .with_invoice_row("RE-2026-0001", "")
+        .with_invoice_row("RE-2026-0002", "");
+    let conn = machine.connection();
+    for (id, number) in [(1, "RE-2026-0001"), (2, "RE-2026-0002")] {
+        let pdf = machine.document(&["Rechnungen", "2026", &format!("{number}.pdf")]);
+        write_file(&pdf, format!("PDF {number}").as_bytes());
+        conn.execute(
+            "UPDATE invoices SET pdf_path = ?1 WHERE id = ?2",
+            rusqlite::params![pdf.to_string_lossy(), id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO invoice_items (invoice_id, position, description, quantity, unit_price, vat_rate, line_total)
+             VALUES (?1, 1, 'Beratung', 1, 10000, 19, 10000)",
+            [id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO invoice_seals (invoice_id, kind, sealed_at, content_hash, prev_hash, hash)
+             VALUES (?1, 'issue', 1767225600, ?2, ?3, ?4)",
+            rusqlite::params![
+                id,
+                format!("content-{id}"),
+                format!("prev-{id}"),
+                format!("hash-{id}")
+            ],
+        )
+        .unwrap();
+    }
+    write_file(
+        &machine.document(&[
+            "Rechnungen",
+            "2026",
+            "Versionen",
+            "RE-2026-0001__20260101-120000.pdf",
+        ]),
+        b"PDF RE-2026-0001, erste Fassung",
+    );
+    let receipt = machine.document(&["Eingangsrechnungen", "l-0001-buero", "beleg.pdf"]);
+    write_file(&receipt, b"Beleg Buero");
+    conn.execute_batch(
+        "INSERT INTO vendors (id, vendor_number, name) VALUES (1, 'L-0001', 'Büro GmbH');",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO expenses (internal_number, vendor_id, issue_date, pdf_path) VALUES ('EX-2026-0001', 1, 1, ?1)",
+        [receipt.to_string_lossy()],
+    )
+    .unwrap();
+    write_file(logo, b"PNG Firmenlogo");
+    conn.execute(
+        "UPDATE settings SET logo_path = ?1",
+        [logo.to_string_lossy()],
+    )
+    .unwrap();
+    write_file(&machine.document(&["Eingang", "foto.jpg"]), b"JPEG Beleg");
+    write_file(
+        &machine.document(&["Steuer", "UStVA", "2026", "protokoll.pdf"]),
+        b"PDF Protokoll",
+    );
+    drop(conn);
+    machine
+}
+
+/// What the integrity check of the app (\`src/lib/db/seals.ts\`) compares: the seals, their sequence,
+/// the invoices but for their unsealed \`pdf_path\`, and the positions.
+fn sealed_state(machine: &Machine) -> Vec<String> {
+    let conn = machine.connection();
+    let rows = |sql: &str| -> Vec<String> {
+        let mut statement = conn.prepare(sql).unwrap();
+        let columns = statement.column_count();
+        statement
+            .query_map([], |row| {
+                (0..columns)
+                    .map(|i| {
+                        row.get::<_, rusqlite::types::Value>(i)
+                            .map(|v| format!("{v:?}"))
+                    })
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map(|values| values.join("|"))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let invoice_columns: Vec<String> = table_columns(&conn, "main", "invoices")
+        .unwrap()
+        .into_iter()
+        .filter(|column| column != "pdf_path")
+        .collect();
+    [
+        rows("SELECT * FROM invoice_seals ORDER BY id"),
+        rows("SELECT * FROM sqlite_sequence WHERE name = 'invoice_seals'"),
+        rows(&format!(
+            "SELECT {} FROM invoices ORDER BY id",
+            invoice_columns.join(", ")
+        )),
+        rows("SELECT * FROM invoice_items ORDER BY id"),
+    ]
+    .concat()
+}
+
+/// Every document path the data set stores.
+fn stored_paths(machine: &Machine) -> Vec<PathBuf> {
+    stored_documents(&machine.connection())
+        .unwrap()
+        .into_iter()
+        .map(|stored| stored.path)
+        .collect()
+}
+
+/// Every text value but the change log's that names \`root\`: the change log keeps what a row was.
+fn texts_naming(machine: &Machine, root: &Path) -> Vec<String> {
+    let conn = machine.connection();
+    let needle = root.to_string_lossy().into_owned();
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'audit_log'")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut hits = Vec::new();
+    for table in tables {
+        for column in table_columns(&conn, "main", &table).unwrap() {
+            let naming: i64 = conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM \"{table}\" WHERE typeof(\"{column}\") = 'text' AND instr(\"{column}\", ?1) > 0"),
+                    [&needle],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if naming > 0 {
+                hits.push(format!("{table}.{column}"));
+            }
+        }
+    }
+    hits
+}
+
+/// After a move: every stored path leads to a file below \`to\`'s documents root, nothing names the
+/// other side's root, the files that no row names came along, and the sealed content is unchanged.
+fn assert_moved(from: &Machine, to: &Machine, sealed_before: &[String]) {
+    let paths = stored_paths(to);
+    assert_eq!(paths.len(), 4, "{paths:?}");
+    for path in &paths {
+        assert!(
+            path.starts_with(&to.documents) && path.is_file(),
+            "{path:?}"
+        );
+    }
+    assert_eq!(texts_naming(to, &from.documents), Vec::<String>::new());
+    let logo: String = to
+        .connection()
+        .query_row("SELECT logo_path FROM settings", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(fs::read(logo).unwrap(), b"PNG Firmenlogo");
+    for (relative, content) in [
+        (
+            &[
+                "Rechnungen",
+                "2026",
+                "Versionen",
+                "RE-2026-0001__20260101-120000.pdf",
+            ][..],
+            &b"PDF RE-2026-0001, erste Fassung"[..],
+        ),
+        (&["Eingang", "foto.jpg"][..], &b"JPEG Beleg"[..]),
+        (
+            &["Steuer", "UStVA", "2026", "protokoll.pdf"][..],
+            &b"PDF Protokoll"[..],
+        ),
+    ] {
+        assert_eq!(
+            fs::read(to.document(relative)).unwrap(),
+            content,
+            "{relative:?}"
+        );
+    }
+    assert_eq!(sealed_state(to), sealed_before);
+    to.assert_sound();
+}
+
+#[test]
+fn a_move_from_the_desktop_app_to_a_server_on_the_same_machine_takes_every_document_along() {
+    let root = TempDir::new("move-app-to-server");
+    // The logo lies where the user picked it, outside the documents root.
+    let app = with_data_set_to_move(
+        Machine::desktop(root.path()),
+        &root.path().join("Bilder").join("firmenlogo.png"),
+    );
+    let server = Machine::server(root.path());
+    let sealed_before = sealed_state(&app);
+    let zip = app.write_backup("umzug.zip", None);
+
+    // The app's files are still there: the server must point at its own copies all the same.
+    assert_eq!(server.restore(&zip, None), Ok(applied()));
+
+    assert_moved(&app, &server, &sealed_before);
+}
+
+#[test]
+fn a_move_from_a_server_to_the_desktop_app_on_the_same_machine_takes_every_document_along() {
+    let root = TempDir::new("move-server-to-app");
+    let server = Machine::server(root.path());
+    // A server keeps the logo in its documents folder (uploaded by a connected desktop app).
+    let logo = server.document(&[LOGO_DIR, "Logo-0123456789abcdef.png"]);
+    let server = with_data_set_to_move(server, &logo);
+    let app = Machine::desktop(root.path());
+    let sealed_before = sealed_state(&server);
+    let zip = server.write_backup("manual-umzug.zip", None);
+
+    assert_eq!(app.restore(&zip, None), Ok(applied()));
+
+    assert_moved(&server, &app, &sealed_before);
+}
+
+#[test]
+fn a_move_there_and_back_between_machines_ends_where_it_began() {
+    let root = TempDir::new("move-round-trip");
+    let app = with_data_set_to_move(
+        Machine::desktop(root.path()),
+        &root.path().join("Bilder").join("firmenlogo.png"),
+    );
+    let sealed_before = sealed_state(&app);
+    let server = Machine::server(&root.path().join("server"));
+    server
+        .restore(&app.write_backup("hin.zip", None), None)
+        .unwrap();
+    let back = server.write_backup("manual-zurueck.zip", None);
+    let new_app = Machine::desktop(&root.path().join("neuer-rechner"));
+    app.retire();
+
+    assert_eq!(new_app.restore(&back, None), Ok(applied()));
+
+    assert_moved(&server, &new_app, &sealed_before);
+}
+
+#[test]
+fn a_backup_whose_database_is_newer_than_its_manifest_says_is_refused() {
+    let root = TempDir::new("move-newer-database");
+    let app = Machine::desktop(root.path()).with_invoice("RE-2026-0001");
+    app.connection()
+        .execute_batch(&format!("PRAGMA user_version = {};", CURRENT_SCHEMA + 1))
+        .unwrap();
+    // The manifest says CURRENT_SCHEMA, as written by an app that passed the wrong version.
+    let zip = app.write_backup("manual.zip", None);
+    let server = Machine::server(root.path());
+
+    let refused = server.restore(&zip, None).unwrap_err();
+
+    assert!(refused.contains("neuer als die App-Version"), "{refused}");
+    assert!(!server.database.exists());
+    assert!(!server.ctx.data_dir.join(PENDING_DIR).exists());
+    assert!(!server.ctx.data_dir.join(PENDING_MARKER).exists());
+}
+
+#[test]
+fn a_restore_names_each_document_it_could_not_bring_back() {
+    let root = TempDir::new("move-missing-document");
+    let gone = root.path().join("Alt").join("RE-2026-0002.pdf");
+    let app = Machine::desktop(root.path())
+        .with_invoice("RE-2026-0001")
+        .with_invoice_row("RE-2026-0002", &gone.to_string_lossy());
+    let server = Machine::server(root.path());
+
+    let outcome = server.restore(&app.write_backup("manual.zip", None), None);
+
+    assert_eq!(
+        outcome.map(|o| o.warnings),
+        Ok(vec![format!(
+            "PDF einer Rechnung (RE-2026-0002) fehlt: {}",
+            gone.display()
+        )])
+    );
+}
+
+#[test]
+fn a_restore_that_cannot_point_every_row_at_its_copy_points_none_of_them() {
+    let root = TempDir::new("move-repoint-rollback");
+    let app = Machine::desktop(root.path())
+        .with_invoice("RE-2026-0001")
+        .with_invoice("RE-2026-0002");
+    app.connection()
+        .execute_batch(
+            "CREATE TRIGGER refuse_to_move BEFORE UPDATE OF pdf_path ON invoices
+             WHEN OLD.number = 'RE-2026-0002' BEGIN SELECT RAISE(ABORT, 'verweigert'); END",
+        )
+        .unwrap();
+    let before = app.invoices();
+    let server = Machine::server(root.path());
+
+    let outcome = server
+        .restore(&app.write_backup("manual.zip", None), None)
+        .unwrap();
+
+    assert_eq!(server.invoices(), before);
+    assert!(
+        matches!(&outcome.warnings[..], [warning] if warning.contains("verweigert")),
+        "{:?}",
+        outcome.warnings
+    );
+}
+
+#[test]
+fn a_backup_of_the_desktop_app_carries_a_logo_inside_its_documents_root_but_outside_its_folders() {
+    let root = TempDir::new("move-logo-in-root");
+    let app = Machine::desktop(root.path()).with_invoice("RE-2026-0001");
+    let logo = app.document(&["firmenlogo.png"]);
+    write_file(&logo, b"PNG");
+    app.connection()
+        .execute(
+            "UPDATE settings SET logo_path = ?1",
+            [logo.to_string_lossy()],
+        )
+        .unwrap();
+
+    let zip = app.write_backup("manual.zip", None);
+
+    assert!(zip_entry_names(&zip).contains(&"Logo/firmenlogo.png".to_string()));
 }

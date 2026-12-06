@@ -78,7 +78,7 @@ Weitere Wege zu einer Rechnung:
 - ZUGFeRD-/Factur-X-Rechnungen und reine XML-E-Rechnungen (XRechnung/CII, UBL) werden beim Import ausgelesen. Bei PDFs ohne XML, Fotos und Scans erkennt Zettel Datum, Betrag, Rechnungsnummer und Lieferant als Vorschlag; Fotos und Scans liest die Texterkennung des Betriebssystems (nur unter Windows und macOS, lokal), unter Linux werden die Werte von Hand erfasst.
 - Jeder Vorschlag wird geprüft. Bei Gutschriften und Rechnungen in fremder Währung übernimmt Zettel die Beträge nicht.
 - Noch nicht erfasste Belege liegen im Eingangsordner `Eingang/` unter dem Dokumente-Root, etwa vom Handy über einen synchronisierten Ordner oder über die Handy-App und den Zettel Server (Dateiname `Handy <Datum> <Uhrzeit>`). Die Ausgabenliste zeigt sie als „zu erfassen“. Beim Speichern der Ausgabe kopiert Zettel das Original nach `Eingangsrechnungen/<Lieferant>/` und entfernt es aus `Eingang/`.
-- „Aussortieren“ verschiebt eine Datei nach `Eingang/Aussortiert/`; dort löscht Zettel nichts. `Eingang/` ist nicht Teil des Backups (4.1). [Digitalisierung von Papierbelegen, Prüfung, ob und wann Papieroriginale vernichtet werden]
+- „Aussortieren“ verschiebt eine Datei nach `Eingang/Aussortiert/`; dort löscht Zettel nichts. `Eingang/` ist Teil des Backups (4.1). [Digitalisierung von Papierbelegen, Prüfung, ob und wann Papieroriginale vernichtet werden]
 - Regelmäßige Kosten (Miete, Abos) werden als **wiederkehrende Ausgabe** angelegt; Zettel erzeugt die einzelne Ausgabe nur auf Klick oder beim Zuordnen des Kontoumsatzes, mit der Dauerrechnung oder dem Vertrag als Beleg. Die Vorlage steht nicht im Änderungsprotokoll, die erzeugten Ausgaben schon.
 - Der Originalbeleg ist maßgeblich, nicht die erfassten Felder; bei einer reinen XML-E-Rechnung ist das die XML-Datei.
 - Zahlungen werden je Ausgabe erfasst (Datum, Betrag, Bank oder bar), von Hand oder aus dem Kontoauszug (2.3). Teilzahlungen sind möglich; die Ausgabe gilt erst bei vollständiger Zahlung als bezahlt, und die Anlage EÜR zählt jede Zahlung an ihrem Tag. Eine Ausgabe mit Zahlungen ist erst wieder änderbar, wenn die Zahlungen entfernt sind.
@@ -200,7 +200,7 @@ Weitere Wege zu einer Rechnung:
 
 ### 4.1 Datensicherung
 
-- Zettel erstellt auf Wunsch ein **Backup** (ZIP mit Datenbank-Snapshot, den Belegen aus `Rechnungen`, `Angebote`, `Mahnungen`, `Eingangsrechnungen`, `Vorgaenge` und `Steuer` sowie Manifest). Nicht enthalten sind `Eingang/` und `Backups/`.
+- Zettel erstellt auf Wunsch ein **Backup** (ZIP mit Datenbank-Snapshot, den Belegen aus `Rechnungen`, `Angebote`, `Mahnungen`, `Eingangsrechnungen`, `Vorgaenge`, `Steuer` und `Eingang`, dem Logo sowie Manifest). Nicht enthalten ist `Backups/`.
 - [Intervall des automatischen Backups oder aus; manuelle Backups jeweils ___] Das automatische Backup legt beim Start der App einen rotierenden Wochen-Snapshot (`auto-<Wochentag>.zip`, unverschlüsselt) im Ordner `Backups/` des Dokumente-Roots an, bei nicht erreichbarem Dokumente-Ordner im Ordner `Backups/` des App-Datenverzeichnisses. Zusätzlich sind manuelle Backups möglich.
 - Manuelle Backups können mit einem Passwort **verschlüsselt** werden (AES-256-GCM, Schlüsselableitung Argon2id). Zettel speichert kein Passwort; **ohne Passwort ist ein verschlüsseltes Backup unbrauchbar**. Ablage des Passworts: [Passwortmanager / Tresor]. [bestätigen: Backup-Passwörter werden getrennt vom Rechner aufbewahrt]
 - Speicherorte: lokal `<Dokumente-Root>/Backups/` (siehe 3.1), und zusätzlich [externe Festplatte / verschlüsselter Cloud-Ordner / NAS]. [bestätigen: Mindestens eine Kopie liegt außerhalb des Rechners]
@@ -226,6 +226,7 @@ Weitere Wege zu einer Rechnung:
 ### 4.3 Wiederherstellung
 
 - **Vollständige Wiederherstellung**: ersetzt die gesamte Datenbank samt Änderungsprotokoll, Siegelkette und Einstellungen sowie die Belege durch den Stand des Backups und wird beim nächsten Programmstart angewendet. Alles, was nach dem Backup entstanden ist, geht verloren.
+- Danach zeigen die Dateipfade der Belege und des Logos auf die wiederhergestellten Dateien im Dokumente-Ordner. Jede so umgestellte Zeile steht als Änderung ihres Dateipfads im Änderungsprotokoll; die Siegel berührt das nicht, der Dateipfad ist nicht versiegelt.
 - Ein Sicherheits-Backup legt die vollständige Wiederherstellung nicht an: Die bisherige Datenbank bleibt als `zettel.db.bak` im App-Datenverzeichnis liegen und wird bei der nächsten vollständigen Wiederherstellung überschrieben.
 - Die Nummernzähler stehen danach auf dem Stand des Backups; nach dem Backup vergebene Nummern können erneut vergeben werden. [Vorgehen, wenn nach dem Backup Belege entstanden sind: Zähler anpassen, Belege prüfen]
 - Rechnungen, Ausgaben, Bankumsätze, Meldungen und Einstellungen lassen sich nur vollständig wiederherstellen: Sie gehen gemeinsam in die Zahlen vergangener Zeiträume und abgegebener Meldungen ein und verweisen teils ohne Fremdschlüssel aufeinander (z. B. Zahlung und Kontoumsatz).

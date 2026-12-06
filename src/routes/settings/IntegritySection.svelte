@@ -4,20 +4,10 @@
   import { Button, toast, FormSection } from "$lib/ui";
   import { AlertTriangle, CheckCircle2, FileSpreadsheet, ShieldCheck } from "$lib/brand-icons";
   import { auditLogCsv, loadAuditLogForExport } from "$lib/db/audit";
-  import { verifyInvoiceChain, type IntegrityProblem, type IntegrityProblemKind, type IntegrityReport } from "$lib/db/seals";
+  import { INTEGRITY_PROBLEM_TEXT, verifyInvoiceChain, type IntegrityProblem, type IntegrityReport } from "$lib/db/seals";
   import { formatDateTime, toIsoDate, nowUnix } from "$lib/utils/date";
   import { pluralize } from "../parts/entity/format";
   import { saveTextFileWithDialog } from "../parts/reports/save-text-file";
-
-  const PROBLEM_TEXT: Record<IntegrityProblemKind, string> = {
-    chain_broken: "Die Hash-Kette ist an dieser Stelle unterbrochen.",
-    seal_tampered: "Ein Siegel passt nicht zu seinem gespeicherten Hash.",
-    content_changed: "Inhalt seit dem Versiegeln verändert.",
-    invoice_deleted: "Die versiegelte Rechnung wurde gelöscht.",
-    reopened_without_seal: "Die Rechnung ist wieder ein Entwurf, ohne dass die Wiedereröffnung versiegelt wurde.",
-    unsealed: "Noch nicht versiegelt.",
-    chain_truncated: "Hash-Kette: Die letzten Siegel wurden entfernt.",
-  };
 
   let report = $state<IntegrityReport | null>(null);
   let checking = $state(false);
@@ -66,14 +56,14 @@
         <AlertTriangle class="size-4 shrink-0 mt-0.5" />
         <span class="break-words">
           {#if problem.kind === "chain_truncated"}
-            {PROBLEM_TEXT[problem.kind]}
+            {INTEGRITY_PROBLEM_TEXT[problem.kind]}
           {:else}
             {#if problem.invoiceNumber !== null}
               <a href="/invoices/{problem.invoiceId}" use:link class="font-medium underline">{invoiceLabel(problem)}</a>
             {:else}
               <span class="font-medium">{invoiceLabel(problem)}</span>
             {/if}
-            : {PROBLEM_TEXT[problem.kind]}
+            : {INTEGRITY_PROBLEM_TEXT[problem.kind]}
           {/if}
         </span>
       </li>
