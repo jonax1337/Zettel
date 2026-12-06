@@ -6,8 +6,9 @@ use tauri_plugin_window_state::StateFlags;
 
 mod backup;
 mod core_download;
+mod core_events;
 mod core_server;
-mod crypto;
+mod core_upload;
 mod eric;
 mod exchange;
 mod fs_export;
@@ -15,6 +16,7 @@ mod inbox;
 mod mail;
 mod ocr;
 mod paths;
+mod picked_files;
 #[cfg(test)]
 mod plugin_migrations_test;
 mod process;
@@ -101,6 +103,14 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
+        .manage(picked_files::PickedFiles::default())
+        .on_webview_event(|webview, event| {
+            // Files dropped on the window are registered here, in Rust, not from what the webview reports.
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                picked_files::files_dropped(webview, paths);
+            }
+        })
+        .manage(core_events::CoreEvents::default())
         .setup(|app| {
             reveal_main_window_after_timeout(app.handle().clone());
             clear_cache_files(app.handle());
@@ -179,6 +189,9 @@ pub fn run() {
             core_server::core_server_devices,
             core_server::core_server_set_device_locked,
             core_server::unpair_core_server,
+            core_upload::upload_to_server,
+            picked_files::pick_files,
+            core_events::watch_core_server,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -194,18 +207,13 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// Contiguity and `user_version` per file are checked in `zettel-core`; the
-    /// newest version must also be the one the restore accepts.
+    /// Contiguity, `user_version` per file and the backup schema are checked in
+    /// `zettel-core`; the app must register every migration of the core.
     #[test]
-    fn the_newest_migration_is_the_backup_schema() {
-        let migrations = build_migrations();
+    fn the_app_registers_every_migration_of_the_core() {
         assert_eq!(
-            migrations.len(),
+            build_migrations().len(),
             zettel_core::migrations::build_migrations().len()
-        );
-        assert_eq!(
-            migrations.last().map(|m| m.version),
-            Some(i64::from(backup::CURRENT_SCHEMA))
         );
     }
 
@@ -278,10 +286,11 @@ mod tests {
         }
 
         struct Migrated {
-            _dir: TempDir,
             conn: Connection,
             other_pool_connection: Connection,
             counts_before: Vec<i64>,
+            // Last: the connections close first, or Windows cannot remove the open db file.
+            _dir: TempDir,
         }
 
         fn migrated_from_version_27() -> Migrated {
@@ -297,10 +306,10 @@ mod tests {
 
             migrate(&mut conn, LIFECYCLE_VERSION..=LIFECYCLE_VERSION);
             Migrated {
-                _dir: dir,
                 conn,
                 other_pool_connection,
                 counts_before,
+                _dir: dir,
             }
         }
 

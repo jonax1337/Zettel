@@ -58,12 +58,15 @@ const DESKTOP_CALLS: Record<string, ConcreteCall> = {
   "GET ^\\/api\\/v1\\/devices$": { method: "GET", path: "/api/v1/devices" },
   "POST ^\\/api\\/v1\\/devices\\/([\\w-]+)\\/(lock|unlock)$": { method: "POST", path: "/api/v1/devices/some-id/lock" },
   "POST ^\\/api\\/v1\\/pairing-codes$": { method: "POST", path: "/api/v1/pairing-codes", body: { role: "phone" } },
+  "POST ^\\/api\\/desktop\\/uploads$": { method: "POST", path: "/api/desktop/uploads?purpose=document&name=a.pdf", body: "%PDF-1.7 Beleg" },
   "POST ^\\/api\\/core\\/calls$": {
     method: "POST",
     path: "/api/core/calls",
     body: { version, calls: [{ module: "db/queries", name: "listCustomers", args: encode([]) }] },
   },
   "POST ^\\/api\\/core\\/files$": { method: "POST", path: "/api/core/files", body: { path: "some-file" } },
+  // Without a cursor the poll answers at once.
+  "GET ^\\/api\\/core\\/events$": { method: "GET", path: "/api/core/events" },
 };
 /** …and for every route of the Mobile API. Customer 1 is seeded in the role test. */
 const MOBILE_CALLS: Record<string, ConcreteCall> = {

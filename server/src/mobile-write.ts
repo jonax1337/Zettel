@@ -114,6 +114,9 @@ const OPERATIONS: Record<string, (payload: Payload) => Operation> = {
 
 export const OP_KINDS = Object.keys(OPERATIONS);
 
+/** Whether the reply is that of an operation applied now, not a repetition or a refusal. */
+export const isApplied = (reply: Reply): boolean => (reply.body as { status?: unknown }).status === "applied";
+
 function repeated(stored: ClientOp, op: OpIdentity): Reply {
   if (stored.deviceId !== op.deviceId || stored.kind !== op.kind) {
     return error(409, "OP_ID_REUSED", "Diese Vorgangskennung gehört zu einem anderen Vorgang.");
@@ -158,8 +161,11 @@ export function applyOp(core: CallQueue, device: Device, body: Payload): Promise
 /** Where uploads wait until zettel-host copied them, and the opIds being uploaded right now. */
 export type ReceiptUploads = { dir: string; inFlight: Set<string> };
 
+/** A kind of file, recognized by its first bytes; the extension follows from it. */
+export type FileSignature = { ext: string; matches: (head: Buffer) => boolean };
+
 /** What the server takes as a receipt, recognized by its first bytes; the extension follows from it. */
-const RECEIPT_SIGNATURES: { ext: string; matches: (head: Buffer) => boolean }[] = [
+export const RECEIPT_SIGNATURES: FileSignature[] = [
   { ext: "pdf", matches: (h) => h.subarray(0, 5).toString("latin1") === "%PDF-" },
   { ext: "jpg", matches: (h) => h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff },
   { ext: "png", matches: (h) => h.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
@@ -287,7 +293,7 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
     let kept = false;
     try {
       const reply = await exactlyOnce(core, op, async () => ({ name: basename(copied) }));
-      kept = (reply.body as { status?: string }).status === "applied";
+      kept = isApplied(reply);
       return reply;
     } finally {
       if (!kept) await removeInboxFile(copied);

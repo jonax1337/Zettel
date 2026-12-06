@@ -41,7 +41,7 @@ describe("downloading a file of the data set", () => {
     expect(reply.headers.get("cache-control")).toBe("no-store");
   });
 
-  it("sends an empty file and a file of the cache, where the host leaves previews and exports", async () => {
+  it("sends an empty file and a file of the cache, where the host leaves previews and exports (`archives/`)", async () => {
     const empty = await download(put(join(documents(), "leer.pdf"), ""));
     const preview = await download(put(join(cache(), "pdf-preview", "Vorschau-Rechnung-1.pdf")));
 
@@ -50,13 +50,13 @@ describe("downloading a file of the data set", () => {
   });
 
   it("deletes an export, with the folder the host made for it, once it was sent", async () => {
-    const zip = put(join(cache(), "exports", "1a-2b", "Jahresarchiv_2025.zip"));
-    const other = put(join(cache(), "exports", "3c-4d", "Betriebspruefung_2025.zip"));
+    const zip = put(join(cache(), "archives", "1a-2b", "Jahresarchiv_2025.zip"));
+    const other = put(join(cache(), "archives", "3c-4d", "Betriebspruefung_2025.zip"));
 
     const reply = await download(zip);
 
     expect([reply.status, reply.bytes.equals(PDF)]).toEqual([200, true]);
-    await vi.waitFor(() => expect(existsSync(join(cache(), "exports", "1a-2b"))).toBe(false));
+    await vi.waitFor(() => expect(existsSync(join(cache(), "archives", "1a-2b"))).toBe(false));
     expect(existsSync(other), "the export of another app stays").toBe(true);
     expect((await download(zip)).status).toBe(404);
   });
@@ -65,8 +65,8 @@ describe("downloading a file of the data set", () => {
     const files = [
       put(join(documents(), "Rechnungen", "RE-2026-0001.pdf")),
       put(join(cache(), "pdf-preview", "Vorschau-Rechnung-1.pdf")),
-      put(join(cache(), "exports", "lose.zip")),
-      put(join(cache(), "exports", "a", "b", "tief.zip")),
+      put(join(cache(), "archives", "lose.zip")),
+      put(join(cache(), "archives", "a", "b", "tief.zip")),
     ];
 
     for (const path of files) expect((await download(path)).status).toBe(200);

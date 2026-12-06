@@ -1,3 +1,4 @@
+import { onServerChanges } from "$lib/device/server-changes";
 import { errorMessage } from "$lib/utils/error-message";
 
 /**
@@ -7,28 +8,43 @@ import { errorMessage } from "$lib/utils/error-message";
  *
  * Reads that `fetch` makes before its first `await` are tracked when `reload()`
  * runs inside an `$effect`, so filters used there re-trigger the query.
+ *
+ * Connected to a Zettel Server, the query refreshes whenever another device
+ * changed data. A refresh that fails keeps what the page shows: the next report
+ * tries again.
  */
 export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
   let data = $state(initial);
   let loading = $state(true);
   let error = $state<string | null>(null);
+  let loaded = false;
   let latestRequest = 0;
 
-  async function reload() {
+  async function load(showLoading: boolean) {
     const request = ++latestRequest;
     const isLatest = () => request === latestRequest;
-    loading = true;
+    if (showLoading) loading = true;
     try {
       const result = await fetch();
       if (!isLatest()) return;
       data = result;
       error = null;
+      loaded = true;
     } catch (e) {
-      if (isLatest()) error = errorMessage(e);
+      if (!isLatest()) return;
+      if (showLoading || !loaded) error = errorMessage(e);
+      else console.error("Refreshing what the page shows failed", e);
     } finally {
       if (isLatest()) loading = false;
     }
   }
+
+  const reload = () => load(true);
+  /** Loads again without "Lade…": the page keeps showing what it has until the new data is there. */
+  const refresh = () => load(false);
+
+  // Reports only arrive connected (followServerChanges); locally this never fires.
+  $effect(() => onServerChanges(() => void refresh()));
 
   return {
     get data() {
@@ -41,5 +57,6 @@ export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
       return error;
     },
     reload,
+    refresh,
   };
 }

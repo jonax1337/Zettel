@@ -569,10 +569,11 @@ pub fn downloaded_preview_path(ctx: &Context, name: &str) -> Result<PathBuf, Str
 }
 
 /// Where the host writes what an export (the year archive, the audit export) packs for a connected
-/// app to download, below the cache directory.
-const EXPORT_DIR: &str = "exports";
+/// app to download, below the cache directory: the one folder of the cache a device may name as the
+/// target of `write_year_archive` (`archives` of the server's data directory).
+const EXPORT_DIR: &str = "archives";
 
-/// The file an export is written to, `<cache>/exports/<unique folder>/<filename>`. Each export gets a
+/// The file an export is written to, `<cache>/archives/<unique folder>/<filename>`. Each export gets a
 /// folder of its own, so two apps exporting at once do not take each other's file. The server deletes
 /// the folder once the app has fetched the file (`core-files.ts`, which relies on this layout), and
 /// whatever is left is removed when the server starts and stops and on `discard_pdf_previews`.
@@ -1044,6 +1045,7 @@ mod tests {
         Context {
             data_dir: dir.path().join("data"),
             config_dir: dir.path().join("data"),
+            snapshot_dir: dir.path().join("data"),
             cache_dir: dir.path().join("cache"),
             resource_dir: None,
             documents: crate::Documents::Fixed(dir.path().join("documents")),

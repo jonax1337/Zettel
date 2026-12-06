@@ -1,27 +1,33 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
+const listen = vi.hoisted(() => vi.fn());
 const load = vi.hoisted(() => vi.fn());
-const watch = vi.hoisted(() => ({ start: vi.fn(), known: vi.fn(), requestFailed: vi.fn() }));
+const watch = vi.hoisted(() => ({ start: vi.fn(), known: vi.fn(), requestFailed: vi.fn(), onConnected: vi.fn(), report: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load } }));
 vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: watch }));
 
 import { encode } from "$lib/core/codec";
 import { connectable, isConnected, useCoreTransport } from "$lib/core/transport";
 import { NOTHING_SENT } from "$lib/device/connection-state";
+import { pathForCore, useUploadGate } from "$lib/device/upload";
 import { select, setDbDriver } from "./client";
 import { installDataSource } from "./data-source";
 
 describe("installDataSource", () => {
   afterEach(() => {
     useCoreTransport(null);
+    useUploadGate(null);
     setDbDriver(null);
     invoke.mockReset();
+    listen.mockReset();
     load.mockReset();
     watch.start.mockReset();
     watch.known.mockReset();
     watch.requestFailed.mockReset();
+    watch.onConnected.mockReset();
   });
 
   it("connected, sends core calls through Rust and installs no database driver", async () => {
@@ -30,6 +36,14 @@ describe("installDataSource", () => {
     expect(isConnected()).toBe(true);
     await expect(select("SELECT 1")).rejects.toThrow("Keine Datenbank verbunden.");
     expect(load).not.toHaveBeenCalled();
+  });
+
+  it("connected, follows what other devices change on the server while the link is usable", async () => {
+    listen.mockResolvedValue(() => {});
+
+    installDataSource("connected");
+
+    await vi.waitFor(() => expect(watch.onConnected).toHaveBeenCalledOnce());
   });
 
   describe("connected, with a wrapped core write", () => {
@@ -58,6 +72,15 @@ describe("installDataSource", () => {
     });
   });
 
+  it("connected, sends no file to the server either while the link is not usable", async () => {
+    watch.known.mockResolvedValue({ state: "unreachable", message: "Der Zettel Server ist nicht erreichbar." });
+    installDataSource("connected");
+
+    await expect(pathForCore({ path: "C:\\Scans\\a.pdf", handle: "h1" }, "document")).rejects.toThrow(`${NOTHING_SENT} Der Zettel Server ist nicht erreichbar.`);
+
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("connected, starts watching the link to the server", () => {
     installDataSource("connected");
 
@@ -75,5 +98,6 @@ describe("installDataSource", () => {
     expect(load).toHaveBeenCalledWith("sqlite:zettel.db");
     expect(watch.start).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith("core_server_state");
+    expect(listen).not.toHaveBeenCalled();
   });
 });

@@ -7,6 +7,7 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 ## [Unreleased]
 
 ### Fixed
+- **Jahresarchiv folgt keinen Links aus dem Dokumente-Ordner hinaus.** Lag neben einer PDF-Datei eine XML, die per Link auf eine Datei außerhalb des Dokumente-Ordners zeigte, packte das Archiv diese Datei mit. Jetzt wird sie nicht gelesen und steht in `Fehlende-Dateien.txt`, wie jeder Beleg, der außerhalb liegt.
 - **PDF, Blatt und E-Rechnung unter Windows wieder schnell.** Jeder Auftrag an den PDF-Dienst (PDF erzeugen, Vorschau, Blatt einer Rechnung, XRechnung, Belege auslesen) startete unter Windows erst nach 30 bis 40 Sekunden, weil Windows das Programm beim Laden jedes seiner rund 600 Module neu prüfte. Die Module liegen jetzt als einzelne Dateien bei; auf dem Testrechner sank eine Rechnung von 77 auf 5 Sekunden, das Blatt einer Rechnung von 18 auf 5 Sekunden.
 - **Kommandozeile unter Windows schneller.** `zettel-cli` startete unter Windows erst nach rund 13 Sekunden, weil sie sich als Einzeldatei bei jedem Aufruf entpackte und Windows sie bei jedem Modul neu prüfte. Sie liegt jetzt als Ordner mit einzelnen Moduldateien bei (`cli/` im Installationsordner, Aufruf unverändert) und antwortet nach rund 3 Sekunden.
 - **Buchwert am Ende in der Anlage AVEÜR.** Hat eine Gruppe Beträge, aber am Jahresende keinen Buchwert mehr (etwa nach dem Verkauf des einzigen Grundstücks oder dem Ende der Abschreibung), zeigt die AVEÜR den Buchwert am Ende jetzt als 0,00 € statt als leere Zeile; ELSTER verlangt ihn neben Zugängen und Abgängen.

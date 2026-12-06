@@ -1,14 +1,16 @@
-// node server/scripts/package.mjs --zettel-host <path> --sidecar <dir> [--out <dir>]
+// node server/scripts/package.mjs --zettel-host <path> --sidecar <dir> --validator <dir> --jre <dir> [--out <dir>]
 // The server as a release archive: one executable (Node single executable application with the
-// bundle inside), zettel-host next to it, where the server looks for it, and the frozen Python
-// sidecar (`sidecar/dist/zettel-sidecar`, built by sidecar/build.py) as the folder `sidecar/` beside
-// zettel-host, where it looks for it. Runs with the Node that is shipped (server/.node-version);
-// the executable is a copy of it.
+// bundle inside), zettel-host next to it, where the server looks for it, and beside zettel-host, where
+// it looks for them, the frozen Python sidecar (`sidecar/dist/zettel-sidecar`, built by
+// sidecar/build.py) as `sidecar/`, the KoSIT validator (`tools/kosit-validator`,
+// tools/download-validator.sh) as `kosit-validator/` and the jlink JRE that runs it (`tools/jre`,
+// tools/build-jre.sh) as `jre/`. Runs with the Node that is shipped (server/.node-version); the
+// executable is a copy of it.
 //   Windows  zettel-server-<version>-windows-x86_64.zip
 //   macOS    zettel-server-<version>-macos-arm64.tar.gz
 //   Linux    zettel-server-<version>-linux-x86_64.tar.gz
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { inject } from "postject";
@@ -17,9 +19,9 @@ import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
 
 const here = import.meta.dirname;
 const serverDir = resolve(here, "..");
-const { values } = parseArgs({ options: { "zettel-host": { type: "string" }, sidecar: { type: "string" }, out: { type: "string" } } });
-if (!values["zettel-host"] || !values.sidecar) {
-  throw new Error("Aufruf: node server/scripts/package.mjs --zettel-host <Pfad> --sidecar <sidecar/dist/zettel-sidecar> [--out <Verzeichnis>]");
+const { values } = parseArgs({ options: { "zettel-host": { type: "string" }, sidecar: { type: "string" }, validator: { type: "string" }, jre: { type: "string" }, out: { type: "string" } } });
+if (!values["zettel-host"] || !values.sidecar || !values.validator || !values.jre) {
+  throw new Error("Aufruf: node server/scripts/package.mjs --zettel-host <Pfad> --sidecar <sidecar/dist/zettel-sidecar> --validator <tools/kosit-validator> --jre <tools/jre> [--out <Verzeichnis>]");
 }
 
 const shippedNode = readFileSync(join(serverDir, ".node-version"), "utf8").trim();
@@ -27,16 +29,26 @@ if (process.version !== `v${shippedNode}`) {
   throw new Error(`Gebaut wird mit Node ${shippedNode} (server/.node-version), nicht ${process.version}: die Datei ist eine Kopie dieses Node.`);
 }
 
+const EUPL_TEXT = "EUPL-1.2.txt";
 const PLATFORMS = { win32: "windows", darwin: "macos", linux: "linux" };
 const ARCHS = { x64: "x86_64", arm64: "arm64" };
 const exe = (name) => (process.platform === "win32" ? `${name}.exe` : name);
 
+/** The real folder of a --option (a link to it is followed), which must hold each of `markers`; `hint` says how to make it. */
+function bundledFolder(option, markers, hint) {
+  const given = resolve(values[option]);
+  if (!existsSync(given)) throw new Error(`${given} gibt es nicht: ${hint}.`);
+  const folder = realpathSync(given);
+  const missing = markers.find((marker) => !existsSync(join(folder, marker)));
+  if (missing) throw new Error(`${folder} enthält kein ${missing}: ${hint}.`);
+  return folder;
+}
+
 // The PyInstaller folder as it is: on macOS and Linux it holds symbolic links that must stay links
 // (relative ones, so that they still point into the copy).
-const sidecarFolder = resolve(values.sidecar);
-if (!existsSync(join(sidecarFolder, exe("zettel-sidecar")))) {
-  throw new Error(`${sidecarFolder} enthält kein ${exe("zettel-sidecar")}: den Ordner sidecar/dist/zettel-sidecar angeben (python sidecar/build.py).`);
-}
+const sidecarFolder = bundledFolder("sidecar", [exe("zettel-sidecar")], "den Ordner sidecar/dist/zettel-sidecar angeben (python sidecar/build.py)");
+const validatorFolder = bundledFolder("validator", ["validator.jar", "scenarios.xml"], "den Ordner tools/kosit-validator angeben (tools/download-validator.sh)");
+const jreFolder = bundledFolder("jre", [join("bin", exe("java"))], "den Ordner tools/jre angeben (tools/build-jre.sh)");
 
 const { version } = JSON.parse(readFileSync(join(serverDir, "package.json"), "utf8"));
 const name = `zettel-server-${version}-${PLATFORMS[process.platform]}-${ARCHS[process.arch]}`;
@@ -89,9 +101,14 @@ const zettelHost = join(stage, exe("zettel-host"));
 copyFileSync(resolve(values["zettel-host"]), zettelHost);
 chmodSync(zettelHost, 0o755);
 
-cpSync(sidecarFolder, join(stage, "sidecar"), { recursive: true, verbatimSymlinks: true });
+for (const [folder, name] of [[sidecarFolder, "sidecar"], [validatorFolder, "kosit-validator"], [jreFolder, "jre"]]) {
+  cpSync(folder, join(stage, name), { recursive: true, verbatimSymlinks: true });
+}
+// The EN 16931 Schematron inside the validator configuration is EUPL-1.2 licensed; its text travels with it.
+copyFileSync(resolve(serverDir, "..", "tools", "licenses", EUPL_TEXT), join(stage, "kosit-validator", EUPL_TEXT));
 copyFileSync(join(here, "LIESMICH.txt"), join(stage, "LIESMICH.txt"));
 copyFileSync(resolve(serverDir, "..", "LICENSE"), join(stage, "LICENSE"));
+copyFileSync(resolve(serverDir, "..", "THIRD_PARTY_LICENSES.md"), join(stage, "THIRD_PARTY_LICENSES.md"));
 
 // bsdtar writes zip on Windows; a GNU tar from Git Bash earlier on the PATH does not.
 const archive = join(out, process.platform === "win32" ? `${name}.zip` : `${name}.tar.gz`);

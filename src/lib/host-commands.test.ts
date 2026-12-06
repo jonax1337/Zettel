@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HOST_COMMAND_ARGS, HOST_COMMANDS } from "./host";
+import { HOST_PATH_ORIGINS } from "./host-path-origins";
 import { rustArguments } from "./testing/rust-commands";
 
 const SOURCES = import.meta.glob<string>(["../**/*.ts", "../**/*.svelte", "!../**/*.test.ts"], {
@@ -33,5 +34,19 @@ describe("host commands", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("host path origins", () => {
+  const origins = Object.entries(HOST_PATH_ORIGINS) as [keyof typeof HOST_COMMAND_ARGS, Record<string, string>][];
+
+  it("name only arguments their command takes", () => {
+    const unknown = origins.flatMap(([command, args]) => Object.keys(args).filter((arg) => !(HOST_COMMAND_ARGS[command] as readonly string[]).includes(arg)).map((arg) => `${command}.${arg}`));
+    expect(unknown).toEqual([]);
+  });
+
+  it("leave a path of this computer open only where backup (5.6) and year archive (5.8) take over", () => {
+    const pending = origins.flatMap(([command, args]) => Object.entries(args).filter(([, origin]) => origin === "pending").map(([arg]) => `${command}.${arg}`));
+    expect(pending.sort()).toEqual(["bundle_backup.targetZip", "stage_restore.sourceZip"]);
   });
 });

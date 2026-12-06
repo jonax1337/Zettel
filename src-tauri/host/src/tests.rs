@@ -105,6 +105,7 @@ impl Data {
             data_dir: self.root.clone(),
             config_dir: self.root.clone(),
             cache_dir: self.root.join("cache"),
+            snapshot_dir: self.root.join("cache"),
             resource_dir: None,
             documents: Documents::Fixed(self.root.join("documents")),
         }
@@ -234,6 +235,83 @@ fn a_command_without_result_answers_null_and_the_root_is_the_fixed_folder() {
 }
 
 #[test]
+fn the_backup_commands_work_in_the_folders_of_the_server() {
+    let data = Data::new("backup");
+    let ctx = data.ctx();
+
+    assert_eq!(
+        dispatch(
+            &ctx,
+            "auto_backup_target",
+            json!({ "filename": "auto-mon.zip" })
+        ),
+        Ok(json!(data
+            .root
+            .join("documents")
+            .join("Backups")
+            .join("auto-mon.zip")
+            .to_string_lossy()))
+    );
+    assert_eq!(
+        dispatch(&ctx, "snapshot_db_path", Value::Null),
+        Ok(json!(data
+            .root
+            .join("cache")
+            .join("zettel.backup.tmp.db")
+            .to_string_lossy()))
+    );
+    assert_eq!(
+        dispatch(&ctx, "discard_pending_restore", json!({})),
+        Ok(Value::Null)
+    );
+    let failed = |command: &str, payload: Value| match dispatch(&ctx, command, payload) {
+        Err(failure) => (failure.code, failure.message),
+        Ok(value) => panic!("{command} answered {value}"),
+    };
+    assert_eq!(
+        failed("apply_pending_partial_restore", Value::Null),
+        (
+            code::FAILED,
+            "Keine ausstehende Wiederherstellung gefunden.".to_string()
+        )
+    );
+    assert_eq!(
+        failed("stage_restore", json!({ "sourceZip": "/x/b.zip" })).0,
+        code::FAILED
+    );
+    assert_eq!(
+        failed(
+            "bundle_backup",
+            json!({ "snapshotPath": "/x/s.db", "targetZip": "/x/b.zip", "dbSchemaVersion": 54 })
+        )
+        .1,
+        "snapshot missing: /x/s.db"
+    );
+}
+
+#[test]
+fn a_section_selection_arrives_as_the_app_sends_it() {
+    let data = Data::new("sections");
+    let zip = data.file("b.zip", b"not a zip");
+    let outcome = |sections: Value| match dispatch(
+        &data.ctx(),
+        "stage_restore",
+        json!({ "sourceZip": zip, "sections": sections, "password": null }),
+    ) {
+        Err(failure) => failure.message,
+        Ok(value) => panic!("staged {value}"),
+    };
+
+    // Everything is a full restore, which then fails on the file; one other section is refused
+    // before the file is looked at.
+    assert!(!outcome(Value::Null).starts_with("Einzeln"));
+    assert!(
+        outcome(json!({ "customers": false, "invoices": true, "settings": false }))
+            .starts_with("Einzeln wiederherstellen lassen sich nur die Kunden.")
+    );
+}
+
+#[test]
 fn failures_carry_a_code_and_the_commands_own_message() {
     let data = Data::new("failures");
     let outside = data.file("RE-1.pdf", b"%PDF");
@@ -243,7 +321,6 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             "{ not json".to_string(),
             r#"{"id": 7, "payload": {}}"#.to_string(),
             request(8, "bogus", json!({})),
-            request(9, "validator_status", json!({})),
             request(10, "remove_inbox_file", json!({ "path": 3 })),
             request(11, "remove_inbox_file", json!({})),
             request(12, "remove_inbox_file", json!({ "path": outside })),
@@ -263,20 +340,30 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             (&Value::Null, code::INVALID_JSON),
             (&json!(7), code::INVALID_JSON),
             (&json!(8), code::UNKNOWN_COMMAND),
-            (&json!(9), code::NOT_AVAILABLE),
             (&json!(10), code::INVALID_ARGS),
             (&json!(11), code::INVALID_ARGS),
             (&json!(12), code::FAILED),
         ]
     );
-    assert!(responses[3]["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("5c"));
-    assert!(responses[6]["error"]["message"]
+    assert!(responses[5]["error"]["message"]
         .as_str()
         .unwrap()
         .starts_with("Kein Beleg im Eingangsordner"));
+}
+
+#[test]
+fn a_pending_command_is_refused_with_the_step_that_brings_it() {
+    let pending = [("backup_cloud", "5c")];
+
+    let failure = pending_failure(&pending, "backup_cloud").unwrap();
+
+    assert_eq!(failure.code, code::NOT_AVAILABLE);
+    assert!(
+        failure.message.contains("folgt in 5c"),
+        "{}",
+        failure.message
+    );
+    assert!(pending_failure(&pending, "bogus").is_none());
 }
 
 #[test]
@@ -315,7 +402,7 @@ fn the_sidecar_commands_refuse_arguments_they_cannot_read_before_any_sidecar_sta
 fn an_export_is_written_below_the_cache_and_removed_when_the_session_ends() {
     let data = Data::new("exports");
     let ctx = data.ctx();
-    let exports = data.root.join("cache").join("exports");
+    let exports = data.root.join("cache").join("archives");
     fs::create_dir_all(&exports).unwrap();
     fs::write(exports.join("left-over.zip"), b"PK").unwrap();
 
@@ -344,7 +431,7 @@ fn an_export_is_written_below_the_cache_and_removed_when_the_session_ends() {
 fn discarding_the_previews_discards_the_exports_too() {
     let data = Data::new("discard-exports");
     let ctx = data.ctx();
-    let export = data.root.join("cache/exports/1-1/Jahresarchiv_2025.zip");
+    let export = data.root.join("cache/archives/1-1/Jahresarchiv_2025.zip");
     let preview = data.root.join("cache/pdf-preview/Vorschau-Rechnung-1.pdf");
     let other = data.root.join("cache/other/keep.txt");
     for file in [&export, &preview, &other] {
@@ -403,4 +490,74 @@ fn previews_are_removed_when_a_session_starts_and_when_it_ends() {
         "left over from an earlier session"
     );
     assert!(!made_during.exists(), "made during this one");
+}
+
+fn entry_names(zip_path: &Path) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_year_archive_through_the_host_holds_what_the_desktop_app_packs() {
+    let data = Data::new("year-archive");
+    let ctx = data.ctx();
+    let documents = data.root.join("documents");
+    fs::create_dir_all(documents.join("Rechnungen")).unwrap();
+    fs::create_dir_all(documents.join("Steuer/UStVA/2025")).unwrap();
+    fs::create_dir_all(data.root.join("cache")).unwrap();
+    let invoice = documents.join("Rechnungen/RE-2025-0001.pdf");
+    fs::write(&invoice, b"%PDF-1").unwrap();
+    fs::write(documents.join("Rechnungen/RE-2025-0001.xml"), b"<Invoice/>").unwrap();
+    fs::write(documents.join("Steuer/UStVA/2025/protokoll.pdf"), b"%PDF-2").unwrap();
+    // Stored paths are data: one that exists outside the documents folder and one of another
+    // machine are listed as missing, as the desktop app lists them, and nothing is read from them.
+    let outside = data.root.join("outside.pdf");
+    fs::write(&outside, b"%PDF-3").unwrap();
+    let foreign = "C:\\Zettel\\Rechnungen\\RE-2024-0001.pdf";
+    let texts = json!([{ "name": "Inhalt.txt", "content": "Jahresarchiv 2025" }]);
+    let files = json!([
+        invoice,
+        "Steuer/UStVA/2025/protokoll.pdf",
+        "Steuer/UStVA/2025/fehlt.pdf",
+        outside,
+        foreign
+    ]);
+    let archive = |name: &str| data.root.join("cache").join(name);
+
+    let hosted = dispatch(
+        &ctx,
+        "write_year_archive",
+        json!({ "target": archive("host.zip"), "texts": texts, "files": files }),
+    )
+    .unwrap();
+    let own = zettel_core::year_archive::write_year_archive(
+        &ctx,
+        archive("own.zip").to_str().unwrap(),
+        &serde_json::from_value::<Vec<_>>(texts).unwrap(),
+        &serde_json::from_value::<Vec<String>>(files).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(hosted, serde_json::to_value(&own).unwrap());
+    assert_eq!(
+        hosted,
+        json!({ "written": 4, "missing": ["Steuer/UStVA/2025/fehlt.pdf", outside, foreign] })
+    );
+    assert_eq!(
+        entry_names(&archive("host.zip")),
+        entry_names(&archive("own.zip"))
+    );
+    assert_eq!(
+        entry_names(&archive("host.zip")),
+        [
+            "Inhalt.txt",
+            "Rechnungen/RE-2025-0001.pdf",
+            "Rechnungen/RE-2025-0001.xml",
+            "Steuer/UStVA/2025/protokoll.pdf",
+            "Fehlende-Dateien.txt",
+            "Pruefsummen.sha256"
+        ]
+    );
 }

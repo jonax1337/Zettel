@@ -550,7 +550,7 @@ mod tests {
             "/d/Eingang/Beleg.JPG",
             "/d/Eingang/Beleg.heif",
             "/d/RE-1.xml",
-            "/d/cache/exports/Jahresarchiv_2025.zip",
+            "/d/cache/archives/Jahresarchiv_2025.zip",
             "/d/a.pdf.",
         ] {
             assert!(cache_name(reference).is_ok(), "{reference}");
