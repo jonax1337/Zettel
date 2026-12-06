@@ -37,6 +37,9 @@ const SEVERITY_ERROR: &str = "error";
 const SEVERITY_WARNING: &str = "warning";
 const SEVERITY_INFO: &str = "info";
 const WORK_ROOT_DIR: &str = "zettel-validator";
+const RUN_DIR_PREFIX: &str = "run-";
+/// A crashed run's dir stays this long before the next run removes it.
+const STALE_RUN_AGE: Duration = Duration::from_secs(60 * 60);
 const EXTRACTED_XML_FILE: &str = "rechnung.xml";
 /// Where a validator that is not installed is expected: below the app data.
 const FALLBACK_VALIDATOR_FOLDER: &str = "validator";
@@ -196,16 +199,41 @@ struct RunDir(PathBuf);
 
 impl RunDir {
     fn create(ctx: &Context) -> Result<Self, String> {
-        Self::create_in(&ctx.cache_dir.join(WORK_ROOT_DIR))
+        Self::create_in(&ctx.cache_dir.join(WORK_ROOT_DIR), STALE_RUN_AGE)
     }
 
-    fn create_in(root: &Path) -> Result<Self, String> {
+    fn create_in(root: &Path, stale_after: Duration) -> Result<Self, String> {
         private_dir_builder(true)
             .create(root)
             .map_err(|e| format!("tmpdir: {e}"))?;
-        let dir = root.join(format!("run-{:016x}", random_u64()));
+        remove_stale_runs(root, stale_after);
+        let dir = root.join(format!("{RUN_DIR_PREFIX}{:016x}", random_u64()));
         make_private_dir(&dir)?;
         Ok(Self(dir))
+    }
+}
+
+/// Removes the run dirs in `root` that are older than `max_age`: a crash or a kill leaves its dir
+/// behind, and it holds the invoice XML of a customer. A run lasts `VALIDATOR_TIMEOUT` at most, so
+/// no dir of a running validation is that old. Failing to remove one is not an error of this run.
+fn remove_stale_runs(root: &Path, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_run = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(RUN_DIR_PREFIX);
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        let age = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok());
+        if is_run && is_dir && age.is_some_and(|age| age >= max_age) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -533,8 +561,8 @@ mod tests {
     #[test]
     fn every_run_gets_a_fresh_work_dir_that_is_removed_afterwards() {
         let root = TempDir::new("validator-runs");
-        let first = RunDir::create_in(root.path()).unwrap();
-        let second = RunDir::create_in(root.path()).unwrap();
+        let first = RunDir::create_in(root.path(), STALE_RUN_AGE).unwrap();
+        let second = RunDir::create_in(root.path(), STALE_RUN_AGE).unwrap();
         assert_ne!(first.0, second.0);
         fs::write(first.0.join("rechnung-report.xml"), "<first/>").unwrap();
         assert!(find_report(&second.0, Path::new("rechnung.xml")).is_none());
@@ -555,6 +583,32 @@ mod tests {
 
         assert_eq!(run.0.parent().unwrap(), ctx.cache_dir.join(WORK_ROOT_DIR));
         assert!(!run.0.starts_with(std::env::temp_dir().join(WORK_ROOT_DIR)));
+    }
+
+    #[test]
+    fn creating_a_run_dir_removes_the_stale_ones_of_a_crash_and_nothing_else() {
+        let root = TempDir::new("validator-stale");
+        let leftover = root.path().join("run-0123456789abcdef");
+        fs::create_dir_all(&leftover).unwrap();
+        fs::write(leftover.join("rechnung.xml"), "<Invoice/>").unwrap();
+        let foreign_dir = root.path().join("anderer-ordner");
+        fs::create_dir(&foreign_dir).unwrap();
+        let foreign_file = root.path().join("run-datei");
+        fs::write(&foreign_file, "x").unwrap();
+
+        let young = RunDir::create_in(root.path(), STALE_RUN_AGE).unwrap();
+        assert!(
+            leftover.exists(),
+            "a young run dir may be a running validation's"
+        );
+
+        let current = RunDir::create_in(root.path(), Duration::ZERO).unwrap();
+        assert!(!leftover.exists());
+        assert!(
+            !young.0.exists(),
+            "with no age allowed, every earlier run dir is stale"
+        );
+        assert!(current.0.is_dir() && foreign_dir.is_dir() && foreign_file.is_file());
     }
 
     #[test]
