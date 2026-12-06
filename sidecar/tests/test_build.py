@@ -8,9 +8,17 @@ def test_modules_are_not_archived_inside_the_executable():
     assert args[args.index("--debug") + 1] == "noarchive"
 
 
-def test_pyinstaller_finds_homebrews_libraries_on_macos_unless_the_environment_sets_a_path():
-    assert build.pyinstaller_env("darwin", {})["DYLD_FALLBACK_LIBRARY_PATH"] == "/opt/homebrew/lib:/usr/local/lib:/usr/lib"
-    assert build.pyinstaller_env("darwin", {"DYLD_FALLBACK_LIBRARY_PATH": ""})["DYLD_FALLBACK_LIBRARY_PATH"] == build.MACOS_LIBRARY_FALLBACK
-    assert build.pyinstaller_env("darwin", {"DYLD_FALLBACK_LIBRARY_PATH": "/custom"})["DYLD_FALLBACK_LIBRARY_PATH"] == "/custom"
-    assert "DYLD_FALLBACK_LIBRARY_PATH" not in build.pyinstaller_env("linux", {"PATH": "/bin"})
+def test_pyinstaller_finds_homebrews_libraries_on_macos_whatever_the_environment_sets():
+    def path(environ):
+        return build.pyinstaller_env("darwin", environ)["DYLD_FALLBACK_LIBRARY_PATH"]
+
+    fallback = "/opt/homebrew/lib:/usr/local/lib:/usr/lib"
+    assert path({}) == fallback
+    assert path({"DYLD_FALLBACK_LIBRARY_PATH": ""}) == fallback
+    assert path({"DYLD_FALLBACK_LIBRARY_PATH": "/work/target/debug:/usr/local/lib"}) == "/work/target/debug:/usr/local/lib:/opt/homebrew/lib:/usr/lib"
+    assert path({"DYLD_FALLBACK_LIBRARY_PATH": "/usr/lib:/opt/homebrew/lib:/usr/local/lib"}) == "/usr/lib:/opt/homebrew/lib:/usr/local/lib"
+
+
+def test_pyinstaller_leaves_the_environment_alone_off_macos():
+    assert build.pyinstaller_env("linux", {"PATH": "/bin"}) == {"PATH": "/bin"}
     assert build.pyinstaller_env("win32", {"PATH": "x"}) == {"PATH": "x"}

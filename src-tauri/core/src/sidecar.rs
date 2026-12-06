@@ -38,8 +38,8 @@ const PYTHON_ENV: &str = "ZETTEL_PYTHON";
 /// Where dyld looks for a library that is loaded by name when no path matches.
 const MACOS_LIBRARY_PATH_ENV: &str = "DYLD_FALLBACK_LIBRARY_PATH";
 /// Homebrew's prefix on Apple Silicon and on Intel, then the system's own, which dyld searches by
-/// default and which replacing the variable would otherwise drop.
-const MACOS_LIBRARY_FALLBACK: &str = "/opt/homebrew/lib:/usr/local/lib:/usr/lib";
+/// default and which setting the variable would otherwise drop.
+const MACOS_LIBRARY_FOLDERS: [&str; 3] = ["/opt/homebrew/lib", "/usr/local/lib", "/usr/lib"];
 
 fn bundled_executable() -> &'static str {
     if cfg!(windows) {
@@ -245,20 +245,38 @@ impl SidecarLaunch {
 /// sidecar by hand.
 pub fn prepare_environment(cmd: &mut Command) {
     if cfg!(target_os = "macos") {
-        if let Some(path) = macos_library_path(std::env::var_os(MACOS_LIBRARY_PATH_ENV)) {
-            cmd.env(MACOS_LIBRARY_PATH_ENV, path);
-        }
+        let current = match std::env::var(MACOS_LIBRARY_PATH_ENV) {
+            Ok(path) => Some(path),
+            Err(std::env::VarError::NotPresent) => None,
+            // Entries that are no text cannot be kept in a text; leave the variable as it is.
+            Err(std::env::VarError::NotUnicode(_)) => return,
+        };
+        cmd.env(
+            MACOS_LIBRARY_PATH_ENV,
+            macos_library_path(current.as_deref()),
+        );
     }
 }
 
-/// The `DYLD_FALLBACK_LIBRARY_PATH` a sidecar on macOS is started with, or None where the
-/// environment sets one already. WeasyPrint loads Pango, Cairo and gdk-pixbuf by name at run time,
-/// which PyInstaller does not bundle, and dyld does not search Homebrew's folder by itself: from a
-/// launchd job or a Finder-started app (the desktop app uses this launcher too) the load fails with
-/// "cannot load library 'libgobject-2.0-0'".
-fn macos_library_path(current: Option<OsString>) -> Option<&'static str> {
-    let already_set = current.is_some_and(|path| !path.is_empty());
-    (!already_set).then_some(MACOS_LIBRARY_FALLBACK)
+/// The `DYLD_FALLBACK_LIBRARY_PATH` a sidecar on macOS is started with: the entries of the
+/// environment's value first, then each of Homebrew's and the system's folders that it lacks.
+/// WeasyPrint loads Pango, Cairo and gdk-pixbuf by name at run time, which PyInstaller does not
+/// bundle, and dyld does not search Homebrew's folder by itself: from a launchd job or a
+/// Finder-started app (the desktop app uses this launcher too) the load fails with "cannot load
+/// library 'libgobject-2.0-0'". A value that is set is no reason to leave the folder out: `cargo
+/// test` sets one of its own, which names the build folders only.
+fn macos_library_path(current: Option<&str>) -> String {
+    let mut folders: Vec<&str> = current
+        .unwrap_or_default()
+        .split(':')
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    for folder in MACOS_LIBRARY_FOLDERS {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders.join(":")
 }
 
 /// The Python of a source checkout: `ZETTEL_PYTHON`, else the venv in `sidecar/.venv`, else `python`.
@@ -583,16 +601,25 @@ mod tests {
     }
 
     #[test]
-    fn a_sidecar_on_macos_finds_homebrews_libraries_unless_the_environment_says_otherwise() {
+    fn a_sidecar_on_macos_finds_homebrews_libraries_whatever_the_environment_sets() {
+        let fallback = "/opt/homebrew/lib:/usr/local/lib:/usr/lib";
+        assert_eq!(macos_library_path(None), fallback);
+        assert_eq!(macos_library_path(Some("")), fallback);
+        // What `cargo test` sets on macOS: its own folders, Homebrew's missing.
         assert_eq!(
-            macos_library_path(None),
-            Some("/opt/homebrew/lib:/usr/local/lib:/usr/lib")
+            macos_library_path(Some(
+                "/work/target/debug:/Users/x/lib:/usr/local/lib:/usr/lib"
+            )),
+            "/work/target/debug:/Users/x/lib:/usr/local/lib:/usr/lib:/opt/homebrew/lib"
         );
         assert_eq!(
-            macos_library_path(Some(OsString::new())),
-            Some(MACOS_LIBRARY_FALLBACK)
+            macos_library_path(Some("/custom/lib")),
+            "/custom/lib:/opt/homebrew/lib:/usr/local/lib:/usr/lib"
         );
-        assert_eq!(macos_library_path(Some("/custom/lib".into())), None);
+        assert_eq!(
+            macos_library_path(Some("/usr/lib:/opt/homebrew/lib:/usr/local/lib")),
+            "/usr/lib:/opt/homebrew/lib:/usr/local/lib"
+        );
     }
 
     #[test]
