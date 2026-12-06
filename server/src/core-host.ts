@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { host as desktopHost } from "$lib/host";
+import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import type { HostProcess } from "./zettel-host";
 
 /** Arguments that name a file or folder of the server. `core-host.test.ts` checks the three lists against `host-commands.json`. */
@@ -50,10 +51,10 @@ export const isPathLikeField = (name: string): boolean => {
 };
 
 /** The folders of the server that host paths may lie in. */
-export type HostFolders = { documents: string; uploads: string; cache: string };
+export type HostFolders = { documents: string; uploads: string; cache: string; /** What a connected desktop app uploaded; below `cache`. */ desktopUploads: string };
 type Root = { given: string; real: string };
 
-let connected: { process: HostProcess; own: Root[]; remote: Root[] } | null = null;
+let connected: { process: HostProcess; own: Root[]; remote: Root[]; desktopUploads: Root } | null = null;
 const remoteCall = new AsyncLocalStorage<true>();
 
 /** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
@@ -89,7 +90,7 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     return;
   }
   const [documents, uploads, cache] = [folders.documents, folders.uploads, folders.cache].map(root);
-  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache] };
+  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], desktopUploads: root(folders.desktopUploads) };
 }
 
 const below = (parent: string, path: string) => {
@@ -203,14 +204,29 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
 }
 
 /**
+ * The message for a path argument that names a file an upload left in `cache/uploads` although its
+ * origin is not `upload` (`HOST_PATH_ORIGINS`): an uploaded file is the user's choice for the
+ * commands that read what was picked, and nothing else may be fed with it (a PDF that is also a ZIP
+ * must never reach `stage_restore`). Null when the argument is fine.
+ */
+function refusedUploadedFile(command: string, name: string, value: unknown, uploads: Root): string | null {
+  const origin = (HOST_PATH_ORIGINS as Record<string, Record<string, string> | undefined>)[command]?.[name];
+  if (!HOST_PATH_ARGS.has(name) || origin === "upload") return null;
+  const paths = Array.isArray(value) ? value : [value];
+  const uploaded = paths.find((path) => typeof path === "string" && (isInside(path, [uploads]) || resolve(path) === uploads.given));
+  return uploaded === undefined ? null : `Der Pfad ${String(uploaded)} ist eine hochgeladene Datei; ${command} nimmt sie nicht als ${name}.`;
+}
+
+/**
  * The arguments of a host command as `zettel-host` may get them: optional paths left out when they
- * lie outside, every argument classified and checked, the document of a sidecar command cleaned.
+ * lie outside, every argument classified and checked (and, when `uploads` is given, none but an
+ * `upload` argument naming an uploaded file), the document of a sidecar command cleaned.
  * Throws the refusal's message.
  */
-export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[]): Record<string, unknown> {
+export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[], uploads: Root | null = null): Record<string, unknown> {
   const payload = checkedPayload(args, roots);
   for (const [name, value] of Object.entries(payload)) {
-    const refused = refusedArgument(name, value, roots);
+    const refused = refusedArgument(name, value, roots) ?? (uploads && refusedUploadedFile(command, name, value, uploads));
     if (refused) throw new Error(refused);
   }
   for (const name of HOST_DOCUMENT_ARGS) {
@@ -227,7 +243,7 @@ export const host: typeof desktopHost = {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
     const roots = remoteCall.getStore() ? connected.remote : connected.own;
     try {
-      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots)) as never;
+      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots, connected.desktopUploads)) as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

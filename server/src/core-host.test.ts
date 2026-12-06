@@ -287,7 +287,7 @@ describe("host.call on the server", () => {
 
   beforeEach(() => {
     forwarded.mockClear();
-    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache") });
+    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache"), desktopUploads: join(base, "cache", "uploads") });
   });
 
   afterEach(() => useHostProcess(null));
@@ -315,6 +315,41 @@ describe("host.call on the server", () => {
 
     for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Unbekanntes Pfadfeld/);
     expect(forwarded).not.toHaveBeenCalled();
+  });
+
+  describe("a file a desktop app uploaded", () => {
+    const uploaded = (...names: string[]) => join(base, "cache", "uploads", "id", ...names);
+
+    it("goes only to the commands that read what the user picked", async () => {
+      await host.call("import_expense_pdf", { srcPath: uploaded("a.pdf"), vendorSlug: null });
+      await host.call("add_to_inbox", { paths: [uploaded("a.pdf"), join(documents, "Eingang", "b.pdf")] });
+      await host.call("validate_einvoice_xml", { xmlPath: uploaded("x.xml") });
+
+      expect(forwarded.mock.calls.map(([command]) => command)).toEqual(["import_expense_pdf", "add_to_inbox", "validate_einvoice_xml"]);
+    });
+
+    it("is never the file of a command that restores, archives, deletes or writes: a PDF that is also a ZIP stays out of stage_restore", async () => {
+      const refused = [
+        host.call("stage_restore", { sourceZip: uploaded("backup.zip") }),
+        host.call("bundle_backup", { snapshotPath: uploaded("a.db"), targetZip: join(documents, "Backups", "b.zip") }),
+        host.call("bundle_backup", { snapshotPath: join(documents, "a.db"), targetZip: uploaded("b.zip") }),
+        host.call("write_year_archive", { target: uploaded("jahr.zip"), files: [] }),
+        host.call("write_year_archive", { target: join(documents, "jahr.zip"), files: [uploaded("a.pdf")] }),
+        host.call("remove_inbox_file", { path: uploaded("a.pdf") }),
+        host.call("restore_pdf_version", { archived: uploaded("a.pdf"), path: join(documents, "Rechnungen", "RE-1.pdf") }),
+        host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: uploaded("a.pdf") }),
+        host.call("list_pdf_versions", { path: join(base, "cache", "uploads") }),
+      ];
+
+      for (const call of refused) await expect(call).rejects.toThrow(/hochgeladene Datei/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("leaves the rest of the cache to the commands that use it", async () => {
+      await host.call("list_pdf_versions", { path: join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf") });
+
+      expect(forwarded).toHaveBeenCalledOnce();
+    });
   });
 
   it("refuses a document on a command it does not know as one, before anything is sent", () => {
