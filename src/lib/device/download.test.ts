@@ -4,11 +4,14 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>(),
   openPath: vi.fn<(path: string) => Promise<void>>(async () => {}),
   revealItemInDir: vi.fn<(path: string) => Promise<void>>(async () => {}),
+  known: vi.fn<() => Promise<ConnectionView>>(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: { known: mocks.known } }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: mocks.openPath, revealItemInDir: mocks.revealItemInDir, openUrl: vi.fn() }));
 
 import { useCoreTransport } from "$lib/core/transport";
+import { NOTHING_SENT, type ConnectionView } from "./connection-state";
 import { discardServerFiles, openPreviewPdf, openStoredFile, pathOnThisComputer, revealFileOnThisComputer, revealStoredFile, writeExport } from "./download";
 
 const SOURCES = import.meta.glob<string>(["../../**/*.ts", "../../**/*.svelte", "!../../**/*.test.ts"], {
@@ -53,7 +56,11 @@ const COPY = "C:\\cache\\server-files\\1\\RE-2026-0001.pdf";
 
 const commandsInvoked = () => mocks.invoke.mock.calls.map(([command]) => command);
 
+const CONNECTED: ConnectionView = { state: "connected", info: { address: "https://zettel.example.test", name: null, version: null, timeZone: null, deviceId: null } };
+
 beforeEach(() => {
+  mocks.known.mockReset();
+  mocks.known.mockResolvedValue(CONNECTED);
   mocks.invoke.mockReset();
   mocks.invoke.mockImplementation(async (command) => {
     if (command === "download_server_file" || command === "download_server_preview") return COPY;
@@ -180,6 +187,58 @@ describe("connected to a server", () => {
 
     await expect(writeExport("D:\\a.zip", "a.zip", async () => Promise.reject(new Error("Archiv nicht geschrieben")))).rejects.toThrow("Archiv nicht geschrieben");
     expect(commandsInvoked()).toEqual(["export_target"]);
+  });
+});
+
+describe("connected, while the link to the server is not usable", () => {
+  const PROBLEMS: ConnectionView[] = [
+    { state: "unreachable", message: "Der Zettel Server ist nicht erreichbar." },
+    { state: "locked", message: "Diese Desktop-App ist am Zettel Server gesperrt." },
+    { state: "unpaired", message: "Der Zettel Server kennt diese Desktop-App nicht mehr. Bitte neu koppeln." },
+    { state: "refused", message: "Der Zettel Server hat mit Fehler 404 geantwortet." },
+  ];
+  const ASKS: [string, () => Promise<unknown>][] = [
+    ["opening a file", () => openStoredFile(SERVER_PDF)],
+    ["showing a file", () => revealStoredFile(SERVER_PDF)],
+    ["handing a file to the mail program", () => pathOnThisComputer(SERVER_PDF)],
+    ["a preview", () => openPreviewPdf("/srv/zettel/cache/pdf-preview/Vorschau-Rechnung-1.pdf")],
+    ["saving an export", () => writeExport("D:\\a.zip", "a.zip", async () => undefined)],
+  ];
+
+  it.each(PROBLEMS.flatMap((problem) => ASKS.map(([name, ask]) => [problem, name, ask] as const)))(
+    "does not ask the server while the link is %j: %s",
+    async (problem, _name, ask) => {
+      connect();
+      mocks.known.mockResolvedValue(problem);
+
+      await expect(ask()).rejects.toThrow(`${NOTHING_SENT} ${"message" in problem ? problem.message : ""}`);
+
+      expect(commandsInvoked()).toEqual([]);
+    },
+  );
+
+  it("waits for the first answer of the link before it asks", async () => {
+    connect();
+    let answer!: (view: ConnectionView) => void;
+    mocks.known.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    const opened = openStoredFile(SERVER_PDF);
+    await Promise.resolve();
+    expect(commandsInvoked()).toEqual([]);
+    answer(CONNECTED);
+    await opened;
+
+    expect(commandsInvoked()).toEqual(["open_server_file"]);
+  });
+
+  it("still handles what is already on this computer", async () => {
+    connect();
+    mocks.known.mockResolvedValue(PROBLEMS[0]);
+
+    await revealFileOnThisComputer(COPY);
+    await discardServerFiles();
+
+    expect(commandsInvoked()).toEqual(["reveal_download", "discard_server_files"]);
   });
 });
 

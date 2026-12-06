@@ -9,21 +9,30 @@
 import { isConnected } from "$lib/core/transport";
 import { exportPath } from "$lib/documents";
 import { device } from "./commands";
+import { blockedReason } from "./connection-state";
+import { connectionWatch } from "./connection-watch.svelte";
 import { openPath, revealItemInDir } from "./opener";
+
+/** Asks the server for a file only while the link is usable: like a core call, otherwise nothing is sent and the error says why. */
+async function fromServer<T>(ask: () => Promise<T>): Promise<T> {
+  const reason = blockedReason(await connectionWatch.known());
+  if (reason) throw new Error(reason);
+  return ask();
+}
 
 /** Opens a stored file (PDF, receipt, protocol) in the program the system has for it. */
 export function openStoredFile(path: string): Promise<void> {
-  return isConnected() ? device.call("open_server_file", { path }) : openPath(path);
+  return isConnected() ? fromServer(() => device.call("open_server_file", { path })) : openPath(path);
 }
 
 /** Shows a stored file in the file manager; connected, that is the copy in this app's cache folder. */
 export function revealStoredFile(path: string): Promise<void> {
-  return isConnected() ? device.call("reveal_server_file", { path }) : revealItemInDir(path);
+  return isConnected() ? fromServer(() => device.call("reveal_server_file", { path })) : revealItemInDir(path);
 }
 
 /** The path of a stored file on this computer, for a program that wants a file here (the mail program). */
 export function pathOnThisComputer(path: string): Promise<string> {
-  return isConnected() ? device.call("download_server_file", { path }) : Promise.resolve(path);
+  return isConnected() ? fromServer(() => device.call("download_server_file", { path })) : Promise.resolve(path);
 }
 
 /** Shows in the file manager a file at the path `pathOnThisComputer` returned; connected, only a download of this app. */
@@ -36,7 +45,7 @@ export function revealFileOnThisComputer(path: string): Promise<void> {
  * this app's preview folder, where the viewer's command takes it from: Rust opens nothing else.
  */
 export async function openPreviewPdf(path: string): Promise<void> {
-  const preview = isConnected() ? await device.call("download_server_preview", { path }) : path;
+  const preview = isConnected() ? await fromServer(() => device.call("download_server_preview", { path })) : path;
   return device.call("open_pdf_preview", { path: preview });
 }
 
@@ -47,10 +56,12 @@ export async function openPreviewPdf(path: string): Promise<void> {
  */
 export async function writeExport<T>(target: string, filename: string, write: (path: string) => Promise<T>): Promise<T> {
   if (!isConnected()) return write(target);
-  const onServer = await exportPath(filename);
-  const result = await write(onServer);
-  await device.call("save_server_file", { path: onServer, target });
-  return result;
+  return fromServer(async () => {
+    const onServer = await exportPath(filename);
+    const result = await write(onServer);
+    await device.call("save_server_file", { path: onServer, target });
+    return result;
+  });
 }
 
 /** Removes what this app downloaded, for example after the business data on the server was wiped. */
