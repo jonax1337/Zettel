@@ -36,6 +36,13 @@ pub struct PickedFile {
     pub(crate) name: String,
 }
 
+/// The file behind a handle that was taken, with the time it was picked (to restore it unchanged).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub(crate) path: PathBuf,
+    picked_at: Instant,
+}
+
 /// A pick: its handle, the file and when it was made.
 type Pick = (String, PathBuf, Instant);
 
@@ -90,21 +97,23 @@ impl PickedFiles {
     }
 
     /// The file behind a handle, which is no longer valid afterwards; `None` for a handle never given out or already used.
-    pub fn take(&self, handle: &str) -> Option<PathBuf> {
+    pub fn take(&self, handle: &str) -> Option<Taken> {
         self.take_at(handle, Instant::now())
     }
 
-    fn take_at(&self, handle: &str, now: Instant) -> Option<PathBuf> {
+    fn take_at(&self, handle: &str, now: Instant) -> Option<Taken> {
         let mut entries = self.entries();
         entries.retain(|(_, _, picked_at)| !expired(*picked_at, now));
         let index = entries.iter().position(|(known, _, _)| known == handle)?;
-        Some(entries.remove(index).1)
+        let (_, path, picked_at) = entries.remove(index);
+        Some(Taken { path, picked_at })
     }
 
-    /// Gives a handle back after the file could not be sent, so that the user need not pick it again.
-    pub fn restore(&self, handle: &str, path: PathBuf) {
+    /// Gives a handle back after the file could not be sent, so that the user need not pick it
+    /// again. It keeps the time of the pick: taking and putting back does not renew the handle.
+    pub fn restore(&self, handle: &str, taken: Taken) {
         self.entries()
-            .push((handle.to_owned(), path, Instant::now()));
+            .push((handle.to_owned(), taken.path, taken.picked_at));
     }
 }
 
@@ -225,7 +234,7 @@ mod tests {
         let first = registry.take(&picked[0].handle);
         let second = registry.take(&picked[0].handle);
 
-        assert_eq!(first, Some(dir.path().join("a.pdf")));
+        assert_eq!(first.map(|taken| taken.path), Some(dir.path().join("a.pdf")));
         assert_eq!(second, None);
     }
 
@@ -245,11 +254,25 @@ mod tests {
         let dir = TempDir::new("picked-restore");
         let registry = PickedFiles::default();
         let picked = registry.register(&files(&dir, &["a.pdf"]));
-        let path = registry.take(&picked[0].handle).unwrap();
+        let taken = registry.take(&picked[0].handle).unwrap();
+        let path = taken.path.clone();
 
-        registry.restore(&picked[0].handle, path.clone());
+        registry.restore(&picked[0].handle, taken);
 
-        assert_eq!(registry.take(&picked[0].handle), Some(path));
+        assert_eq!(registry.take(&picked[0].handle).map(|taken| taken.path), Some(path));
+    }
+
+    #[test]
+    fn a_restored_handle_keeps_its_age_and_runs_out_when_it_would_have() {
+        let dir = TempDir::new("picked-restore-ttl");
+        let registry = PickedFiles::default();
+        let start = Instant::now();
+        let picked = registry.register_at(&files(&dir, &["a.pdf"]), start);
+        let taken = registry.take_at(&picked[0].handle, start + PICK_TTL - Duration::from_secs(1)).unwrap();
+
+        registry.restore(&picked[0].handle, taken);
+
+        assert_eq!(registry.take_at(&picked[0].handle, start + PICK_TTL), None);
     }
 
     #[test]
@@ -264,7 +287,7 @@ mod tests {
         let just_before = start + PICK_TTL - Duration::from_secs(1);
         let at = start + PICK_TTL;
 
-        assert_eq!(registry.take_at(&early[0].handle, just_before), Some(path[0].clone()));
+        assert_eq!(registry.take_at(&early[0].handle, just_before).map(|taken| taken.path), Some(path[0].clone()));
         assert_eq!(registry.take_at(&late[0].handle, at), None);
         assert_eq!(registry.entries().len(), 0);
     }

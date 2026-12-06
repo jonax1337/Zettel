@@ -7,14 +7,14 @@
 
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 use zettel_core::inbox::RECEIPT_EXTENSIONS;
 
 use crate::core_server::CoreServer;
-use crate::picked_files::PickedFiles;
+use crate::picked_files::{PickedFiles, Taken};
 
 /// As the server takes it (`MAX_RECEIPT_BYTES`): larger files are not read.
 const MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
@@ -112,20 +112,22 @@ fn picked_for(
     picked: &PickedFiles,
     handle: &str,
     purpose: UploadPurpose,
-) -> Result<PathBuf, String> {
-    let path = picked.take(handle).ok_or(UNKNOWN_PICK)?;
-    let extension = path
+) -> Result<Taken, String> {
+    let taken = picked.take(handle).ok_or(UNKNOWN_PICK)?;
+    let extension = taken
+        .path
         .extension()
         .map(|extension| extension.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if purpose.extensions().contains(&extension.as_str()) {
-        return Ok(path);
+        return Ok(taken);
     }
-    let name = path
+    let name = taken
+        .path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    picked.restore(handle, path);
+    picked.restore(handle, taken);
     Err(format!("{name} ist hier keine passende Datei."))
 }
 
@@ -144,11 +146,11 @@ pub async fn upload_to_server<R: Runtime>(
     handle: String,
     purpose: UploadPurpose,
 ) -> Result<UploadedFile, String> {
-    let path = picked_for(&picked, &handle, purpose)?;
+    let taken = picked_for(&picked, &handle, purpose)?;
     let sent = async {
         let client = server.client(&app).await?;
         let file = {
-            let path = path.clone();
+            let path = taken.path.clone();
             tauri::async_runtime::spawn_blocking(move || read_file_to_send(&path, MAX_UPLOAD_BYTES))
                 .await
                 .map_err(|e| e.to_string())??
@@ -164,7 +166,7 @@ pub async fn upload_to_server<R: Runtime>(
     }
     .await;
     if sent.is_err() {
-        picked.restore(&handle, path);
+        picked.restore(&handle, taken);
     }
     sent
 }
@@ -265,7 +267,7 @@ mod tests {
         let first = picked_for(&registry, &handle, UploadPurpose::Document);
         let second = picked_for(&registry, &handle, UploadPurpose::Document);
 
-        assert_eq!(first.unwrap(), dir.path().join("a.pdf"));
+        assert_eq!(first.unwrap().path, dir.path().join("a.pdf"));
         assert_eq!(second.unwrap_err(), UNKNOWN_PICK);
     }
 
@@ -281,7 +283,7 @@ mod tests {
             as_logo.unwrap_err(),
             "Umsatz.STA ist hier keine passende Datei."
         );
-        assert_eq!(as_statement.unwrap(), dir.path().join("Umsatz.STA"));
+        assert_eq!(as_statement.unwrap().path, dir.path().join("Umsatz.STA"));
     }
 
     #[test]
