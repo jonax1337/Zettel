@@ -271,10 +271,11 @@ mod tests {
         }
 
         struct Migrated {
-            _dir: TempDir,
             conn: Connection,
             other_pool_connection: Connection,
             counts_before: Vec<i64>,
+            // Last: the connections close first, or Windows cannot remove the open db file.
+            _dir: TempDir,
         }
 
         fn migrated_from_version_27() -> Migrated {
@@ -290,10 +291,10 @@ mod tests {
 
             migrate(&mut conn, LIFECYCLE_VERSION..=LIFECYCLE_VERSION);
             Migrated {
-                _dir: dir,
                 conn,
                 other_pool_connection,
                 counts_before,
+                _dir: dir,
             }
         }
 

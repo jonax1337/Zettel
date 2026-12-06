@@ -981,6 +981,7 @@ pub(crate) mod tests {
     const SMALL_REPLIES: Limits = Limits {
         timeout: LIMITS.timeout,
         short_timeout: LIMITS.short_timeout,
+        poll_timeout: LIMITS.poll_timeout,
         ..SHORT
     };
 
@@ -1715,26 +1716,34 @@ pub(crate) mod tests {
 
     #[test]
     fn pairing_and_the_description_have_their_own_words_for_a_lost_or_large_answer() {
-        let link_and_pair = |reply: Option<String>| {
+        // A silent server is waited for only SHORT's second; a large answer is read with the real
+        // timeouts, or a slow machine reports it as a lost one.
+        let link_and_pair = |reply: Option<String>, timeout: Duration| {
             let (pairing, _) = serve(reply);
-            pair_with_timeout(&link_to(&pairing), SHORT.short_timeout)
+            pair_with_timeout(&link_to(&pairing), timeout)
                 .err()
                 .unwrap()
         };
-        assert_eq!(link_and_pair(None), PAIRING.no_answer);
+        assert_eq!(link_and_pair(None, SHORT.short_timeout), PAIRING.no_answer);
         let large = "x".repeat(SHORT_BODY_BYTES + 1);
         assert_eq!(
-            link_and_pair(json_response("201 Created", &large)),
+            link_and_pair(
+                json_response("201 Created", &large),
+                SMALL_REPLIES.short_timeout
+            ),
             PAIRING.too_large
         );
 
-        let describe = |reply: Option<String>| {
+        let describe = |reply: Option<String>, limits: Limits| {
             let (pairing, _) = serve(reply);
-            let client = CoreClient::new(&pairing, SERVER_VERSION.to_owned(), SHORT).unwrap();
+            let client = CoreClient::new(&pairing, SERVER_VERSION.to_owned(), limits).unwrap();
             async_runtime::block_on(client.info()).err().unwrap()
         };
-        assert_eq!(describe(None), INFO.no_answer);
-        assert_eq!(describe(json_response("200 OK", &large)), INFO.too_large);
+        assert_eq!(describe(None, SHORT), INFO.no_answer);
+        assert_eq!(
+            describe(json_response("200 OK", &large), SMALL_REPLIES),
+            INFO.too_large
+        );
     }
 
     #[test]
@@ -2109,9 +2118,17 @@ pub(crate) mod tests {
         );
     }
 
-    fn poll(pairing: &Pairing, after: Option<&str>) -> Result<Changes, PollFailure> {
-        let client = CoreClient::new(pairing, "9.9.9".to_owned(), SHORT).unwrap();
+    fn poll_with(
+        pairing: &Pairing,
+        limits: Limits,
+        after: Option<&str>,
+    ) -> Result<Changes, PollFailure> {
+        let client = CoreClient::new(pairing, "9.9.9".to_owned(), limits).unwrap();
         async_runtime::block_on(client.changes(after))
+    }
+
+    fn poll(pairing: &Pairing, after: Option<&str>) -> Result<Changes, PollFailure> {
+        poll_with(pairing, SMALL_REPLIES, after)
     }
 
     #[test]
@@ -2236,7 +2253,7 @@ pub(crate) mod tests {
     #[test]
     fn a_poll_without_an_answer_of_zettel_fails_to_be_tried_again() {
         let (silent, _) = serve(None);
-        assert_eq!(poll(&silent, None), Err(PollFailure::Failed));
+        assert_eq!(poll_with(&silent, SHORT, None), Err(PollFailure::Failed));
 
         let (foreign, _) = serve(json_response("200 OK", "<html></html>"));
         assert_eq!(poll(&foreign, None), Err(PollFailure::Failed));
