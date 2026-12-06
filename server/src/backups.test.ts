@@ -249,6 +249,43 @@ describe("core calls of a desktop app", () => {
     expect(readdirSync(backups()).filter((name) => name.startsWith("vor-dem-update-"))).toHaveLength(1);
   });
 
+  it("stage the customers alone, in the shape the app sends, and discard them again", async () => {
+    mkdirSync(backups(), { recursive: true });
+    const { name } = (await api.admin("POST", "/api/backups")).body.backup;
+
+    const [staged, discarded] = await send([
+      ["utils/backup", "stageRestore", [join(backups(), name), { customers: true, invoices: false, settings: false }, null]],
+      ["utils/backup", "discardPendingRestore", []],
+    ]);
+
+    expect([staged.ok, discarded.ok]).toEqual([true, true]);
+    expect(existsSync(state("RESTORE_PENDING"))).toBe(false);
+  });
+
+  it("cannot stage a selection in any other shape: the core would read some of them as a full restore", async () => {
+    mkdirSync(backups(), { recursive: true });
+    const { name } = (await api.admin("POST", "/api/backups")).body.backup;
+    const zip = join(backups(), name);
+    const shapes: unknown[] = [
+      [true, true, true],
+      [true, false, false],
+      new Map(Object.entries({ customers: true, invoices: false, settings: false })),
+      { customers: true, invoices: false, settings: false, extra: false },
+      { customers: true, invoices: false },
+      { customers: true },
+      { customers: 1, invoices: 0, settings: 0 },
+      { customers: "true", invoices: false, settings: false },
+      { customers: false, invoices: false, settings: false },
+      "customers",
+      true,
+    ];
+
+    const results = await send(shapes.map((sections) => ["utils/backup", "stageRestore", [zip, sections, null]]));
+
+    expect(results).toEqual(shapes.map(() => ({ ok: false, message: expect.stringContaining("nur auf Anweisung seiner Verwaltung") })));
+    expect(existsSync(state("RESTORE_PENDING"))).toBe(false);
+  });
+
   it("cannot stage a full restore, which only the admin may start", async () => {
     mkdirSync(backups(), { recursive: true });
     const { name } = (await api.admin("POST", "/api/backups")).body.backup;

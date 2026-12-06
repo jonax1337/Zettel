@@ -65,10 +65,23 @@ const OUTSIDE_TRANSACTION: ReadonlySet<string> = new Set([
   "utils/auto-backup.maybeRunAutoBackup",
 ]);
 
-type RestoreSections = { customers: boolean; invoices: boolean; settings: boolean };
+const SECTION_KEYS = ["customers", "invoices", "settings"];
 
-/** As the core reads it (`RestoreMode::from_sections`): no selection, or every section, is a full restore. */
-const isFullRestore = (sections: RestoreSections | null | undefined) => !sections || (sections.customers && sections.invoices && sections.settings);
+/**
+ * The one selection a remote call may stage: the customers alone, as a plain record of exactly the three
+ * booleans. Any other value is refused rather than read: the core takes no selection, or every section,
+ * as a full restore, and its parser reads shapes this check would see differently (a list of three
+ * booleans as the record).
+ */
+function isCustomersOnly(sections: unknown): boolean {
+  if (typeof sections !== "object" || sections === null) return false;
+  const prototype = Object.getPrototypeOf(sections);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  const keys = Reflect.ownKeys(sections);
+  if (keys.length !== SECTION_KEYS.length || !SECTION_KEYS.every((key) => keys.includes(key))) return false;
+  const { customers, invoices, settings } = sections as Record<string, unknown>;
+  return customers === true && invoices === false && settings === false;
+}
 
 /**
  * What a remote call may not do although the core allows it. A full restore replaces the database, and
@@ -77,9 +90,9 @@ const isFullRestore = (sections: RestoreSections | null | undefined) => !section
  */
 const REFUSED: Record<string, (args: unknown[]) => string | null> = {
   "utils/backup.stageRestore": ([, sections]) =>
-    isFullRestore(sections as RestoreSections | null | undefined)
-      ? "Ein vollständiges Backup stellt der Server nur auf Anweisung seiner Verwaltung wieder her (zettel-server restore). Einzeln lassen sich die Kunden wiederherstellen."
-      : null,
+    isCustomersOnly(sections)
+      ? null
+      : "Ein vollständiges Backup stellt der Server nur auf Anweisung seiner Verwaltung wieder her (zettel-server restore). Einzeln lassen sich die Kunden wiederherstellen.",
 };
 
 /** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */

@@ -129,16 +129,18 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
     const { name } = (await client.admin("POST", "/api/backups")).body.backup;
     const { token } = await client.pairDevice("desktop");
     const everything = { customers: true, invoices: true, settings: true };
+    // zettel-host reads a list of three booleans as the selection, here every section.
+    const asList = [true, true, true];
 
     const reply = await client.call("POST", "/api/core/calls", {
       token,
       body: {
         version,
-        calls: [null, everything].map((sections) => ({ module: "utils/backup", name: "stageRestore", args: encode([join(serverBackups(), name), sections, null]) })),
+        calls: [null, everything, asList].map((sections) => ({ module: "utils/backup", name: "stageRestore", args: encode([join(serverBackups(), name), sections, null]) })),
       },
     });
 
-    expect(reply.body.results.map((r: { ok: boolean }) => r.ok)).toEqual([false, false]);
+    expect(reply.body.results.map((r: { ok: boolean }) => r.ok)).toEqual([false, false, false]);
     expect(existsSync(join(serverData(), "state", "RESTORE_PENDING"))).toBe(false);
   });
 
