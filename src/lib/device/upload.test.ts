@@ -6,13 +6,14 @@ const open = vi.hoisted(() => vi.fn());
 vi.mock("./commands", () => ({ device: { call } }));
 vi.mock("./dialog", () => ({ open }));
 
-import { pathForCore, pathsForCore, pickedFileOf, pickFile, pickFiles, UPLOAD_PURPOSES, type PickedFile } from "./upload";
+import { MAX_PICKED_HERE, pathForCore, pathsForCore, pickedFileOf, pickFile, pickFiles, UPLOAD_PURPOSES, useUploadGate, type PickedFile } from "./upload";
 
 const connect = () => useCoreTransport(async () => []);
 const picked = (path: string, handle: string | null = null): PickedFile => ({ path, handle });
 
 afterEach(() => {
   useCoreTransport(null);
+  useUploadGate(null);
   call.mockReset();
   open.mockReset();
 });
@@ -71,6 +72,18 @@ describe("pathForCore", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("sends nothing while the gate says the link is not usable, and the handle stays untouched", async () => {
+    connect();
+    useUploadGate(async () => {
+      throw new Error("Es wurde nichts an den Zettel Server gesendet. Nicht erreichbar.");
+    });
+
+    await expect(pathForCore(picked("/a.pdf", "h1"), "document")).rejects.toThrow("nichts an den Zettel Server gesendet");
+    await expect(pathsForCore([picked("/a.pdf", "h1")], "document")).rejects.toThrow("nichts an den Zettel Server gesendet");
+
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("uploads several files one after the other, in the order they were picked", async () => {
     connect();
     const running: string[] = [];
@@ -104,6 +117,17 @@ describe("pathForCore", () => {
 });
 
 describe("pickedFileOf", () => {
+  it("keeps the newest files only, so that a long session does not collect every path it ever saw", async () => {
+    connect();
+    call.mockImplementation(async (_command, { handle }) => ({ path: `/srv/${handle}`, name: handle }));
+
+    for (let n = 0; n <= MAX_PICKED_HERE; n++) await pathForCore(picked(`/lokal/${n}.pdf`, String(n)), "document");
+
+    expect(pickedFileOf("/srv/0")).toBe("/srv/0");
+    expect(pickedFileOf("/srv/1")).toBe("/lokal/1.pdf");
+    expect(pickedFileOf(`/srv/${MAX_PICKED_HERE}`)).toBe(`/lokal/${MAX_PICKED_HERE}.pdf`);
+  });
+
   it("names the file on this computer behind a path the core got, and any other path as it is", async () => {
     connect();
     call.mockResolvedValue({ path: "/srv/cache/uploads/1/scan.png", name: "scan.png" });

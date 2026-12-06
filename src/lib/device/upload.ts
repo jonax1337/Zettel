@@ -51,12 +51,23 @@ export async function pickFile(options: Omit<PickOptions, "multiple"> = {}): Pro
 /** The files picked here by the path the core was given for them: what only this computer can do with them (text recognition) uses the original. */
 const pickedHere = new Map<string, string>();
 
+/** The most the map keeps; the oldest give way, a session does not read text from hundreds of files at once. */
+export const MAX_PICKED_HERE = 256;
+
+/** Runs before a file is sent; throws while the link to the server is not usable (plan 5.9: nothing leaves the app then). */
+let linkGate: (() => Promise<void>) | null = null;
+export function useUploadGate(next: (() => Promise<void>) | null): void {
+  linkGate = next;
+}
+
 /** The path the core takes for the file: its own path, or connected the one of its copy on the server. */
 export async function pathForCore(file: PickedFile, purpose: UploadPurpose): Promise<string> {
   if (!isConnected()) return file.path;
   if (!file.handle) throw new Error("Diese Datei wurde nicht für den Server gewählt; bitte noch einmal wählen.");
+  await linkGate?.();
   const uploaded = await device.call("upload_to_server", { handle: file.handle, purpose });
   pickedHere.set(uploaded.path, file.path);
+  if (pickedHere.size > MAX_PICKED_HERE) pickedHere.delete(pickedHere.keys().next().value!);
   return uploaded.path;
 }
 

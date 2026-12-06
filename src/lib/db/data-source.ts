@@ -1,8 +1,9 @@
 import { useCoreTransport } from "$lib/core/transport";
-import { guardCoreSend } from "$lib/device/connection-state";
+import { guardCoreSend, requireUsableLink } from "$lib/device/connection-state";
 import { connectionWatch } from "$lib/device/connection-watch.svelte";
 import { sendCoreCalls } from "$lib/device/core-server";
 import type { ConnectionMode } from "$lib/device/connection-mode";
+import { useUploadGate } from "$lib/device/upload";
 import { setDbDriver } from "./client";
 import { tauriDriver } from "./driver-tauri";
 
@@ -14,6 +15,7 @@ import { tauriDriver } from "./driver-tauri";
 export function installDataSource(mode: ConnectionMode): void {
   if (mode === "connected") {
     useCoreTransport(guardCoreSend(sendCoreCalls, connectionWatch));
+    useUploadGate(() => requireUsableLink(connectionWatch));
     connectionWatch.start();
   } else {
     setDbDriver(tauriDriver);

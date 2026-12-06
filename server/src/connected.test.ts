@@ -14,11 +14,11 @@ import { build } from "vite";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CallResult, WireCall } from "$lib/core/codec";
 import { LOCAL_ONLY_MESSAGE, useCoreTransport, type CoreSend } from "$lib/core/transport";
-import { guardCoreSend, NOTHING_SENT, type ConnectionView } from "$lib/device/connection-state";
+import { guardCoreSend, NOTHING_SENT, requireUsableLink, type ConnectionView } from "$lib/device/connection-state";
 import { writeDatabaseCopy } from "$lib/db/database-copy";
 import { listYears } from "$lib/db/doc-queries";
 import { cancelInvoice, getInvoiceYears } from "$lib/db/invoices";
-import { pathForCore, pickFiles, type PickedFile, type UploadPurpose } from "$lib/device/upload";
+import { pathForCore, pickFiles, useUploadGate, type PickedFile, type UploadPurpose } from "$lib/device/upload";
 import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import { addToInbox, inboxContains } from "$lib/inbox";
 import { importFilingProtocol } from "$lib/documents";
@@ -119,6 +119,7 @@ afterAll(async () => {
 
 afterEach(() => {
   useCoreTransport(null);
+  useUploadGate(null);
   requests.length = 0;
 });
 
@@ -311,6 +312,21 @@ describe("a connected desktop app whose link to the server is not usable", () =>
     expect(requests).toEqual([]);
     useCoreTransport(send);
     expect((await listCustomers()).map((c) => c.name)).not.toContain(name);
+  });
+
+  it.each(PROBLEMS)("uploads no file while the link is $state: nothing leaves, and the pick is still there afterwards", async (problem) => {
+    useCoreTransport(send);
+    const uploadsDir = join(tempDir, "daten", "cache", "uploads");
+    const uploads = () => (existsSync(uploadsDir) ? readdirSync(uploadsDir).length : 0);
+    const file = await pick(fileOnThisComputer("Rechnung.pdf", PDF(`Verbindung ${problem.state}`)));
+    const before = uploads();
+    useUploadGate(() => requireUsableLink(statusOf(problem)));
+
+    await expect(pathForCore(file, "document")).rejects.toThrow(`${NOTHING_SENT} ${"message" in problem ? problem.message : ""}`);
+
+    expect(uploads()).toBe(before);
+    useUploadGate(null);
+    expect((await pathForCore(file, "document")).startsWith(uploadsDir)).toBe(true);
   });
 
   it("writes as before once the link is usable again", async () => {

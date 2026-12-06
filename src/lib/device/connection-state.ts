@@ -52,11 +52,16 @@ export function reloadsPagesAfter(wasBlocked: boolean, blocked: boolean, formsDi
   return wasBlocked && !blocked && !formsDirty;
 }
 
+/** Waits for the first answer of the server and throws the reason when the link is not usable: what is sent next must pass this. */
+export async function requireUsableLink(status: ConnectionStatus): Promise<void> {
+  const reason = blockedReason(await status.known());
+  if (reason) throw new Error(reason);
+}
+
 /** The transport of a connected app, kept from sending while the link is not usable. */
 export function guardCoreSend(send: CoreSend, status: ConnectionStatus): CoreSend {
   return async (calls) => {
-    const reason = blockedReason(await status.known());
-    if (reason) throw new Error(reason);
+    await requireUsableLink(status);
     try {
       return await send(calls);
     } catch (e) {
