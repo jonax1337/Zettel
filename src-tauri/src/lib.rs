@@ -15,6 +15,7 @@ mod inbox;
 mod mail;
 mod ocr;
 mod paths;
+mod picked_files;
 #[cfg(test)]
 mod plugin_migrations_test;
 mod process;
@@ -95,6 +96,13 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
+        .manage(picked_files::PickedFiles::default())
+        .on_webview_event(|webview, event| {
+            // Files dropped on the window are registered here, in Rust, not from what the webview reports.
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                picked_files::files_dropped(webview, paths);
+            }
+        })
         .setup(|app| {
             reveal_main_window_after_timeout(app.handle().clone());
             fs_export::clear_pdf_previews(app.handle());
@@ -163,6 +171,7 @@ pub fn run() {
             core_server::core_server_info,
             core_server::unpair_core_server,
             core_upload::upload_to_server,
+            picked_files::pick_files,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
