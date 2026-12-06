@@ -51,11 +51,10 @@ pub async fn recognize_document_text(
     picked: State<'_, PickedFiles>,
     path: String,
 ) -> Result<RecognizedText, String> {
-    // A key store that cannot be read counts as paired: the stricter rule then applies.
-    let paired = core_server_address(app.clone())
-        .await
-        .map_or(true, |address| address.is_some());
-    if paired {
+    // Where the system has no text recognition, nothing of the file is read (`recognize` only checks
+    // that it exists), so no rule applies. A key store that cannot be read (Linux without Secret
+    // Service) would otherwise count as paired and refuse every dropped scan.
+    if SUPPORTED && paired(&app).await {
         let ctx = context(&app)?;
         let folders = [ctx.documents_root()?, downloads_dir(&app)?];
         if !readable_when_paired(Path::new(&path), &picked, &folders) {
@@ -63,6 +62,14 @@ pub async fn recognize_document_text(
         }
     }
     run_blocking(move || recognize(&path)).await
+}
+
+/// Whether the app is paired with a server; a key store that cannot be read counts as paired, so the
+/// stricter rule applies.
+async fn paired(app: &AppHandle) -> bool {
+    core_server_address(app.clone())
+        .await
+        .map_or(true, |address| address.is_some())
 }
 
 /// Recognizes the text of a file of the server, named by the path the core returned for it.
