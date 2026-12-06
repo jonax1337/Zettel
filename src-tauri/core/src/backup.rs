@@ -793,10 +793,15 @@ fn repoint_restored_documents(
     if !db.is_file() {
         return Ok(Vec::new());
     }
-    let conn = rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let mut conn = rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| format!("{}: {e}", db.display()))?;
+    // One transaction: every update fires the audit triggers, which take seconds for thousands of
+    // rows one by one, and a failure must not leave the rows half moved.
+    let tx = conn
+        .transaction()
         .map_err(|e| format!("{}: {e}", db.display()))?;
     let mut unreachable = Vec::new();
-    for stored in stored_documents(&conn)? {
+    for stored in stored_documents(&tx)? {
         let DocumentColumn {
             table,
             column,
@@ -805,7 +810,7 @@ fn repoint_restored_documents(
         } = stored.source;
         let current = match stored.restored_copy(documents_root, source_root, reach) {
             Some(copy) if copy != stored.path => {
-                conn.execute(
+                tx.execute(
                     &format!("UPDATE {table} SET {column} = ?1 WHERE rowid = ?2"),
                     rusqlite::params![path_string(&copy), stored.rowid],
                 )
@@ -825,6 +830,7 @@ fn repoint_restored_documents(
             });
         }
     }
+    tx.commit().map_err(|e| format!("{}: {e}", db.display()))?;
     Ok(unreachable)
 }
 

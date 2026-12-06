@@ -885,6 +885,33 @@ fn a_restore_names_each_document_it_could_not_bring_back() {
 }
 
 #[test]
+fn a_restore_that_cannot_point_every_row_at_its_copy_points_none_of_them() {
+    let root = TempDir::new("move-repoint-rollback");
+    let app = Machine::desktop(root.path())
+        .with_invoice("RE-2026-0001")
+        .with_invoice("RE-2026-0002");
+    app.connection()
+        .execute_batch(
+            "CREATE TRIGGER refuse_to_move BEFORE UPDATE OF pdf_path ON invoices
+             WHEN OLD.number = 'RE-2026-0002' BEGIN SELECT RAISE(ABORT, 'verweigert'); END",
+        )
+        .unwrap();
+    let before = app.invoices();
+    let server = Machine::server(root.path());
+
+    let outcome = server
+        .restore(&app.write_backup("manual.zip", None), None)
+        .unwrap();
+
+    assert_eq!(server.invoices(), before);
+    assert!(
+        matches!(&outcome.warnings[..], [warning] if warning.contains("verweigert")),
+        "{:?}",
+        outcome.warnings
+    );
+}
+
+#[test]
 fn a_backup_of_the_desktop_app_carries_a_logo_inside_its_documents_root_but_outside_its_folders() {
     let root = TempDir::new("move-logo-in-root");
     let app = Machine::desktop(root.path()).with_invoice("RE-2026-0001");
