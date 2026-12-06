@@ -246,6 +246,12 @@ describe("a receipt body", () => {
     expect(await drain(req)).toBe(false);
   });
 
+  it("is not taken when its file cannot be written", async () => {
+    const body = Object.assign(Readable.from([JPEG]), { headers: {}, complete: true }) as unknown as IncomingMessage;
+
+    await expect(receiveFile(body, join(state.dataDir, "missing-dir", "upload"))).rejects.toThrow("ENOENT");
+  });
+
   it("is drained only up to the limit", async () => {
     const body = Readable.from([Buffer.alloc(MAX_RECEIPT_BYTES), Buffer.alloc(1)]) as unknown as IncomingMessage;
 
