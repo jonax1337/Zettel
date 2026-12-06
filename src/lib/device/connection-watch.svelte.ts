@@ -15,6 +15,7 @@ export class ConnectionWatch implements ConnectionStatus {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private firstAnswer: Promise<void>;
   private firstAnswered!: () => void;
+  private readonly connectedListeners = new Set<() => void>();
 
   constructor(private readonly probe: () => Promise<ConnectionState>) {
     this.firstAnswer = new Promise((resolve) => (this.firstAnswered = resolve));
@@ -42,6 +43,22 @@ export class ConnectionWatch implements ConnectionStatus {
     return this.asking;
   }
 
+  /**
+   * Calls `listener` each time the link becomes usable, and now if it is, until the returned function
+   * is called.
+   */
+  onConnected(listener: () => void): () => void {
+    this.connectedListeners.add(listener);
+    if (this.view.state === "connected") listener();
+    return () => this.connectedListeners.delete(listener);
+  }
+
+  /** A state learned without asking (the server refused the change feed): shown at once. */
+  report(state: ConnectionState): void {
+    clearTimeout(this.timer);
+    this.show(state);
+  }
+
   /** Back in the window: ask again unless the state is one that waits for the user. */
   refreshIfPolling(): void {
     if (nextProbeDelay(this.view) !== null) void this.refresh();
@@ -49,13 +66,21 @@ export class ConnectionWatch implements ConnectionStatus {
 
   private async ask(): Promise<void> {
     clearTimeout(this.timer);
+    let state: ConnectionState;
     try {
-      this.view = await this.probe();
+      state = await this.probe();
     } catch (e) {
-      this.view = { state: "refused", message: errorMessage(e) };
+      state = { state: "refused", message: errorMessage(e) };
     }
+    this.show(state);
+  }
+
+  private show(state: ConnectionState): void {
+    const wasConnected = this.view.state === "connected";
+    this.view = state;
     this.firstAnswered();
-    const delay = nextProbeDelay(this.view);
+    if (state.state === "connected" && !wasConnected) for (const listener of [...this.connectedListeners]) listener();
+    const delay = nextProbeDelay(state);
     if (delay !== null) this.timer = setTimeout(() => void this.refresh(), delay);
   }
 }

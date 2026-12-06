@@ -15,8 +15,8 @@ import { tauriDriver } from "./driver-tauri";
 export function installDataSource(mode: ConnectionMode): void {
   if (mode === "connected") {
     useCoreTransport(guardCoreSend(sendCoreCalls, connectionWatch));
+    followServerChanges(connectionWatch).catch((e) => console.error("Following the server's changes failed", e));
     connectionWatch.start();
-    followServerChanges().catch((e) => console.error("Following the server's changes failed", e));
   } else {
     setDbDriver(tauriDriver);
   }

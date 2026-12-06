@@ -3,9 +3,9 @@
 //! `GET /api/core/events` and hands each answer's topics to the webview as the event
 //! `core-server-changes`; the pages reload what they show of them. A failed poll is tried again
 //! after a pause that grows up to a minute; a refusal (unknown or locked device) and unpairing end
-//! the loop. One loop runs at a time. After a refusal it starts again only once the server takes the
-//! device again (pairing, a core call that went through), and goes on from the cursor the last one
-//! ended with.
+//! the loop and hand the reason to the webview's connection watch. One loop runs at a time; the
+//! webview starts it again once the watch finds the link usable, and it goes on from the cursor the
+//! last one ended with.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,10 +15,12 @@ use serde::Serialize;
 use tauri::async_runtime::{self, JoinHandle};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-use crate::core_server::{Changes, CoreServer, PollFailure};
+use crate::core_server::{Changes, ConnectionState, CoreServer, PollFailure};
 
 /// The event the webview listens to (`src/lib/device/server-changes.ts`).
 const CHANGES_EVENT: &str = "core-server-changes";
+/// The connection state of a refused poll, for the webview's connection watch.
+const STATE_EVENT: &str = "core-server-state";
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 /// A server that answers at once again and again (it is closing, or misbehaves) is asked at most this often.
@@ -30,83 +32,52 @@ struct ChangesPayload {
     topics: Vec<String>,
 }
 
-/// Whether the loop that follows the paired server's changes runs, and the cursor the last one ended with.
+/// The loop that follows the paired server's changes, while it runs, and the cursor the last one ended with.
 #[derive(Default)]
 pub struct CoreEvents {
-    feed: Mutex<Feed>,
+    task: Mutex<Option<JoinHandle<()>>>,
     cursor: Arc<Mutex<Option<String>>>,
 }
 
-#[derive(Default)]
-enum Feed {
-    /// Nothing asked to follow the server: the app works locally.
-    #[default]
-    Unwatched,
-    Running(JoinHandle<()>),
-    /// The server refused the device, or the app was unpaired. Asking again would only collect failed
-    /// attempts at the server's limit, so the loop waits for a sign that the server takes the device
-    /// again: a pairing or a core call that went through (`resume`).
-    Halted,
-}
-
 impl CoreEvents {
-    /// Starts the loop `spawn` gives unless one runs already (a reloaded webview asks again) or the
-    /// server refused it.
+    /// Starts the loop `spawn` gives unless one runs already.
     pub(crate) fn start(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
-        let mut feed = self.feed();
-        match &*feed {
-            Feed::Halted => {}
-            Feed::Running(task) if !task.inner().is_finished() => {}
-            _ => *feed = Feed::Running(spawn()),
+        let mut task = self.task();
+        if task
+            .as_ref()
+            .is_some_and(|task| !task.inner().is_finished())
+        {
+            return;
         }
+        *task = Some(spawn());
     }
 
-    /// Starts a halted loop again; does nothing while one runs or when nothing asked to follow.
-    fn resume(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
-        let mut feed = self.feed();
-        if matches!(*feed, Feed::Halted) {
-            *feed = Feed::Running(spawn());
-        }
-    }
-
-    /// The loop ended on a refusal.
-    fn halt(&self) {
-        let mut feed = self.feed();
-        if matches!(*feed, Feed::Running(_)) {
-            *feed = Feed::Halted;
-        }
-    }
-
-    /// Ends the loop on unpairing; pairing again resumes it.
+    /// Ends the loop on unpairing.
     pub(crate) fn stop(&self) {
-        let mut feed = self.feed();
-        if let Feed::Running(task) = &*feed {
+        if let Some(task) = self.task().take() {
             task.abort();
-            *feed = Feed::Halted;
         }
     }
 
-    fn feed(&self) -> MutexGuard<'_, Feed> {
-        self.feed.lock().unwrap_or_else(PoisonError::into_inner)
+    fn task(&self) -> MutexGuard<'_, Option<JoinHandle<()>>> {
+        self.task.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[cfg(test)]
     pub(crate) fn is_running(&self) -> bool {
-        matches!(&*self.feed(), Feed::Running(task) if !task.inner().is_finished())
+        self.task()
+            .as_ref()
+            .is_some_and(|task| !task.inner().is_finished())
     }
 }
 
-/// Follows the paired server's changes until it refuses or the app is unpaired. Each poll takes the
-/// pairing as it is then, so after pairing anew it follows the new server.
+/// Follows the paired server's changes until it refuses or the app is unpaired. The webview asks for
+/// it each time its connection watch finds the link usable (`src/lib/device/server-changes.ts`), and
+/// only then: a locked or unknown device would collect failed attempts at the server's limit with
+/// every poll. Each poll takes the pairing as it is then.
 #[tauri::command]
 pub fn watch_core_server<R: Runtime>(app: AppHandle<R>, events: State<'_, CoreEvents>) {
     events.start(|| spawn_follow(app));
-}
-
-/// After a pairing or a core call that went through: follows the server again if it had refused.
-pub(crate) fn resume_following<R: Runtime>(app: &AppHandle<R>) {
-    app.state::<CoreEvents>()
-        .resume(|| spawn_follow(app.clone()));
 }
 
 fn spawn_follow<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
@@ -116,10 +87,9 @@ fn spawn_follow<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
             async move {
                 let server = app.state::<CoreServer>();
                 // Not paired (any more), or no key store: nothing to follow.
-                let client = server
-                    .client(&app)
-                    .await
-                    .map_err(|_| PollFailure::Refused)?;
+                let client = server.client(&app).await.map_err(|message| {
+                    PollFailure::Refused(ConnectionState::without_client(message))
+                })?;
                 client.changes(after.as_deref()).await
             }
         };
@@ -128,9 +98,12 @@ fn spawn_follow<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
                 eprintln!("[core-events] could not hand changes to the webview: {e}");
             }
         };
-        let events = app.state::<CoreEvents>();
-        follow(&events.cursor, poll, emit, &Tokio).await;
-        events.halt();
+        let cursor = app.state::<CoreEvents>().cursor.clone();
+        let refused = follow(&cursor, poll, emit, &Tokio).await;
+        // The sidebar shows "gesperrt" (or why else) at once, without asking the server again.
+        if let Err(e) = app.emit(STATE_EVENT, &refused) {
+            eprintln!("[core-events] could not hand the connection state to the webview: {e}");
+        }
     })
 }
 
@@ -152,7 +125,7 @@ impl Clock for Tokio {
     }
 }
 
-/// Polls until the server refuses. Hands on the topics of each answer that has any and carries its
+/// Polls until the server refuses, and returns why. Hands on the topics of each answer that has any and carries its
 /// cursor to the next poll. After a failure it waits (`retry_delay`, or as long as a busy server
 /// asks) and tries again with the same cursor, so changes made meanwhile still arrive; an answer is
 /// followed by the next poll at most once a second (`MIN_POLL_INTERVAL`). Starts from `cursor` and
@@ -162,7 +135,8 @@ async fn follow<P, PF>(
     mut poll: P,
     emit: impl Fn(Vec<String>),
     clock: &impl Clock,
-) where
+) -> ConnectionState
+where
     P: FnMut(Option<String>) -> PF,
     PF: Future<Output = Result<Changes, PollFailure>>,
 {
@@ -182,9 +156,9 @@ async fn follow<P, PF>(
                     clock.sleep(MIN_POLL_INTERVAL - took).await;
                 }
             }
-            Err(PollFailure::Refused) => {
+            Err(PollFailure::Refused(state)) => {
                 *cursor.lock().unwrap_or_else(PoisonError::into_inner) = after;
-                return;
+                return state;
             }
             // A busy server says how long; within the bounds of our own pauses, so neither none nor hours.
             Err(PollFailure::RetryAfter(wait)) => {
@@ -222,12 +196,23 @@ mod tests {
         })
     }
 
+    fn refused() -> Result<Changes, PollFailure> {
+        Err(PollFailure::Refused(locked()))
+    }
+
+    fn locked() -> ConnectionState {
+        ConnectionState::Locked {
+            message: "gesperrt".to_owned(),
+        }
+    }
+
     /// What the loop did with the answers: the cursors it polled with, what it emitted, how long it waited.
     #[derive(Default)]
     struct Run {
         afters: Vec<Option<String>>,
         emitted: Vec<Vec<String>>,
         waits: Vec<Duration>,
+        refused: Option<ConnectionState>,
     }
 
     /// How long a poll takes that the server holds until its time is up.
@@ -272,7 +257,7 @@ mod tests {
             now: Cell::new(Instant::now()),
             waits: RefCell::default(),
         };
-        async_runtime::block_on(follow(
+        let refused = async_runtime::block_on(follow(
             cursor,
             |after| {
                 afters.borrow_mut().push(after);
@@ -290,6 +275,7 @@ mod tests {
             afters: afters.into_inner(),
             emitted: emitted.into_inner(),
             waits: clock.waits.into_inner(),
+            refused: Some(refused),
         }
     }
 
@@ -299,7 +285,7 @@ mod tests {
             changes("s.0", &[]),
             changes("s.1", &["invoices"]),
             changes("s.3", &["inbox", "time"]),
-            Err(PollFailure::Refused),
+            refused(),
         ]);
 
         assert_eq!(
@@ -323,10 +309,11 @@ mod tests {
 
     #[test]
     fn a_refusal_ends_the_loop_at_once() {
-        let run = run(vec![Err(PollFailure::Refused)]);
+        let run = run(vec![refused()]);
 
         assert_eq!(run.afters, vec![None]);
         assert!(run.emitted.is_empty() && run.waits.is_empty());
+        assert_eq!(run.refused, Some(locked()));
     }
 
     #[test]
@@ -339,7 +326,7 @@ mod tests {
             changes("s.2", &["customers"]),
             Err(PollFailure::Failed),
             Err(PollFailure::RetryAfter(Duration::from_secs(7))),
-            Err(PollFailure::Refused),
+            refused(),
         ]);
 
         let secs = |s| Duration::from_secs(s);
@@ -354,7 +341,7 @@ mod tests {
             Err(PollFailure::RetryAfter(Duration::ZERO)),
             Err(PollFailure::RetryAfter(Duration::from_secs(3600))),
             Err(PollFailure::Failed),
-            Err(PollFailure::Refused),
+            refused(),
         ]);
 
         let secs = Duration::from_secs;
@@ -371,7 +358,7 @@ mod tests {
                 changes("s.0", &[]),
                 changes("s.0", &[]),
                 changes("s.1", &["time"]),
-                Err(PollFailure::Refused),
+                refused(),
             ],
         );
 
@@ -383,17 +370,10 @@ mod tests {
         let cursor = Mutex::default();
         run_from(
             &cursor,
-            vec![
-                changes("s.0", &[]),
-                changes("s.2", &["time"]),
-                Err(PollFailure::Refused),
-            ],
+            vec![changes("s.0", &[]), changes("s.2", &["time"]), refused()],
         );
 
-        let again = run_from(
-            &cursor,
-            vec![changes("s.5", &["invoices"]), Err(PollFailure::Refused)],
-        );
+        let again = run_from(&cursor, vec![changes("s.5", &["invoices"]), refused()]);
 
         assert_eq!(
             again.afters,
@@ -425,7 +405,6 @@ mod tests {
 
         events.start(|| counting(&started, future::pending()));
         events.start(|| counting(&started, future::pending()));
-        events.resume(|| counting(&started, future::pending()));
 
         assert_eq!(started.load(Ordering::SeqCst), 1);
         events.stop();
@@ -433,10 +412,12 @@ mod tests {
 
     /// The task of the running loop, to see when it has ended.
     fn running_task(events: &CoreEvents) -> tokio::task::AbortHandle {
-        match &*events.feed() {
-            Feed::Running(task) => task.inner().abort_handle(),
-            _ => panic!("no loop runs"),
-        }
+        events
+            .task()
+            .as_ref()
+            .expect("a loop runs")
+            .inner()
+            .abort_handle()
     }
 
     fn until_ended(task: &tokio::task::AbortHandle) {
@@ -448,51 +429,19 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_loop_starts_again_only_once_the_server_takes_the_device_again() {
+    fn unpairing_stops_the_loop() {
         let events = CoreEvents::default();
-        let started = AtomicUsize::new(0);
-        events.start(|| counting(&started, async {}));
-        until_ended(&running_task(&events));
-        events.halt();
-
-        events.start(|| counting(&started, future::pending()));
-        assert_eq!(started.load(Ordering::SeqCst), 1);
-
-        events.resume(|| counting(&started, future::pending()));
-        assert_eq!(started.load(Ordering::SeqCst), 2);
-        events.stop();
-    }
-
-    #[test]
-    fn unpairing_stops_the_loop_until_pairing_resumes_it() {
-        let events = CoreEvents::default();
-        let started = AtomicUsize::new(0);
-        events.start(|| counting(&started, future::pending()));
+        events.start(|| async_runtime::spawn(future::pending()));
         let task = running_task(&events);
 
         events.stop();
+
         until_ended(&task);
-        events.start(|| counting(&started, future::pending()));
-        assert_eq!(started.load(Ordering::SeqCst), 1);
-
-        events.resume(|| counting(&started, future::pending()));
-        assert_eq!(started.load(Ordering::SeqCst), 2);
-        events.stop();
+        assert!(!events.is_running());
     }
 
     #[test]
-    fn working_locally_nothing_resumes_a_loop() {
-        let events = CoreEvents::default();
-        let started = AtomicUsize::new(0);
-
-        events.stop();
-        events.resume(|| counting(&started, future::pending()));
-
-        assert_eq!(started.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn a_loop_that_ended_without_a_refusal_is_started_again() {
+    fn a_loop_that_ended_is_started_again() {
         let events = CoreEvents::default();
         let started = AtomicUsize::new(0);
         events.start(|| counting(&started, async {}));

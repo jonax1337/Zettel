@@ -36,21 +36,39 @@ describe("server changes", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("are followed by listening to Rust's event before asking it to watch the server", async () => {
+  it("are followed once the link is usable, listening to Rust's events before asking it to watch", async () => {
     const handler = vi.fn();
     stops.push(onServerChanges(handler));
-    let emit: (event: { payload: { topics: string[] } }) => void = () => {};
-    listen.mockImplementation(async (_name: string, callback: typeof emit) => {
-      emit = callback;
-      expect(invoke).not.toHaveBeenCalled();
+    const emitters = new Map<string, (event: { payload: unknown }) => void>();
+    listen.mockImplementation(async (name: string, callback: (event: { payload: unknown }) => void) => {
+      emitters.set(name, callback);
       return () => {};
     });
+    invoke.mockResolvedValue(undefined);
+    let connected = () => {};
+    const link = { onConnected: vi.fn((listener: () => void) => ((connected = listener), () => {})), report: vi.fn() };
 
-    await followServerChanges();
-    emit({ payload: { topics: ["invoices"] } });
+    await followServerChanges(link);
+    expect(invoke).not.toHaveBeenCalled();
+    connected();
+    emitters.get("core-server-changes")!({ payload: { topics: ["invoices"] } });
 
-    expect(listen).toHaveBeenCalledWith("core-server-changes", expect.any(Function));
     expect(invoke).toHaveBeenCalledWith("watch_core_server");
     expect(handler).toHaveBeenCalledWith(new Set(["invoices"]));
+  });
+
+  it("hand the reason a refused feed ended to the connection watch", async () => {
+    const emitters = new Map<string, (event: { payload: unknown }) => void>();
+    listen.mockImplementation(async (name: string, callback: (event: { payload: unknown }) => void) => {
+      emitters.set(name, callback);
+      return () => {};
+    });
+    const link = { onConnected: vi.fn(() => () => {}), report: vi.fn() };
+    const locked = { state: "locked", message: "Diese Desktop-App ist am Zettel Server gesperrt." };
+
+    await followServerChanges(link);
+    emitters.get("core-server-state")!({ payload: locked });
+
+    expect(link.report).toHaveBeenCalledWith(locked);
   });
 });

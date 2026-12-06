@@ -18,7 +18,7 @@ use url::Url;
 use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, PairingTarget};
 use zettel_client::tls::{self, CertificateProblem};
 
-use crate::core_events::{resume_following, CoreEvents};
+use crate::core_events::CoreEvents;
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -187,6 +187,11 @@ pub enum ConnectionState {
 }
 
 impl ConnectionState {
+    /// The state when there is no client to ask with: no pairing, or no key store.
+    pub(crate) fn without_client(message: String) -> Self {
+        Self::failed(message.into())
+    }
+
     /// Sorts a failed request by what the app does about it.
     fn failed(Failure { message, status }: Failure) -> Self {
         let unpaired = [NOT_PAIRED, UNREADABLE_PAIRING, UNKNOWN_DEVICE, NOT_PINNED];
@@ -281,8 +286,8 @@ pub(crate) struct Changes {
 pub(crate) enum PollFailure {
     /// The server will not answer this app's polls: the device is unknown or locked, or the server has
     /// no feed for it (an older server, companion mode). Asking again would only count as failed
-    /// attempts against this computer's address.
-    Refused,
+    /// attempts against this computer's address. The state says why, as the connection state would.
+    Refused(ConnectionState),
     /// The server is busy and names when to come back.
     RetryAfter(Duration),
     /// No answer, or not one of Zettel's; worth trying again.
@@ -311,10 +316,7 @@ pub async fn core_calls<R: Runtime>(
     server: State<'_, CoreServer>,
     calls: Vec<Value>,
 ) -> Result<Vec<Value>, String> {
-    let results = server.client(&app).await?.calls(calls).await?;
-    // The server takes the device (again): a feed it had refused may follow it once more.
-    resume_following(&app);
-    Ok(results)
+    server.client(&app).await?.calls(calls).await
 }
 
 /// Pairs the app with the server of a pairing link, as a device of the role "desktop", and keeps the
@@ -328,9 +330,7 @@ pub async fn pair_core_server<R: Runtime>(
 ) -> Result<ServerInfo, String> {
     let store = KeyStore::of(&app);
     let version = app.package_info().version.to_string();
-    let info = pair_and_keep(&server, store, version, &link, &device_name).await?;
-    resume_following(&app);
-    Ok(info)
+    pair_and_keep(&server, store, version, &link, &device_name).await
 }
 
 /// A malformed link is refused before the key store is touched. Without a key store there is
@@ -794,7 +794,7 @@ impl CoreClient {
             .map_err(|_| PollFailure::Failed)?;
         let status = response.status();
         if !status.is_success() {
-            return Err(poll_failure(status, retry_after(&response)));
+            return Err(poll_failure(response).await);
         }
         let body = body(response, SHORT_BODY_BYTES, &INFO)
             .await
@@ -805,15 +805,24 @@ impl CoreClient {
 
 /// A refusal does not change by asking again; a busy server says when to come back. A 408 is a proxy
 /// in between that gave up waiting for the held poll: asking again is right.
-fn poll_failure(status: StatusCode, retry_after: Option<Duration>) -> PollFailure {
+async fn poll_failure(response: Response) -> PollFailure {
+    let status = response.status();
     let busy = matches!(
         status,
         StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
     );
     let timed_out = status == StatusCode::REQUEST_TIMEOUT;
-    match retry_after {
+    match retry_after(&response) {
         Some(wait) if busy => PollFailure::RetryAfter(wait),
-        _ if status.is_client_error() && !busy && !timed_out => PollFailure::Refused,
+        _ if status.is_client_error() && !busy && !timed_out => {
+            let body = body(response, SHORT_BODY_BYTES, &INFO)
+                .await
+                .unwrap_or_default();
+            PollFailure::Refused(ConnectionState::failed(Failure {
+                message: refusal(status, &body),
+                status: Some(status),
+            }))
+        }
         _ => PollFailure::Failed,
     }
 }
@@ -2035,8 +2044,31 @@ mod tests {
             "409 Conflict",
         ] {
             let (pairing, _) = serve(json_response(status, "{}"));
-            assert_eq!(poll(&pairing, None), Err(PollFailure::Refused), "{status}");
+            assert!(
+                matches!(poll(&pairing, None), Err(PollFailure::Refused(_))),
+                "{status}"
+            );
         }
+    }
+
+    #[test]
+    fn a_refused_poll_says_why_as_the_connection_state_would() {
+        let locked = r#"{"error":{"code":"DEVICE_LOCKED","message":"Dieses Gerät ist gesperrt."}}"#;
+        let (pairing, _) = serve(json_response("401 Unauthorized", locked));
+        assert_eq!(
+            poll(&pairing, None),
+            Err(PollFailure::Refused(ConnectionState::Locked {
+                message: LOCKED.to_owned()
+            }))
+        );
+
+        let (pairing, _) = serve(json_response("401 Unauthorized", "{}"));
+        assert_eq!(
+            poll(&pairing, None),
+            Err(PollFailure::Refused(ConnectionState::Unpaired {
+                message: UNKNOWN_DEVICE.to_owned()
+            }))
+        );
     }
 
     #[test]

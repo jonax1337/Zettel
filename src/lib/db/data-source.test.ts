@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
 const load = vi.hoisted(() => vi.fn());
-const watch = vi.hoisted(() => ({ start: vi.fn(), known: vi.fn(), requestFailed: vi.fn() }));
+const watch = vi.hoisted(() => ({ start: vi.fn(), known: vi.fn(), requestFailed: vi.fn(), onConnected: vi.fn(), report: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load } }));
@@ -25,6 +25,7 @@ describe("installDataSource", () => {
     watch.start.mockReset();
     watch.known.mockReset();
     watch.requestFailed.mockReset();
+    watch.onConnected.mockReset();
   });
 
   it("connected, sends core calls through Rust and installs no database driver", async () => {
@@ -35,12 +36,12 @@ describe("installDataSource", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
-  it("connected, follows what other devices change on the server", async () => {
+  it("connected, follows what other devices change on the server while the link is usable", async () => {
     listen.mockResolvedValue(() => {});
 
     installDataSource("connected");
 
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("watch_core_server"));
+    await vi.waitFor(() => expect(watch.onConnected).toHaveBeenCalledOnce());
   });
 
   describe("connected, with a wrapped core write", () => {

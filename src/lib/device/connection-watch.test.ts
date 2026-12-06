@@ -124,4 +124,48 @@ describe("ConnectionWatch", () => {
 
     expect(watch.view).toEqual({ state: "refused", message: "IPC kaputt" });
   });
+
+  it("tells who waits for a usable link each time it becomes usable, and only then", async () => {
+    const probe = vi.fn().mockResolvedValueOnce(UNREACHABLE).mockResolvedValue(CONNECTED);
+    const watch = new ConnectionWatch(probe);
+    const connected = vi.fn();
+    watch.onConnected(connected);
+
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(connected).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(connected).toHaveBeenCalledOnce();
+
+    watch.report(LOCKED);
+    await watch.refresh();
+    expect(connected).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells a listener that comes when the link is usable at once", async () => {
+    const watch = new ConnectionWatch(vi.fn().mockResolvedValue(CONNECTED));
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const connected = vi.fn();
+
+    watch.onConnected(connected);
+
+    expect(connected).toHaveBeenCalledOnce();
+  });
+
+  it("shows a reported state at once and, for a locked device, stops asking", async () => {
+    const probe = vi.fn().mockResolvedValue(CONNECTED);
+    const watch = new ConnectionWatch(probe);
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    watch.report(LOCKED);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(watch.view).toEqual(LOCKED);
+    expect(probe).toHaveBeenCalledOnce();
+  });
 });
+

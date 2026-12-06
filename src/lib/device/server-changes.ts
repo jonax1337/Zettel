@@ -6,9 +6,12 @@
 import { listen } from "@tauri-apps/api/event";
 import type { ChangeTopic } from "$lib/core/change-topics";
 import { device } from "./commands";
+import type { ConnectionWatch } from "./connection-watch.svelte";
+import type { ConnectionState } from "./core-server";
 
-/** The event `core_events.rs` emits. */
+/** The events `core_events.rs` emits: the topics of a report, and why the server refused the feed. */
 const CHANGES_EVENT = "core-server-changes";
+const STATE_EVENT = "core-server-state";
 
 type Handler = (topics: ReadonlySet<ChangeTopic>) => void;
 
@@ -34,10 +37,17 @@ export function deliverServerChanges(topics: readonly ChangeTopic[]): void {
 }
 
 /**
- * Starts following the paired server's changes; once, when the app starts connected. After the server
- * refused the device, Rust starts again by itself once a pairing or a core call goes through.
+ * Follows the paired server's changes while the link is usable; called once, when the app starts
+ * connected. Rust's loop starts each time the watch finds the link usable and ends when the server
+ * refuses it, handing the reason to the watch, so a locked device shows as such at once and is not
+ * asked again until it is unlocked.
  */
-export async function followServerChanges(): Promise<void> {
-  await listen<{ topics: ChangeTopic[] }>(CHANGES_EVENT, (event) => deliverServerChanges(event.payload.topics));
-  await device.call("watch_core_server");
+export async function followServerChanges(link: Pick<ConnectionWatch, "onConnected" | "report">): Promise<void> {
+  await Promise.all([
+    listen<{ topics: ChangeTopic[] }>(CHANGES_EVENT, (event) => deliverServerChanges(event.payload.topics)),
+    listen<ConnectionState>(STATE_EVENT, (event) => link.report(event.payload)),
+  ]);
+  link.onConnected(() => {
+    device.call("watch_core_server").catch((e) => console.error("Following the server's changes failed", e));
+  });
 }
