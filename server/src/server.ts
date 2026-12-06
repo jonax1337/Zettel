@@ -11,6 +11,7 @@ import { version } from "../package.json";
 import { guessNetworkAddress } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
+import { CHANGE_HOLD_MS, ChangeFeed, publishWrites } from "./changes";
 import { useHostProcess } from "./core-host";
 import { prepareDataDir, type DesktopFiles } from "./data-dir";
 import { DeviceStore } from "./devices";
@@ -47,6 +48,8 @@ export type ServerOptions = {
   log: Log;
   /** The clock for code validity, failure windows and "zuletzt gesehen"; the tests move it. */
   now?: () => number;
+  /** How long a poll for changes waits when nothing changed (`CHANGE_HOLD_MS`); the tests shorten it. */
+  changeHoldMs?: number;
 };
 
 export type RunningServer = {
@@ -222,8 +225,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let hostProcess: HostProcess | null = null;
   try {
     const pairing = { address: "", fingerprint: null as string | null };
+    const changes = new ChangeFeed();
     const ctx: ApiContext = {
-      core: desktop ? desktopCallQueue(db) : createCallQueue(db),
+      core: publishWrites(desktop ? desktopCallQueue(db) : createCallQueue(db), () => db, changes),
       uploads: { dir: dir.uploads, inFlight: new Set() },
       devices: DeviceStore.open(join(dir.state, "devices.json")),
       codes: new PairingCodes(),
@@ -234,6 +238,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       pairing,
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
+      changes,
+      changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
     };
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
@@ -264,6 +270,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       address: pairing.address,
       fingerprint: listener.fingerprint,
       async close() {
+        // A waiting poll would hold server.close() until its time is up.
+        changes.release();
         await admin.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         useHostProcess(null);

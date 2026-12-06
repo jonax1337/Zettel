@@ -2,11 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
+import type { ChangeFeed } from "./changes";
 import { coreCalls } from "./core-calls";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
-import { applyOp, uploadReceipt, type ReceiptUploads } from "./mobile-write";
+import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
@@ -35,6 +36,10 @@ export type ApiContext = {
   clientAddress: (req: IncomingMessage) => string;
   /** Companion mode (plan 3.6): the desktop app on this machine works on the database itself, so none connects. */
   companion: boolean;
+  /** What changed, for the connected desktop apps (plan 5.10). */
+  changes: ChangeFeed;
+  /** How long a poll for changes waits when nothing changed. */
+  changeHoldMs: number;
 };
 
 /** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
@@ -45,6 +50,9 @@ type Route = { method: string; path: RegExp; access: Access; handle: (call: Call
 const DESKTOP: readonly Role[] = ["desktop"];
 /** The Mobile API: for the phone, and a desktop app may read the same. */
 const MOBILE: readonly Role[] = ["phone", "desktop"];
+
+const companionMode = () =>
+  error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.");
 
 const tooManyAttempts = (wait: number) =>
   error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
@@ -162,9 +170,15 @@ const ROUTES: Route[] = [
     path: /^\/api\/core\/calls$/,
     access: DESKTOP,
     handle: async ({ ctx, req }) =>
-      ctx.companion
-        ? error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.")
-        : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version),
+      ctx.companion ? companionMode() : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version, ctx.changes),
+  },
+  {
+    method: "GET",
+    path: /^\/api\/core\/events$/,
+    access: DESKTOP,
+    // Long polling: the answer waits until something changed after the cursor `after`, at most changeHoldMs.
+    handle: async ({ ctx, query }) =>
+      ctx.companion ? companionMode() : { status: 200, body: await ctx.changes.next(query.get("after"), ctx.changeHoldMs) },
   },
   { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },
@@ -178,7 +192,12 @@ const ROUTES: Route[] = [
     method: "POST",
     path: /^\/api\/v1\/receipts$/,
     access: MOBILE,
-    handle: ({ ctx, req, device, query }) => uploadReceipt(ctx.core, ctx.uploads, device!, req, query),
+    handle: async ({ ctx, req, device, query }) => {
+      const reply = await uploadReceipt(ctx.core, ctx.uploads, device!, req, query);
+      // The Eingang folder is no table: the feed hears of a new receipt here.
+      if (isApplied(reply)) ctx.changes.publish(["inbox"]);
+      return reply;
+    },
   },
 ];
 
