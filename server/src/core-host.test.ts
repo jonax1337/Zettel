@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import hostCommands from "$lib/host-commands.json";
-import { checkedPayload, HOST_NAME_ARGS, HOST_PATH_ARGS, HOST_VALUE_ARGS, refusedArgument, rootsOf } from "./core-host";
+import { checkedPayload, HOST_NAME_ARGS, isWin32Ambiguous, HOST_PATH_ARGS, HOST_VALUE_ARGS, refusedArgument, rootsOf } from "./core-host";
 
 let base: string;
 let documents: string;
@@ -98,6 +98,14 @@ describe("host arguments on the server", () => {
 
     for (const path of ambiguous) expect(refusedArgument("srcPath", path, roots), path).toMatch(outside);
     expect(refusedArgument("srcPath", `${documents}\\Rechnungen\\RE-1.pdf`, roots)).toBeNull();
+  });
+
+  it("tell the names Win32 opens differently, on every platform", () => {
+    const ambiguous = ["C:\\Zettel\\Link.\\a.pdf", "C:\\Zettel\\Link \\a.pdf", "C:\\Zettel\\a.pdf:s", "C:\\Zettel\\nul", "C:\\Zettel\\Aux.pdf", "C:\\Zettel\\com1 .txt", "\\\\nas\\share\\a.pdf", "\\\\?\\C:\\a.pdf", "\\Zettel\\a.pdf", "C:a.pdf"];
+    const plain = ["C:\\Zettel\\Rechnungen\\RE-2026-0001.pdf", "D:/Zettel/Eingang/Handy 2026-12-06 10-00-00.jpg", "C:\\Zettel\\console.pdf", "C:\\Zettel\\..Rechnung.pdf"];
+
+    for (const path of ambiguous) expect(isWin32Ambiguous(path), path).toBe(true);
+    for (const path of plain) expect(isWin32Ambiguous(path), path).toBe(false);
   });
 
   it("leave out a previous PDF path outside the data set instead of refusing the command", () => {

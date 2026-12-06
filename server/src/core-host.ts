@@ -85,7 +85,7 @@ const WIN32_DEVICE = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?
  * `NUL` as a device, and resolves a path without drive letter (`\\server\share`, `\\?\…`, `\x`) in
  * its own way. Such a name never comes from the data set, whose files Zettel names itself.
  */
-function isWin32Ambiguous(path: string): boolean {
+export function isWin32Ambiguous(path: string): boolean {
   if (!/^[a-z]:[\\/]/i.test(path) || path.includes(":", 2)) return true;
   return path
     .slice(3)
