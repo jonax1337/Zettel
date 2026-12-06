@@ -5,9 +5,10 @@ const mocks = vi.hoisted(() => ({
   openPath: vi.fn<(path: string) => Promise<void>>(async () => {}),
   revealItemInDir: vi.fn<(path: string) => Promise<void>>(async () => {}),
   known: vi.fn<() => Promise<ConnectionView>>(),
+  requestFailed: vi.fn<() => void>(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
-vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: { known: mocks.known } }));
+vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: { known: mocks.known, requestFailed: mocks.requestFailed } }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: mocks.openPath, revealItemInDir: mocks.revealItemInDir, openUrl: vi.fn() }));
 
 import { useCoreTransport } from "$lib/core/transport";
@@ -61,6 +62,7 @@ const CONNECTED: ConnectionView = { state: "connected", info: { address: "https:
 beforeEach(() => {
   mocks.known.mockReset();
   mocks.known.mockResolvedValue(CONNECTED);
+  mocks.requestFailed.mockReset();
   mocks.invoke.mockReset();
   mocks.invoke.mockImplementation(async (command) => {
     if (command === "download_server_file" || command === "download_server_preview") return COPY;
@@ -160,6 +162,14 @@ describe("connected to a server", () => {
     ]);
   });
 
+  it("has the watch ask the server why when a request fails, and passes the error on", async () => {
+    connect();
+    mocks.invoke.mockRejectedValueOnce("Der Zettel Server ist nicht erreichbar.");
+
+    await expect(openStoredFile(SERVER_PDF)).rejects.toBe("Der Zettel Server ist nicht erreichbar.");
+    expect(mocks.requestFailed).toHaveBeenCalledTimes(1);
+  });
+
   it("opens no viewer for a preview it could not download", async () => {
     connect();
     mocks.invoke.mockRejectedValueOnce("Der Zettel Server ist nicht erreichbar.");
@@ -216,6 +226,15 @@ describe("connected, while the link to the server is not usable", () => {
       expect(commandsInvoked()).toEqual([]);
     },
   );
+
+  it("does not ask the watch about a request it never sent", async () => {
+    connect();
+    mocks.known.mockResolvedValue(PROBLEMS[0]);
+
+    await expect(openStoredFile(SERVER_PDF)).rejects.toThrow(NOTHING_SENT);
+
+    expect(mocks.requestFailed).not.toHaveBeenCalled();
+  });
 
   it("waits for the first answer of the link before it asks", async () => {
     connect();

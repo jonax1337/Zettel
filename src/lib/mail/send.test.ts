@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("$lib/device/connection-watch.svelte", () => ({
-  connectionWatch: { known: async () => ({ state: "connected", info: { address: "https://zettel.example.test" } }) },
+  connectionWatch: { known: async () => ({ state: "connected", info: { address: "https://zettel.example.test" } }), requestFailed: () => undefined },
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: mocks.openUrl,
