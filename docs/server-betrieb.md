@@ -1,12 +1,12 @@
 # Zettel Server betreiben
 
-Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du selbst betreibst: einem PC, einem NAS, einem kleinen Server zu Hause oder einem gemieteten Server. Mit ihm spricht die Handy-App. Später kann auch die Desktop-App seine Daten nutzen, statt eigene zu führen. Es gibt keinen Dienst des Herstellers: Wer keinen Server betreibt, hat keinen, und die Desktop-App läuft wie bisher allein.
+Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du selbst betreibst: einem PC, einem NAS, einem kleinen Server zu Hause oder einem gemieteten Server. Mit ihm spricht die Handy-App (sie folgt, siehe unten). Später kann auch die Desktop-App seine Daten nutzen, statt eigene zu führen. Es gibt keinen Dienst des Herstellers: Wer keinen Server betreibt, hat keinen, und die Desktop-App läuft wie bisher allein.
 
 Stand dieser Fassung (Release 0.30):
 
 - Der Server hat einen Mandanten, keine Sandbox.
 - Er erzeugt keine PDFs und macht keine automatischen Backups. Beides kommt mit dem Umbau der Desktop-App zum Client (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)).
-- Das Handy kann damit Übersicht, Kunden, Rechnungen und Zeiten lesen, Zeiten erfassen und Belege fotografieren.
+- Die Schnittstelle für die Handy-App ist fertig: Übersicht, Kunden, Rechnungen und Zeiten lesen, Zeiten erfassen, Belege hochladen. Die Handy-App selbst folgt mit einem der nächsten Releases ([`server-und-mobile.md`](./server-und-mobile.md), Phase 4).
 - Der **Begleitbetrieb** auf den Dateien einer vorhandenen Desktop-App ist eine **Vorschau** (unten).
 
 ## Herunterladen
@@ -39,14 +39,14 @@ Server und Desktop-App müssen aus demselben Release stammen, sobald sie dieselb
 zettel-server serve --data <Datenverzeichnis>
 ```
 
-Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt ein eigenes TLS-Zertifikat. Er hört auf allen Netzwerkadressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token.
+Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt (außer mit `--behind-proxy`) ein eigenes TLS-Zertifikat. Er hört auf allen IPv4-Adressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token.
 
 | Option | Bedeutung |
 |---|---|
 | `--port <Port>` | Port für Geräte, Vorgabe 8420 |
-| `--listen <Adresse>` | nur auf dieser Adresse hören, Vorgabe `0.0.0.0` (alle) |
+| `--listen <Adresse>` | nur auf dieser Adresse hören, Vorgabe `0.0.0.0` (alle IPv4-Adressen) |
 | `--public-url https://<Adresse>:<Port>` | die Adresse, die Geräte benutzen; sonst rät der Server sie (siehe Heimnetz) |
-| `--behind-proxy` | HTTP nur auf `127.0.0.1` für einen Reverse Proxy, verlangt `--public-url` |
+| `--behind-proxy` | HTTP nur auf `127.0.0.1` für einen Reverse Proxy, verlangt `--public-url`, schließt `--listen` aus |
 | `--admin-port <Port>` | Port der Verwaltung auf `127.0.0.1`, Vorgabe 8421 |
 | `--zettel-host <Pfad>` | `zettel-host` an anderer Stelle |
 | `--db <Datei> --documents <Ordner>` | Begleitbetrieb (Vorschau), siehe unten |
@@ -79,7 +79,7 @@ zettel-server pair --data <Datenverzeichnis>
 
 - **Was erscheint:** ein QR-Code mit Adresse, Einmal-Code und Fingerabdruck des Zertifikats, darunter dasselbe als Text.
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
-- **Koppeln:** Die Handy-App scannt den QR-Code. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
+- **Koppeln:** Die Handy-App scannt den QR-Code, sobald es sie gibt. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
 - **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen.
 
 Gekoppelte Geräte anzeigen und ein verlorenes Gerät sperren (sein Token gilt dann sofort nicht mehr):
@@ -174,7 +174,8 @@ docker run -d --name zettel --restart unless-stopped \
   serve --data /data --public-url https://<Adresse des Hosts>:8420
 ```
 
-- **Adresse:** Im Container sieht der Server nur die Adresse des Containers. `--public-url` mit der Adresse, unter der Geräte den Host erreichen, ist deshalb Pflicht.
+- **Adresse:** Im Container sieht der Server nur die Adresse des Containers. `--public-url` mit der Adresse, unter der Geräte den Host erreichen, ist deshalb nötig: Sonst steht im QR-Code die interne Adresse des Containers, und das Handy findet den Server nicht.
+- **Port:** Docker veröffentlicht den Port auf allen Netzwerkkarten des Hosts und umgeht dabei ufw und firewalld. Soll er nur im Heimnetz erreichbar sein, die Adresse mitgeben: `-p 192.168.1.10:8420:8420` (in Compose ebenso unter `ports`).
 - **Daten:** Das Datenverzeichnis ist das Volume `/data`.
 - **Benutzer:** Der Server läuft als Benutzer 10001. Bei einem Bind-Mount statt eines Volumes muss der Ordner diesem Benutzer gehören (`chown 10001 <Ordner>`).
 - **Verwaltung:** Die Verwaltungsseite liegt auf `127.0.0.1` *im* Container und ist vom Host aus nicht erreichbar. Koppeln und Sperren gehen über `docker exec`:
@@ -202,7 +203,7 @@ volumes:
 
 ## Autostart
 
-**Linux (systemd)**, `/etc/systemd/system/zettel-server.service`:
+**Linux (systemd).** Den Benutzer vorher anlegen: `useradd --system --home-dir /var/lib/zettel --shell /usr/sbin/nologin zettel`. Dann `/etc/systemd/system/zettel-server.service`; `StateDirectory` legt `/var/lib/zettel` für ihn an:
 
 ```ini
 [Unit]
@@ -212,6 +213,8 @@ Wants=network-online.target
 
 [Service]
 User=zettel
+StateDirectory=zettel
+StateDirectoryMode=0700
 ExecStart=/opt/zettel/zettel-server serve --data /var/lib/zettel --public-url https://192.168.1.10:8420
 Restart=on-failure
 
@@ -226,12 +229,12 @@ Danach `systemctl enable --now zettel-server`. Das Protokoll zeigt `journalctl -
 ```
 $action = New-ScheduledTaskAction -Execute "C:\Zettel-Server\zettel-server.exe" -Argument 'serve --data "C:\Zettel-Daten" --public-url https://192.168.1.10:8420'
 $trigger = New-ScheduledTaskTrigger -AtStartup
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName "Zettel Server" -Action $action -Trigger $trigger -Principal $principal -Settings $settings
 ```
 
-`S4U` speichert kein Kennwort. Die Aufgabe erreicht damit keine Netzlaufwerke, das Datenverzeichnis liegt deshalb auf einer lokalen Platte. `-ExecutionTimeLimit 0` hebt die Vorgabe auf, nach der Windows eine Aufgabe nach drei Tagen beendet.
+`S4U` speichert kein Kennwort. Die Aufgabe erreicht damit keine Netzlaufwerke, das Datenverzeichnis liegt deshalb auf einer lokalen Platte. `-ExecutionTimeLimit 0` hebt die Vorgabe auf, nach der Windows eine Aufgabe nach drei Tagen beendet; die beiden Akku-Schalter lassen den Server auch auf einem Notebook ohne Netzteil laufen.
 
 **macOS (launchd)**, `~/Library/LaunchAgents/de.zettel.server.plist`, läuft, solange du angemeldet bist:
 
@@ -261,10 +264,11 @@ Danach `launchctl load ~/Library/LaunchAgents/de.zettel.server.plist`.
 
 Automatische Backups macht der Server in dieser Fassung noch nicht. Bis dahin sicherst du das ganze Datenverzeichnis:
 
-- **Bei gestopptem Server:** das Verzeichnis kopieren, an einen getrennten Ort.
+- **Bei gestopptem Server:** das Verzeichnis kopieren, an einen getrennten Ort. Liegen `zettel.db-wal` und `zettel.db-shm` neben der Datenbank, gehören sie dazu.
 - **Im laufenden Betrieb:** Die Datenbank mit SQLite sichern statt die Datei zu kopieren, die gerade geschrieben wird: `sqlite3 <daten>/zettel.db ".backup '<Ziel>/zettel.db'"`. Dazu `documents/` und `state/` kopieren.
 - **Was dazugehört:** `state/` mit Zertifikat und Geräten. Ohne sie bekommt ein wiederhergestellter Server ein neues Zertifikat, und jedes Gerät muss neu gekoppelt werden.
-- **Schutz:** `state/tls/key.pem` ist der private Schlüssel des Servers. Backups liegen deshalb so geschützt wie die Daten selbst.
+- **Schutz:** `state/tls/key.pem` ist der private Schlüssel des Servers. Backups liegen deshalb so geschützt wie die Daten selbst. `state/admin.json` entsteht bei jedem Start neu und braucht kein Backup.
+- **Begleitbetrieb:** Datenbank und Belege gehören dann der Desktop-App und sind Teil von deren Backup; hier sicherst du nur `state/`.
 
 Die Aufbewahrungspflichten für Belege (siehe [`COMPLIANCE.md`](../COMPLIANCE.md)) gelten für das Datenverzeichnis wie für die Daten der Desktop-App.
 
@@ -290,7 +294,7 @@ zettel-server serve --data <Verzeichnis für den Server> --db <zettel.db der App
 | macOS | `~/Library/Application Support/digital.laux.zettel/zettel.db` | `~/Documents/Zettel` |
 | Linux | `~/.config/digital.laux.zettel/zettel.db` | `~/Documents/Zettel` (bzw. der Dokumente-Ordner deiner Sprache) |
 
-Für einen eigenen Mandanten gelten dessen Datenbank und `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>`. Die Sandbox ist nicht gedacht.
+Für einen eigenen Mandanten gelten dessen Datenbank und `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>`. Für die Sandbox ist der Begleitbetrieb nicht gedacht.
 
 - **Benutzer:** Der Server läuft unter demselben Benutzer wie die Desktop-App.
 - **Datenverzeichnis:** Im Verzeichnis von `--data` legt er nur `state/` und `cache/` an.

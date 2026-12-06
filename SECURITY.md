@@ -69,7 +69,7 @@ Wir folgen **Coordinated Disclosure**. Reporter werden — sofern gewünscht —
   - **Rollen:** Jede Route nennt die Rollen, die sie aufrufen dürfen; ohne Eintrag darf es niemand.
   - **Eingaben:** JSON-Rümpfe höchstens 4 KB, Belege höchstens 25 MB und nur mit der Signatur eines erlaubten Formats; Uploads landen in `state/uploads/` und erst danach im Eingangsordner.
   - **Verwaltung:** eigener Listener auf `127.0.0.1`, prüft den `Host`-Kopf und verlangt einen Schlüssel, der bei jedem Start neu entsteht.
-  - **Dateirechte:** Das Datenverzeichnis gehört nur dem Benutzer des Servers (`0700`, unter Windows eine ACL mit diesem Benutzer und SYSTEM).
+  - **Dateirechte:** Ordner, die der Server anlegt, gehören nur seinem Benutzer (`0700`, unter Windows eine ACL mit diesem Benutzer und SYSTEM); `state/` mit Tokens und Schlüsseln macht er bei jedem Start wieder privat.
   - **Release:** Das Container-Image geht erst mit dem veröffentlichten Release nach GHCR (`server-image.yml`), nicht mit dem Draft.
 - **Keine eingebetteten Credentials.** Backup-Passwörter werden nicht gespeichert.
 - **Migration-Inhalte sind nach Shipping unveränderlich** (siehe [`CLAUDE.md`](./CLAUDE.md#migrationen-vier-sync-punkte)) — verhindert stille Schema-Manipulation.
