@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -150,6 +150,47 @@ describe("core calls", () => {
       req.write("{");
     });
     expect(status).toBe(413);
+  });
+});
+
+describe("the long calls that write nothing", () => {
+  const dataVersion = () => (api.state.db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+  const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const invoiceXml = () => {
+    const xml = join(api.state.dataDir, "documents", "Rechnungen", "RE-1.xml");
+    mkdirSync(join(api.state.dataDir, "documents", "Rechnungen"), { recursive: true });
+    writeFileSync(xml, "<Invoice/>");
+    return xml;
+  };
+
+  it("run against the database as reads and change nothing in it", async () => {
+    const xml = invoiceXml();
+    const archive = join(api.state.dataDir, "cache", "archives", "Jahresarchiv-2025.zip");
+    const before = { version: dataVersion(), customers: customerCount() };
+
+    const { body: reply } = await send([
+      ["validator", "getValidatorStatus", []],
+      ["validator", "validateXml", [xml]],
+      ["validator", "validatePdf", [xml.replace(/\.xml$/, ".pdf")]],
+      ["reports/year-archive", "writeYearArchive", [archive, 2025, new Date(Date.UTC(2026, 0, 2)), false]],
+    ]);
+
+    expect(reply.results.map((r: { ok: boolean; message?: string }) => (r.ok ? "ok" : r.message))).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(decode(reply.results[3].value)).toMatchObject({ missing: [] });
+    expect(readFileSync(archive, "utf8")).toBe("ZIP");
+    expect({ version: dataVersion(), customers: customerCount() }).toEqual(before);
+  });
+
+  it("leave the write lock to another process while a validation runs", async () => {
+    const xml = invoiceXml();
+    const running = send([["validator", "validateXml", [xml]]]);
+    while (!existsSync(`${xml}.received`)) await sleep(20);
+
+    // A second connection without a busy timeout, as the desktop app's or the CLI's would be: it fails at once when the server holds the lock.
+    expect(() => api.state.db.exec("BEGIN IMMEDIATE; COMMIT")).not.toThrow();
+
+    const { body: reply } = await running;
+    expect(reply.results[0].ok).toBe(true);
   });
 });
 

@@ -6,12 +6,14 @@
 // "stale" leaves out the newest one, "fail" fails as zettel-host does (message on stderr, exit 1).
 // serve answers get_documents_root, list_inbox (the files directly in <documents>/Eingang) and
 // add_to_inbox (copies under a free name; without zettel-host's check of extensions) and
-// remove_inbox_file (without zettel-host's check that the file lies in the folder), exits on
-// "exit_now", and reports any other command as unknown.
+// remove_inbox_file (without zettel-host's check that the file lies in the folder), the validator
+// commands (a canned valid report; validate_einvoice_xml takes 1.5 s and leaves `<xml>.received` when
+// it starts) and write_year_archive (a stand-in file at the target), exits on "exit_now", and reports
+// any other command as unknown.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -64,22 +66,45 @@ function addToInbox(documents, { paths }) {
   });
 }
 
+const REPORT = { valid: true, scenario: "EN16931 XRechnung (CII)", findings: [] };
+/** How long a validation takes here: long enough for a test to look at the database while it runs. */
+const VALIDATION_MS = 1500;
+
+/**
+ * Pretends to run the validator: leaves `<xml>.received` at once, so that a test knows the call is
+ * running, and answers after VALIDATION_MS.
+ */
+async function validateXml(_documents, { xmlPath }) {
+  writeFileSync(`${xmlPath}.received`, "");
+  await new Promise((done) => setTimeout(done, VALIDATION_MS));
+  return REPORT;
+}
+
 const ANSWERS = {
   get_documents_root: (documents) => documents,
   list_inbox: listInbox,
   add_to_inbox: addToInbox,
   remove_inbox_file: (_documents, { path }) => rmSync(path) ?? null,
+  validator_status: () => ({ installed: true, validator_dir: "kosit-validator", has_java: true, java_version: "17" }),
+  validate_einvoice_xml: validateXml,
+  validate_einvoice_pdf: () => REPORT,
+  // Writes a stand-in for the ZIP, so that a test sees the target it was given.
+  write_year_archive: (_documents, { target, texts }) => (writeFileSync(target, "ZIP"), { written: texts.length, missing: [] }),
 };
 
 function serve(documents) {
+  // One answer after the other, in the order of the requests, also when one of them takes a while.
+  let answered = Promise.resolve();
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
-    const response =
-      command in ANSWERS
-        ? { id, success: true, result: ANSWERS[command](documents, payload) }
-        : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
-    process.stdout.write(`${JSON.stringify(response)}\n`);
+    answered = answered.then(async () => {
+      const response =
+        command in ANSWERS
+          ? { id, success: true, result: await ANSWERS[command](documents, payload) }
+          : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
+      process.stdout.write(`${JSON.stringify(response)}\n`);
+    });
   });
 }
 
