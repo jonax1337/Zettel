@@ -6,8 +6,9 @@
 //!   • **Create** — frontend has SQLite emit a consistent snapshot via
 //!     `VACUUM INTO`; this command zips the snapshot together with the PDF
 //!     folders of the active documents root (see
-//!     `tenants::active_documents_root`), the PDFs the snapshot references
-//!     elsewhere, and a `manifest.json`, and deletes the snapshot afterwards.
+//!     `tenants::active_documents_root`), in the desktop app also the PDFs the
+//!     snapshot references elsewhere (`PdfScope`), and a `manifest.json`, and
+//!     deletes the snapshot afterwards.
 //!   • **Stage restore** — extract the ZIP into a pending directory and write
 //!     a marker file plus the restore mode, the DB file and the documents
 //!     root active right now (default, sandbox or custom tenant). The DB is
