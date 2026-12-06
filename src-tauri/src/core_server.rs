@@ -17,7 +17,7 @@ use url::Url;
 use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, PairingTarget};
 use zettel_client::tls::{self, CertificateProblem};
 
-use crate::core_events::CoreEvents;
+use crate::core_events::{resume_following, CoreEvents};
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -206,7 +206,10 @@ pub async fn core_calls<R: Runtime>(
     server: State<'_, CoreServer>,
     calls: Vec<Value>,
 ) -> Result<Vec<Value>, String> {
-    server.client(&app).await?.calls(calls).await
+    let results = server.client(&app).await?.calls(calls).await?;
+    // The server takes the device (again): a feed it had refused may follow it once more.
+    resume_following(&app);
+    Ok(results)
 }
 
 /// Pairs the app with the server of a pairing link, as a device of the role "desktop", and keeps the
@@ -220,7 +223,9 @@ pub async fn pair_core_server<R: Runtime>(
 ) -> Result<ServerInfo, String> {
     let store = KeyStore::of(&app);
     let version = app.package_info().version.to_string();
-    pair_and_keep(&server, store, version, &link, &device_name).await
+    let info = pair_and_keep(&server, store, version, &link, &device_name).await?;
+    resume_following(&app);
+    Ok(info)
 }
 
 /// A malformed link is refused before the key store is touched. Without a key store there is
@@ -277,14 +282,17 @@ pub async fn unpair_core_server<R: Runtime>(
     server: State<'_, CoreServer>,
     events: State<'_, CoreEvents>,
 ) -> Result<(), String> {
-    unpair(&server, KeyStore::of(&app)).await?;
-    events.stop();
-    Ok(())
+    unpair(&server, &events, KeyStore::of(&app)).await
 }
 
-async fn unpair(server: &CoreServer, store: impl PairingStore) -> Result<(), String> {
+async fn unpair(
+    server: &CoreServer,
+    events: &CoreEvents,
+    store: impl PairingStore,
+) -> Result<(), String> {
     off_runtime(move || store.remove()).await?;
     server.forget().await;
+    events.stop();
     Ok(())
 }
 
@@ -1309,18 +1317,21 @@ mod tests {
     }
 
     #[test]
-    fn unpairing_removes_the_pairing_and_the_client_of_it() {
+    fn unpairing_removes_the_pairing_and_the_client_of_it_and_stops_following() {
         let (pairing, _) = serve(None);
         let store = FakeStore::holding(&pairing, "old-token");
         let server = CoreServer::default();
+        let events = CoreEvents::default();
+        events.start(|| async_runtime::spawn(std::future::pending()));
         async_runtime::block_on(async {
             server
                 .client_from(store.clone(), SERVER_VERSION.to_owned())
                 .await
                 .unwrap();
 
-            unpair(&server, store.clone()).await.unwrap();
+            unpair(&server, &events, store.clone()).await.unwrap();
 
+            assert!(!events.is_running());
             assert_eq!(store.kept(), None);
             let client = server
                 .client_from(store.clone(), SERVER_VERSION.to_owned())

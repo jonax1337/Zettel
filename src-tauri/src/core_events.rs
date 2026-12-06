@@ -3,11 +3,12 @@
 //! `GET /api/core/events` and hands each answer's topics to the webview as the event
 //! `core-server-changes`; the pages reload what they show of them. A failed poll is tried again
 //! after a pause that grows up to a minute; a refusal (unknown or locked device) and unpairing end
-//! the loop. One loop runs at a time; the webview starts it again (on return to the window, after
-//! pairing), and a loop that starts again goes on from the cursor the last one ended with.
+//! the loop. One loop runs at a time. After a refusal it starts again only once the server takes the
+//! device again (pairing, a core call that went through), and goes on from the cursor the last one
+//! ended with.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -29,35 +30,69 @@ struct ChangesPayload {
     topics: Vec<String>,
 }
 
-/// The loop that follows the paired server's changes, while it runs, and the cursor the last one ended with.
+/// Whether the loop that follows the paired server's changes runs, and the cursor the last one ended with.
 #[derive(Default)]
 pub struct CoreEvents {
-    task: Mutex<Option<JoinHandle<()>>>,
+    feed: Mutex<Feed>,
     cursor: Arc<Mutex<Option<String>>>,
 }
 
+#[derive(Default)]
+enum Feed {
+    /// Nothing asked to follow the server: the app works locally.
+    #[default]
+    Unwatched,
+    Running(JoinHandle<()>),
+    /// The server refused the device, or the app was unpaired. Asking again would only collect failed
+    /// attempts at the server's limit, so the loop waits for a sign that the server takes the device
+    /// again: a pairing or a core call that went through (`resume`).
+    Halted,
+}
+
 impl CoreEvents {
-    /// Starts the loop `spawn` gives unless one runs already: a reloaded webview asks again.
-    fn start(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
-        let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
-        if task
-            .as_ref()
-            .is_some_and(|task| !task.inner().is_finished())
-        {
-            return;
+    /// Starts the loop `spawn` gives unless one runs already (a reloaded webview asks again) or the
+    /// server refused it.
+    pub(crate) fn start(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
+        let mut feed = self.feed();
+        match &*feed {
+            Feed::Halted => {}
+            Feed::Running(task) if !task.inner().is_finished() => {}
+            _ => *feed = Feed::Running(spawn()),
         }
-        *task = Some(spawn());
     }
 
-    pub(crate) fn stop(&self) {
-        let task = self
-            .task
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(task) = task {
-            task.abort();
+    /// Starts a halted loop again; does nothing while one runs or when nothing asked to follow.
+    fn resume(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
+        let mut feed = self.feed();
+        if matches!(*feed, Feed::Halted) {
+            *feed = Feed::Running(spawn());
         }
+    }
+
+    /// The loop ended on a refusal.
+    fn halt(&self) {
+        let mut feed = self.feed();
+        if matches!(*feed, Feed::Running(_)) {
+            *feed = Feed::Halted;
+        }
+    }
+
+    /// Ends the loop on unpairing; pairing again resumes it.
+    pub(crate) fn stop(&self) {
+        let mut feed = self.feed();
+        if let Feed::Running(task) = &*feed {
+            task.abort();
+            *feed = Feed::Halted;
+        }
+    }
+
+    fn feed(&self) -> MutexGuard<'_, Feed> {
+        self.feed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_running(&self) -> bool {
+        matches!(&*self.feed(), Feed::Running(task) if !task.inner().is_finished())
     }
 }
 
@@ -65,29 +100,38 @@ impl CoreEvents {
 /// pairing as it is then, so after pairing anew it follows the new server.
 #[tauri::command]
 pub fn watch_core_server<R: Runtime>(app: AppHandle<R>, events: State<'_, CoreEvents>) {
-    let cursor = events.cursor.clone();
-    events.start(|| {
-        async_runtime::spawn(async move {
-            let poll = |after: Option<String>| {
-                let app = app.clone();
-                async move {
-                    let server = app.state::<CoreServer>();
-                    // Not paired (any more), or no key store: nothing to follow.
-                    let client = server
-                        .client(&app)
-                        .await
-                        .map_err(|_| PollFailure::Refused)?;
-                    client.changes(after.as_deref()).await
-                }
-            };
-            let emit = |topics: Vec<String>| {
-                if let Err(e) = app.emit(CHANGES_EVENT, ChangesPayload { topics }) {
-                    eprintln!("[core-events] could not hand changes to the webview: {e}");
-                }
-            };
-            follow(&cursor, poll, emit, &Tokio).await;
-        })
-    });
+    events.start(|| spawn_follow(app));
+}
+
+/// After a pairing or a core call that went through: follows the server again if it had refused.
+pub(crate) fn resume_following<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<CoreEvents>()
+        .resume(|| spawn_follow(app.clone()));
+}
+
+fn spawn_follow<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
+    async_runtime::spawn(async move {
+        let poll = |after: Option<String>| {
+            let app = app.clone();
+            async move {
+                let server = app.state::<CoreServer>();
+                // Not paired (any more), or no key store: nothing to follow.
+                let client = server
+                    .client(&app)
+                    .await
+                    .map_err(|_| PollFailure::Refused)?;
+                client.changes(after.as_deref()).await
+            }
+        };
+        let emit = |topics: Vec<String>| {
+            if let Err(e) = app.emit(CHANGES_EVENT, ChangesPayload { topics }) {
+                eprintln!("[core-events] could not hand changes to the webview: {e}");
+            }
+        };
+        let events = app.state::<CoreEvents>();
+        follow(&events.cursor, poll, emit, &Tokio).await;
+        events.halt();
+    })
 }
 
 /// The time the loop goes by: the real one in the app, a fake one in the tests.
@@ -366,44 +410,89 @@ mod tests {
         assert_eq!(retry_delay(u32::MAX), LAST_RETRY);
     }
 
+    fn counting(
+        started: &AtomicUsize,
+        task: impl Future<Output = ()> + Send + 'static,
+    ) -> JoinHandle<()> {
+        started.fetch_add(1, Ordering::SeqCst);
+        async_runtime::spawn(task)
+    }
+
     #[test]
     fn one_loop_runs_at_a_time() {
         let events = CoreEvents::default();
         let started = AtomicUsize::new(0);
-        let pending = || {
-            started.fetch_add(1, Ordering::SeqCst);
-            async_runtime::spawn(future::pending())
-        };
 
-        events.start(pending);
-        events.start(pending);
+        events.start(|| counting(&started, future::pending()));
+        events.start(|| counting(&started, future::pending()));
+        events.resume(|| counting(&started, future::pending()));
+
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+        events.stop();
+    }
+
+    #[test]
+    fn a_refused_loop_starts_again_only_once_the_server_takes_the_device_again() {
+        let events = CoreEvents::default();
+        let started = AtomicUsize::new(0);
+        events.start(|| counting(&started, future::pending()));
+        events.halt();
+
+        events.start(|| counting(&started, future::pending()));
         assert_eq!(started.load(Ordering::SeqCst), 1);
 
-        events.stop();
-        events.start(pending);
+        events.resume(|| counting(&started, future::pending()));
         assert_eq!(started.load(Ordering::SeqCst), 2);
         events.stop();
     }
 
     #[test]
-    fn a_loop_that_ended_is_started_again() {
+    fn unpairing_stops_the_loop_until_pairing_resumes_it() {
         let events = CoreEvents::default();
         let started = AtomicUsize::new(0);
-        let ends_at_once = || {
-            started.fetch_add(1, Ordering::SeqCst);
-            async_runtime::spawn(async {})
+        events.start(|| counting(&started, future::pending()));
+        let task = match &*events.feed() {
+            Feed::Running(task) => task.inner().abort_handle(),
+            _ => panic!("the loop runs"),
         };
-        events.start(ends_at_once);
-        let ended = || {
-            let task = events.task.lock().unwrap();
-            task.as_ref().is_some_and(|task| task.inner().is_finished())
-        };
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !ended() && std::time::Instant::now() < deadline {
+
+        events.stop();
+        events.start(|| counting(&started, future::pending()));
+
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !task.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(task.is_finished());
+        events.resume(|| counting(&started, future::pending()));
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+        events.stop();
+    }
+
+    #[test]
+    fn working_locally_nothing_resumes_a_loop() {
+        let events = CoreEvents::default();
+        let started = AtomicUsize::new(0);
+
+        events.stop();
+        events.resume(|| counting(&started, future::pending()));
+
+        assert_eq!(started.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_loop_that_ended_without_a_refusal_is_started_again() {
+        let events = CoreEvents::default();
+        let started = AtomicUsize::new(0);
+        events.start(|| counting(&started, async {}));
+        let ended = || matches!(&*events.feed(), Feed::Running(task) if task.inner().is_finished());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ended() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
 
-        events.start(ends_at_once);
+        events.start(|| counting(&started, async {}));
 
         assert_eq!(started.load(Ordering::SeqCst), 2);
     }

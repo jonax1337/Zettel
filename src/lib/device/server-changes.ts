@@ -33,29 +33,11 @@ export function deliverServerChanges(topics: readonly ChangeTopic[]): void {
   for (const handler of [...handlers]) handler(changed);
 }
 
-let following = false;
-
 /**
- * Starts following the paired server's changes; once, when the app starts connected. Rust's loop ends
- * when the server refuses (a locked device) or on unpairing, so it is asked again on each return to
- * the window.
+ * Starts following the paired server's changes; once, when the app starts connected. After the server
+ * refused the device, Rust starts again by itself once a pairing or a core call goes through.
  */
 export async function followServerChanges(): Promise<void> {
   await listen<{ topics: ChangeTopic[] }>(CHANGES_EVENT, (event) => deliverServerChanges(event.payload.topics));
-  following = true;
-  window.addEventListener("focus", () => void resumeServerChanges());
-  await resumeServerChanges();
-}
-
-/**
- * Starts Rust's loop again if it has ended, e.g. after pairing anew; a running loop goes on. Does
- * nothing unless the app follows the server.
- */
-export async function resumeServerChanges(): Promise<void> {
-  if (!following) return;
-  try {
-    await device.call("watch_core_server");
-  } catch (e) {
-    console.error("Following the server's changes failed", e);
-  }
+  await device.call("watch_core_server");
 }

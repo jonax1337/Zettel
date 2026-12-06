@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
@@ -12,9 +12,7 @@ import { select, setDbDriver } from "./client";
 import { installDataSource } from "./data-source";
 
 describe("installDataSource", () => {
-  beforeEach(() => vi.stubGlobal("window", new EventTarget()));
   afterEach(() => {
-    vi.unstubAllGlobals();
     useCoreTransport(null);
     setDbDriver(null);
     invoke.mockReset();
