@@ -8,17 +8,25 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, Runtime, State, Webview, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::core_server::CoreServer;
+
 /// What the webview hears when files are dropped: the files with their handles.
 pub const DROPPED_EVENT: &str = "zettel://files-dropped";
 
 /// Handles that are kept at once; the oldest give way (a user does not hold hundreds of picks).
+/// Also the most a single dialog or drop registers: every handle it returns is one that is kept.
 const MAX_PICKED: usize = 256;
+
+/// How long a pick stays usable. A user picks a file to send it now; a handle that is older was
+/// forgotten, and a taken-over webview should not be able to use it later.
+const PICK_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// A file the user picked: the handle to send it with, and the path and name to show and to read the text from.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -28,20 +36,42 @@ pub struct PickedFile {
     pub(crate) name: String,
 }
 
+/// A pick: its handle, the file and when it was made.
+type Pick = (String, PathBuf, Instant);
+
 /// The picked files by handle, oldest first.
 #[derive(Default)]
-pub struct PickedFiles(Mutex<Vec<(String, PathBuf)>>);
+pub struct PickedFiles(Mutex<Vec<Pick>>);
 
 impl PickedFiles {
-    fn entries(&self) -> std::sync::MutexGuard<'_, Vec<(String, PathBuf)>> {
+    fn entries(&self) -> std::sync::MutexGuard<'_, Vec<Pick>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Makes the files (not folders) available for sending and returns them with their handles.
     pub fn register(&self, paths: &[PathBuf]) -> Vec<PickedFile> {
+        self.register_at(paths, Instant::now())
+    }
+
+    /// The files dropped on the window; only an app that is paired with a server has any use for
+    /// them, so a drop on a local one registers nothing.
+    pub fn register_drop(&self, paired: bool, paths: &[PathBuf]) -> Vec<PickedFile> {
+        if paired {
+            self.register(paths)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn register_at(&self, paths: &[PathBuf], now: Instant) -> Vec<PickedFile> {
         let mut entries = self.entries();
+        entries.retain(|(_, _, picked_at)| !expired(*picked_at, now));
         let mut picked = Vec::new();
-        for path in paths.iter().filter(|path| path.is_file()) {
+        for path in paths
+            .iter()
+            .filter(|path| path.is_file())
+            .take(MAX_PICKED)
+        {
             let handle = random_handle();
             let name = path
                 .file_name()
@@ -52,7 +82,7 @@ impl PickedFiles {
                 path: path.to_string_lossy().into_owned(),
                 name,
             });
-            entries.push((handle, path.clone()));
+            entries.push((handle, path.clone(), now));
         }
         let surplus = entries.len().saturating_sub(MAX_PICKED);
         entries.drain(..surplus);
@@ -61,15 +91,25 @@ impl PickedFiles {
 
     /// The file behind a handle, which is no longer valid afterwards; `None` for a handle never given out or already used.
     pub fn take(&self, handle: &str) -> Option<PathBuf> {
+        self.take_at(handle, Instant::now())
+    }
+
+    fn take_at(&self, handle: &str, now: Instant) -> Option<PathBuf> {
         let mut entries = self.entries();
-        let index = entries.iter().position(|(known, _)| known == handle)?;
+        entries.retain(|(_, _, picked_at)| !expired(*picked_at, now));
+        let index = entries.iter().position(|(known, _, _)| known == handle)?;
         Some(entries.remove(index).1)
     }
 
     /// Gives a handle back after the file could not be sent, so that the user need not pick it again.
     pub fn restore(&self, handle: &str, path: PathBuf) {
-        self.entries().push((handle.to_owned(), path));
+        self.entries()
+            .push((handle.to_owned(), path, Instant::now()));
     }
+}
+
+fn expired(picked_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(picked_at) >= PICK_TTL
 }
 
 fn random_handle() -> String {
@@ -119,12 +159,19 @@ pub async fn pick_files<R: Runtime>(
     Ok(picked.register(&paths))
 }
 
-/// Registers the files dropped on the window and tells the webview which handles they got.
+/// Registers the files dropped on the window and tells the webview which handles they got, when the
+/// app is paired with a server (the pairing is what makes an upload possible at all).
 pub fn files_dropped<R: Runtime>(webview: &Webview<R>, paths: &[PathBuf]) {
-    let files = webview.state::<PickedFiles>().register(paths);
-    if !files.is_empty() {
-        let _ = webview.emit_to(webview.label().to_owned(), DROPPED_EVENT, files);
-    }
+    let webview = webview.clone();
+    let paths = paths.to_vec();
+    tauri::async_runtime::spawn(async move {
+        let app = webview.app_handle();
+        let paired = app.state::<CoreServer>().client(app).await.is_ok();
+        let files = app.state::<PickedFiles>().register_drop(paired, &paths);
+        if !files.is_empty() {
+            let _ = webview.emit_to(webview.label().to_owned(), DROPPED_EVENT, files);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -203,6 +250,62 @@ mod tests {
         registry.restore(&picked[0].handle, path.clone());
 
         assert_eq!(registry.take(&picked[0].handle), Some(path));
+    }
+
+    #[test]
+    fn a_handle_runs_out_after_the_time_to_live_and_not_before() {
+        let dir = TempDir::new("picked-ttl");
+        let registry = PickedFiles::default();
+        let start = Instant::now();
+        let path = files(&dir, &["a.pdf"]);
+        let early = registry.register_at(&path, start);
+        let late = registry.register_at(&path, start);
+
+        let just_before = start + PICK_TTL - Duration::from_secs(1);
+        let at = start + PICK_TTL;
+
+        assert_eq!(registry.take_at(&early[0].handle, just_before), Some(path[0].clone()));
+        assert_eq!(registry.take_at(&late[0].handle, at), None);
+        assert_eq!(registry.entries().len(), 0);
+    }
+
+    #[test]
+    fn a_new_pick_clears_the_expired_ones() {
+        let dir = TempDir::new("picked-ttl-sweep");
+        let registry = PickedFiles::default();
+        let start = Instant::now();
+        let path = files(&dir, &["a.pdf"]);
+        registry.register_at(&path, start);
+
+        registry.register_at(&path, start + PICK_TTL);
+
+        assert_eq!(registry.entries().len(), 1);
+    }
+
+    #[test]
+    fn a_drop_on_an_app_that_is_not_paired_registers_nothing() {
+        let dir = TempDir::new("picked-drop");
+        let registry = PickedFiles::default();
+        let paths = files(&dir, &["a.pdf"]);
+
+        assert!(registry.register_drop(false, &paths).is_empty());
+        assert_eq!(registry.entries().len(), 0);
+        assert_eq!(registry.register_drop(true, &paths).len(), 1);
+    }
+
+    #[test]
+    fn every_handle_one_call_returns_is_still_valid_even_when_it_brought_more_files_than_are_kept() {
+        let dir = TempDir::new("picked-many");
+        let registry = PickedFiles::default();
+        let names: Vec<String> = (0..MAX_PICKED + 44).map(|n| format!("{n}.pdf")).collect();
+        let paths = files(&dir, &names.iter().map(String::as_str).collect::<Vec<_>>());
+
+        let picked = registry.register(&paths);
+
+        assert_eq!(picked.len(), MAX_PICKED);
+        for file in &picked {
+            assert!(registry.take(&file.handle).is_some(), "{} is dead", file.name);
+        }
     }
 
     #[test]
