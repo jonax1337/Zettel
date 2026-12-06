@@ -18,7 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
@@ -318,10 +319,42 @@ pub async fn eric_upload_protocol<R: Runtime>(
     server: State<'_, CoreServer>,
     id: String,
 ) -> Result<UploadedFile, String> {
-    let protocol = pending::protocol_of(&pending_dir(&app)?, &id)?
-        .ok_or("Zu dieser Abgabe gibt es kein Übermittlungsprotokoll.")?;
+    let protocol = pending::protocol_of(&pending_dir(&app)?, &id)?.ok_or(NO_PROTOCOL)?;
     let client = server.client(&app).await?;
     send_file(&client, protocol, UploadPurpose::Protocol).await
+}
+
+const NO_PROTOCOL: &str = "Zu dieser Abgabe gibt es kein Übermittlungsprotokoll.";
+
+/// Saves the protocol kept for the send `id` where the user chooses in a dialog Rust opens, so the
+/// webview names no file; the path, or `None` when the dialog was closed. For a send of another data
+/// set, whose filing the user records there by hand.
+#[tauri::command]
+pub async fn eric_save_protocol<R: Runtime>(
+    window: WebviewWindow<R>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let protocol =
+        pending::protocol_of(&pending_dir(window.app_handle())?, &id)?.ok_or(NO_PROTOCOL)?;
+    let name = protocol
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(name)
+        .add_filter("PDF", &["pdf"]);
+    let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(target) = chosen else {
+        return Ok(None);
+    };
+    let target = target.into_path().map_err(|e| e.to_string())?;
+    fs::copy(&protocol, &target).map_err(|e| e.to_string())?;
+    Ok(Some(target.to_string_lossy().into_owned()))
 }
 
 /// Claims the accepted send `id` for one round of recording (`pending::claim`).

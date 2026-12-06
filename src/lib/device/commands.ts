@@ -63,6 +63,7 @@ export type DeviceCommands = {
   ];
   eric_pending_filings: [NoArgs, KeptEricFilings];
   eric_upload_protocol: [{ id: string }, UploadedFile];
+  eric_save_protocol: [{ id: string }, string | null];
   eric_claim_filing: [{ id: string }, EricClaim];
   eric_release_filing: [{ id: string }, void];
   eric_forget_filing: [{ id: string }, void];
@@ -121,6 +122,7 @@ export const DEVICE_COMMAND_ARGS = {
   eric_send: ["submission", "certificatePath", "pin", "protocolStem", "dataSet", "record"],
   eric_pending_filings: [],
   eric_upload_protocol: ["id"],
+  eric_save_protocol: ["id"],
   eric_claim_filing: ["id"],
   eric_release_filing: ["id"],
   eric_forget_filing: ["id"],

@@ -12,7 +12,7 @@
 import { isConnected } from "$lib/core/transport";
 import { recordEricFiling } from "$lib/db/eric-filings";
 import { device } from "$lib/device/commands";
-import { dataSetKey } from "$lib/device/data-set";
+import { dataSetKey, listTenants, readSandboxFlag, type TenantEntry } from "$lib/device/data-set";
 import { linkUsable } from "$lib/device/upload";
 import type { PendingEricFiling, UnreadableEricFiling } from "./eric";
 
@@ -22,6 +22,44 @@ import type { PendingEricFiling, UnreadableEricFiling } from "./eric";
  */
 export async function requireLinkForSending(): Promise<void> {
   if (isConnected()) await linkUsable();
+}
+
+const SANDBOX_KEY = "sandbox";
+const TENANT_PREFIX = "tenant:";
+const SERVER_PREFIX = "server:";
+const DEFAULT_TENANT_ID = "default";
+
+/**
+ * The data set a send belongs to, named by what stays when it moves: a connected app's server, the sandbox, or a
+ * tenant by its id (`dataSetKey` names a tenant by its database path, which changes when it is moved elsewhere).
+ */
+export async function sendDataSetKey(): Promise<string> {
+  if (isConnected()) return dataSetKey();
+  if (await readSandboxFlag()) return SANDBOX_KEY;
+  const current = (await listTenants()).find((tenant) => tenant.current);
+  return `${TENANT_PREFIX}${current?.id ?? DEFAULT_TENANT_ID}`;
+}
+
+/** How the dialog names the data set of a send: the tenant's label, the sandbox or the server's address. */
+export function dataSetName(key: string, tenants: TenantEntry[]): string {
+  if (key === SANDBOX_KEY) return "Sandbox";
+  if (key.startsWith(SERVER_PREFIX)) return `Zettel Server ${key.slice(SERVER_PREFIX.length)}`;
+  if (!key.startsWith(TENANT_PREFIX)) return key;
+  const tenant = tenants.find((t) => t.id === key.slice(TENANT_PREFIX.length));
+  return tenant ? `Datenbestand „${tenant.label}“` : "ein Datenbestand, den es auf diesem Rechner nicht mehr gibt";
+}
+
+/** Saves the protocol of a send where the user chooses; the path, or `null` when the dialog was closed. */
+export function saveEricProtocol(pending: PendingEricFiling & { id: string }): Promise<string | null> {
+  return device.call("eric_save_protocol", { id: pending.id });
+}
+
+/**
+ * Forgets a send of another data set without recording it, after the user confirmed: its filing is then entered by
+ * hand in the right data set.
+ */
+export function discardPendingEricFiling(pending: PendingEricFiling & { id: string }): Promise<void> {
+  return device.call("eric_forget_filing", { id: pending.id });
 }
 
 /**
@@ -34,7 +72,7 @@ export async function pendingEricFilings(): Promise<{
   elsewhere: PendingEricFiling[];
   unreadable: UnreadableEricFiling[];
 }> {
-  const [dataSet, { filings, unreadable }] = await Promise.all([dataSetKey(), device.call("eric_pending_filings")]);
+  const [dataSet, { filings, unreadable }] = await Promise.all([sendDataSetKey(), device.call("eric_pending_filings")]);
   return {
     mine: filings.filter((filing) => filing.dataSet === dataSet),
     elsewhere: filings.filter((filing) => filing.dataSet !== dataSet),

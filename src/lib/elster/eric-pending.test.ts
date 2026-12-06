@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EricFilingRecord, EricReceipt } from "$lib/db/eric-filings";
+import type { TenantEntry } from "$lib/device/data-set";
 import type { EricClaim, PendingEricFiling, UnreadableEricFiling } from "./eric";
 
 const device = vi.hoisted(() => ({
@@ -15,6 +16,8 @@ const core = vi.hoisted(() => ({
   recorded: [] as [EricFilingRecord, EricReceipt][],
   fail: null as null | ((receipt: EricReceipt) => Error | null),
   alreadyRecorded: new Set<string>(),
+  sandbox: false,
+  tenants: [] as TenantEntry[],
 }));
 
 vi.mock("$lib/device/commands", () => ({
@@ -29,7 +32,11 @@ vi.mock("$lib/device/commands", () => ({
     },
   },
 }));
-vi.mock("$lib/device/data-set", () => ({ dataSetKey: async () => (core.connected ? "server:https://zettel.local:8420/" : "sqlite:zettel.db") }));
+vi.mock("$lib/device/data-set", () => ({
+  dataSetKey: async () => (core.connected ? "server:https://zettel.local:8420/" : "sqlite:D:/OneDrive/zettel.db"),
+  readSandboxFlag: async () => core.sandbox,
+  listTenants: async () => core.tenants,
+}));
 vi.mock("$lib/core/transport", () => ({ isConnected: () => core.connected }));
 vi.mock("$lib/device/upload", () => ({
   linkUsable: async () => {
@@ -47,14 +54,22 @@ vi.mock("$lib/db/eric-filings", () => ({
   },
 }));
 
-import { pendingEricFilings, recordPendingEricFiling, recordPendingEricFilings, requireLinkForSending } from "./eric-pending";
+import {
+  dataSetName,
+  discardPendingEricFiling,
+  pendingEricFilings,
+  recordPendingEricFiling,
+  recordPendingEricFilings,
+  requireLinkForSending,
+  sendDataSetKey,
+} from "./eric-pending";
 
 const RECORD: EricFilingRecord = { table: "zm", filing: { period: { year: 2025, firstMonth: 7, lastMonth: 9 }, lines: [] } };
 
 function pending(id: string, overrides: Partial<PendingEricFiling> = {}): PendingEricFiling {
   return {
     id,
-    dataSet: "sqlite:zettel.db",
+    dataSet: "tenant:default",
     record: RECORD,
     transferTicket: `ticket-${id}`,
     acceptedAt: 1_796_000_000,
@@ -62,6 +77,11 @@ function pending(id: string, overrides: Partial<PendingEricFiling> = {}): Pendin
     ...overrides,
   };
 }
+
+const TENANTS: TenantEntry[] = [
+  { id: "default", label: "Standard", path: "", current: true },
+  { id: "t1796000000000", label: "Laux IT", path: "D:/OneDrive/zettel.db", current: false },
+];
 
 const forgotten = () => device.calls.filter(([command]) => command === "eric_forget_filing").map(([, args]) => (args as { id: string }).id);
 const released = () => device.calls.filter(([command]) => command === "eric_release_filing").map(([, args]) => (args as { id: string }).id);
@@ -78,11 +98,13 @@ beforeEach(() => {
   core.recorded = [];
   core.fail = null;
   core.alreadyRecorded = new Set();
+  core.sandbox = false;
+  core.tenants = [TENANTS[0]];
 });
 
 describe("pending ERiC filings", () => {
   it("records only the sends of the open data set", async () => {
-    device.pending = [pending("a"), pending("b", { dataSet: "sqlite:zettel-sandbox.db" })];
+    device.pending = [pending("a"), pending("b", { dataSet: "sandbox" })];
 
     expect((await pendingEricFilings()).mine.map((p) => p.id)).toEqual(["a"]);
     expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [], elsewhere: [device.pending[1]], unreadable: [] });
@@ -189,6 +211,34 @@ describe("pending ERiC filings", () => {
     expect(second).toBe(first);
     expect(device.calls.filter(([command]) => command === "eric_pending_filings")).toHaveLength(1);
     expect(core.recorded).toHaveLength(1);
+  });
+});
+
+describe("the data set of a send", () => {
+  it("names a tenant by its id, so moving its database keeps its sends", async () => {
+    expect(await sendDataSetKey()).toBe("tenant:default");
+
+    core.tenants = [{ ...TENANTS[0], current: false }, { ...TENANTS[1], current: true }];
+    expect(await sendDataSetKey()).toBe("tenant:t1796000000000");
+
+    core.sandbox = true;
+    expect(await sendDataSetKey()).toBe("sandbox");
+
+    core.connected = true;
+    expect(await sendDataSetKey()).toBe("server:https://zettel.local:8420/");
+  });
+
+  it("is named for the user by the tenant's label, and says when the tenant is gone", () => {
+    expect(dataSetName("tenant:t1796000000000", TENANTS)).toBe("Datenbestand „Laux IT“");
+    expect(dataSetName("tenant:t1", TENANTS)).toBe("ein Datenbestand, den es auf diesem Rechner nicht mehr gibt");
+    expect(dataSetName("sandbox", TENANTS)).toBe("Sandbox");
+    expect(dataSetName("server:https://zettel.local:8420/", TENANTS)).toBe("Zettel Server https://zettel.local:8420/");
+  });
+
+  it("forgets a discarded send of another data set without recording it", async () => {
+    await discardPendingEricFiling({ ...pending("b"), id: "b", dataSet: "tenant:t1" });
+
+    expect([forgotten(), core.recorded]).toEqual([["b"], []]);
   });
 });
 

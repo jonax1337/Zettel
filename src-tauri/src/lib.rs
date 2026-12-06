@@ -178,6 +178,7 @@ pub fn run() {
             eric::eric_send,
             eric::eric_pending_filings,
             eric::eric_upload_protocol,
+            eric::eric_save_protocol,
             eric::eric_claim_filing,
             eric::eric_release_filing,
             eric::eric_forget_filing,

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { open as openDialog } from "$lib/device/dialog";
-  import { dataSetKey } from "$lib/device/data-set";
   import { Button, CheckField, Dialog, Field, Input, toast } from "$lib/ui";
   import {
     ericFindings,
@@ -16,7 +15,13 @@
     type PendingEricFiling,
     type UnreadableEricFiling,
   } from "$lib/elster/eric";
-  import { recordPendingEricFiling, recordPendingEricFilings, requireLinkForSending } from "$lib/elster/eric-pending";
+  import {
+    recordPendingEricFiling,
+    recordPendingEricFilings,
+    requireLinkForSending,
+    sendDataSetKey,
+  } from "$lib/elster/eric-pending";
+  import ElsewhereSends from "./ElsewhereSends.svelte";
   import { errorMessage } from "$lib/utils/error-message";
   import Notice from "./Notice.svelte";
 
@@ -158,7 +163,7 @@
     try {
       const filing = prepare();
       await requireLinkForSending();
-      const request = { certificatePath, pin, protocolStem, dataSet: await dataSetKey(), record: filing.record };
+      const request = { certificatePath, pin, protocolStem, dataSet: await sendDataSetKey(), record: filing.record };
       const value = await sendWithEric(submission(filing), request);
       pin = "";
       result = { action: "send", value };
@@ -215,11 +220,7 @@
       <Notice tone="warn">{earlier}</Notice>
     {/if}
     {#if elsewhere.length > 0}
-      <Notice tone="warn">
-        ELSTER hat {elsewhere.length === 1 ? "eine Abgabe" : `${elsewhere.length} Abgaben`} aus einem anderen Datenbestand angenommen, die
-        Zettel erst vermerkt, wenn dieser wieder geöffnet ist ({elsewhere.map((p) => `Transferticket ${p.transferTicket}, Datenbestand ${p.dataSet}`).join("; ")}).
-        Gibt es ihn nicht mehr, vermerke die Abgabe von Hand.
-      </Notice>
+      <ElsewhereSends sends={elsewhere} disabled={busy !== null} onDiscarded={recordEarlierSends} />
     {/if}
     {#if unreadable.length > 0}
       <Notice tone="warn">
