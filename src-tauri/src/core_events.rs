@@ -3,10 +3,11 @@
 //! `GET /api/core/events` and hands each answer's topics to the webview as the event
 //! `core-server-changes`; the pages reload what they show of them. A failed poll is tried again
 //! after a pause that grows up to a minute; a refusal (unknown or locked device) and unpairing end
-//! the loop. One loop runs at a time.
+//! the loop. One loop runs at a time; the webview starts it again (on return to the window, after
+//! pairing), and a loop that starts again goes on from the cursor the last one ended with.
 
 use std::future::Future;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -26,14 +27,17 @@ struct ChangesPayload {
     topics: Vec<String>,
 }
 
-/// The loop that follows the paired server's changes, while it runs.
+/// The loop that follows the paired server's changes, while it runs, and the cursor the last one ended with.
 #[derive(Default)]
-pub struct CoreEvents(Mutex<Option<JoinHandle<()>>>);
+pub struct CoreEvents {
+    task: Mutex<Option<JoinHandle<()>>>,
+    cursor: Arc<Mutex<Option<String>>>,
+}
 
 impl CoreEvents {
     /// Starts the loop `spawn` gives unless one runs already: a reloaded webview asks again.
     fn start(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
-        let mut task = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
         if task
             .as_ref()
             .is_some_and(|task| !task.inner().is_finished())
@@ -44,7 +48,11 @@ impl CoreEvents {
     }
 
     pub(crate) fn stop(&self) {
-        let task = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let task = self
+            .task
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if let Some(task) = task {
             task.abort();
         }
@@ -55,6 +63,7 @@ impl CoreEvents {
 /// pairing as it is then, so after pairing anew it follows the new server.
 #[tauri::command]
 pub fn watch_core_server<R: Runtime>(app: AppHandle<R>, events: State<'_, CoreEvents>) {
+    let cursor = events.cursor.clone();
     events.start(|| {
         async_runtime::spawn(async move {
             let poll = |after: Option<String>| {
@@ -74,22 +83,27 @@ pub fn watch_core_server<R: Runtime>(app: AppHandle<R>, events: State<'_, CoreEv
                     eprintln!("[core-events] could not hand changes to the webview: {e}");
                 }
             };
-            follow(poll, emit, tokio::time::sleep).await;
+            follow(&cursor, poll, emit, tokio::time::sleep).await;
         })
     });
 }
 
 /// Polls until the server refuses. Hands on the topics of each answer that has any and carries its
 /// cursor to the next poll. After a failure it waits (`retry_delay`, or as long as a busy server
-/// asks) and tries again with the same cursor, so changes made meanwhile still arrive.
-async fn follow<P, PF, S, SF>(mut poll: P, emit: impl Fn(Vec<String>), sleep: S)
-where
+/// asks) and tries again with the same cursor, so changes made meanwhile still arrive. Starts from
+/// `cursor` and leaves its last one there, so the next loop reports what changed in between.
+async fn follow<P, PF, S, SF>(
+    cursor: &Mutex<Option<String>>,
+    mut poll: P,
+    emit: impl Fn(Vec<String>),
+    sleep: S,
+) where
     P: FnMut(Option<String>) -> PF,
     PF: Future<Output = Result<Changes, PollFailure>>,
     S: Fn(Duration) -> SF,
     SF: Future<Output = ()>,
 {
-    let mut after = None;
+    let mut after = cursor.lock().unwrap_or_else(PoisonError::into_inner).take();
     let mut failures = 0;
     loop {
         match poll(after.clone()).await {
@@ -100,7 +114,10 @@ where
                 }
                 after = Some(changes.cursor);
             }
-            Err(PollFailure::Refused) => return,
+            Err(PollFailure::Refused) => {
+                *cursor.lock().unwrap_or_else(PoisonError::into_inner) = after;
+                return;
+            }
             Err(PollFailure::RetryAfter(wait)) => sleep(wait).await,
             Err(PollFailure::Failed) => {
                 sleep(retry_delay(failures)).await;
@@ -142,11 +159,16 @@ mod tests {
     }
 
     fn run(answers: Vec<Result<Changes, PollFailure>>) -> Run {
+        run_from(&Mutex::default(), answers)
+    }
+
+    fn run_from(cursor: &Mutex<Option<String>>, answers: Vec<Result<Changes, PollFailure>>) -> Run {
         let answers = RefCell::new(VecDeque::from(answers));
         let afters = RefCell::new(Vec::new());
         let emitted = RefCell::new(Vec::new());
         let waits = RefCell::new(Vec::new());
         async_runtime::block_on(follow(
+            cursor,
             |after| {
                 afters.borrow_mut().push(after);
                 let answer = answers
@@ -224,6 +246,31 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_started_again_goes_on_from_where_the_last_one_ended() {
+        let cursor = Mutex::default();
+        run_from(
+            &cursor,
+            vec![
+                changes("s.0", &[]),
+                changes("s.2", &["time"]),
+                Err(PollFailure::Refused),
+            ],
+        );
+
+        let again = run_from(
+            &cursor,
+            vec![changes("s.5", &["invoices"]), Err(PollFailure::Refused)],
+        );
+
+        assert_eq!(
+            again.afters,
+            vec![Some("s.2".to_owned()), Some("s.5".to_owned())]
+        );
+        assert_eq!(again.emitted, vec![vec!["invoices".to_owned()]]);
+        assert_eq!(*cursor.lock().unwrap(), Some("s.5".to_owned()));
+    }
+
+    #[test]
     fn the_pause_after_failures_stops_growing_at_a_minute() {
         assert_eq!(retry_delay(5), Duration::from_secs(32));
         assert_eq!(retry_delay(6), LAST_RETRY);
@@ -259,7 +306,7 @@ mod tests {
         };
         events.start(ends_at_once);
         let ended = || {
-            let task = events.0.lock().unwrap();
+            let task = events.task.lock().unwrap();
             task.as_ref().is_some_and(|task| task.inner().is_finished())
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(5);

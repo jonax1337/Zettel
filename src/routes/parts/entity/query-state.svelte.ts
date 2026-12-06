@@ -1,4 +1,3 @@
-import { isConnected } from "$lib/core/transport";
 import { onServerChanges } from "$lib/device/server-changes";
 import { errorMessage } from "$lib/utils/error-message";
 
@@ -39,7 +38,8 @@ export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
   /** Loads again without "Lade…": the page keeps showing what it has until the new data is there. */
   const refresh = () => load(false);
 
-  if (isConnected()) $effect(() => onServerChanges(() => void refresh()));
+  // Reports only arrive connected (followServerChanges); locally this never fires.
+  $effect(() => onServerChanges(() => void refresh()));
 
   return {
     get data() {

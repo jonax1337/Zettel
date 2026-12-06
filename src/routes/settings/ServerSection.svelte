@@ -3,6 +3,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, CheckField, ConfirmDialog, Field, FormSection, Input, Segmented, focusFirstInvalid, toast } from "$lib/ui";
   import { relaunchApp } from "$lib/device/relaunch";
+  import { resumeServerChanges } from "$lib/device/server-changes";
   import { isConnected } from "$lib/core/transport";
   import {
     coreServerAddress,
@@ -103,6 +104,8 @@
         section.paired = true;
         link = "";
         toast.success("Mit dem Zettel Server gekoppelt", paired.address);
+        // Connected, unpairing ended the change feed; it follows the new pairing from now on.
+        void resumeServerChanges();
         // Without a name the server did not describe itself yet: ask again, so that error shows as the info error.
         if (paired.name) {
           info = paired;
