@@ -340,6 +340,50 @@ fn stored(path: &str) -> StoredDocument {
 }
 
 #[test]
+fn a_row_below_a_windows_documents_root_is_found_there_whatever_the_case() {
+    let root = Path::new("neuer-root");
+    let stored = stored(r"c:\users\jonas\documents\Zettel\Rechnungen\RE-2026-0001.pdf");
+
+    assert_eq!(
+        stored.below_new_root(r"C:\Users\Jonas\Documents\Zettel", root),
+        Some(root.join("Rechnungen").join("RE-2026-0001.pdf"))
+    );
+}
+
+#[test]
+fn a_row_below_another_documents_root_of_unix_is_found_only_in_the_same_case() {
+    let root = Path::new("neuer-root");
+    let stored = stored("/home/jonas/Zettel/Rechnungen/RE-2026-0001.pdf");
+
+    assert_eq!(
+        [
+            stored.below_new_root("/home/jonas/Zettel", root),
+            stored.below_new_root("/home/Jonas/Zettel", root),
+        ],
+        [Some(root.join("Rechnungen").join("RE-2026-0001.pdf")), None]
+    );
+}
+
+#[test]
+fn reading_the_schema_of_a_staged_database_in_wal_mode_leaves_no_files_behind() {
+    let root = TempDir::new("schema-wal");
+    let db = root.path().join("zettel.db");
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (x); PRAGMA user_version = 41;")
+        .unwrap();
+    drop(conn);
+
+    let schema = database_schema(&db);
+
+    let mut files: Vec<_> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    files.sort();
+    assert_eq!((schema, files), (Ok(41), vec!["zettel.db".into()]));
+}
+
+#[test]
 fn a_stored_path_never_leads_out_of_the_documents_folder() {
     let root = Path::new("neuer-root");
     // On Windows a segment with a drive ("C:", "C:RE.pdf") would replace the whole path when joined.

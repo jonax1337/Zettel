@@ -278,11 +278,24 @@ fn ensure_supported_schema(schema: u32) -> Result<(), String> {
 }
 
 /// The schema of a backup's database itself: the manifest says what the caller of
-/// `bundle_backup` passed, which need not be the same.
+/// `bundle_backup` passed, which need not be the same. Read from the file header
+/// (the user version at offset 60, https://sqlite.org/fileformat2.html#database_header)
+/// instead of through a connection: a read-only connection to a database in WAL mode
+/// leaves `-wal` and `-shm` files next to the staged one.
 fn database_schema(db: &Path) -> Result<u32, String> {
-    rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .and_then(|conn| conn.query_row("PRAGMA user_version", [], |row| row.get(0)))
-        .map_err(|e| format!("Die Datenbank im Backup lässt sich nicht lesen: {e}"))
+    const MAGIC: &[u8; 16] = b"SQLite format 3\0";
+    let unreadable =
+        |reason: String| format!("Die Datenbank im Backup lässt sich nicht lesen: {reason}");
+    let mut header = [0u8; 100];
+    File::open(db)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|e| unreadable(e.to_string()))?;
+    if !header.starts_with(MAGIC) {
+        return Err(unreadable("keine SQLite-Datenbank".into()));
+    }
+    Ok(u32::from_be_bytes([
+        header[60], header[61], header[62], header[63],
+    ]))
 }
 
 /// Which PDFs a backup carries, and which files a row may point at after a restore.
@@ -701,7 +714,7 @@ impl StoredDocument {
     fn below_new_root(&self, source_root: &str, documents_root: &Path) -> Option<PathBuf> {
         let stored = self.path.to_string_lossy();
         let segments = path_segments(&stored);
-        let relative = segments.strip_prefix(path_segments(source_root).as_slice())?;
+        let relative = below_root(&segments, source_root)?;
         joined_below(documents_root, relative)
     }
 
@@ -726,6 +739,29 @@ impl StoredDocument {
         self.restored_path(documents_root)
             .filter(|copy| copy.is_file())
     }
+}
+
+/// The segments of `segments` below `root`, a path stored as text. A Windows root (with a
+/// drive letter or backslashes) matches without regard to case, as Windows does.
+fn below_root<'a>(segments: &'a [&'a str], root: &str) -> Option<&'a [&'a str]> {
+    let root_segments = path_segments(root);
+    let windows = root.contains('\\')
+        || root_segments.first().is_some_and(|first| {
+            let first = first.as_bytes();
+            first.len() == 2 && first[0].is_ascii_alphabetic() && first[1] == b':'
+        });
+    if segments.len() < root_segments.len() {
+        return None;
+    }
+    let (head, rest) = segments.split_at(root_segments.len());
+    let same = |(segment, root): (&&str, &&str)| {
+        if windows {
+            segment.to_lowercase() == root.to_lowercase()
+        } else {
+            segment == root
+        }
+    };
+    head.iter().zip(&root_segments).all(same).then_some(rest)
 }
 
 /// The segments of a path stored as text, split at both separators.
