@@ -602,6 +602,22 @@ mod tests {
     }
 
     #[test]
+    fn a_start_leaves_the_pause_between_two_answers_alone() {
+        let events = CoreEvents::default();
+        let clock = Stalled::new();
+        start_stalled(&events, &clock, vec![changes("s.0", &[]), refused()], || {});
+        let task = running_task(&events);
+
+        clock.until_pausing(1);
+        events.start(|| unreachable!("the loop still runs"));
+        std::thread::sleep(Duration::from_millis(50));
+
+        assert_eq!(clock.waits(), vec![MIN_POLL_INTERVAL]);
+        assert!(!task.is_finished(), "the pause was cut short");
+        events.stop();
+    }
+
+    #[test]
     fn a_start_while_the_loop_polls_does_not_cut_a_later_pause() {
         let events = Arc::new(CoreEvents::default());
         let clock = Stalled::new();
