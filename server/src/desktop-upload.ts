@@ -19,14 +19,21 @@ import { errorMessage } from "$lib/utils/error-message";
 import { badRequest } from "./api-values";
 import { WIN32_DEVICE } from "./core-host";
 import type { Log } from "./log";
-import { RECEIPT_SIGNATURES, receiveFile, type FileSignature } from "./mobile-write";
+import { MAX_RECEIPT_BYTES, RECEIPT_SIGNATURES, receiveFile, type FileSignature } from "./mobile-write";
 import { error, HttpError, type Reply } from "./reply";
 
 /**
  * Where uploads go: the transient ones, how much of them the server holds at most, and the folder the
  * logo stays in with what tells which logos the settings still use.
  */
-export type DesktopUploads = { dir: string; maxBytes: number; logoDir: string; logosInUse: () => string[] };
+export type DesktopUploads = {
+  dir: string;
+  maxBytes: number;
+  /** The folders being received into, with the bytes each may still take (what its request announced). */
+  inFlight: Map<string, number>;
+  logoDir: string;
+  logosInUse: () => string[];
+};
 
 /** What the uploads of all desktop apps may take together; a stolen token cannot fill the disk faster than they leave. */
 export const UPLOADS_MAX_BYTES = 2 * 1024 * 1024 * 1024;
@@ -123,8 +130,8 @@ export function startUploadSweep(dir: string, now: () => number, log: Log, inter
   return () => clearInterval(timer);
 }
 
-/** The size of all files below `dir`. */
-function folderBytes(dir: string): number {
+/** The size of all files below `dir`, leaving out its entries named in `skip`. */
+function folderBytes(dir: string, skip: ReadonlySet<string> = new Set()): number {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -132,7 +139,9 @@ function folderBytes(dir: string): number {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return 0;
     throw e;
   }
-  return entries.reduce((sum, entry) => sum + (entry.isDirectory() ? folderBytes(join(dir, entry.name)) : (statSync(join(dir, entry.name), { throwIfNoEntry: false })?.size ?? 0)), 0);
+  return entries
+    .filter((entry) => !skip.has(entry.name))
+    .reduce((sum, entry) => sum + (entry.isDirectory() ? folderBytes(join(dir, entry.name)) : (statSync(join(dir, entry.name), { throwIfNoEntry: false })?.size ?? 0)), 0);
 }
 
 const GENERATED_LOGO = new RegExp(`^${LOGO_STEM}-[0-9a-f]+\\.`);
@@ -168,6 +177,22 @@ function store(purpose: Purpose, uploads: DesktopUploads, dir: string, received:
   return stored(file);
 }
 
+/**
+ * Takes the room for the file a request announces (25 MB when it announces none) before anything is
+ * read, or refuses with 507: what lies in the folder, plus what the requests being received may still
+ * write, plus this one must stay within the cap. Checked and entered in one go, so that requests
+ * arriving together cannot each find room that is gone when all of them are written.
+ */
+function reserve(uploads: DesktopUploads, id: string, req: IncomingMessage): void {
+  const announced = req.headers["content-length"] === undefined ? Number.NaN : Number(req.headers["content-length"]);
+  const wanted = Number.isFinite(announced) ? Math.min(announced, MAX_RECEIPT_BYTES) : MAX_RECEIPT_BYTES;
+  const reserved = [...uploads.inFlight.values()].reduce((sum, bytes) => sum + bytes, 0);
+  if (folderBytes(uploads.dir, new Set(uploads.inFlight.keys())) + reserved + wanted > uploads.maxBytes) {
+    throw new HttpError(error(507, "UPLOADS_FULL", "Der Speicher für hochgeladene Dateien ist voll. Er leert sich nach einem Tag; bitte später noch einmal versuchen.", { connection: "close" }));
+  }
+  uploads.inFlight.set(id, wanted);
+}
+
 export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMessage, query: URLSearchParams, nowMs: number): Promise<Reply> {
   const purposeName = query.get("purpose") ?? "";
   const name = query.get("name") ?? "";
@@ -176,13 +201,12 @@ export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMe
   const purpose = PURPOSES[purposeName];
 
   sweepUploads(uploads.dir, nowMs);
-  if (folderBytes(uploads.dir) >= uploads.maxBytes) {
-    throw new HttpError(error(507, "UPLOADS_FULL", "Der Speicher für hochgeladene Dateien ist voll. Er leert sich nach einem Tag; bitte später noch einmal versuchen.", { connection: "close" }));
-  }
-  const dir = join(uploads.dir, randomUUID());
-  mkdirSync(dir, { recursive: true });
+  const id = randomUUID();
+  reserve(uploads, id, req);
+  const dir = join(uploads.dir, id);
   let reply: Reply | undefined;
   try {
+    mkdirSync(dir, { recursive: true });
     const received = join(dir, "upload");
     const { head, size } = await receiveFile(req, received);
     reply = size === 0 ? error(400, "BAD_REQUEST", "Die Datei ist leer.") : store(purpose, uploads, dir, received, head, name);
@@ -190,5 +214,7 @@ export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMe
   } finally {
     // A rejected or failed upload goes at once; a stored one stays in its folder, the logo is a copy.
     if (reply?.status !== 201 || purpose.keep === "logo") rmSync(dir, { recursive: true, force: true });
+    // What a stored upload took is on disk now and counts there.
+    uploads.inFlight.delete(id);
   }
 }

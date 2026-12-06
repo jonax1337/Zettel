@@ -234,6 +234,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       desktopUploads: {
         dir: dir.desktopUploads,
         maxBytes: options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES,
+        inFlight: new Map(),
         logoDir: join(dir.documents, "Logo"),
         logosInUse: () => (db.prepare("SELECT logo_path FROM settings WHERE logo_path IS NOT NULL").all() as { logo_path: string }[]).map((row) => row.logo_path),
       },

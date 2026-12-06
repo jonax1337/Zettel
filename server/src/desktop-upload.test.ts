@@ -257,6 +257,25 @@ describe("the sweep of the uploads", () => {
 describe("how much the uploads may take together", () => {
   const body = Buffer.concat([PDF, Buffer.alloc(40)]);
 
+  it("is kept by requests arriving together: only as many as fit are taken, the others are refused", async () => {
+    const dataDir = join(state.base, "gleichzeitig");
+    const each = 400;
+    const small = await start(dataDir, { uploadsMaxBytes: each * 2 + 100 });
+    try {
+      const { token } = await apiClient(() => small, () => join(dataDir, "state")).pairDevice("desktop");
+      const send = async () =>
+        (await fetch(`http://${LOOPBACK}:${small.port}/api/desktop/uploads?purpose=document&name=a.pdf`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: Buffer.concat([PDF, Buffer.alloc(each - PDF.length)]) })).status;
+
+      const statuses = await Promise.all(Array.from({ length: 6 }, send));
+
+      expect(statuses.filter((status) => status === 201)).toHaveLength(2);
+      expect(statuses.filter((status) => status === 507)).toHaveLength(4);
+      expect(readdirSync(join(dataDir, "cache", "uploads"))).toHaveLength(2);
+    } finally {
+      await small.close();
+    }
+  });
+
   it("is limited: above it the next upload is refused with 507 and nothing of it is kept, until a day has passed", async () => {
     const dataDir = join(state.base, "kleiner-speicher");
     const small = await start(dataDir, { uploadsMaxBytes: body.length * 2 });
