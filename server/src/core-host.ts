@@ -18,11 +18,17 @@ import type { HostProcess } from "./zettel-host";
 export const HOST_PATH_ARGS: ReadonlySet<string> = new Set(["archived", "path", "paths", "pdfPath", "previous", "snapshotPath", "sourceZip", "srcPath", "target", "targetZip", "xmlPath"]);
 /**
  * Arguments that hold paths as the data set stored them: the Belege and filing protocols of a Jahresarchiv,
- * absolute or relative to the documents folder. A relative one is no path of the caller's machine, so it
- * passes as long as its text is plain; `zettel-host` resolves it against the documents folder and takes only
- * a file whose real path lies below it, listing every other as missing instead of reading it.
+ * relative to the documents folder or absolute, where an absolute one may come from the machine the data set
+ * was made on. They pass as long as their text is plain (`isStoredPath`), wherever they point: `zettel-host`
+ * resolves a relative one against the documents folder and takes only a file whose real path lies below it,
+ * listing every other as missing instead of reading it, as the desktop app does.
  */
 export const HOST_STORED_PATH_ARGS: ReadonlySet<string> = new Set(["files"]);
+/**
+ * Commands whose output may only go to the cache folder, with the argument that names it: the server's own
+ * files do not move to where a caller points (5.8 gives them an export folder of their own).
+ */
+export const HOST_CACHE_ONLY_ARGS: ReadonlyMap<string, string> = new Map([["write_year_archive", "target"]]);
 /** Path arguments that may be left out: one outside the data set is dropped, not refused. */
 export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
@@ -60,7 +66,7 @@ export const isPathLikeField = (name: string): boolean => {
 export type HostFolders = { documents: string; uploads: string; cache: string };
 type Root = { given: string; real: string };
 
-let connected: { process: HostProcess; own: Root[]; remote: Root[] } | null = null;
+let connected: { process: HostProcess; own: Root[]; remote: Root[]; cache: Root[] } | null = null;
 const remoteCall = new AsyncLocalStorage<true>();
 
 /** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
@@ -96,7 +102,7 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     return;
   }
   const [documents, uploads, cache] = [folders.documents, folders.uploads, folders.cache].map(root);
-  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache] };
+  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], cache: [cache] };
 }
 
 const below = (parent: string, path: string) => {
@@ -136,12 +142,14 @@ function isInside(path: string, roots: Root[]): boolean {
 }
 
 /**
- * A stored path as the data set keeps it: absolute and inside the data set, or relative with plain text:
- * no empty path, no `.` or `..` segment, and on Windows no name that Win32 opens as something else.
+ * A stored path as the data set keeps it, absolute or relative, with plain text: no empty path, no `.` or
+ * `..` segment, and on Windows no network share, device, stream or other name that Win32 opens as something
+ * else. Where it points is not checked: `zettel-host` lists a file outside the documents folder as missing.
  */
-function isStoredPath(path: string, roots: Root[]): boolean {
-  if (isAbsolute(path)) return isInside(path, roots);
-  return path !== "" && !DOT_SEGMENT.test(path) && !(process.platform === "win32" && (path.includes(":") || hasWin32Segment(path)));
+function isStoredPath(path: string): boolean {
+  if (path === "" || DOT_SEGMENT.test(path)) return false;
+  if (process.platform !== "win32") return true;
+  return isAbsolute(path) ? !isWin32Ambiguous(path) : !path.includes(":") && !hasWin32Segment(path);
 }
 
 const isBareName = (name: string) => name !== "." && name !== ".." && /^[^\\/:]+$/.test(name);
@@ -223,11 +231,15 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
  * lie outside, every argument classified and checked, the document of a sidecar command cleaned.
  * Throws the refusal's message.
  */
-export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[]): Record<string, unknown> {
+export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[], cache: Root[]): Record<string, unknown> {
   const payload = checkedPayload(args, roots);
   for (const [name, value] of Object.entries(payload)) {
     const refused = refusedArgument(name, value, roots);
     if (refused) throw new Error(refused);
+  }
+  const cacheOnly = HOST_CACHE_ONLY_ARGS.get(command);
+  if (cacheOnly !== undefined && !(typeof payload[cacheOnly] === "string" && isInside(payload[cacheOnly], cache))) {
+    throw new Error(`Der Pfad ${String(payload[cacheOnly])} liegt nicht im Cache-Ordner des Servers, wohin ${command} schreibt.`);
   }
   for (const name of HOST_DOCUMENT_ARGS) {
     if (name in payload) payload[name] = checkedDocument(command, payload[name], roots);
@@ -243,7 +255,7 @@ export const host: typeof desktopHost = {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
     const roots = remoteCall.getStore() ? connected.remote : connected.own;
     try {
-      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots)) as never;
+      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots, connected.cache)) as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

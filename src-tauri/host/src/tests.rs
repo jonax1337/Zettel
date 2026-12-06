@@ -370,11 +370,18 @@ fn a_year_archive_through_the_host_holds_what_the_desktop_app_packs() {
     fs::write(&invoice, b"%PDF-1").unwrap();
     fs::write(documents.join("Rechnungen/RE-2025-0001.xml"), b"<Invoice/>").unwrap();
     fs::write(documents.join("Steuer/UStVA/2025/protokoll.pdf"), b"%PDF-2").unwrap();
+    // Stored paths are data: one that exists outside the documents folder and one of another
+    // machine are listed as missing, as the desktop app lists them, and nothing is read from them.
+    let outside = data.root.join("outside.pdf");
+    fs::write(&outside, b"%PDF-3").unwrap();
+    let foreign = "C:\\Zettel\\Rechnungen\\RE-2024-0001.pdf";
     let texts = json!([{ "name": "Inhalt.txt", "content": "Jahresarchiv 2025" }]);
     let files = json!([
         invoice,
         "Steuer/UStVA/2025/protokoll.pdf",
-        "Steuer/UStVA/2025/fehlt.pdf"
+        "Steuer/UStVA/2025/fehlt.pdf",
+        outside,
+        foreign
     ]);
     let archive = |name: &str| data.root.join("cache").join(name);
 
@@ -395,7 +402,7 @@ fn a_year_archive_through_the_host_holds_what_the_desktop_app_packs() {
     assert_eq!(hosted, serde_json::to_value(&own).unwrap());
     assert_eq!(
         hosted,
-        json!({ "written": 4, "missing": ["Steuer/UStVA/2025/fehlt.pdf"] })
+        json!({ "written": 4, "missing": ["Steuer/UStVA/2025/fehlt.pdf", outside, foreign] })
     );
     assert_eq!(
         entry_names(&archive("host.zip")),

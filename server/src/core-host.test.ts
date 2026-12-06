@@ -10,6 +10,7 @@ import {
   checkedArguments,
   checkedDocument,
   checkedPayload,
+  HOST_CACHE_ONLY_ARGS,
   HOST_DOCUMENT_ARGS,
   HOST_NAME_ARGS,
   HOST_PATH_ARGS,
@@ -137,22 +138,42 @@ describe("host arguments on the server", () => {
     expect(checkedPayload({ path: inside, previous: inside }, roots)).toEqual({ path: inside, previous: inside });
   });
 
-  it("take the stored paths of a Jahresarchiv relative to the documents folder, or absolute inside the data set", () => {
-    const stored = ["Steuer/UStVA/2025/Protokoll.pdf", "Eingangsrechnungen/Acme/Beleg 1.pdf", join(documents, "Rechnungen", "RE-1.pdf")];
+  it("take the stored paths of a Jahresarchiv wherever they point: relative, inside the data set or absolute from another machine", () => {
+    const stored = ["Steuer/UStVA/2025/Protokoll.pdf", "Eingangsrechnungen/Acme/Beleg 1.pdf", join(documents, "Rechnungen", "RE-1.pdf"), join(base, "state", "devices.json"), "D:/Zettel/Rechnungen/RE-0.pdf"];
 
     expect(refusedArgument("files", stored, roots)).toBeNull();
     expect(refusedArgument("files", [], roots)).toBeNull();
   });
 
-  it("refuse a stored path that is absolute outside the data set, empty, has a . or .. segment or is no text", () => {
-    const refused = [join(base, "state", "devices.json"), join(base, "zettel.db"), "", "../state/devices.json", "Steuer/../../state/devices.json", "./a.pdf", "Steuer/.", 7];
+  it("refuse a stored path that is empty, has a . or .. segment or is no text", () => {
+    const refused = ["", "../state/devices.json", "Steuer/../../state/devices.json", "./a.pdf", "Steuer/.", `${documents}/Rechnungen/../../state/devices.json`, 7];
 
     for (const path of refused) expect(refusedArgument("files", ["Steuer/ok.pdf", path], roots), String(path)).toMatch(outside);
   });
 
-  it.runIf(process.platform === "win32")("refuse a relative stored path that Win32 opens as something else", () => {
-    for (const path of ["Steuer/NUL", "Steuer\\aux.pdf", "Steuer./a.pdf", "Steuer /a.pdf", "a.pdf:versteckt", "C:a.pdf"]) {
-      expect(refusedArgument("files", [path], roots), path).toMatch(outside);
+  it.runIf(process.platform === "win32")("refuse a stored path that Win32 opens as something else: a share, a device, a stream, a trailing dot or space, no drive letter", () => {
+    const ambiguous = ["Steuer/NUL", "Steuer\\aux.pdf", "Steuer./a.pdf", "Steuer /a.pdf", "a.pdf:versteckt", "C:a.pdf", "\\\\203.0.113.5\\s\\a.pdf", "\\\\?\\C:\\a.pdf", "\\\\.\\C:\\a.pdf", "//203.0.113.5/s/a.pdf", "\\a.pdf", "C:\\Zettel\\a.pdf:s", "C:\\Zettel\\nul"];
+
+    for (const path of ambiguous) expect(refusedArgument("files", [path], roots), path).toMatch(outside);
+  });
+
+  it("name `files` only for the Jahresarchiv, the one command that reads stored paths", () => {
+    const withStoredPaths = hostCommands.commands.filter((command) => command.args.some((name) => HOST_STORED_PATH_ARGS.has(name))).map((command) => command.name);
+
+    expect(withStoredPaths).toEqual(["write_year_archive"]);
+  });
+
+  it("let a command write only into the cache folder where it is listed for that, and each listed one exists", () => {
+    const cache = rootsOf(join(base, "cache"));
+    const archive = (target: string) => () => checkedArguments("write_year_archive", { target, texts: [], files: [] }, rootsOf(documents, join(base, "cache")), cache);
+
+    expect(archive(join(base, "cache", "Jahresarchiv.zip"))).not.toThrow();
+    for (const target of [join(documents, "archiv.zip"), join(base, "archiv.zip"), join(base, "cache"), join(base, "cache", "..", "archiv.zip"), "Jahresarchiv.zip"]) {
+      expect(archive(target), target).toThrow(/Cache-Ordner|nicht im Datenbestand/);
+    }
+    for (const [command, name] of HOST_CACHE_ONLY_ARGS) {
+      expect(hostCommands.commands.find((c) => c.name === command)?.args, command).toContain(name);
+      expect(HOST_PATH_ARGS.has(name), name).toBe(true);
     }
   });
 
@@ -345,18 +366,19 @@ describe("host.call on the server", () => {
       host.call("validate_einvoice_pdf", { pdfPath: join(documents, "..", "zettel.db") }),
       host.call("validate_einvoice_xml", { xmlPath: "Rechnungen/RE-1.xml" }),
       host.call("write_year_archive", { target: join(base, "archiv.zip"), texts: [], files: [] }),
-      host.call("write_year_archive", { target: join(documents, "archiv.zip"), texts: [], files: [state] }),
+      host.call("write_year_archive", { target: join(documents, "archiv.zip"), texts: [], files: [] }),
+      host.call("write_year_archive", { target: join(base, "cache", "archiv.zip"), texts: [], files: ["Steuer/../../state/devices.json"] }),
     ];
 
-    for (const call of refused) await expect(call).rejects.toThrow(outside);
+    for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Cache-Ordner/);
     expect(forwarded).not.toHaveBeenCalled();
 
     await host.call("validate_einvoice_xml", { xmlPath: inside });
     expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside });
   });
 
-  it("sends the stored paths of a Jahresarchiv as they are, relative ones included", async () => {
-    const archive = { target: join(base, "cache", "Jahresarchiv.zip"), texts: [{ name: "Inhalt.txt", content: "x" }], files: ["Steuer/UStVA/2025/Protokoll.pdf", join(documents, "Rechnungen", "RE-1.pdf")] };
+  it("sends the stored paths of a Jahresarchiv as they are, relative and foreign absolute ones included", async () => {
+    const archive = { target: join(base, "cache", "Jahresarchiv.zip"), texts: [{ name: "Inhalt.txt", content: "x" }], files: ["Steuer/UStVA/2025/Protokoll.pdf", join(documents, "Rechnungen", "RE-1.pdf"), join(base, "state", "devices.json")] };
 
     await host.call("write_year_archive", archive);
 
@@ -364,6 +386,6 @@ describe("host.call on the server", () => {
   });
 
   it("refuses a document on a command it does not know as one, before anything is sent", () => {
-    expect(() => checkedArguments("list_inbox", { payload: { outputPath: join(documents, "x.pdf") } }, roots)).toThrow(/kein Befehl mit Dokument-Nutzdaten/);
+    expect(() => checkedArguments("list_inbox", { payload: { outputPath: join(documents, "x.pdf") } }, roots, roots)).toThrow(/kein Befehl mit Dokument-Nutzdaten/);
   });
 });
