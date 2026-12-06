@@ -828,6 +828,14 @@ mod tests {
         short_timeout: Duration::from_secs(1),
     };
 
+    /// SHORT's reply limit with the real timeouts: a test that gets an answer must not lose it to a
+    /// second's timeout on a loaded machine (that reads as "no answer" instead of the case under test).
+    const SMALL_REPLIES: Limits = Limits {
+        timeout: LIMITS.timeout,
+        short_timeout: LIMITS.short_timeout,
+        ..SHORT
+    };
+
     /// A request as the fake server got it: the request and header lines, and the body.
     struct Received {
         head: String,
@@ -1035,9 +1043,9 @@ mod tests {
 
     #[test]
     fn a_reply_over_the_limit_is_not_read() {
-        let large = "x".repeat(SHORT.max_reply_bytes + 1);
+        let large = "x".repeat(SMALL_REPLIES.max_reply_bytes + 1);
         let (pairing, _) = serve(json_response("200 OK", &large));
-        assert_eq!(call(&pairing, SHORT).unwrap_err(), CALLS.too_large);
+        assert_eq!(call(&pairing, SMALL_REPLIES).unwrap_err(), CALLS.too_large);
 
         let chunked = format!("{:x}\r\n{large}\r\n0\r\n\r\n", large.len());
         let (pairing, _) = serve(response(
@@ -1045,7 +1053,7 @@ mod tests {
             "transfer-encoding: chunked\r\n",
             &chunked,
         ));
-        assert_eq!(call(&pairing, SHORT).unwrap_err(), CALLS.too_large);
+        assert_eq!(call(&pairing, SMALL_REPLIES).unwrap_err(), CALLS.too_large);
     }
 
     #[test]
