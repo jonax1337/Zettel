@@ -109,7 +109,7 @@
       <div class="min-w-0 flex-1">
         <b class="text-foreground">PDF oder XML hierher ziehen.</b>
         {#if isConnected()}
-          Die Prüfung läuft gegen die offiziellen KoSIT- und XRechnung-Regeln auf deinem Zettel Server; die Datei geht dorthin.
+          Verbunden ist die Prüfung noch nicht verfügbar: Der Zettel Server bekommt sie mit einem späteren Release.
         {:else}
           Die Prüfung läuft lokal gegen die offiziellen KoSIT- und XRechnung-Regeln, nichts verlässt deinen Rechner.
         {/if}

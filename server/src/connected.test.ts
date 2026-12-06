@@ -27,6 +27,7 @@ import { validatePdf, validateXml } from "$lib/validator";
 import { loadProjectTimeFigures } from "$lib/db/project-overview";
 import { createCustomer, listCustomers } from "$lib/db/queries";
 import { version } from "../package.json";
+import { pendingHostCommands } from "./testing/pending-commands.mjs";
 import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
 
 /**
@@ -198,12 +199,15 @@ const PLACES: Record<string, Place> = {
   validate_einvoice_pdf: { purpose: "document", file: "factur-x.pdf", content: PDF("validate"), run: (path) => validatePdf(path) },
 };
 
+/** The commands the real zettel-host still refuses (`PENDING`); the stand-in refuses them alike. */
+const PENDING = new Set(pendingHostCommands().map(({ name }) => name));
+
 const sha256 = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 const hostReads = () =>
   (existsSync(HOST_READS()) ? readFileSync(HOST_READS(), "utf8") : "")
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as { command: string; path: string; size: number; sha256: string });
+    .map((line) => JSON.parse(line) as { command: string; path: string; size: number; sha256: string } & { payload?: Record<string, unknown>; refused?: string });
 
 /** The user chooses a file in the dialog of Rust. */
 async function pick(path: string): Promise<PickedFile> {
@@ -235,10 +239,17 @@ describe("a connected desktop app with files of its own computer", () => {
     const local = fileOnThisComputer(place.file, place.content);
 
     const corePath = await pathForCore(await pick(local), place.purpose);
-    const result = await place.run(corePath);
-
     expect(corePath).not.toBe(local);
     expect(corePath.startsWith(join(tempDir, "daten", "cache", "uploads"))).toBe(true);
+
+    if (PENDING.has(command)) {
+      // The server path got through the server's checks to the host, which does not offer the command yet.
+      await expect(place.run(corePath)).rejects.toThrow("noch nicht verfügbar");
+      expect(hostReads().some((entry) => entry.command === command && entry.refused === "NOT_AVAILABLE" && Object.values(entry.payload ?? {}).includes(corePath))).toBe(true);
+      return;
+    }
+    const result = await place.run(corePath);
+
     expect(hostReads()).toContainEqual({ command, path: corePath, size: place.content.length, sha256: sha256(place.content) });
     if (place.copy) expect(readFileSync(place.copy(result))).toEqual(place.content);
   });

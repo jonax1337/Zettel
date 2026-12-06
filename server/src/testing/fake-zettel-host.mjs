@@ -12,6 +12,9 @@
 // import_*) like the real ones do, or fails with "Quelldatei nicht gefunden"; with FAKE_HOST_READS=<file> set, each file it read goes
 // into that file as { command, path, size, sha256 }, and the import commands copy it
 // where the real ones do (Eingangsrechnungen/, Vorgaenge/<year>/, Steuer/<form>/<year>/).
+// Commands in the PENDING list of the real zettel-host (pending-commands.mjs) are refused as it refuses them
+// (NOT_AVAILABLE), with { command, payload, refused } noted instead of a read; the answers below for such a
+// command (validate_*) apply once a package moves it out of PENDING.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
@@ -19,6 +22,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { pendingHostCommands } from "./pending-commands.mjs";
 import { DatabaseSync } from "node:sqlite";
 
 const migrations = resolve(import.meta.dirname, "../../../src/lib/db/migrations");
@@ -116,11 +120,16 @@ const ANSWERS = {
 };
 
 function serve(documents) {
+  const pending = pendingHostCommands();
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
     let response;
-    if (!(command in ANSWERS)) {
+    const refused = pending.find(({ name }) => name === command);
+    if (refused) {
+      if (process.env.FAKE_HOST_READS) appendFileSync(process.env.FAKE_HOST_READS, `${JSON.stringify({ command, payload, refused: "NOT_AVAILABLE" })}\n`);
+      response = { id, success: false, error: { code: "NOT_AVAILABLE", message: `${command} ist im Server noch nicht verfügbar (folgt in ${refused.follows}).` } };
+    } else if (!(command in ANSWERS)) {
       response = { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
     } else {
       try {
