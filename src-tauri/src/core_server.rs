@@ -598,15 +598,17 @@ impl CoreClient {
     }
 }
 
-/// A refusal does not change by asking again; a busy server says when to come back.
+/// A refusal does not change by asking again; a busy server says when to come back. A 408 is a proxy
+/// in between that gave up waiting for the held poll: asking again is right.
 fn poll_failure(status: StatusCode, retry_after: Option<Duration>) -> PollFailure {
     let busy = matches!(
         status,
         StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
     );
+    let timed_out = status == StatusCode::REQUEST_TIMEOUT;
     match retry_after {
         Some(wait) if busy => PollFailure::RetryAfter(wait),
-        _ if status.is_client_error() && !busy => PollFailure::Refused,
+        _ if status.is_client_error() && !busy && !timed_out => PollFailure::Refused,
         _ => PollFailure::Failed,
     }
 }
@@ -1554,6 +1556,12 @@ mod tests {
             let (pairing, _) = serve(json_response(status, "{}"));
             assert_eq!(poll(&pairing, None), Err(PollFailure::Refused), "{status}");
         }
+    }
+
+    #[test]
+    fn a_proxy_that_gave_up_waiting_is_asked_again() {
+        let (pairing, _) = serve(json_response("408 Request Timeout", "{}"));
+        assert_eq!(poll(&pairing, None), Err(PollFailure::Failed));
     }
 
     #[test]
