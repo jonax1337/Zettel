@@ -31,6 +31,11 @@ jobs:
         id: fetch
         run: |
           set -euo pipefail
+          # Also by hand only for a published release: a draft's image must not go out before it.
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != false ]; then
+            echo "::error::$TAG ist nicht veröffentlicht."
+            exit 1
+          fi
           gh release download "$TAG" --pattern 'zettel-server-*-image-linux-x86_64.tar.gz' --dir image \
             || { echo "Release $TAG has no server image (released before the server)."; echo "found=false" >> "$GITHUB_OUTPUT"; exit 0; }
           echo "found=true" >> "$GITHUB_OUTPUT"
