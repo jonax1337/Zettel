@@ -4,17 +4,11 @@
   import DangerSection from "./DangerSection.svelte";
   import ServerSection from "./ServerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
-  import { writeSafetyBackup } from "$lib/utils/backup";
   import { discardPdfPreviews as discardPreviewFiles } from "$lib/sidecar/pdf-preview";
   import { isSandboxActive } from "$lib/device/data-set";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
-  import {
-    resetNumberingCounters,
-    wipeAllBusinessData,
-    wipeTables,
-    WIPEABLE_TABLE_LABELS,
-    type WipeableTable,
-  } from "$lib/db/danger";
+  import { WIPEABLE_TABLE_LABELS, type WipeableTable } from "$lib/db/danger";
+  import { runDangerAction } from "./danger-run";
   import {
     DANGER_CONFIRM_WORD,
     dangerActionDescription,
@@ -26,7 +20,6 @@
     type DangerAction,
   } from "./danger-actions";
 
-  const SAFETY_BACKUP_PREFIX = "pre-wipe";
   const tableLabels = displayTableLabels(WIPEABLE_TABLE_LABELS);
   const wipeableTables = Object.entries(tableLabels) as [WipeableTable, string][];
 
@@ -69,19 +62,16 @@
     }
   }
 
-  /** Runs the action and returns the success message to show. */
-  async function performDangerAction(action: DangerAction): Promise<string> {
+  /** Cleans up after the action and returns the success message to show. */
+  async function finishDangerAction(action: DangerAction): Promise<string> {
     switch (action.kind) {
       case "wipeAll":
-        await wipeAllBusinessData();
         await discardPdfPreviews();
         return "Alle Geschäftsdaten gelöscht.";
       case "wipeTables":
-        await wipeTables(action.tables);
         await discardPdfPreviews();
         return `Geleert: ${joinTableLabels(action.tables, tableLabels)}`;
       case "resetCounters":
-        await resetNumberingCounters();
         return "Nummernzähler zurückgesetzt.";
     }
   }
@@ -92,10 +82,11 @@
     busy = true;
     let phase: string = "backup";
     try {
-      const backupPath = await writeSafetyBackup(SAFETY_BACKUP_PREFIX);
-      toast.success("Sicherheits-Backup angelegt", backupPath);
-      phase = action.kind;
-      toast.success(await performDangerAction(action));
+      await runDangerAction(action, (backupPath) => {
+        toast.success("Sicherheits-Backup angelegt", backupPath);
+        phase = action.kind;
+      });
+      toast.success(await finishDangerAction(action));
       refreshOverdueCount();
       selectedTables = new Set();
       busy = false;

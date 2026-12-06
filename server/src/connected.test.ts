@@ -5,9 +5,9 @@
  * has no database: whatever the wrappers do not send fails instead of reaching one.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -18,6 +18,7 @@ import { listYears } from "$lib/db/doc-queries";
 import { cancelInvoice, getInvoiceYears } from "$lib/db/invoices";
 import { loadProjectTimeFigures } from "$lib/db/project-overview";
 import { createCustomer, listCustomers } from "$lib/db/queries";
+import { runDangerAction } from "../../src/routes/settings/danger-run";
 import { version } from "../package.json";
 import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
 
@@ -126,5 +127,40 @@ describe("a connected desktop app", () => {
   it("calls locally again without the transport, where this process has no database", async () => {
     await expect(listCustomers()).rejects.toThrow("Keine Datenbank verbunden.");
     expect(requests).toEqual([]);
+  });
+});
+
+describe("the Gefahrenbereich of a connected desktop app", () => {
+  const backups = () => join(tempDir, "daten", "documents", "Backups");
+
+  it("deletes nothing when the server cannot take the safety backup", async () => {
+    useCoreTransport(send);
+    await createCustomer(customer("Bleibt GmbH"));
+    // A file where the folder belongs: the server cannot create it.
+    rmSync(backups(), { recursive: true, force: true });
+    writeFileSync(backups(), "kein Ordner");
+    const backedUp: string[] = [];
+
+    try {
+      await expect(runDangerAction({ kind: "wipeAll" }, (path) => backedUp.push(path))).rejects.toThrow();
+    } finally {
+      rmSync(backups(), { force: true });
+    }
+
+    expect(backedUp).toEqual([]);
+    expect(requests.flat().map((call) => call.module)).not.toContain("db/danger");
+    expect((await listCustomers()).map((c) => c.name)).toContain("Bleibt GmbH");
+  });
+
+  it("takes the safety backup into the server's backups folder, then deletes", async () => {
+    useCoreTransport(send);
+    await createCustomer(customer("Weg GmbH"));
+    const backedUp: string[] = [];
+
+    await runDangerAction({ kind: "wipeAll" }, (path) => backedUp.push(path));
+
+    expect(backedUp.map((path) => resolve(dirname(path)))).toEqual([resolve(backups())]);
+    expect(existsSync(backedUp[0])).toBe(true);
+    expect(await listCustomers()).toEqual([]);
   });
 });
