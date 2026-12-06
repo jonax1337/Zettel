@@ -1,4 +1,5 @@
 import { nowUnix, toIsoDate } from "$lib/utils/date";
+import { errorMessage } from "$lib/utils/error-message";
 import type { Op, PhoneTimer } from "./api";
 import { call } from "./connection.svelte";
 import { outbox } from "./outbox.svelte";
@@ -6,9 +7,16 @@ import { outbox } from "./outbox.svelte";
 /** The timer started on this phone. Stopping it puts the finished entry into the outbox. */
 class PhoneTimerState {
   timer = $state<PhoneTimer | null>(null);
+  /** Why the timer could not be read. */
+  loadError = $state<string | null>(null);
 
   async load() {
-    this.timer = await call<PhoneTimer | null>("phone_timer");
+    try {
+      this.timer = await call<PhoneTimer | null>("phone_timer");
+      this.loadError = null;
+    } catch (error) {
+      this.loadError = errorMessage(error);
+    }
   }
 
   async start(project: { id: number; name: string }, description: string) {

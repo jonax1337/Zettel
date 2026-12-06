@@ -18,7 +18,7 @@
   import { call } from "../connection.svelte";
   import { minutesOf } from "../entry-form";
   import { OP_STATES } from "../op-state";
-  import { isChangeable, outbox } from "../outbox.svelte";
+  import { damagedNotice, isChangeable, outbox } from "../outbox.svelte";
   import { phoneTimer } from "../phone-timer.svelte";
   import { loadWhilePaired, Reading } from "../reading.svelte";
 
@@ -63,6 +63,7 @@
     if (only && untrack(() => projectId === "")) projectId = only;
   });
 
+  const damaged = $derived(damagedNotice(outbox.damaged));
   const waitingToday = $derived(outbox.unfinished.filter((op) => op.entry.date === today));
   // A running entry is the timer at the computer, shown above.
   const entries = $derived((day.data?.entries ?? []).filter((entry) => entry.status !== "running"));
@@ -105,6 +106,14 @@
 
 <PageTitle title="Heute" subtitle={todayLabel} />
 <RequiresPairing message="Timer und Zeiteinträge von heute erscheinen hier, sobald die App mit einem Zettel Server gekoppelt ist.">
+  {#if damaged}
+    <section class="mb-4 rounded-xl bg-status-bad-bg p-4 text-sm text-status-bad" role="alert">
+      <p>{damaged}</p>
+      <Button variant="outline" size="sm" class="mt-3" onclick={() => act(() => outbox.dismissDamaged())} disabled={working}>
+        Verstanden
+      </Button>
+    </section>
+  {/if}
   {#if serverTimer.data?.timer}
     {@const timer = serverTimer.data.timer}
     <section class="mb-4 rounded-xl bg-surface p-4" aria-label="Timer am Rechner">
@@ -147,8 +156,8 @@
         <Button size="lg" onclick={startTimer} disabled={working || projectId === ""}>Timer starten</Button>
       </div>
     {/if}
-    {#if error}
-      <p class="mt-3 text-sm text-destructive" role="alert">{error}</p>
+    {#if error ?? phoneTimer.loadError}
+      <p class="mt-3 text-sm text-destructive" role="alert">{error ?? phoneTimer.loadError}</p>
     {/if}
   </section>
 

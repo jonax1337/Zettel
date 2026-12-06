@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Op } from "./api";
-import { isChangeable, retryDelaySeconds, RETRY_DELAYS_SECONDS } from "./outbox.svelte";
+import { damagedNotice, isChangeable, retryDelaySeconds, RETRY_DELAYS_SECONDS } from "./outbox.svelte";
 
 describe("retryDelaySeconds", () => {
   it("grows with each failed run and stays at the last pause", () => {
@@ -26,5 +26,21 @@ describe("isChangeable", () => {
     expect(isChangeable(op("waiting", true))).toBe(false);
     expect(isChangeable(op("sending", true))).toBe(false);
     expect(isChangeable(op("sent", true))).toBe(false);
+  });
+});
+
+describe("damagedNotice", () => {
+  it("names what was lost", () => {
+    expect(damagedNotice(["outbox.corrupt-5.json"])).toBe(
+      "Der Ausgangskorb war beschädigt und ließ sich nicht lesen. Was darin wartete, ist verloren; bitte neu erfassen.",
+    );
+    expect(damagedNotice(["phone-timer.corrupt-5.json", "outbox.corrupt-6.json"])).toMatch(
+      /^Der Ausgangskorb und der Timer dieses Telefons waren beschädigt/,
+    );
+  });
+
+  it("says nothing without set-aside files of its own", () => {
+    expect(damagedNotice([])).toBeNull();
+    expect(damagedNotice(["readings.corrupt-1.json"])).toBeNull();
   });
 });

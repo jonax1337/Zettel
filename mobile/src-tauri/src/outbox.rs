@@ -16,6 +16,7 @@ use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
 use crate::files::{self, storage_error, write_atomically};
 use crate::server::{OpFailure, Server};
+use crate::timer::{self, TimerLock};
 
 /// `outbox.json`, with `outbox.partial` while it is written and `outbox.corrupt-*.json` set aside.
 const STEM: &str = "outbox";
@@ -142,7 +143,6 @@ pub struct Op {
     pub sent_at: Option<u64>,
     /// It went to the server at least once without a clear answer: it may be applied there, so it
     /// goes out again under the same id until the server answers, and is not changed meanwhile.
-    #[serde(default)]
     pub attempted: bool,
 }
 
@@ -208,24 +208,20 @@ impl Outbox {
             ));
         }
         let path = path(app)?;
-        let mut ops = load(&path)?;
+        let before = load(&path)?;
+        let mut ops = before.clone();
         let changed = change(&mut ops)?;
         let now = files::now();
         ops.retain(|op| !sent_long_ago(op, now));
-        write_atomically(
-            &path,
-            &serde_json::to_vec(&ops).expect("operations serialise"),
-        )
-        .map_err(storage_error)?;
+        // Reading writes nothing, so a failed write never follows a step that changed nothing.
+        if ops != before {
+            write_atomically(
+                &path,
+                &serde_json::to_vec(&ops).expect("operations serialise"),
+            )
+            .map_err(storage_error)?;
+        }
         Ok(changed)
-    }
-
-    pub async fn add<R: Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        operation: Operation,
-    ) -> Result<Op, AppError> {
-        self.add_once(app, new_op_id(), operation).await
     }
 
     /// Adds the operation under `op_id` unless the outbox holds it already; a repeated call (a timer
@@ -263,21 +259,21 @@ fn path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, AppError> {
     Ok(files::data_dir(app)?.join(format!("{STEM}.json")))
 }
 
-/// An unreadable outbox is set aside once, with a message; after that the app goes on with an empty
-/// one instead of failing every step.
+/// An unreadable outbox is set aside, and the app goes on with an empty one instead of failing every
+/// step; the set-aside file keeps the notice (`files::damaged_files`) until the user has read it.
 fn load(path: &Path) -> Result<Vec<Op>, AppError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(storage_error(error)),
     };
-    serde_json::from_slice(&bytes).or_else(|_| {
-        let aside = files::set_aside(path).map_err(storage_error)?;
-        Err(AppError::new(
-            ErrorCode::Storage,
-            format!("Der Ausgangskorb war beschädigt und liegt jetzt als {aside} im Datenordner der App. Was darin wartete, bitte neu erfassen; ab jetzt geht es wieder."),
-        ))
-    })
+    match serde_json::from_slice(&bytes) {
+        Ok(ops) => Ok(ops),
+        Err(_) => {
+            files::set_aside(path).map_err(storage_error)?;
+            Ok(Vec::new())
+        }
+    }
 }
 
 fn sent_long_ago(op: &Op, now: u64) -> bool {
@@ -304,28 +300,37 @@ pub async fn outbox<R: Runtime>(
     outbox.change(&app, |ops| Ok(ops.clone())).await
 }
 
+/// The form names the id once per entry, so saving again after an error that came after the save
+/// adds nothing twice.
 #[tauri::command]
 pub async fn queue_entry<R: Runtime>(
-    app: AppHandle<R>,
-    outbox: State<'_, Outbox>,
-    entry: NewEntry,
-) -> Result<Op, AppError> {
-    connection::require(&app).await?;
-    outbox.add(&app, Operation::TimeCreate { entry }).await
-}
-
-/// Replaces a waiting or refused entry; it keeps its place in the order and gets a new id, since the
-/// server may have seen the old one.
-#[tauri::command]
-pub async fn requeue_entry<R: Runtime>(
     app: AppHandle<R>,
     outbox: State<'_, Outbox>,
     op_id: String,
     entry: NewEntry,
 ) -> Result<Op, AppError> {
+    check_op_id(&op_id)?;
+    connection::require(&app).await?;
+    outbox
+        .add_once(&app, op_id, Operation::TimeCreate { entry })
+        .await
+}
+
+/// Replaces a waiting or refused entry; it keeps its place in the order and gets a new id, since the
+/// server may have seen the old one. A phone timer still holding the old id goes with it (see
+/// `timer::drop_if_entry`).
+#[tauri::command]
+pub async fn requeue_entry<R: Runtime>(
+    app: AppHandle<R>,
+    outbox: State<'_, Outbox>,
+    timer_lock: State<'_, TimerLock>,
+    op_id: String,
+    entry: NewEntry,
+) -> Result<Op, AppError> {
     let operation = Operation::TimeCreate { entry };
     operation.check()?;
-    outbox
+    let _timer = timer_lock.0.lock().await;
+    let op = outbox
         .change(&app, |ops| {
             let op = changeable(ops, &op_id)?;
             op.op_id = new_op_id();
@@ -335,22 +340,40 @@ pub async fn requeue_entry<R: Runtime>(
             op.attempted = false;
             Ok(op.clone())
         })
-        .await
+        .await?;
+    timer::drop_if_entry(&app, &op_id)?;
+    Ok(op)
 }
 
 #[tauri::command]
 pub async fn discard_op<R: Runtime>(
     app: AppHandle<R>,
     outbox: State<'_, Outbox>,
+    timer_lock: State<'_, TimerLock>,
     op_id: String,
 ) -> Result<(), AppError> {
+    let _timer = timer_lock.0.lock().await;
     outbox
         .change(&app, |ops| {
             changeable(ops, &op_id)?;
             ops.retain(|op| op.op_id != op_id);
             Ok(())
         })
-        .await
+        .await?;
+    timer::drop_if_entry(&app, &op_id)
+}
+
+/// The server's form of an id: at most 64 letters, digits, `-` and `_`.
+fn check_op_id(op_id: &str) -> Result<(), AppError> {
+    let valid = (1..=64).contains(&op_id.len())
+        && op_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid {
+        Ok(())
+    } else {
+        Err(invalid("Die Kennung des Vorgangs ist ungültig."))
+    }
 }
 
 fn changeable<'a>(ops: &'a mut [Op], op_id: &str) -> Result<&'a mut Op, AppError> {
@@ -638,21 +661,30 @@ mod tests {
         assert!(!op.changeable());
         record_outcome(&mut op, &failure(ErrorCode::Rejected, false), true, 5);
         assert!(op.changeable(), "a refusal records nothing");
-        let stored: Value = serde_json::from_str(r#"{"opId":"x","kind":"time.create","entry":{"projectId":1,"projectName":"P","date":"2026-12-06","minutes":5,"startedAt":null,"endedAt":null,"description":""},"createdAt":1,"state":"waiting","error":null,"sentAt":null}"#).unwrap();
-        assert!(!serde_json::from_value::<Op>(stored).unwrap().attempted);
     }
 
     #[test]
-    fn an_unreadable_outbox_is_set_aside_once() {
+    fn an_unreadable_outbox_is_set_aside_and_the_next_starts_empty() {
         let dir = std::env::temp_dir().join(format!("zettel-outbox-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("outbox.json");
         std::fs::write(&path, b"[{").unwrap();
-        let error = load(&path).unwrap_err();
-        assert_eq!(error.code, ErrorCode::Storage);
-        assert!(error.message.contains("outbox.corrupt-"));
         assert_eq!(load(&path).unwrap(), Vec::new());
+        assert!(!path.exists());
+        let aside: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(aside[0].starts_with("outbox.corrupt-"), "{aside:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_op_id_from_the_form_has_the_servers_form() {
+        assert!(check_op_id("8c0e4b9a-1f2d-4c3b-9a8e-7d6c5b4a3f21").is_ok());
+        for bad in ["", "a b", "ä", &"x".repeat(65)] {
+            assert!(check_op_id(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

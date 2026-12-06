@@ -44,6 +44,17 @@ describe("operations", () => {
     expect(count("SELECT COUNT(*) AS n FROM client_ops")).toBe(1);
   });
 
+  it("answers a repetition from its record before it checks the payload again", async () => {
+    const opId = randomUUID();
+    const first = await op("time.create", { projectId: 1, date: DATE, description: "", minutes: 30 }, opId);
+
+    // As if the server checked more strictly since the first send.
+    const again = await op("time.create", { projectId: "1", date: DATE, minutes: 30 }, opId);
+
+    expect(again).toMatchObject({ status: 200, body: { status: "duplicate", result: first.body.result } });
+    expect(count("SELECT COUNT(*) AS n FROM time_entries")).toBe(1);
+  });
+
   it("takes a timer run on the phone as start and end", async () => {
     const startedAt = TODAY + 9 * 3600;
     const { body } = await op("time.create", { projectId: 1, date: DATE, description: "", startedAt, endedAt: startedAt + 5400 });

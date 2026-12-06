@@ -21,7 +21,7 @@
     }
   }
 
-  const waiting = $derived(outbox.ops.some((op) => op.state === "waiting"));
+  const waiting = $derived(outbox.ops.some((op) => op.state === "waiting" || op.state === "sending"));
 </script>
 
 <BackLink href="/mehr" label="Mehr" />

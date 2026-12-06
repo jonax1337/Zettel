@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Runtime, State};
 
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
@@ -17,15 +17,15 @@ use crate::outbox::{self, NewEntry, Op, Operation, Outbox};
 const STEM: &str = "phone-timer";
 const SECONDS_PER_MINUTE: u64 = 60;
 
-/// Held while the timer file is read and changed.
+/// Held while the timer file is read and changed. Whoever also changes the outbox takes this one
+/// first, as `stop_timer` does.
 #[derive(Default)]
-pub struct TimerLock(Mutex<()>);
+pub struct TimerLock(pub(crate) Mutex<()>);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhoneTimer {
     /// The id its entry gets in the outbox, so stopping twice (after a crash in between) adds it once.
-    #[serde(default = "outbox::new_op_id")]
     op_id: String,
     project_id: u32,
     project_name: String,
@@ -66,8 +66,8 @@ fn path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, AppError> {
     Ok(files::data_dir(app)?.join(format!("{STEM}.json")))
 }
 
-/// An unreadable timer file is set aside with a message rather than read as "no timer", which would
-/// drop the measured time without a word.
+/// An unreadable timer file is set aside and the app goes on without a timer; the set-aside file
+/// keeps the notice (`files::damaged_files`) until the user has read it.
 fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PhoneTimer>, AppError> {
     let path = path(app)?;
     let bytes = match fs::read(&path) {
@@ -75,13 +75,13 @@ fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PhoneTimer>, AppError> 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(storage_error(error)),
     };
-    serde_json::from_slice(&bytes).map(Some).or_else(|_| {
-        let aside = files::set_aside(&path).map_err(storage_error)?;
-        Err(AppError::new(
-            ErrorCode::Storage,
-            format!("Der Timer des Telefons war beschädigt und liegt jetzt als {aside} im Datenordner der App. Die Zeit bitte von Hand erfassen."),
-        ))
-    })
+    match serde_json::from_slice(&bytes) {
+        Ok(timer) => Ok(Some(timer)),
+        Err(_) => {
+            files::set_aside(&path).map_err(storage_error)?;
+            Ok(None)
+        }
+    }
 }
 
 #[tauri::command]
@@ -156,15 +156,19 @@ pub async fn discard_timer<R: Runtime>(
     remove(&app)
 }
 
-/// Drops the timer with its set-aside copies; on pairing and unpairing.
-pub async fn forget<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
-    let lock = app.state::<TimerLock>();
-    let _turn = lock.0.lock().await;
-    remove(app)
+/// Drops the timer with its set-aside copies. The caller holds the `TimerLock`.
+pub(crate) fn remove<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    files::remove_family(&files::data_dir(app)?, STEM).map_err(storage_error)
 }
 
-fn remove<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
-    files::remove_family(&files::data_dir(app)?, STEM).map_err(storage_error)
+/// Drops a timer whose entry is already in the outbox under `op_id` (stopped, but not removed after)
+/// when that entry is changed or discarded, so stopping it again cannot bring the old entry back. The
+/// caller holds the `TimerLock`.
+pub(crate) fn drop_if_entry<R: Runtime>(app: &AppHandle<R>, op_id: &str) -> Result<(), AppError> {
+    match load(app)? {
+        Some(timer) if timer.op_id == op_id => remove(app),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -204,13 +208,6 @@ mod tests {
             (None, None, Some(120))
         );
         assert_eq!(entry.date, day("2026-12-06"));
-    }
-
-    #[test]
-    fn a_timer_stored_before_it_had_an_id_gets_one() {
-        let stored = r#"{"projectId":2,"projectName":"Shop","description":"","startedAt":5}"#;
-        let timer: PhoneTimer = serde_json::from_str(stored).unwrap();
-        assert_eq!(timer.op_id.len(), 36);
     }
 
     #[test]

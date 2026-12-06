@@ -25,6 +25,22 @@ export const isChangeable = (op: Op) => op.state === "rejected" || (op.state ===
 /** Pause before asking again when another run was still busy and may have missed the newest. */
 const BUSY_RETRY_MS = 1000;
 
+/** Waiting or left "sending" by a run that failed to record its outcome: the next run sends it. */
+const goesOutAgain = (op: Op) => op.state === "waiting" || op.state === "sending";
+
+/** The notice for files the app found unreadable and set aside (`damaged_files`). */
+export function damagedNotice(names: string[]): string | null {
+  const what = [
+    names.some((name) => name.startsWith("outbox.")) && "der Ausgangskorb",
+    names.some((name) => name.startsWith("phone-timer.")) && "der Timer dieses Telefons",
+  ].filter(Boolean);
+  if (what.length === 0) return null;
+  const listed = what.join(" und ");
+  const subject = listed[0].toUpperCase() + listed.slice(1);
+  const verb = what.length > 1 ? "waren" : "war";
+  return `${subject} ${verb} beschädigt und ließ sich nicht lesen. Was darin wartete, ist verloren; bitte neu erfassen.`;
+}
+
 /**
  * The outbox as the app shows it. The app's Rust part keeps and sends it; this side decides when:
  * after each new operation, when the app comes to the foreground, when the network returns, and
@@ -32,6 +48,8 @@ const BUSY_RETRY_MS = 1000;
  */
 class Outbox {
   ops = $state<Op[]>([]);
+  /** Files set aside as unreadable, until the user has read the notice. */
+  damaged = $state<string[]>([]);
   /** Why the last run stopped early while operations wait. */
   lastError = $state<string | null>(null);
   /** Unix seconds of the next automatic try, while one is planned. */
@@ -59,13 +77,28 @@ class Outbox {
       window.removeEventListener("online", sendNow);
       this.planRetry(null);
       this.ops = [];
+      this.damaged = [];
       this.lastError = null;
       this.failedRuns = 0;
     };
   }
 
   async load() {
-    this.ops = await call<Op[]>("outbox");
+    [this.ops, this.damaged] = await Promise.all([call<Op[]>("outbox"), call<string[]>("damaged_files")]);
+  }
+
+  /** Reads again without sending; a failure shows like that of a run. */
+  async reload() {
+    try {
+      await this.load();
+    } catch (error) {
+      this.lastError = errorMessage(error);
+    }
+  }
+
+  async dismissDamaged() {
+    await call("drop_damaged_files");
+    this.damaged = [];
   }
 
   async send() {
@@ -77,12 +110,14 @@ class Outbox {
     } catch (error) {
       report = { sent: 0, rejected: 0, error: { code: "", message: errorMessage(error) }, busy: false };
     }
+    // Unpaired meanwhile: the outbox is gone, and so is the reason this run stopped.
+    if (!this.active) return;
     await this.load();
     if (report.busy) {
       this.retryTimer = setTimeout(() => void this.send(), BUSY_RETRY_MS);
       return;
     }
-    if (report.error && this.ops.some((op) => op.state === "waiting")) {
+    if (report.error && this.ops.some(goesOutAgain)) {
       this.failedRuns += 1;
       this.lastError = report.error.message;
       this.planRetry(retryDelaySeconds(this.failedRuns));

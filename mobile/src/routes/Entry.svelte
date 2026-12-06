@@ -48,6 +48,8 @@
   let error = $state<string | null>(null);
   let working = $state(false);
   let confirmDelete = $state(false);
+  /** Made once per new entry: saving again after an error that came after the save adds it once. */
+  let newOpId = crypto.randomUUID();
 
   function fill(entry: { projectId: number; date: string; description: string }, timing: Timing) {
     fields = { projectId: entry.projectId, date: entry.date, duration: formatDuration(minutesOf(timing)), description: entry.description };
@@ -61,6 +63,7 @@
       fields = { projectId: null, date: today, duration: "", description: "" };
       projectValue = "";
       kept = undefined;
+      newOpId = crypto.randomUUID();
     } else if (serverEntry && serverEntry.durationMinutes !== null) {
       fill(serverEntry, { minutes: serverEntry.durationMinutes, startedAt: serverEntry.startedAt, endedAt: serverEntry.endedAt });
     } else if (queued) {
@@ -133,7 +136,9 @@
       ...checked.timing,
     };
     void run(async () => {
-      await (params.opId ? call("requeue_entry", { opId: params.opId, entry }) : call("queue_entry", { entry }));
+      await (params.opId
+        ? call("requeue_entry", { opId: params.opId, entry })
+        : call("queue_entry", { opId: newOpId, entry }));
       await outbox.changed();
     });
   }

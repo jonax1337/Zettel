@@ -149,11 +149,20 @@ impl Server {
             may_have_arrived: !error.is_connect(),
             error: request_error(error),
         })?;
-        // An error status means the server recorded nothing; a success whose body is lost did record.
-        let applied = response.status().is_success();
+        if !response.status().is_success() {
+            // Zettel rolls an operation back before it answers with its own error body. A status
+            // without one comes from something in between (a proxy's 502 while the server
+            // restarted), which may have passed the operation on.
+            let (error, from_zettel) = refusal(response).await;
+            return Err(OpFailure {
+                error,
+                may_have_arrived: !from_zettel,
+            });
+        }
+        // A success whose body is lost did record.
         let reply: OpReply = read(response).await.map_err(|error| OpFailure {
-            may_have_arrived: applied,
             error,
+            may_have_arrived: true,
         })?;
         Ok(reply.result)
     }
@@ -275,6 +284,12 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
             AppError::new(ErrorCode::Server, "Der Server hat unerwartet geantwortet.")
         });
     }
+    Err(refusal(response).await.0)
+}
+
+/// The error of a response with an error status, and whether it came with Zettel's own error body.
+async fn refusal(response: Response) -> (AppError, bool) {
+    let status = response.status();
     let retry_after = response
         .headers()
         .get(RETRY_AFTER)
@@ -285,7 +300,8 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<ErrorBody>(&bytes).ok())
         .map(|body| body.error);
-    Err(server_error(status, detail, retry_after))
+    let from_zettel = detail.is_some();
+    (server_error(status, detail, retry_after), from_zettel)
 }
 
 /// The body, at most MAX_RESPONSE_BYTES.
@@ -570,6 +586,14 @@ mod tests {
             .await
             .unwrap_err();
         assert!(unreadable.may_have_arrived);
+
+        let (url, fingerprint) = serve_reply("502 Bad Gateway", "", "<html>nginx</html>".into());
+        let from_a_proxy = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert!(from_a_proxy.may_have_arrived);
     }
 
     fn detail(code: &str, message: &str) -> Option<ErrorDetail> {

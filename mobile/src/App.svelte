@@ -36,7 +36,8 @@
   $effect(() => {
     if (!connection.info) return;
     const stop = outbox.start();
-    void phoneTimer.load();
+    // Reading the timer may set an unreadable file aside; the outbox then shows the notice.
+    void phoneTimer.load().then(() => outbox.reload());
     return () => {
       stop();
       phoneTimer.timer = null;

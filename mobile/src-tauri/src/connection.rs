@@ -11,7 +11,7 @@ use crate::outbox::Outbox;
 use crate::pairing_link::{self, PairingTarget};
 use crate::reads;
 use crate::server::{self, Server};
-use crate::timer;
+use crate::timer::{self, TimerLock};
 
 const STORE_KEY: &str = "connection";
 const PHONE_ROLE: &str = "phone";
@@ -103,11 +103,14 @@ pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
     blocking(move || app.device().delete_secret(STORE_KEY)).await
 }
 
-/// Readings, the outbox and a phone timer belong to one pairing.
+/// Readings, the outbox and a phone timer belong to one pairing. The timer stays locked until the
+/// outbox is empty too, so a timer stopped meanwhile cannot put its entry into the emptied outbox.
 async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    let timer_lock = app.state::<TimerLock>();
+    let _timer = timer_lock.0.lock().await;
     reads::forget(app).await?;
     app.state::<Outbox>().clear(app).await?;
-    timer::forget(app).await
+    timer::remove(app)
 }
 
 /// The pairing, or the error that says there is none.

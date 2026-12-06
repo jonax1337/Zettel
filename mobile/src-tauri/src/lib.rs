@@ -34,6 +34,8 @@ pub fn run() {
             outbox::discard_op,
             outbox::send_outbox,
             outbox::apply_now,
+            files::damaged_files,
+            files::drop_damaged_files,
             timer::phone_timer,
             timer::start_timer,
             timer::stop_timer,
