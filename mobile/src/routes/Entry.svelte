@@ -65,6 +65,9 @@
       fill(serverEntry, { minutes: serverEntry.durationMinutes, startedAt: serverEntry.startedAt, endedAt: serverEntry.endedAt });
     } else if (queued) {
       fill(queued.entry, queued.entry);
+      // A refused clock range (a time zone of the phone other than the server's) goes again as a
+      // duration, else the same refusal would come back.
+      if (queued.state === "rejected") kept = undefined;
     } else {
       return;
     }

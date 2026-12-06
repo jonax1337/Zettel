@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { retryDelaySeconds, RETRY_DELAYS_SECONDS } from "./outbox.svelte";
+import type { Op } from "./api";
+import { isChangeable, retryDelaySeconds, RETRY_DELAYS_SECONDS } from "./outbox.svelte";
 
 describe("retryDelaySeconds", () => {
   it("grows with each failed run and stays at the last pause", () => {
@@ -10,5 +11,20 @@ describe("retryDelaySeconds", () => {
 
   it("starts with the first pause", () => {
     expect(retryDelaySeconds(0)).toBe(5);
+  });
+});
+
+describe("isChangeable", () => {
+  const op = (state: Op["state"], attempted: boolean) => ({ state, attempted }) as Op;
+
+  it("lets the user change what the server never recorded", () => {
+    expect(isChangeable(op("waiting", false))).toBe(true);
+    expect(isChangeable(op("rejected", false))).toBe(true);
+  });
+
+  it("keeps what may already be on the server", () => {
+    expect(isChangeable(op("waiting", true))).toBe(false);
+    expect(isChangeable(op("sending", true))).toBe(false);
+    expect(isChangeable(op("sent", true))).toBe(false);
   });
 });

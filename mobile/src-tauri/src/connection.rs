@@ -107,7 +107,7 @@ pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
 async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
     reads::forget(app).await?;
     app.state::<Outbox>().clear(app).await?;
-    timer::forget(app)
+    timer::forget(app).await
 }
 
 /// The pairing, or the error that says there is none.

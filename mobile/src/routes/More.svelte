@@ -36,7 +36,10 @@
   const unpairLoss = $derived.by(() => {
     const unsent = outbox.unfinished.length;
     const parts = [
-      unsent > 0 && (unsent === 1 ? "ein nicht gesendeter Eintrag" : `${unsent} nicht gesendete Einträge`),
+      unsent > 0 &&
+        (unsent === 1
+          ? "ein Eintrag, den der Server noch nicht bestätigt hat"
+          : `${unsent} Einträge, die der Server noch nicht bestätigt hat`),
       phoneTimer.timer && "der laufende Timer",
     ].filter(Boolean);
     return parts.length > 0 ? ` Verloren gehen dabei ${parts.join(" und ")}.` : "";

@@ -14,14 +14,18 @@ use tauri::{AppHandle, Runtime, State};
 use crate::connection;
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
-use crate::files::{self, ignore_missing, storage_error, write_atomically};
-use crate::server::Server;
+use crate::files::{self, storage_error, write_atomically};
+use crate::server::{OpFailure, Server};
 
-const FILE: &str = "outbox.json";
+/// `outbox.json`, with `outbox.partial` while it is written and `outbox.corrupt-*.json` set aside.
+const STEM: &str = "outbox";
 /// Sent operations stay visible this long, so the user sees what went through.
 const KEEP_SENT_SECONDS: u64 = 7 * 24 * 60 * 60;
 /// As the server allows (`MAX_DESCRIPTION_LENGTH` in `server/src/mobile-write.ts`).
-const MAX_DESCRIPTION_CHARS: usize = 2000;
+/// Counted in UTF-16 units like the server's `String.length`.
+const MAX_DESCRIPTION_LENGTH: usize = 2000;
+/// Only shown on the phone; the server takes the project's id.
+pub const MAX_PROJECT_NAME_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,9 +52,7 @@ pub struct NewEntry {
 
 impl NewEntry {
     fn check(&self) -> Result<(), AppError> {
-        if self.project_id == 0 {
-            return Err(invalid("Bitte ein Projekt wählen."));
-        }
+        check_project(self.project_id, &self.project_name)?;
         let timing_ok = match (self.minutes, self.started_at, self.ended_at) {
             (Some(minutes), None, None) => minutes > 0,
             (None, Some(started), Some(ended)) => ended > started,
@@ -82,8 +84,18 @@ impl NewEntry {
     }
 }
 
-fn check_description(description: &str) -> Result<(), AppError> {
-    if description.chars().count() > MAX_DESCRIPTION_CHARS {
+pub fn check_project(project_id: u32, project_name: &str) -> Result<(), AppError> {
+    if project_id == 0 {
+        return Err(invalid("Bitte ein Projekt wählen."));
+    }
+    if project_name.chars().count() > MAX_PROJECT_NAME_CHARS {
+        return Err(invalid("Der Projektname ist zu lang."));
+    }
+    Ok(())
+}
+
+pub fn check_description(description: &str) -> Result<(), AppError> {
+    if description.encode_utf16().count() > MAX_DESCRIPTION_LENGTH {
         return Err(invalid("Die Beschreibung hat höchstens 2000 Zeichen."));
     }
     Ok(())
@@ -128,23 +140,34 @@ pub struct Op {
     /// Why the server refused it, in its words.
     pub error: Option<String>,
     pub sent_at: Option<u64>,
+    /// It went to the server at least once without a clear answer: it may be applied there, so it
+    /// goes out again under the same id until the server answers, and is not changed meanwhile.
+    #[serde(default)]
+    pub attempted: bool,
 }
 
 impl Op {
-    fn new(operation: Operation, now: u64) -> Result<Self, AppError> {
+    fn new(op_id: String, operation: Operation, now: u64) -> Result<Self, AppError> {
         operation.check()?;
         Ok(Self {
-            op_id: new_op_id(),
+            op_id,
             operation,
             created_at: now,
             state: OpState::Waiting,
             error: None,
             sent_at: None,
+            attempted: false,
         })
     }
 
+    /// A refusal records nothing on the server, so a refused operation may change; a waiting one only
+    /// as long as it never went out.
     fn changeable(&self) -> bool {
-        matches!(self.state, OpState::Waiting | OpState::Rejected)
+        match self.state {
+            OpState::Rejected => true,
+            OpState::Waiting => !self.attempted,
+            OpState::Sending | OpState::Sent => false,
+        }
     }
 }
 
@@ -152,10 +175,12 @@ pub fn new_op_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// The outbox file is read and written under one lock; sending runs one at a time.
+/// The outbox file is read and written under one lock, which also guards how often it was emptied:
+/// a run of sending that began before an unpairing stops instead of sending what came after it.
+/// Sending runs one at a time.
 #[derive(Default)]
 pub struct Outbox {
-    file: Mutex<()>,
+    file: Mutex<u64>,
     sending: Mutex<()>,
 }
 
@@ -165,7 +190,23 @@ impl Outbox {
         app: &AppHandle<R>,
         change: impl FnOnce(&mut Vec<Op>) -> Result<T, AppError>,
     ) -> Result<T, AppError> {
-        let _file = self.file.lock().await;
+        self.change_within(app, None, change).await
+    }
+
+    /// As `change`, but only while the outbox was not emptied since `generation`.
+    async fn change_within<R: Runtime, T>(
+        &self,
+        app: &AppHandle<R>,
+        generation: Option<u64>,
+        change: impl FnOnce(&mut Vec<Op>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let current = self.file.lock().await;
+        if generation.is_some_and(|generation| generation != *current) {
+            return Err(AppError::new(
+                ErrorCode::NotPaired,
+                "Die Kopplung hat sich geändert.",
+            ));
+        }
         let path = path(app)?;
         let mut ops = load(&path)?;
         let changed = change(&mut ops)?;
@@ -184,36 +225,59 @@ impl Outbox {
         app: &AppHandle<R>,
         operation: Operation,
     ) -> Result<Op, AppError> {
-        let op = Op::new(operation, files::now())?;
+        self.add_once(app, new_op_id(), operation).await
+    }
+
+    /// Adds the operation under `op_id` unless the outbox holds it already; a repeated call (a timer
+    /// stopped again after a crash) adds nothing.
+    pub async fn add_once<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        op_id: String,
+        operation: Operation,
+    ) -> Result<Op, AppError> {
+        let op = Op::new(op_id, operation, files::now())?;
         self.change(app, |ops| {
+            if let Some(present) = ops.iter().find(|present| present.op_id == op.op_id) {
+                return Ok(present.clone());
+            }
             ops.push(op.clone());
             Ok(op)
         })
         .await
     }
 
-    /// Empties the outbox; on unpairing, since its operations belong to the server paired before.
+    async fn generation(&self) -> u64 {
+        *self.file.lock().await
+    }
+
+    /// Empties the outbox; on pairing and unpairing, since its operations belong to one pairing.
     pub async fn clear<R: Runtime>(&self, app: &AppHandle<R>) -> Result<(), AppError> {
-        let _file = self.file.lock().await;
-        ignore_missing(fs::remove_file(path(app)?)).map_err(storage_error)
+        let mut generation = self.file.lock().await;
+        *generation += 1;
+        files::remove_family(&files::data_dir(app)?, STEM).map_err(storage_error)
     }
 }
 
 fn path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, AppError> {
-    Ok(files::data_dir(app)?.join(FILE))
+    Ok(files::data_dir(app)?.join(format!("{STEM}.json")))
 }
 
+/// An unreadable outbox is set aside once, with a message; after that the app goes on with an empty
+/// one instead of failing every step.
 fn load(path: &Path) -> Result<Vec<Op>, AppError> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
-            AppError::new(
-                ErrorCode::Storage,
-                format!("Der Ausgangskorb ist nicht lesbar: {e}"),
-            )
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(storage_error(error)),
-    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(storage_error(error)),
+    };
+    serde_json::from_slice(&bytes).or_else(|_| {
+        let aside = files::set_aside(path).map_err(storage_error)?;
+        Err(AppError::new(
+            ErrorCode::Storage,
+            format!("Der Ausgangskorb war beschädigt und liegt jetzt als {aside} im Datenordner der App. Was darin wartete, bitte neu erfassen; ab jetzt geht es wieder."),
+        ))
+    })
 }
 
 fn sent_long_ago(op: &Op, now: u64) -> bool {
@@ -268,6 +332,7 @@ pub async fn requeue_entry<R: Runtime>(
             op.operation = operation;
             op.state = OpState::Waiting;
             op.error = None;
+            op.attempted = false;
             Ok(op.clone())
         })
         .await
@@ -295,7 +360,7 @@ fn changeable<'a>(ops: &'a mut [Op], op_id: &str) -> Result<&'a mut Op, AppError
         .ok_or_else(|| AppError::new(ErrorCode::NotFound, "Diesen Vorgang gibt es nicht mehr."))?;
     if !op.changeable() {
         return Err(invalid(
-            "Dieser Vorgang wird gerade gesendet oder ist schon gesendet.",
+            "Dieser Eintrag ging schon an den Server und wird erst zu Ende gesendet. Danach lässt er sich unter Heute ändern.",
         ));
     }
     Ok(op)
@@ -314,6 +379,8 @@ pub async fn send_outbox<R: Runtime>(
             ..SendReport::default()
         });
     };
+    // Taken before the pairing: should both change in between, the first step below stops.
+    let generation = Some(outbox.generation().await);
     let connection = connection::require(&app).await?;
     let server = Server::new(&connection.server, connection.fingerprint.as_deref())?;
     let mut report = SendReport::default();
@@ -321,33 +388,39 @@ pub async fn send_outbox<R: Runtime>(
         // An operation left "sending" by a run that ended with the app goes out again; the server
         // knows its id if it arrived.
         let next = outbox
-            .change(&app, |ops| {
+            .change_within(&app, generation, |ops| {
+                // Marked attempted before it goes: should the app end during the send, it may have
+                // arrived. A send that surely did not arrive gives the mark back.
                 Ok(ops
                     .iter_mut()
                     .find(|op| matches!(op.state, OpState::Waiting | OpState::Sending))
                     .map(|op| {
+                        let before = op.attempted;
                         op.state = OpState::Sending;
-                        op.clone()
+                        op.attempted = true;
+                        (op.clone(), before)
                     }))
             })
             .await?;
-        let Some(op) = next else { break };
+        let Some((op, attempted_before)) = next else {
+            break;
+        };
         let sent = server
             .post_op(&op.operation.request(&op.op_id), &connection.token)
             .await;
         outbox
-            .change(&app, |ops| {
+            .change_within(&app, generation, |ops| {
                 if let Some(stored) = ops.iter_mut().find(|stored| stored.op_id == op.op_id) {
-                    record_outcome(stored, &sent, files::now());
+                    record_outcome(stored, &sent, attempted_before, files::now());
                 }
                 Ok(())
             })
             .await?;
         match sent {
             Ok(_) => report.sent += 1,
-            Err(error) if error.code == ErrorCode::Rejected => report.rejected += 1,
-            Err(error) => {
-                report.error = Some(error);
+            Err(failure) if failure.error.code == ErrorCode::Rejected => report.rejected += 1,
+            Err(failure) => {
+                report.error = Some(failure.error);
                 break;
             }
         }
@@ -355,18 +428,22 @@ pub async fn send_outbox<R: Runtime>(
     Ok(report)
 }
 
-fn record_outcome(op: &mut Op, sent: &Result<Value, AppError>, now: u64) {
+fn record_outcome(op: &mut Op, sent: &Result<Value, OpFailure>, attempted_before: bool, now: u64) {
     match sent {
         Ok(_) => {
             op.state = OpState::Sent;
             op.sent_at = Some(now);
             op.error = None;
         }
-        Err(error) if error.code == ErrorCode::Rejected => {
+        Err(failure) if failure.error.code == ErrorCode::Rejected => {
             op.state = OpState::Rejected;
-            op.error = Some(error.message.clone());
+            op.error = Some(failure.error.message.clone());
+            op.attempted = false;
         }
-        Err(_) => op.state = OpState::Waiting,
+        Err(failure) => {
+            op.state = OpState::Waiting;
+            op.attempted = attempted_before || failure.may_have_arrived;
+        }
     }
 }
 
@@ -431,6 +508,7 @@ pub async fn apply_now<R: Runtime>(app: AppHandle<R>, op: OnlineOp) -> Result<Va
     Server::new(&connection.server, connection.fingerprint.as_deref())?
         .post_op(&request, &connection.token)
         .await
+        .map_err(|failure| failure.error)
 }
 
 #[cfg(test)]
@@ -500,7 +578,16 @@ mod tests {
                 ..entry()
             },
             NewEntry {
-                description: "x".repeat(MAX_DESCRIPTION_CHARS + 1),
+                description: "x".repeat(MAX_DESCRIPTION_LENGTH + 1),
+                ..entry()
+            },
+            // 1001 emoji are 2002 UTF-16 units, as the server counts.
+            NewEntry {
+                description: "😀".repeat(1001),
+                ..entry()
+            },
+            NewEntry {
+                project_name: "x".repeat(MAX_PROJECT_NAME_CHARS + 1),
                 ..entry()
             },
         ];
@@ -513,24 +600,23 @@ mod tests {
         }
     }
 
+    fn failure(code: ErrorCode, may_have_arrived: bool) -> Result<Value, OpFailure> {
+        Err(OpFailure {
+            error: AppError::new(code, "Grund"),
+            may_have_arrived,
+        })
+    }
+
     #[test]
     fn the_outcome_of_a_send_decides_the_state() {
-        let mut op = Op::new(Operation::TimeCreate { entry: entry() }, 1).unwrap();
+        let mut op = Op::new("op".into(), Operation::TimeCreate { entry: entry() }, 1).unwrap();
         op.state = OpState::Sending;
-        record_outcome(
-            &mut op,
-            &Err(AppError::new(ErrorCode::Unreachable, "weg")),
-            2,
-        );
+        record_outcome(&mut op, &failure(ErrorCode::Unreachable, false), false, 2);
         assert_eq!(op.state, OpState::Waiting);
-        record_outcome(
-            &mut op,
-            &Err(AppError::new(ErrorCode::Rejected, "Projekt archiviert")),
-            3,
-        );
+        record_outcome(&mut op, &failure(ErrorCode::Rejected, false), false, 3);
         assert_eq!(op.state, OpState::Rejected);
-        assert_eq!(op.error.as_deref(), Some("Projekt archiviert"));
-        record_outcome(&mut op, &Ok(json!({})), 4);
+        assert_eq!(op.error.as_deref(), Some("Grund"));
+        record_outcome(&mut op, &Ok(json!({})), false, 4);
         assert_eq!(
             (op.state, op.sent_at, op.error),
             (OpState::Sent, Some(4), None)
@@ -538,8 +624,40 @@ mod tests {
     }
 
     #[test]
+    fn an_operation_that_may_have_arrived_changes_only_after_a_clear_answer() {
+        let mut op = Op::new("op".into(), Operation::TimeCreate { entry: entry() }, 1).unwrap();
+        assert!(op.changeable());
+        // No connection: nothing went out, the user may still correct it offline.
+        record_outcome(&mut op, &failure(ErrorCode::Unreachable, false), false, 2);
+        assert!(op.changeable());
+        // No answer after it went out: it may be on the server.
+        record_outcome(&mut op, &failure(ErrorCode::Unreachable, true), false, 3);
+        assert!(!op.changeable());
+        // A later run that fails before connecting keeps the mark.
+        record_outcome(&mut op, &failure(ErrorCode::Unreachable, false), true, 4);
+        assert!(!op.changeable());
+        record_outcome(&mut op, &failure(ErrorCode::Rejected, false), true, 5);
+        assert!(op.changeable(), "a refusal records nothing");
+        let stored: Value = serde_json::from_str(r#"{"opId":"x","kind":"time.create","entry":{"projectId":1,"projectName":"P","date":"2026-12-06","minutes":5,"startedAt":null,"endedAt":null,"description":""},"createdAt":1,"state":"waiting","error":null,"sentAt":null}"#).unwrap();
+        assert!(!serde_json::from_value::<Op>(stored).unwrap().attempted);
+    }
+
+    #[test]
+    fn an_unreadable_outbox_is_set_aside_once() {
+        let dir = std::env::temp_dir().join(format!("zettel-outbox-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("outbox.json");
+        std::fs::write(&path, b"[{").unwrap();
+        let error = load(&path).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Storage);
+        assert!(error.message.contains("outbox.corrupt-"));
+        assert_eq!(load(&path).unwrap(), Vec::new());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn sent_operations_are_kept_a_week() {
-        let mut op = Op::new(Operation::TimeCreate { entry: entry() }, 0).unwrap();
+        let mut op = Op::new("op".into(), Operation::TimeCreate { entry: entry() }, 0).unwrap();
         assert!(!sent_long_ago(&op, u64::MAX));
         op.sent_at = Some(1_000);
         assert!(!sent_long_ago(&op, 1_000 + KEEP_SENT_SECONDS));
@@ -548,7 +666,7 @@ mod tests {
 
     #[test]
     fn the_stored_outbox_reads_back() {
-        let op = Op::new(Operation::TimeCreate { entry: entry() }, 5).unwrap();
+        let op = Op::new("op".into(), Operation::TimeCreate { entry: entry() }, 5).unwrap();
         let stored = serde_json::to_value(&op).unwrap();
         assert_eq!(stored["kind"], "time.create");
         assert_eq!(stored["entry"]["projectName"], "Website");

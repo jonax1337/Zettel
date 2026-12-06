@@ -116,6 +116,8 @@ export type Op = {
   /** Why the server refused it. */
   error: string | null;
   sentAt: number | null;
+  /** Went to the server without a clear answer; it is sent again unchanged until one comes. */
+  attempted: boolean;
 };
 
 /** A timer started on the phone; it lives there until it is stopped. */

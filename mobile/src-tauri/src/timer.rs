@@ -1,23 +1,32 @@
 //! A timer started on the phone lives on the phone; stopping it puts a finished entry into the
-//! outbox. One at a time.
+//! outbox. One at a time; starting, stopping and discarding take turns.
 
 use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State};
+use tauri::async_runtime::Mutex;
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
-use crate::files::{self, ignore_missing, storage_error, write_atomically};
-use crate::outbox::{NewEntry, Op, Operation, Outbox};
+use crate::files::{self, storage_error, write_atomically};
+use crate::outbox::{self, NewEntry, Op, Operation, Outbox};
 
-const FILE: &str = "phone-timer.json";
+/// `phone-timer.json`, with its half-written and set-aside copies.
+const STEM: &str = "phone-timer";
 const SECONDS_PER_MINUTE: u64 = 60;
+
+/// Held while the timer file is read and changed.
+#[derive(Default)]
+pub struct TimerLock(Mutex<()>);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhoneTimer {
+    /// The id its entry gets in the outbox, so stopping twice (after a crash in between) adds it once.
+    #[serde(default = "outbox::new_op_id")]
+    op_id: String,
     project_id: u32,
     project_name: String,
     description: String,
@@ -27,7 +36,7 @@ pub struct PhoneTimer {
 impl PhoneTimer {
     /// The finished entry: the clock range when start and end lie on one day, else the duration on
     /// the day it started (the server takes a range only within its day).
-    fn entry(self, ended_at: u64, started_on: Day, ended_on: Day) -> NewEntry {
+    fn entry(&self, ended_at: u64, started_on: Day, ended_on: Day) -> NewEntry {
         let (minutes, started_at, ended_at) =
             if started_on == ended_on && ended_at > self.started_at {
                 (None, Some(self.started_at), Some(ended_at))
@@ -36,12 +45,12 @@ impl PhoneTimer {
             };
         NewEntry {
             project_id: self.project_id,
-            project_name: self.project_name,
+            project_name: self.project_name.clone(),
             date: started_on,
             minutes,
             started_at,
             ended_at,
-            description: self.description,
+            description: self.description.clone(),
         }
     }
 }
@@ -54,42 +63,55 @@ fn elapsed_minutes(started_at: u64, ended_at: u64) -> u32 {
 }
 
 fn path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, AppError> {
-    Ok(files::data_dir(app)?.join(FILE))
+    Ok(files::data_dir(app)?.join(format!("{STEM}.json")))
 }
 
+/// An unreadable timer file is set aside with a message rather than read as "no timer", which would
+/// drop the measured time without a word.
 fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PhoneTimer>, AppError> {
-    match fs::read(path(app)?) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(storage_error(error)),
-    }
+    let path = path(app)?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(storage_error(error)),
+    };
+    serde_json::from_slice(&bytes).map(Some).or_else(|_| {
+        let aside = files::set_aside(&path).map_err(storage_error)?;
+        Err(AppError::new(
+            ErrorCode::Storage,
+            format!("Der Timer des Telefons war beschädigt und liegt jetzt als {aside} im Datenordner der App. Die Zeit bitte von Hand erfassen."),
+        ))
+    })
 }
 
 #[tauri::command]
-pub fn phone_timer<R: Runtime>(app: AppHandle<R>) -> Result<Option<PhoneTimer>, AppError> {
+pub async fn phone_timer<R: Runtime>(
+    app: AppHandle<R>,
+    lock: State<'_, TimerLock>,
+) -> Result<Option<PhoneTimer>, AppError> {
+    let _turn = lock.0.lock().await;
     load(&app)
 }
 
 #[tauri::command]
-pub fn start_timer<R: Runtime>(
+pub async fn start_timer<R: Runtime>(
     app: AppHandle<R>,
+    lock: State<'_, TimerLock>,
     project_id: u32,
     project_name: String,
     description: String,
 ) -> Result<PhoneTimer, AppError> {
+    outbox::check_project(project_id, &project_name)?;
+    outbox::check_description(&description)?;
+    let _turn = lock.0.lock().await;
     if load(&app)?.is_some() {
         return Err(AppError::new(
             ErrorCode::InvalidInput,
             "Auf dem Telefon läuft schon ein Timer.",
         ));
     }
-    if project_id == 0 {
-        return Err(AppError::new(
-            ErrorCode::InvalidInput,
-            "Bitte ein Projekt wählen.",
-        ));
-    }
     let timer = PhoneTimer {
+        op_id: outbox::new_op_id(),
         project_id,
         project_name,
         description,
@@ -103,31 +125,46 @@ pub fn start_timer<R: Runtime>(
     Ok(timer)
 }
 
-/// Puts the finished entry into the outbox, then forgets the timer. The webview names the local
-/// days of start and end, which the phone's time zone decides.
+/// Puts the finished entry into the outbox under the timer's id, then forgets the timer. The
+/// webview names the local days of start and end, which the phone's time zone decides.
 #[tauri::command]
 pub async fn stop_timer<R: Runtime>(
     app: AppHandle<R>,
+    lock: State<'_, TimerLock>,
     outbox: State<'_, Outbox>,
     started_on: Day,
     ended_on: Day,
 ) -> Result<Op, AppError> {
+    let _turn = lock.0.lock().await;
     let timer = load(&app)?.ok_or_else(|| {
         AppError::new(ErrorCode::InvalidInput, "Auf dem Telefon läuft kein Timer.")
     })?;
     let entry = timer.entry(files::now(), started_on, ended_on);
-    let op = outbox.add(&app, Operation::TimeCreate { entry }).await?;
-    forget(&app)?;
+    let op = outbox
+        .add_once(&app, timer.op_id, Operation::TimeCreate { entry })
+        .await?;
+    remove(&app)?;
     Ok(op)
 }
 
 #[tauri::command]
-pub fn discard_timer<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
-    forget(&app)
+pub async fn discard_timer<R: Runtime>(
+    app: AppHandle<R>,
+    lock: State<'_, TimerLock>,
+) -> Result<(), AppError> {
+    let _turn = lock.0.lock().await;
+    remove(&app)
 }
 
-pub fn forget<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
-    ignore_missing(fs::remove_file(path(app)?)).map_err(storage_error)
+/// Drops the timer with its set-aside copies; on pairing and unpairing.
+pub async fn forget<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    let lock = app.state::<TimerLock>();
+    let _turn = lock.0.lock().await;
+    remove(app)
+}
+
+fn remove<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    files::remove_family(&files::data_dir(app)?, STEM).map_err(storage_error)
 }
 
 #[cfg(test)]
@@ -136,6 +173,7 @@ mod tests {
 
     fn timer() -> PhoneTimer {
         PhoneTimer {
+            op_id: "op".into(),
             project_id: 2,
             project_name: "Shop".into(),
             description: "Kasse".into(),
@@ -166,6 +204,13 @@ mod tests {
             (None, None, Some(120))
         );
         assert_eq!(entry.date, day("2026-12-06"));
+    }
+
+    #[test]
+    fn a_timer_stored_before_it_had_an_id_gets_one() {
+        let stored = r#"{"projectId":2,"projectName":"Shop","description":"","startedAt":5}"#;
+        let timer: PhoneTimer = serde_json::from_str(stored).unwrap();
+        assert_eq!(timer.op_id.len(), 36);
     }
 
     #[test]

@@ -57,6 +57,13 @@ struct PairRequest<'a> {
 }
 
 /// `applied` or `duplicate`; either way the result is what the server holds.
+/// A failed operation, and whether the server may have applied it all the same.
+#[derive(Debug)]
+pub struct OpFailure {
+    pub error: AppError,
+    pub may_have_arrived: bool,
+}
+
 #[derive(Deserialize)]
 struct OpReply {
     result: Value,
@@ -131,13 +138,23 @@ impl Server {
     }
 
     /// Sends one operation of the outbox; the result the server applied, or applied before.
-    pub async fn post_op(&self, op: &impl Serialize, token: &str) -> Result<Value, AppError> {
+    pub async fn post_op(&self, op: &impl Serialize, token: &str) -> Result<Value, OpFailure> {
         let request = self
             .client
             .post(self.url("api/v1/ops"))
             .bearer_auth(token)
             .json(op);
-        let reply: OpReply = read(request.send().await.map_err(request_error)?).await?;
+        let response = request.send().await.map_err(|error| OpFailure {
+            // Without a connection nothing went out; a timeout after it may have cost the answer only.
+            may_have_arrived: !error.is_connect(),
+            error: request_error(error),
+        })?;
+        // An error status means the server recorded nothing; a success whose body is lost did record.
+        let applied = response.status().is_success();
+        let reply: OpReply = read(response).await.map_err(|error| OpFailure {
+            may_have_arrived: applied,
+            error,
+        })?;
         Ok(reply.result)
     }
 
@@ -515,6 +532,44 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn an_operation_tells_whether_it_may_have_arrived() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = Url::parse(&format!("https://127.0.0.1:{port}")).unwrap();
+        let unconnected = Server::new(&url, None)
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert!(!unconnected.may_have_arrived);
+
+        let refused_body = r#"{"error":{"code":"REJECTED","message":"Projekt archiviert"}}"#;
+        let (url, fingerprint) = serve_reply(
+            "409 Conflict",
+            "content-type: application/json\r\n",
+            refused_body.into(),
+        );
+        let refused = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert_eq!(refused.error.code, ErrorCode::Rejected);
+        assert!(!refused.may_have_arrived);
+
+        let (url, fingerprint) = serve_reply("200 OK", "", "kein JSON".into());
+        let unreadable = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert!(unreadable.may_have_arrived);
     }
 
     fn detail(code: &str, message: &str) -> Option<ErrorDetail> {

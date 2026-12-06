@@ -17,6 +17,15 @@ export function retryDelaySeconds(failedRuns: number): number {
 export const isUnfinished = (op: Op) => op.state !== "sent";
 
 /**
+ * Whether the user may change or discard it: refused (the server recorded nothing), or waiting and
+ * never sent. One that went out without a clear answer may be on the server already.
+ */
+export const isChangeable = (op: Op) => op.state === "rejected" || (op.state === "waiting" && !op.attempted);
+
+/** Pause before asking again when another run was still busy and may have missed the newest. */
+const BUSY_RETRY_MS = 1000;
+
+/**
  * The outbox as the app shows it. The app's Rust part keeps and sends it; this side decides when:
  * after each new operation, when the app comes to the foreground, when the network returns, and
  * after a failed run with a growing pause.
@@ -69,7 +78,10 @@ class Outbox {
       report = { sent: 0, rejected: 0, error: { code: "", message: errorMessage(error) }, busy: false };
     }
     await this.load();
-    if (report.busy) return;
+    if (report.busy) {
+      this.retryTimer = setTimeout(() => void this.send(), BUSY_RETRY_MS);
+      return;
+    }
     if (report.error && this.ops.some((op) => op.state === "waiting")) {
       this.failedRuns += 1;
       this.lastError = report.error.message;

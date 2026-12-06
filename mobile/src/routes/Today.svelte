@@ -18,7 +18,7 @@
   import { call } from "../connection.svelte";
   import { minutesOf } from "../entry-form";
   import { OP_STATES } from "../op-state";
-  import { outbox } from "../outbox.svelte";
+  import { isChangeable, outbox } from "../outbox.svelte";
   import { phoneTimer } from "../phone-timer.svelte";
   import { loadWhilePaired, Reading } from "../reading.svelte";
 
@@ -169,7 +169,7 @@
           project={op.entry.projectName}
           description={op.entry.description}
           minutes={minutesOf(op.entry)}
-          href={op.state === "sending" ? undefined : `/mehr/ausgangskorb/${op.opId}`}
+          href={isChangeable(op) ? `/mehr/ausgangskorb/${op.opId}` : undefined}
           badge={OP_STATES[op.state]}
           note={op.error}
         />
