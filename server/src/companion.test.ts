@@ -73,8 +73,10 @@ describe("companion mode", () => {
     const { token } = await client.pairDevice("desktop");
 
     const reply = await client.call("POST", "/api/core/calls", { token, body: { version: "0.0.0", calls: [] } });
+    const events = await client.call("GET", "/api/core/events", { token });
 
     expect(reply).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+    expect(events).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
   });
 
   it("works on the desktop app's files and keeps only its own state in the data directory", async () => {
