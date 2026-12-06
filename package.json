@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "node -e \"require('node:fs').rmSync('.svelte-check',{recursive:true,force:true})\" && svelte-check --tsconfig ./tsconfig.json --tsgo && tsc -p server/tsconfig.json",
+    "check": "node -e \"require('node:fs').rmSync('.svelte-check',{recursive:true,force:true})\" && svelte-check --tsconfig ./tsconfig.json --tsgo && tsc -p server/tsconfig.json && pnpm --filter zettel-mobile check",
     "test": "vitest run",
     "test:watch": "vitest",
     "tauri": "tauri",

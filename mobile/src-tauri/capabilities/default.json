@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "The one window of the phone app.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:app:allow-version"
+  ]
+}

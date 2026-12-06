@@ -1,5 +1,6 @@
 packages:
   - server
+  - mobile
 
 # pnpm 11 runs install scripts only for dependencies listed here.
 allowBuilds:

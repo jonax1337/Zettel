@@ -1,0 +1,149 @@
+name: Mobile
+
+# The phone app (plan, phase 4): an Android APK and an iOS build that starts in the simulator. The
+# frontend check of mobile/ runs with `pnpm check` in ci.yml. Pull requests that touch the app or the
+# parts of src/lib it shares build it as a check.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ['release/**', main]
+    paths:
+      - 'mobile/**'
+      - 'src/lib/ui/**'
+      - 'src/lib/brand-icons/**'
+      - 'src/lib/theme.svelte.ts'
+      - 'src/lib/utils.ts'
+      - 'src/app.css'
+      - 'src/assets/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/mobile.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Bundle holds no desktop code
+        run: |
+          pnpm --filter zettel-mobile build
+          node mobile/scripts/check-bundle.mjs
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      - name: cargo fmt
+        working-directory: mobile/src-tauri
+        run: cargo fmt --all --check
+
+      # tauri-build links against the Linux webview for the host check, as in ci.yml.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev
+
+      - name: cargo clippy
+        working-directory: mobile/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build APK
+        working-directory: mobile
+        env:
+          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: pnpm tauri android build --debug --apk --target aarch64 --ci
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zettel-mobile-android-debug
+          path: mobile/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS (simulator)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      # The Xcode project is generated here; it cannot be generated on Windows, where the app is developed.
+      - name: Generate the Xcode project
+        working-directory: mobile
+        run: pnpm tauri ios init --ci
+
+      # Unsigned simulator build: the Xcode project's build phase compiles the Rust part for the simulator.
+      - name: Build for the simulator
+        working-directory: mobile/src-tauri/gen/apple
+        run: |
+          set -euo pipefail
+          project="$(ls -d *.xcodeproj | head -n1)"
+          scheme="$(xcodebuild -list -json -project "$project" | node -e 'const l=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(l.project.schemes.find((s)=>s.endsWith("_iOS")) ?? l.project.schemes[0])')"
+          xcodebuild -project "$project" -scheme "$scheme" -configuration debug -sdk iphonesimulator -arch arm64 \
+            -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO build
+
+      - name: Start in the simulator
+        run: |
+          set -euo pipefail
+          app="$(find "$RUNNER_TEMP/derived/Build/Products" -maxdepth 2 -name '*.app' -path '*iphonesimulator*' | head -n1)"
+          device="$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")).devices; const all=Object.entries(d).filter(([r])=>r.includes("iOS")).flatMap(([,v])=>v); console.log(all.find((x)=>x.name.startsWith("iPhone")).udid)')"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device"
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" digital.laux.zettel.mobile
+          sleep 20
+          # The app must still run after start-up, not have crashed.
+          xcrun simctl spawn "$device" launchctl list | grep -q 'digital.laux.zettel.mobile'
+          mkdir -p "$RUNNER_TEMP/screens"
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/screens/ios-start.png"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zettel-mobile-ios-simulator
+          path: ${{ runner.temp }}/screens/*.png
+          if-no-files-found: error
+          retention-days: 14
