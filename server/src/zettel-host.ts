@@ -47,6 +47,24 @@ export async function migrateDatabase(launcher: HostLauncher, database: string):
   }
 }
 
+export type ApplyRestoreResult = { applied: boolean; warnings: string[] };
+
+/**
+ * Applies the full restore that `stage_restore` staged (`zettel-host apply-restore`): the staged database
+ * replaces the server's, the previous one stays as `zettel.db.bak`, and the documents come back. The
+ * database must not be open. `applied` is false when nothing was staged.
+ */
+export async function applyRestore(launcher: HostLauncher, dataDir: string, documents?: string): Promise<ApplyRestoreResult> {
+  const documentsArgs = documents === undefined ? [] : ["--documents", documents];
+  const stdout = await runOnce(launcher, ["apply-restore", "--data", dataDir, ...documentsArgs], "Wiederherstellung fehlgeschlagen");
+  try {
+    const report = JSON.parse(stdout) as ApplyRestoreResult;
+    return { applied: report.applied, warnings: report.warnings };
+  } catch {
+    throw new Error(`zettel-host apply-restore antwortet unverständlich: ${stdout.trim()}`);
+  }
+}
+
 /** Writes a new self-signed certificate as `cert.pem` and `key.pem` into `dir` (`zettel-host tls-cert`, never replaces). */
 export async function createCertificate(launcher: HostLauncher, dir: string): Promise<void> {
   await runOnce(launcher, ["tls-cert", dir], "Zertifikat lässt sich nicht erzeugen");

@@ -21,7 +21,7 @@ use sqlx::Sqlite;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MigrationDef {
     /// `PRAGMA user_version` the migration sets; the highest must equal
-    /// `CURRENT_SCHEMA` in `src-tauri/src/backup.rs`.
+    /// `CURRENT_SCHEMA` in `src-tauri/core/src/backup.rs`.
     pub version: i64,
     pub description: &'static str,
     pub sql: &'static str,
@@ -228,6 +228,15 @@ mod tests {
         let versions: Vec<i64> = build_migrations().iter().map(|m| m.version).collect();
         let expected: Vec<i64> = (1..=versions.len() as i64).collect();
         assert_eq!(versions, expected);
+    }
+
+    /// What a backup may carry: the newest migration is the newest schema the restore accepts.
+    #[test]
+    fn the_newest_migration_is_the_backup_schema() {
+        assert_eq!(
+            build_migrations().last().map(|m| m.version),
+            Some(i64::from(crate::backup::CURRENT_SCHEMA))
+        );
     }
 
     /// A file without its line in `build_migrations()` would never run, and the

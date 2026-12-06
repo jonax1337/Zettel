@@ -2,7 +2,7 @@
   import { link, router } from "svelte-spa-router";
   import { Search } from "$lib/brand-icons";
   import { NAV_GROUPS, SETTINGS_NAV_ITEM, isNavItemActive, type NavItem } from "$lib/navigation";
-  import { overdueInvoices, refreshOverdueCount } from "$lib/overdue-count.svelte";
+  import { followOverdueChanges, overdueInvoices, refreshOverdueCount } from "$lib/overdue-count.svelte";
   import { cn } from "$lib/utils";
   import { isMac } from "$lib/utils/platform";
   import { isConnected } from "$lib/core/transport";
@@ -28,6 +28,9 @@
     window.addEventListener("focus", refreshOverdueCount);
     return () => window.removeEventListener("focus", refreshOverdueCount);
   });
+
+  // Connected to a Zettel Server, also when another device changes an invoice there.
+  $effect(() => followOverdueChanges());
 </script>
 
 {#snippet navLink(item: NavItem)}

@@ -19,6 +19,10 @@ import type { HostProcess } from "./zettel-host";
 export const HOST_PATH_ARGS: ReadonlySet<string> = new Set(["archived", "files", "path", "paths", "pdfPath", "previous", "snapshotPath", "sourceZip", "srcPath", "target", "targetZip", "xmlPath"]);
 /** Path arguments that may be left out: one outside the data set is dropped, not refused. */
 export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
+/** The server's backups folder, below the documents: devices may add to it, never change it (`keptOutOfBackups`). */
+const BACKUPS_DIR = "Backups";
+/** The path argument of a command that a device may point into the backups folder: the backup a restore reads, a new backup. */
+const DEVICE_BACKUP_ARGS: Readonly<Record<string, string>> = { stage_restore: "sourceZip", bundle_backup: "targetZip" };
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
 export const HOST_NAME_ARGS: ReadonlySet<string> = new Set(["filename"]);
 /** Arguments without a path or file name. */
@@ -54,7 +58,7 @@ export const isPathLikeField = (name: string): boolean => {
 export type HostFolders = { documents: string; uploads: string; cache: string; /** What a connected desktop app uploaded; below `cache`. */ desktopUploads: string };
 type Root = { given: string; real: string };
 
-let connected: { process: HostProcess; own: Root[]; remote: Root[]; desktopUploads: Root } | null = null;
+let connected: { process: HostProcess; own: Root[]; remote: Root[]; desktopUploads: Root; backups: string } | null = null;
 const remoteCall = new AsyncLocalStorage<true>();
 
 /** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
@@ -90,7 +94,7 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     return;
   }
   const [documents, uploads, cache] = [folders.documents, folders.uploads, folders.cache].map(root);
-  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], desktopUploads: root(folders.desktopUploads) };
+  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], desktopUploads: root(folders.desktopUploads), backups: join(folders.documents, BACKUPS_DIR) };
 }
 
 const below = (parent: string, path: string) => {
@@ -127,6 +131,16 @@ function isInside(path: string, roots: Root[]): boolean {
     return roots.some((r) => below(r.real, real));
   } catch {
     return false;
+  }
+}
+
+/** Whether nothing lies at `path` yet; anything but "not found" (no access, an I/O error) counts as taken. */
+function isFree(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT";
   }
 }
 
@@ -256,15 +270,47 @@ export function checkedArguments(command: string, args: Record<string, unknown>,
   return payload;
 }
 
+/**
+ * The arguments of a device's call with the server's backups folder kept out: a device may add a
+ * backup but never replace, move or delete one. `stage_restore` may read a backup there and
+ * `bundle_backup` write a new one, under a name no file has yet; an optional path or a logo there is
+ * left out, as one outside the data set is; any other path there is refused. Throws the refusal's message.
+ */
+export function keptOutOfBackups(command: string, args: Record<string, unknown>, backups: Root[]): Record<string, unknown> {
+  const inBackups = (value: unknown): value is string => typeof value === "string" && isAtOrBelow(value, backups);
+  const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command] === name && (name === "sourceZip" || isFree(path));
+  const refusal = (path: string) => `Im Backup-Ordner des Servers darf ein Gerät nur neue Backups anlegen: ${path}`;
+  const kept = { ...args };
+  for (const [name, value] of Object.entries(args)) {
+    if (HOST_OPTIONAL_PATH_ARGS.has(name)) {
+      if (inBackups(value)) kept[name] = null;
+    } else if (HOST_PATH_ARGS.has(name)) {
+      const refused = (Array.isArray(value) ? value : [value]).find((path) => inBackups(path) && !allowed(name, path));
+      if (refused !== undefined) throw new Error(refusal(refused));
+    }
+  }
+  for (const name of HOST_DOCUMENT_ARGS) {
+    const document = kept[name];
+    if (!isRecord(document)) continue;
+    const outputPath = document[DOCUMENT_OUTPUT_PATH];
+    if (inBackups(outputPath)) throw new Error(refusal(outputPath));
+    const { company } = document;
+    if (isRecord(company) && inBackups(company.logoPath)) kept[name] = { ...document, company: { ...company, logoPath: null } };
+  }
+  return kept;
+}
+
 /** The roots of a test, as `useHostProcess` builds them. */
 export const rootsOf = (...paths: string[]): Root[] => paths.map(root);
 
 export const host: typeof desktopHost = {
   call(command, ...args) {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
-    const roots = remoteCall.getStore() ? connected.remote : connected.own;
+    const remote = remoteCall.getStore() === true;
     try {
-      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots, connected.desktopUploads)) as never;
+      const checked = checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, remote ? connected.remote : connected.own, connected.desktopUploads);
+      // Resolved per call: the folder may appear (or be replaced) after the server started.
+      return connected.process.call(command, remote ? keptOutOfBackups(command, checked, rootsOf(connected.backups)) : checked) as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

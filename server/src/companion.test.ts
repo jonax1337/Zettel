@@ -73,8 +73,19 @@ describe("companion mode", () => {
     const { token } = await client.pairDevice("desktop");
 
     const reply = await client.call("POST", "/api/core/calls", { token, body: { version: "0.0.0", calls: [] } });
+    const events = await client.call("GET", "/api/core/events", { token });
 
     expect(reply).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+    expect(events).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+  });
+
+  it("makes and restores no backups: the desktop app does, on its own files", async () => {
+    server = await start();
+
+    const answers = [await client.admin("GET", "/api/backups"), await client.admin("POST", "/api/backups", {}), await client.admin("POST", "/api/restore", { file: "auto-mon.zip" })];
+
+    expect(server.backups).toBeNull();
+    expect(answers.map((a) => [a.status, a.body.error.code])).toEqual([[409, "COMPANION"], [409, "COMPANION"], [409, "COMPANION"]]);
   });
 
   it("takes no upload from a desktop app either", async () => {

@@ -114,6 +114,9 @@ const OPERATIONS: Record<string, (payload: Payload) => Operation> = {
 
 export const OP_KINDS = Object.keys(OPERATIONS);
 
+/** Whether the reply is that of an operation applied now, not a repetition or a refusal. */
+export const isApplied = (reply: Reply): boolean => (reply.body as { status?: unknown }).status === "applied";
+
 function repeated(stored: ClientOp, op: OpIdentity): Reply {
   if (stored.deviceId !== op.deviceId || stored.kind !== op.kind) {
     return error(409, "OP_ID_REUSED", "Diese Vorgangskennung gehört zu einem anderen Vorgang.");
@@ -290,7 +293,7 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
     let kept = false;
     try {
       const reply = await exactlyOnce(core, op, async () => ({ name: basename(copied) }));
-      kept = (reply.body as { status?: string }).status === "applied";
+      kept = isApplied(reply);
       return reply;
     } finally {
       if (!kept) await removeInboxFile(copied);

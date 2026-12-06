@@ -8,8 +8,9 @@ import type { ArgsOf, HostCommand } from "./host";
  * - `upload`: may be a file the user picked on this computer. Where it is picked, `pathForCore`
  *   (`device/upload.ts`) turns it into the path of a copy on the server when the app is connected.
  * - `pending`: a path on this computer, or one made for it, that no upload or download covers yet:
- *   the backup files (5.6) and the year archive's target (5.8). Each of those packages moves its
- *   arguments to `server`.
+ *   the file a backup is saved to or restored from on this computer, and the year archive's target
+ *   (both 5.8, downloads; 5.6 brought the backup commands to the server but not the transfer of a backup
+ *   file). 5.8 moves them to `server` or `upload`.
  *
  * Every argument that `server/src/core-host.ts` treats as a path is classified here
  * (`server/src/host-origins.test.ts`, `host-commands.test.ts`), so a new path argument cannot go unnoticed. The documents of the sidecar

@@ -149,6 +149,38 @@ describe("createCallQueue", () => {
     expect(order).toEqual(["a start", "a end", "b start", "b end"]);
   });
 
+  it("runs an exclusive call in line with the others, outside any transaction", async () => {
+    const db = connect();
+    const { exclusive, write } = createCallQueue(db);
+    const copy = `${dir}/copy.db`;
+    const order: string[] = [];
+    const slow = (name: string) => async () => {
+      order.push(`${name} start`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push(`${name} end`);
+    };
+
+    // VACUUM INTO is what a transaction cannot hold, and what the backup of a data set is made of.
+    await expect(write(async () => db.exec(`VACUUM INTO '${dir}/in-transaction.db'`))).rejects.toThrow(/within a transaction/);
+    await Promise.all([write(slow("a")), exclusive(async () => (slow("b")(), db.exec(`VACUUM INTO '${copy}'`))), write(slow("c"))]);
+
+    expect(order).toEqual(["a start", "a end", "b start", "c start", "b end", "c end"]);
+  });
+
+  it("keeps the line moving when an exclusive call fails, and leaves what it did", async () => {
+    const db = connect();
+    const { exclusive } = createCallQueue(db);
+
+    const failing = exclusive(async () => {
+      db.exec("INSERT INTO customers (customer_number, name) VALUES ('K-0002', 'Beta')");
+      throw new Error("Abbruch");
+    });
+
+    await expect(failing).rejects.toThrow("Abbruch");
+    expect(one(db, "SELECT COUNT(*) AS n FROM customers")).toEqual({ n: 2 });
+    expect(await exclusive(async () => "next call runs")).toBe("next call runs");
+  });
+
   it("waits for a second writer and gives up after the busy timeout", async () => {
     const app = connect();
     const run = createCallQueue(connect({ timeoutMs: 200 })).write;

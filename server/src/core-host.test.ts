@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import {
   HOST_READING_DOCUMENT_COMMANDS,
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
+  asRemoteCall,
   host,
   isAtOrBelow,
   isPathLikeField,
@@ -283,6 +284,29 @@ describe("isPathLikeField", () => {
   });
 });
 
+describe("isAtOrBelow, for checks that refuse", () => {
+  it("counts the root itself, what lies below it and what is still to be written there", () => {
+    const backups = rootsOf(join(documents, "Backups"));
+
+    expect([join(documents, "Backups"), join(documents, "Backups", "a.zip"), join(documents, "Backups", "neu", "b.zip")].map((path) => isAtOrBelow(path, backups))).toEqual([true, true, true]);
+    expect([documents, join(documents, "Backups-alt", "a.zip"), join(documents, "Rechnungen", "RE-1.pdf")].map((path) => isAtOrBelow(path, backups))).toEqual([false, false, false]);
+  });
+
+  it("follows a link into the root, also for a file not yet there", () => {
+    mkdirSync(join(documents, "Backups"));
+    symlinkSync(join(documents, "Backups"), join(documents, "Alias"), "junction");
+
+    expect(isAtOrBelow(join(documents, "Alias", "neu.zip"), rootsOf(join(documents, "Backups")))).toBe(true);
+  });
+
+  it("counts a link whose target is not there yet as inside: a write would follow it", () => {
+    mkdirSync(join(documents, "Backups"));
+    symlinkSync(join(documents, "Backups", "neu"), join(documents, "Rechnungen", "Link"), "junction");
+
+    expect(isAtOrBelow(join(documents, "Rechnungen", "Link"), rootsOf(join(documents, "Backups")))).toBe(true);
+  });
+});
+
 describe("host.call on the server", () => {
   const forwarded = vi.fn(async (_command: string, _payload: object) => ({ success: true }));
 
@@ -428,6 +452,89 @@ describe("host.call on the server", () => {
       await host.call("list_pdf_versions", { path: join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf") });
 
       expect(forwarded).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe("from a device, the backups folder", () => {
+    const backups = () => join(documents, "Backups");
+    const existing = () => join(backups(), "pre-restore-2026-12-07_12-00-00.zip");
+    beforeEach(() => {
+      mkdirSync(backups());
+      writeFileSync(existing(), "Stand davor");
+    });
+
+    it("takes a new backup and is read by a restore, nothing else", async () => {
+      const added = { snapshotPath: join(base, "cache", "kopie.db"), targetZip: join(backups(), "pre-wipe-2026-12-07_12-00-00.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null };
+
+      await asRemoteCall(() => host.call("bundle_backup", added));
+      await asRemoteCall(() => host.call("stage_restore", { sourceZip: existing(), sections: null, password: null }));
+
+      expect(forwarded.mock.calls.map(([command]) => command)).toEqual(["bundle_backup", "stage_restore"]);
+    });
+
+    it("is never written over, moved or renamed into by a device", async () => {
+      const refused: (() => Promise<unknown>)[] = [
+        () => host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip: existing(), invoiceCount: null, dbSchemaVersion: 1, password: null }),
+        () => host.call("generate_invoice", { payload: documentOf(join(backups(), "RE-1.pdf")) }),
+        () => host.call("restore_pdf_version", { archived: join(documents, "Rechnungen", "Versionen", "RE-1.pdf"), path: existing() }),
+        () => host.call("restore_pdf_version", { archived: existing(), path: join(documents, "Rechnungen", "RE-1.pdf") }),
+        () => host.call("archive_pdf_version", { path: existing(), previous: null }),
+      ];
+
+      for (const call of refused) await expect(asRemoteCall(call)).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("is left out where a device may only point at it: a previous PDF, a logo", async () => {
+      await asRemoteCall(() => host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: existing() }));
+      await asRemoteCall(() => host.call("render_document_html", { payload: documentOf("", existing()) }));
+
+      expect(forwarded.mock.calls).toEqual([
+        ["archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: null }],
+        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }],
+      ]);
+    });
+
+    const bundleTo = (targetZip: string) => () =>
+      host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip, invoiceCount: null, dbSchemaVersion: 1, password: null });
+
+    it("is not reached through a link into it either", async () => {
+      const alias = join(documents, "Alias");
+      symlinkSync(backups(), alias, "junction");
+      const throughAlias = join(alias, "pre-restore-2026-12-07_12-00-00.zip");
+
+      await expect(asRemoteCall(bundleTo(throughAlias))).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: throughAlias, previous: null }))).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("is not reached in another spelling where the file system ignores case", async (context) => {
+      if (!existsSync(join(documents, "BACKUPS"))) context.skip();
+
+      await expect(asRemoteCall(bundleTo(join(documents, "backups", "pre-restore-2026-12-07_12-00-00.zip")))).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("is not reached in a spelling Windows shortens either", async (context) => {
+      if (process.platform !== "win32") context.skip();
+      // Win32 drops the trailing dot, so zettel-host opens Backups\… where Node finds nothing.
+      const dotted = join(documents, "Backups.", "pre-restore-2026-12-07_12-00-00.zip");
+
+      await expect(asRemoteCall(bundleTo(dotted))).rejects.toThrow();
+      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: dotted, previous: null }))).rejects.toThrow();
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("is itself no target of a device", async () => {
+      await expect(asRemoteCall(bundleTo(backups()))).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: backups(), previous: null }))).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("stays the server's own for its own calls", async () => {
+      await host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip: existing(), invoiceCount: null, dbSchemaVersion: 1, password: null });
+
+      expect(forwarded).toHaveBeenCalledTimes(1);
     });
   });
 

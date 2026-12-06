@@ -9,13 +9,26 @@
  * the results of the other calls; anything else (a wrong request, another version) answers the whole
  * request with an error status, before any call runs.
  */
+import type { ChangeTopic } from "$lib/core/change-topics";
 import { decode, encode, MAX_CORE_BODY_BYTES, MAX_CORE_CALLS, type CallResult } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import { badRequest } from "./api-values";
+import type { ChangeFeed } from "./changes";
 import { asRemoteCall } from "./core-host";
 import { CORE_TABLE, type CoreFunction } from "./core-table";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
+/** Calls that change the Eingang folder. It is no table, so the change feed hears of them here. */
+export const INBOX_CHANGES: ReadonlySet<string> = new Set(["inbox.addToInbox", "inbox.removeInboxFile", "inbox.setAsideInboxFile"]);
+
+/**
+ * The topics of the calls whose changes `publishWrites` does not see: the Eingang folder, and the customers
+ * a partial restore writes through a connection of `zettel-host`.
+ */
+const UNSEEN_CHANGES = new Map<string, readonly ChangeTopic[]>([
+  ...[...INBOX_CHANGES].map((label): [string, ChangeTopic[]] => [label, ["inbox"]]),
+  ["utils/backup.applyPendingPartialRestore", ["customers"]],
+]);
 
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
 
@@ -53,19 +66,71 @@ function parsedCalls(body: Record<string, unknown>, serverVersion: string): Core
   return body.calls.map(parsedCall);
 }
 
+/**
+ * Calls that SQLite does not allow inside a transaction: the backup's copy of the database (`VACUUM INTO`),
+ * and a partial restore, which writes to the file on a connection of its own. They run in the same line as
+ * the others but without a transaction (`exclusive`), so what they write is not taken back if they fail.
+ */
+const OUTSIDE_TRANSACTION: ReadonlySet<string> = new Set([
+  "utils/backup.writeBackupZip",
+  "utils/backup.writeSafetyBackup",
+  "utils/backup.applyPendingPartialRestore",
+]);
+
+const SECTION_KEYS = ["customers", "invoices", "settings"];
+
+/**
+ * The one selection a remote call may stage: the customers alone, as a plain record of exactly the three
+ * booleans. Any other value is refused rather than read: the core takes no selection, or every section,
+ * as a full restore, and its parser reads shapes this check would see differently (a list of three
+ * booleans as the record).
+ */
+function isCustomersOnly(sections: unknown): boolean {
+  if (typeof sections !== "object" || sections === null) return false;
+  const prototype = Object.getPrototypeOf(sections);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  const keys = Reflect.ownKeys(sections);
+  if (keys.length !== SECTION_KEYS.length || !SECTION_KEYS.every((key) => keys.includes(key))) return false;
+  const { customers, invoices, settings } = sections as Record<string, unknown>;
+  return customers === true && invoices === false && settings === false;
+}
+
+/**
+ * What a remote call may not do although the core allows it. A full restore replaces the database, and
+ * the server does that only on the admin's word (`zettel-server restore`): staged here, it would be applied
+ * by the next start without anyone having asked for it. The automatic backup is the server's own schedule:
+ * from a device, with a clock of its choosing, it would overwrite the seven weekday backups.
+ */
+const REFUSED: Record<string, (args: unknown[]) => string | null> = {
+  "utils/backup.stageRestore": ([, sections]) =>
+    isCustomersOnly(sections)
+      ? null
+      : "Ein vollständiges Backup stellt der Server nur auf Anweisung seiner Verwaltung wieder her (zettel-server restore). Einzeln lassen sich die Kunden wiederherstellen.",
+  "utils/auto-backup.maybeRunAutoBackup": () => "Automatische Backups macht der Server selbst, nach seinem eigenen Zeitplan.",
+};
+
 /** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */
-async function run(core: CallQueue, { fn, args }: CoreCall): Promise<CallResult> {
+async function run(core: CallQueue, { module, name, fn, args }: CoreCall): Promise<CallResult> {
+  const label = `${module}.${name}`;
+  const refused = REFUSED[label]?.(args);
+  if (refused) return { ok: false, message: refused };
+  const lane = OUTSIDE_TRANSACTION.has(label) ? core.exclusive : core.write;
   try {
-    return { ok: true, value: await core.write(async () => encode(await fn(...args))) };
+    return { ok: true, value: await lane(async () => encode(await fn(...args))) };
   } catch (e) {
     return { ok: false, message: isDatabaseBusy(e) ? BUSY_MESSAGE : e instanceof Error ? e.message : String(e) };
   }
 }
 
 /** Runs the calls one after another, in order; a call the core rejects does not stop the ones after it. */
-export async function coreCalls(core: CallQueue, body: Record<string, unknown>, serverVersion: string): Promise<Reply> {
+export async function coreCalls(core: CallQueue, body: Record<string, unknown>, serverVersion: string, changes: ChangeFeed): Promise<Reply> {
   const calls = parsedCalls(body, serverVersion);
   const results: CallResult[] = [];
-  for (const call of calls) results.push(await asRemoteCall(() => run(core, call)));
+  for (const call of calls) {
+    const result = await asRemoteCall(() => run(core, call));
+    const unseen = UNSEEN_CHANGES.get(`${call.module}.${call.name}`);
+    if (result.ok && unseen) changes.publish(unseen);
+    results.push(result);
+  }
   return { status: 200, body: { results } };
 }
