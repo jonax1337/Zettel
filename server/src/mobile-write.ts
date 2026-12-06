@@ -158,8 +158,11 @@ export function applyOp(core: CallQueue, device: Device, body: Payload): Promise
 /** Where uploads wait until zettel-host copied them, and the opIds being uploaded right now. */
 export type ReceiptUploads = { dir: string; inFlight: Set<string> };
 
+/** A kind of file, recognized by its first bytes; the extension follows from it. */
+export type FileSignature = { ext: string; matches: (head: Buffer) => boolean };
+
 /** What the server takes as a receipt, recognized by its first bytes; the extension follows from it. */
-const RECEIPT_SIGNATURES: { ext: string; matches: (head: Buffer) => boolean }[] = [
+export const RECEIPT_SIGNATURES: FileSignature[] = [
   { ext: "pdf", matches: (h) => h.subarray(0, 5).toString("latin1") === "%PDF-" },
   { ext: "jpg", matches: (h) => h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff },
   { ext: "png", matches: (h) => h.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },

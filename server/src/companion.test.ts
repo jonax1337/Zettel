@@ -77,6 +77,16 @@ describe("companion mode", () => {
     expect(reply).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
   });
 
+  it("takes no upload from a desktop app either", async () => {
+    server = await start();
+    const { token } = await client.pairDevice("desktop");
+
+    const reply = await client.call("POST", "/api/desktop/uploads?purpose=document&name=a.pdf", { token });
+
+    expect(reply).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+    expect(existsSync(join(dataDir, "cache", "uploads"))).toBe(false);
+  });
+
   it("works on the desktop app's files and keeps only its own state in the data directory", async () => {
     server = await start();
     const { token } = await client.pairDevice("phone");

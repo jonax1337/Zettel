@@ -3,6 +3,7 @@ import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
 import { coreCalls } from "./core-calls";
+import { uploadDesktopFile, type DesktopUploads } from "./desktop-upload";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
@@ -22,6 +23,8 @@ export type ApiContext = {
   /** The core's database calls, one transaction each. */
   core: CallQueue;
   uploads: ReceiptUploads;
+  /** Files of a connected desktop app (plan 5.7). */
+  desktopUploads: DesktopUploads;
   devices: DeviceStore;
   codes: PairingCodes;
   limiter: FailureLimiter;
@@ -165,6 +168,15 @@ const ROUTES: Route[] = [
       ctx.companion
         ? error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.")
         : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version),
+  },
+  {
+    method: "POST",
+    path: /^\/api\/desktop\/uploads$/,
+    access: DESKTOP,
+    handle: ({ ctx, req, query }) =>
+      ctx.companion
+        ? error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt mit ihren Dateien; verbinden kann sie sich nicht.")
+        : uploadDesktopFile(ctx.desktopUploads, req, query, ctx.now()),
   },
   { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },

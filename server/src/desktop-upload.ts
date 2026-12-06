@@ -1,0 +1,125 @@
+/**
+ * Files of the connected desktop app (plan 5.7): `POST /api/desktop/uploads?purpose=…&name=…` with the
+ * file as body. A host command takes a path of the machine it runs on, and a path of the desktop's
+ * computer means nothing here; so the app sends the content and the server stores it, checked, under a
+ * path of its own, which the app then passes to the core call (`core-host.ts` takes it like any path
+ * inside the data set). Nothing of the client's text becomes part of the path but a sanitised file name.
+ *
+ * What the file is for decides what it may be: the first bytes, not the name, say what it is, as with
+ * the phones' receipts (`mobile-write.ts`). Uploads wait in `cache/uploads`, which no backup or
+ * archive reads, until a host command has copied them into the documents or read them; the server
+ * deletes them after a day and at start. The logo is the exception: the settings keep its path and
+ * every PDF reads it, so it lies below the documents folder, under a name made from its content.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { basename, join } from "node:path";
+import { badRequest } from "./api-values";
+import { WIN32_DEVICE } from "./core-host";
+import { RECEIPT_SIGNATURES, receiveFile, type FileSignature } from "./mobile-write";
+import { error, type Reply } from "./reply";
+
+/** Where uploads go: the transient ones, and the folder the logo stays in. */
+export type DesktopUploads = { dir: string; logoDir: string };
+
+/** An upload nobody used within this long is deleted. */
+export const UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_NAME_LENGTH = 100;
+const MAX_REQUEST_NAME_LENGTH = 255;
+const LOGO_HASH_LENGTH = 8;
+const DEFAULT_STEM = "datei";
+const LOGO_STEM = "Logo";
+
+const byExtension = (...extensions: string[]) => RECEIPT_SIGNATURES.filter(({ ext }) => extensions.includes(ext));
+/** Markup that starts with `<`, with or without declaration (an XRechnung or a CAMT file may omit it). */
+const MARKUP = (ext: string): FileSignature => ({ ext, matches: (head) => /^\uFEFF?\s*</.test(head.toString("utf8")) });
+/** Text without control characters other than tab and line breaks, as an MT940 statement is. */
+const TEXT: FileSignature = { ext: "txt", matches: (head) => head.length > 0 && !head.some((byte) => (byte < 0x20 && ![0x09, 0x0a, 0x0d].includes(byte)) || byte === 0x7f) };
+
+type Purpose = { types: FileSignature[]; keep?: "logo" };
+/** What each purpose takes; whatever the host command behind it can read, as it can when picked locally. */
+export const PURPOSES: Record<string, Purpose> = {
+  // Receipts of expenses and Vorgänge, the Eingang folder, reading and checking a document.
+  document: { types: [...byExtension("pdf", "jpg", "png", "webp", "heic", "tif"), MARKUP("xml")] },
+  protocol: { types: byExtension("pdf") },
+  statement: { types: [MARKUP("xml"), TEXT] },
+  logo: { types: [...byExtension("png", "jpg"), MARKUP("svg")], keep: "logo" },
+};
+
+/** The text of the name that goes into the stored file name: no folder, no character a file system or `is_receipt` treats specially. */
+export function storedStem(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  const stem = (dot > 0 ? base.slice(0, dot) : base)
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, "_")
+    .replace(/^[\s.~]+|[\s.]+$/g, "");
+  const cut = [...stem].slice(0, MAX_NAME_LENGTH).join("").replace(/[\s.]+$/, "");
+  if (cut === "") return DEFAULT_STEM;
+  return WIN32_DEVICE.test(cut) ? `_${cut}` : cut;
+}
+
+/** `.sta` stays `.sta` for a statement; other text is `.txt`. */
+function extensionOf(type: FileSignature, name: string): string {
+  const given = /\.(sta|txt)$/i.exec(name)?.[1].toLowerCase();
+  return type === TEXT && given ? given : type.ext;
+}
+
+/** Deletes the uploads older than `UPLOAD_MAX_AGE_MS`; with `maxAgeMs` 0 all of them. */
+export function sweepUploads(dir: string, nowMs: number, maxAgeMs = UPLOAD_MAX_AGE_MS): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw e;
+  }
+  for (const entry of entries) {
+    const path = join(dir, entry);
+    // An upload that another request just swept is gone, not an error.
+    const modified = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+    if (modified !== undefined && nowMs - modified >= maxAgeMs) rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/** What the server keeps of an upload: the path, and the name under which it keeps it. */
+const stored = (path: string): Reply => ({ status: 201, body: { path, name: basename(path) } });
+
+/** Moves the received file to where its purpose keeps it; the reply says where, or why not. */
+function store(purpose: Purpose, uploads: DesktopUploads, dir: string, received: string, head: Buffer, name: string): Reply {
+  const type = purpose.types.find((signature) => signature.matches(head));
+  if (!type) return error(415, "UNSUPPORTED_FILE", `Diese Datei ist hier nicht zulässig; erlaubt sind ${purpose.types.map(({ ext }) => ext).join(", ")}.`);
+  const ext = extensionOf(type, name);
+  if (purpose.keep === "logo") {
+    const hash = createHash("sha256").update(readFileSync(received)).digest("hex").slice(0, LOGO_HASH_LENGTH);
+    mkdirSync(uploads.logoDir, { recursive: true });
+    const logo = join(uploads.logoDir, `${LOGO_STEM}-${hash}.${ext}`);
+    copyFileSync(received, logo);
+    return stored(logo);
+  }
+  const file = join(dir, `${storedStem(name)}.${ext}`);
+  renameSync(received, file);
+  return stored(file);
+}
+
+export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMessage, query: URLSearchParams, nowMs: number): Promise<Reply> {
+  const purposeName = query.get("purpose") ?? "";
+  const name = query.get("name") ?? "";
+  if (!Object.hasOwn(PURPOSES, purposeName)) throw badRequest(`purpose muss eine von ${Object.keys(PURPOSES).join(", ")} sein.`);
+  if (name === "" || name.length > MAX_REQUEST_NAME_LENGTH) throw badRequest(`name muss der Dateiname sein, höchstens ${MAX_REQUEST_NAME_LENGTH} Zeichen.`);
+  const purpose = PURPOSES[purposeName];
+
+  sweepUploads(uploads.dir, nowMs);
+  const dir = join(uploads.dir, randomUUID());
+  mkdirSync(dir, { recursive: true });
+  let reply: Reply | undefined;
+  try {
+    const received = join(dir, "upload");
+    const { head, size } = await receiveFile(req, received);
+    reply = size === 0 ? error(400, "BAD_REQUEST", "Die Datei ist leer.") : store(purpose, uploads, dir, received, head, name);
+    return reply;
+  } finally {
+    // A rejected or failed upload goes at once; a stored one stays in its folder, the logo is a copy.
+    if (reply?.status !== 201 || purpose.keep === "logo") rmSync(dir, { recursive: true, force: true });
+  }
+}

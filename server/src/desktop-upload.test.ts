@@ -1,0 +1,257 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { checkedDocument, isWin32Ambiguous, refusedArgument, rootsOf } from "./core-host";
+import { storedStem, sweepUploads, UPLOAD_MAX_AGE_MS } from "./desktop-upload";
+import { MAX_RECEIPT_BYTES } from "./mobile-write";
+import { LOOPBACK, startServer, type RunningServer } from "./server";
+import { apiClient } from "./testing/api-client";
+import { fakeZettelHost } from "./testing/fake-host";
+
+/** One server for the whole file (each start migrates a database); the tests empty its uploads folder. */
+const state = {} as { base: string; dataDir: string; server: RunningServer; phone: string; desktop: string };
+const client = apiClient(() => state.server, () => join(state.dataDir, "state"));
+const start = (dataDir: string) =>
+  startServer({ dataDir, port: 0, adminPort: 0, transport: { kind: "proxy" }, publicUrl: "https://zettel.example.test", zettelHost: fakeZettelHost(), log: () => {} });
+
+beforeAll(async () => {
+  state.base = mkdtempSync(join(tmpdir(), "zettel-desktop-upload-"));
+  state.dataDir = join(state.base, "daten");
+  state.server = await start(state.dataDir);
+  state.phone = (await client.pairDevice("phone")).token;
+  state.desktop = (await client.pairDevice("desktop")).token;
+});
+
+afterAll(async () => {
+  await state.server.close();
+  rmSync(state.base, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  rmSync(join(state.dataDir, "cache", "uploads"), { recursive: true, force: true });
+  rmSync(join(state.dataDir, "documents", "Logo"), { recursive: true, force: true });
+});
+
+const PDF = Buffer.from("%PDF-1.7\n%\u00e2\u00e3\n1 0 obj\n");
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01]);
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 ")]);
+const HEIC = Buffer.concat([Buffer.alloc(4), Buffer.from("ftypheic"), Buffer.alloc(4)]);
+const TIFF = Buffer.from([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0, 0, 0, 0, 0]);
+const XML = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Invoice/>');
+const XML_WITHOUT_DECLARATION = Buffer.from("\uFEFF\n<Document xmlns='urn:iso:std:iso:20022:tech:xsd:camt.053.001.02'/>");
+const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+const MT940 = Buffer.from(":20:STARTUMS\r\n:25:DE02120300000000202051\r\n");
+
+const desktopToken = async () => state.desktop;
+
+/** The upload as the desktop app sends it: the file as body, purpose and file name in the query. */
+async function upload(token: string | null, purpose: string, name: string, body: Buffer = PDF, more: Record<string, string> = {}) {
+  const query = new URLSearchParams({ purpose, name, ...more });
+  const res = await fetch(`http://${LOOPBACK}:${state.server.port}/api/desktop/uploads?${query}`, {
+    method: "POST",
+    headers: { ...(token === null ? {} : { authorization: `Bearer ${token}` }), "content-type": "application/octet-stream" },
+    body,
+  });
+  return { status: res.status, body: (await res.json()) as { path?: string; name?: string; error?: { code: string; message: string } } };
+}
+
+const uploadsDir = () => join(state.dataDir, "cache", "uploads");
+/** The roots a call of the desktop app may use: what `useHostProcess` gives remote calls. */
+const remoteRoots = () => rootsOf(join(state.dataDir, "documents"), join(state.dataDir, "cache"));
+
+describe("the upload route of the desktop app", () => {
+  it("keeps the file under a path of the server that a call of the desktop app may use", async () => {
+    const { status, body } = await upload(await desktopToken(), "document", "Rechnung Telekom.pdf");
+
+    expect(status).toBe(201);
+    expect(body.name).toBe("Rechnung Telekom.pdf");
+    expect(body.path!.startsWith(uploadsDir())).toBe(true);
+    expect(readFileSync(body.path!)).toEqual(PDF);
+    expect(refusedArgument("srcPath", body.path, remoteRoots())).toBeNull();
+  });
+
+  it("is for desktop apps only", async () => {
+    expect((await upload(null, "document", "a.pdf")).status).toBe(401);
+    expect(await upload(state.phone, "document", "a.pdf")).toMatchObject({ status: 403, body: { error: { code: "FORBIDDEN" } } });
+    expect(existsSync(uploadsDir())).toBe(false);
+  });
+
+  it("knows no path of the client: only the name decides, and it goes through the stored name rules", async () => {
+    const token = await desktopToken();
+
+    const traversal = await upload(token, "document", "..\\..\\state\\devices.json.pdf");
+    const aimed = await upload(token, "document", "a.pdf", PDF, { path: join(state.dataDir, "state", "x.pdf"), target: "/etc/x.pdf", dir: ".." });
+
+    for (const reply of [traversal, aimed]) {
+      expect(dirname(dirname(reply.body.path!))).toBe(uploadsDir());
+    }
+    expect(traversal.body.name).toBe("devices.json.pdf");
+    expect(existsSync(join(state.dataDir, "state", "x.pdf"))).toBe(false);
+  });
+
+  it.each([
+    ["document", "a.pdf", PDF, "pdf"],
+    ["document", "foto.jpeg", JPEG, "jpg"],
+    ["document", "scan.png", PNG, "png"],
+    ["document", "bild.webp", WEBP, "webp"],
+    ["document", "iphone.heif", HEIC, "heic"],
+    ["document", "scan.tiff", TIFF, "tif"],
+    ["document", "xrechnung.xml", XML, "xml"],
+    ["document", "ohne-deklaration.xml", XML_WITHOUT_DECLARATION, "xml"],
+    ["statement", "umsatz.xml", XML_WITHOUT_DECLARATION, "xml"],
+    ["statement", "umsatz.sta", MT940, "sta"],
+    ["statement", "umsatz.txt", MT940, "txt"],
+    ["statement", "umsatz", MT940, "txt"],
+    ["protocol", "ustva.pdf", PDF, "pdf"],
+  ])("takes %s %s, whatever the name says, as %s", async (purpose, name, body, ext) => {
+    const reply = await upload(await desktopToken(), purpose, name, body);
+
+    expect(reply.status).toBe(201);
+    expect(reply.body.path!.endsWith(`.${ext}`)).toBe(true);
+    expect(readFileSync(reply.body.path!)).toEqual(body);
+  });
+
+  it.each([
+    ["document", "notiz.pdf", Buffer.from("Hallo, kein PDF")],
+    ["document", "programm.pdf", Buffer.from("MZ\u0090\u0000\u0003\u0000\u0000\u0000\u0004")],
+    ["protocol", "foto.pdf", JPEG],
+    ["logo", "logo.png", PDF],
+    ["statement", "umsatz.sta", Buffer.from("MZ\u0090\u0000\u0003\u0000")],
+  ])("refuses what is no %s, whatever the name says (%s)", async (purpose, name, body) => {
+    const reply = await upload(await desktopToken(), purpose, name, body);
+
+    expect(reply).toMatchObject({ status: 415, body: { error: { code: "UNSUPPORTED_FILE" } } });
+    expect(readdirSync(uploadsDir())).toEqual([]);
+  });
+
+  it("refuses an empty file, an unknown purpose and a missing or overlong name", async () => {
+    const token = await desktopToken();
+
+    expect(await upload(token, "document", "a.pdf", Buffer.alloc(0))).toMatchObject({ status: 400, body: { error: { message: "Die Datei ist leer." } } });
+    expect((await upload(token, "weg", "a.pdf")).status).toBe(400);
+    expect((await upload(token, "document", "")).status).toBe(400);
+    expect((await upload(token, "document", `${"a".repeat(256)}.pdf`)).status).toBe(400);
+  });
+
+  it("refuses a file announced as larger than a receipt may be, without reading it", async () => {
+    const token = await desktopToken();
+
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        { host: LOOPBACK, port: state.server.port, method: "POST", path: "/api/desktop/uploads?purpose=document&name=gross.pdf", headers: { authorization: `Bearer ${token}`, "content-length": MAX_RECEIPT_BYTES + 1 } },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode!);
+        },
+      );
+      req.on("error", reject);
+      req.flushHeaders();
+    });
+
+    expect(status).toBe(413);
+    expect(readdirSync(uploadsDir())).toEqual([]);
+  });
+
+  it("keeps the logo below the documents, under a name made from its content, and keeps no copy in the uploads", async () => {
+    const token = await desktopToken();
+
+    const first = await upload(token, "logo", "Mein Firmenlogo.svg", SVG);
+    const again = await upload(token, "logo", "anders.svg", SVG);
+    const other = await upload(token, "logo", "logo.png", PNG);
+
+    expect(first.body.path).toMatch(/Logo-[0-9a-f]{8}\.svg$/);
+    expect(first.body.path!.startsWith(join(state.dataDir, "documents", "Logo"))).toBe(true);
+    expect(again.body.path).toBe(first.body.path);
+    expect(other.body.path).not.toBe(first.body.path);
+    expect(readFileSync(first.body.path!)).toEqual(SVG);
+    expect(readdirSync(uploadsDir())).toEqual([]);
+    // The sidecar reads it at every PDF: a remote call's document keeps it (a logo outside the data set is dropped).
+    const document = checkedDocument("generate_invoice", { outputPath: join(state.dataDir, "documents", "Rechnungen", "RE-1.pdf"), company: { logoPath: first.body.path } }, remoteRoots());
+    expect((document.company as { logoPath: string }).logoPath).toBe(first.body.path);
+  });
+});
+
+describe("the stored file name", () => {
+  it.each([
+    ["Rechnung Telekom.pdf", "Rechnung Telekom"],
+    ["Müller & Söhne – März.pdf", "Müller & Söhne – März"],
+    ["C:\\Users\\jonas\\Downloads\\beleg.pdf", "beleg"],
+    ["/home/jonas/beleg.pdf", "beleg"],
+    ["..", "datei"],
+    ["...pdf", "datei"],
+    [".hidden.pdf", "hidden"],
+    ["~$Rechnung.pdf", "$Rechnung"],
+    ["beleg. .pdf", "beleg"],
+    ["beleg:stream.pdf", "beleg_stream"],
+    ["a<b>c|d?e*f\"g.pdf", "a_b_c_d_e_f_g"],
+    ["tab\there\u0000.pdf", "tab_here_"],
+    ["nul.pdf", "_nul"],
+    ["COM1.pdf", "_COM1"],
+    ["aux.backup.pdf", "_aux.backup"],
+    [`${"ä".repeat(150)}.pdf`, "ä".repeat(100)],
+    ["", "datei"],
+  ])("%j becomes %j", (name, stem) => {
+    expect(storedStem(name)).toBe(stem);
+  });
+
+  it("is a name no host path check or the Eingang folder passes over, on every system", () => {
+    for (const name of ["nul.pdf", "beleg .pdf", "beleg..pdf", ".pdf", "~$x.pdf", "a:b.pdf", "con", "lpt1.xml"]) {
+      const stored = `${storedStem(name)}.pdf`;
+      expect(stored.startsWith(".") || stored.startsWith("~$")).toBe(false);
+      expect(isWin32Ambiguous(`C:\\cache\\uploads\\id\\${stored}`)).toBe(false);
+    }
+  });
+});
+
+describe("how long an upload stays", () => {
+  const folder = (name: string, ageMs: number, now: number) => {
+    const path = join(uploadsDir(), name);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "a.pdf"), PDF);
+    utimesSync(path, (now - ageMs) / 1000, (now - ageMs) / 1000);
+    return path;
+  };
+
+  it("ends after a day, not before", () => {
+    const now = Date.now();
+    const old = folder("old", UPLOAD_MAX_AGE_MS + 1000, now);
+    const young = folder("young", UPLOAD_MAX_AGE_MS - 60_000, now);
+
+    sweepUploads(uploadsDir(), now);
+
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(young)).toBe(true);
+  });
+
+  it("is cleared by the next upload, which leaves its own and the logo alone", async () => {
+    const token = await desktopToken();
+    const logo = (await upload(token, "logo", "l.png", PNG)).body.path!;
+    const old = folder("old", UPLOAD_MAX_AGE_MS + 1000, Date.now());
+
+    const fresh = await upload(token, "document", "neu.pdf");
+
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(fresh.body.path!)).toBe(true);
+    expect(existsSync(logo)).toBe(true);
+  });
+
+  it("is cleared when the server starts, the logo stays", async () => {
+    const other = join(state.base, "zweiter-server");
+    const first = await start(other);
+    const logo = join(other, "documents", "Logo", "Logo-1.png");
+    mkdirSync(dirname(logo), { recursive: true });
+    writeFileSync(logo, PNG);
+    mkdirSync(join(other, "cache", "uploads", "uebrig"), { recursive: true });
+    writeFileSync(join(other, "cache", "uploads", "uebrig", "a.pdf"), PDF);
+    await first.close();
+
+    const second = await start(other);
+    await second.close();
+
+    expect(readdirSync(join(other, "cache", "uploads"))).toEqual([]);
+    expect(existsSync(logo)).toBe(true);
+  });
+});

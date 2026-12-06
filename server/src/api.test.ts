@@ -58,6 +58,7 @@ const DESKTOP_CALLS: Record<string, ConcreteCall> = {
   "GET ^\\/api\\/v1\\/devices$": { method: "GET", path: "/api/v1/devices" },
   "POST ^\\/api\\/v1\\/devices\\/([\\w-]+)\\/(lock|unlock)$": { method: "POST", path: "/api/v1/devices/some-id/lock" },
   "POST ^\\/api\\/v1\\/pairing-codes$": { method: "POST", path: "/api/v1/pairing-codes", body: { role: "phone" } },
+  "POST ^\\/api\\/desktop\\/uploads$": { method: "POST", path: "/api/desktop/uploads?purpose=document&name=a.pdf" },
   "POST ^\\/api\\/core\\/calls$": {
     method: "POST",
     path: "/api/core/calls",

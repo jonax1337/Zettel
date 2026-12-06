@@ -13,6 +13,7 @@ import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import { useHostProcess } from "./core-host";
 import { prepareDataDir, type DesktopFiles } from "./data-dir";
+import { sweepUploads } from "./desktop-upload";
 import { DeviceStore } from "./devices";
 import { createApi, type ApiContext } from "./http";
 import type { Log } from "./log";
@@ -210,6 +211,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const { desktop } = options;
   const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
+  // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
+  sweepUploads(dir.desktopUploads, now(), 0);
 
   const db = desktop ? openDesktopDatabase(desktop, log) : await openOwnDatabase(options, dir.database);
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
@@ -225,6 +228,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const ctx: ApiContext = {
       core: desktop ? desktopCallQueue(db) : createCallQueue(db),
       uploads: { dir: dir.uploads, inFlight: new Set() },
+      desktopUploads: { dir: dir.desktopUploads, logoDir: join(dir.documents, "Logo") },
       devices: DeviceStore.open(join(dir.state, "devices.json")),
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
