@@ -7,7 +7,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load } }));
 vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: watch }));
 
-import { isConnected, useCoreTransport } from "$lib/core/transport";
+import { encode } from "$lib/core/codec";
+import { connectable, isConnected, useCoreTransport } from "$lib/core/transport";
+import { NOTHING_SENT } from "$lib/device/connection-state";
 import { select, setDbDriver } from "./client";
 import { installDataSource } from "./data-source";
 
@@ -28,6 +30,32 @@ describe("installDataSource", () => {
     expect(isConnected()).toBe(true);
     await expect(select("SELECT 1")).rejects.toThrow("Keine Datenbank verbunden.");
     expect(load).not.toHaveBeenCalled();
+  });
+
+  describe("connected, with a wrapped core write", () => {
+    const createCustomer = vi.fn();
+    const write = connectable({ createCustomer }, "db/queries", "createCustomer");
+
+    it("sends nothing while the device is locked, and the error says why", async () => {
+      watch.known.mockResolvedValue({ state: "locked", message: "Diese Desktop-App ist am Zettel Server gesperrt." });
+      installDataSource("connected");
+
+      await expect(write({ name: "Acme" })).rejects.toThrow(`${NOTHING_SENT} Diese Desktop-App ist am Zettel Server gesperrt.`);
+
+      expect(invoke).not.toHaveBeenCalledWith("core_calls", expect.anything());
+      expect(createCustomer).not.toHaveBeenCalled();
+    });
+
+    it("sends the call to Rust once the link is usable", async () => {
+      watch.known.mockResolvedValue({ state: "connected", info: { address: "https://zettel.example", name: null, version: null, timeZone: null, deviceId: null } });
+      invoke.mockResolvedValue([{ ok: true, value: encode(7) }]);
+      installDataSource("connected");
+
+      await expect(write({ name: "Acme" })).resolves.toBe(7);
+
+      expect(invoke).toHaveBeenCalledWith("core_calls", { calls: [expect.objectContaining({ module: "db/queries", name: "createCustomer" })] });
+      expect(createCustomer).not.toHaveBeenCalled();
+    });
   });
 
   it("connected, starts watching the link to the server", () => {
