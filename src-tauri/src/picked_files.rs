@@ -165,13 +165,22 @@ pub async fn pick_files<R: Runtime>(
 }
 
 /// Registers the files dropped on the window and tells the webview which handles they got, when the
-/// app is paired with a server (the pairing is what makes an upload possible at all).
+/// app is paired with a server (the pairing is what makes an upload possible at all). A paired app
+/// that works locally registers its drops too: the handles are only used by an upload, expire after
+/// `PICK_TTL` and are never sent unasked. When no pairing can be read the drop is not registered, and
+/// the reason (not paired, or a key store that fails) is logged.
 pub fn files_dropped<R: Runtime>(webview: &Webview<R>, paths: &[PathBuf]) {
     let webview = webview.clone();
     let paths = paths.to_vec();
     tauri::async_runtime::spawn(async move {
         let app = webview.app_handle();
-        let paired = app.state::<CoreServer>().client(app).await.is_ok();
+        let paired = match app.state::<CoreServer>().client(app).await {
+            Ok(_) => true,
+            Err(reason) => {
+                eprintln!("[picked_files] files dropped but not registered: {reason}");
+                false
+            }
+        };
         let files = app.state::<PickedFiles>().register_drop(paired, &paths);
         if !files.is_empty() {
             let _ = webview.emit_to(webview.label().to_owned(), DROPPED_EVENT, files);
