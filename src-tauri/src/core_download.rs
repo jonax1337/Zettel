@@ -188,8 +188,9 @@ async fn fetch(
     reference: &str,
     name: &str,
 ) -> Result<PathBuf, String> {
+    let base = downloads_dir(app)?;
     let response = server.client(app).await?.file(reference).await?;
-    download_into(response, &downloads_dir(app)?, name).await
+    download_into(response, &base, name).await
 }
 
 /// Writes `response` as `name` in a new folder of `base`; a failed download leaves no folder behind.
@@ -200,20 +201,22 @@ async fn download_into(response: Response, base: &Path, name: &str) -> Result<Pa
         discard_folder_of(&target);
         return Err(e);
     }
-    mark_as_from_the_internet(&target);
     Ok(target)
 }
 
 /// Marks a downloaded file as coming from the internet (zone 3, "Mark of the Web"), so that PDF
 /// viewers open it in protected view and SmartScreen checks it. Windows keeps the mark in an
-/// alternate data stream, which follows the file through a rename or copy. A file system without
-/// streams (FAT, exFAT) cannot carry it; the file is handed on all the same. macOS has no such
+/// alternate data stream, which follows the file through a rename or copy, so it is written onto the
+/// partial file before the rename that makes it whole. A file system without streams (FAT, exFAT)
+/// cannot carry it; the file is handed on all the same, and the failure is logged. macOS has no such
 /// mark here: `com.apple.quarantine` needs an extended-attribute crate this app does not depend on.
 #[cfg(windows)]
 fn mark_as_from_the_internet(file: &Path) {
     let mut stream = file.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
-    let _ = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    if let Err(e) = fs::write(&stream, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+        eprintln!("[download] could not mark {file:?} as coming from the internet: {e}");
+    }
 }
 
 #[cfg(not(windows))]
@@ -254,7 +257,10 @@ async fn save_body(mut response: Response, target: &Path, limit: u64) -> Result<
     }
     let partial = partial_path(target);
     let written = write_chunks(&mut response, &partial, limit).await;
-    let moved = written.and_then(|()| fs::rename(&partial, target).map_err(|e| e.to_string()));
+    let moved = written.and_then(|()| {
+        mark_as_from_the_internet(&partial);
+        fs::rename(&partial, target).map_err(|e| e.to_string())
+    });
     if moved.is_err() {
         let _ = fs::remove_file(&partial);
     }
