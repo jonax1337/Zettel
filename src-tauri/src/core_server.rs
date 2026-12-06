@@ -284,10 +284,14 @@ pub(crate) struct Changes {
 /// Why a poll for changes brought none.
 #[derive(Debug, PartialEq)]
 pub(crate) enum PollFailure {
-    /// The server will not answer this app's polls: the device is unknown or locked, or the server has
-    /// no feed for it (an older server, companion mode). Asking again would only count as failed
-    /// attempts against this computer's address. The state says why, as the connection state would.
+    /// The server turned the device away (401: unknown or locked), or there is no pairing to poll
+    /// with. Asking again would only count as failed attempts against this computer's address. The
+    /// state says why, as the connection state would.
     Refused(ConnectionState),
+    /// The server, or a proxy in front of it, does not offer the change feed to this app (403, 404 of
+    /// an older server, 409 in companion mode, any other refusal). That says nothing about the app's
+    /// other requests; asking again would bring the same answer.
+    Unavailable(StatusCode),
     /// The server is busy and names when to come back.
     RetryAfter(Duration),
     /// No answer, or not one of Zettel's; worth trying again.
@@ -804,7 +808,8 @@ impl CoreClient {
 }
 
 /// A refusal does not change by asking again; a busy server says when to come back. A 408 is a proxy
-/// in between that gave up waiting for the held poll: asking again is right.
+/// in between that gave up waiting for the held poll: asking again is right. Only a 401 is about the
+/// device itself.
 async fn poll_failure(response: Response) -> PollFailure {
     let status = response.status();
     let busy = matches!(
@@ -814,7 +819,7 @@ async fn poll_failure(response: Response) -> PollFailure {
     let timed_out = status == StatusCode::REQUEST_TIMEOUT;
     match retry_after(&response) {
         Some(wait) if busy => PollFailure::RetryAfter(wait),
-        _ if status.is_client_error() && !busy && !timed_out => {
+        _ if status == StatusCode::UNAUTHORIZED => {
             let body = body(response, SHORT_BODY_BYTES, &INFO)
                 .await
                 .unwrap_or_default();
@@ -823,6 +828,7 @@ async fn poll_failure(response: Response) -> PollFailure {
                 status: Some(status),
             }))
         }
+        _ if status.is_client_error() && !busy && !timed_out => PollFailure::Unavailable(status),
         _ => PollFailure::Failed,
     }
 }
@@ -2037,15 +2043,18 @@ mod tests {
 
     #[test]
     fn a_poll_the_server_refuses_is_not_tried_again() {
-        for status in [
-            "401 Unauthorized",
-            "403 Forbidden",
-            "404 Not Found",
-            "409 Conflict",
+        let (pairing, _) = serve(json_response("401 Unauthorized", "{}"));
+        assert!(matches!(poll(&pairing, None), Err(PollFailure::Refused(_))));
+
+        for (status, code) in [
+            ("403 Forbidden", StatusCode::FORBIDDEN),
+            ("404 Not Found", StatusCode::NOT_FOUND),
+            ("409 Conflict", StatusCode::CONFLICT),
         ] {
             let (pairing, _) = serve(json_response(status, "{}"));
-            assert!(
-                matches!(poll(&pairing, None), Err(PollFailure::Refused(_))),
+            assert_eq!(
+                poll(&pairing, None),
+                Err(PollFailure::Unavailable(code)),
                 "{status}"
             );
         }

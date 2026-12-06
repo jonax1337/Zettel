@@ -2,10 +2,12 @@
 //! (the certificate is pinned here, the token stays in the key store), so this polls the server's
 //! `GET /api/core/events` and hands each answer's topics to the webview as the event
 //! `core-server-changes`; the pages reload what they show of them. A failed poll is tried again
-//! after a pause that grows up to a minute; a refusal (unknown or locked device) and unpairing end
-//! the loop and hand the reason to the webview's connection watch. One loop runs at a time; the
-//! webview starts it again once the watch finds the link usable, and it goes on from the cursor the
-//! last one ended with.
+//! after a pause that grows up to a minute. A refusal of the device (unknown or locked) ends the loop
+//! and hands the reason to the webview's connection watch; a feed the server does not offer this app
+//! (403, 404, 409) ends it with a line on stderr and leaves the watch alone, since the app's other
+//! requests may work; unpairing ends it at once. One loop runs at a time; the webview starts it
+//! again once the watch finds the link usable (again), and it goes on from the cursor the last one
+//! ended with.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -101,8 +103,10 @@ fn spawn_follow<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
         let cursor = app.state::<CoreEvents>().cursor.clone();
         let refused = follow(&cursor, poll, emit, &Tokio).await;
         // The sidebar shows "gesperrt" (or why else) at once, without asking the server again.
-        if let Err(e) = app.emit(STATE_EVENT, &refused) {
-            eprintln!("[core-events] could not hand the connection state to the webview: {e}");
+        if let Some(state) = refused {
+            if let Err(e) = app.emit(STATE_EVENT, &state) {
+                eprintln!("[core-events] could not hand the connection state to the webview: {e}");
+            }
         }
     })
 }
@@ -125,7 +129,8 @@ impl Clock for Tokio {
     }
 }
 
-/// Polls until the server refuses, and returns why. Hands on the topics of each answer that has any and carries its
+/// Polls until the server refuses, and returns the connection state of a refused device (none when
+/// only the feed is not offered). Hands on the topics of each answer that has any and carries its
 /// cursor to the next poll. After a failure it waits (`retry_delay`, or as long as a busy server
 /// asks) and tries again with the same cursor, so changes made meanwhile still arrive; an answer is
 /// followed by the next poll at most once a second (`MIN_POLL_INTERVAL`). Starts from `cursor` and
@@ -135,14 +140,14 @@ async fn follow<P, PF>(
     mut poll: P,
     emit: impl Fn(Vec<String>),
     clock: &impl Clock,
-) -> ConnectionState
+) -> Option<ConnectionState>
 where
     P: FnMut(Option<String>) -> PF,
     PF: Future<Output = Result<Changes, PollFailure>>,
 {
     let mut after = cursor.lock().unwrap_or_else(PoisonError::into_inner).take();
     let mut failures = 0;
-    loop {
+    let refused = loop {
         let asked = clock.now();
         match poll(after.clone()).await {
             Ok(changes) => {
@@ -156,9 +161,11 @@ where
                     clock.sleep(MIN_POLL_INTERVAL - took).await;
                 }
             }
-            Err(PollFailure::Refused(state)) => {
-                *cursor.lock().unwrap_or_else(PoisonError::into_inner) = after;
-                return state;
+            Err(PollFailure::Refused(state)) => break Some(state),
+            // The status only: the answer's text could name more than a log line should.
+            Err(PollFailure::Unavailable(status)) => {
+                eprintln!("[core-events] the server does not offer its change feed to this app ({status}); following it ends until the link is usable again");
+                break None;
             }
             // A busy server says how long; within the bounds of our own pauses, so neither none nor hours.
             Err(PollFailure::RetryAfter(wait)) => {
@@ -170,7 +177,9 @@ where
                 failures += 1;
             }
         }
-    }
+    };
+    *cursor.lock().unwrap_or_else(PoisonError::into_inner) = after;
+    refused
 }
 
 /// One second after the first failure, twice as long after each further one, at most a minute.
@@ -186,6 +195,8 @@ mod tests {
     use std::collections::VecDeque;
     use std::future;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use reqwest::StatusCode;
 
     use super::*;
 
@@ -275,7 +286,7 @@ mod tests {
             afters: afters.into_inner(),
             emitted: emitted.into_inner(),
             waits: clock.waits.into_inner(),
-            refused: Some(refused),
+            refused,
         }
     }
 
@@ -314,6 +325,23 @@ mod tests {
         assert_eq!(run.afters, vec![None]);
         assert!(run.emitted.is_empty() && run.waits.is_empty());
         assert_eq!(run.refused, Some(locked()));
+    }
+
+    #[test]
+    fn a_feed_the_server_does_not_offer_ends_the_loop_without_a_state() {
+        let cursor = Mutex::default();
+        let run = run_from(
+            &cursor,
+            vec![
+                changes("s.0", &[]),
+                Err(PollFailure::Unavailable(StatusCode::FORBIDDEN)),
+            ],
+        );
+
+        assert_eq!(run.afters, vec![None, Some("s.0".to_owned())]);
+        assert!(run.emitted.is_empty() && run.waits.is_empty());
+        assert_eq!(run.refused, None);
+        assert_eq!(*cursor.lock().unwrap(), Some("s.0".to_owned()));
     }
 
     #[test]
