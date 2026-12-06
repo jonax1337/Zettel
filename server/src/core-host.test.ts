@@ -331,11 +331,11 @@ describe("host.call on the server", () => {
 
     it("is never the file of a command that restores, archives, deletes or writes: a PDF that is also a ZIP stays out of stage_restore", async () => {
       const refused = [
-        host.call("stage_restore", { sourceZip: uploaded("backup.zip") }),
-        host.call("bundle_backup", { snapshotPath: uploaded("a.db"), targetZip: join(documents, "Backups", "b.zip") }),
-        host.call("bundle_backup", { snapshotPath: join(documents, "a.db"), targetZip: uploaded("b.zip") }),
-        host.call("write_year_archive", { target: uploaded("jahr.zip"), files: [] }),
-        host.call("write_year_archive", { target: join(documents, "jahr.zip"), files: [uploaded("a.pdf")] }),
+        host.call("stage_restore", { sourceZip: uploaded("backup.zip"), sections: null, password: null }),
+        host.call("bundle_backup", { snapshotPath: uploaded("a.db"), targetZip: join(documents, "Backups", "b.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null }),
+        host.call("bundle_backup", { snapshotPath: join(documents, "a.db"), targetZip: uploaded("b.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null }),
+        host.call("write_year_archive", { target: uploaded("jahr.zip"), texts: [], files: [] }),
+        host.call("write_year_archive", { target: join(documents, "jahr.zip"), texts: [], files: [uploaded("a.pdf")] }),
         host.call("remove_inbox_file", { path: uploaded("a.pdf") }),
         host.call("restore_pdf_version", { archived: uploaded("a.pdf"), path: join(documents, "Rechnungen", "RE-1.pdf") }),
         host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: uploaded("a.pdf") }),
@@ -348,7 +348,7 @@ describe("host.call on the server", () => {
 
     describe("however the path is spelled or reached", () => {
       const uploadsFolder = () => join(base, "cache", "uploads");
-      const refusedAsUploaded = (path: string) => host.call("stage_restore", { sourceZip: path });
+      const refusedAsUploaded = (path: string) => host.call("stage_restore", { sourceZip: path, sections: null, password: null });
 
       beforeEach(() => {
         mkdirSync(join(uploadsFolder(), "id"), { recursive: true });
