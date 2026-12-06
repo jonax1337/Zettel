@@ -7133,9 +7133,21 @@ dependencies = [
  "walkdir",
  "windows",
  "zeroize",
+ "zettel-client",
  "zettel-core",
- "zettel-tls",
  "zip",
+]
+
+[[package]]
+name = "zettel-client"
+version = "0.29.0-rc.3"
+dependencies = [
+ "hex",
+ "rcgen",
+ "rustls",
+ "sha2 0.10.9",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -7159,17 +7171,6 @@ dependencies = [
  "serde",
  "serde_json",
  "zettel-core",
-]
-
-[[package]]
-name = "zettel-tls"
-version = "0.29.0-rc.3"
-dependencies = [
- "hex",
- "rcgen",
- "rustls",
- "sha2 0.10.9",
- "webpki-roots",
 ]
 
 [[package]]

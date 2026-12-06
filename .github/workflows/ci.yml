@@ -91,7 +91,7 @@ jobs:
       - name: cargo clippy
         working-directory: src-tauri
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # --workspace: the app, zettel-core and zettel-host (src-tauri is a Cargo workspace).
+      # --workspace: the app, zettel-core, zettel-host and zettel-client (src-tauri is a Cargo workspace).
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --workspace --lib --bins --locked

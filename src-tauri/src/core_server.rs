@@ -1,7 +1,7 @@
 //! Core calls of a connected desktop app (plan 5.2). `core/transport.ts` hands the calls of a tick to
 //! `core_calls`, which sends them to the paired Zettel Server and returns its results unchanged. The
 //! pairing lives in the system's key store, so the token never reaches the webview, and TLS trusts
-//! the pairing's certificate as the phone app does (`zettel-tls`).
+//! the pairing's certificate as the phone app does (`zettel-client`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use tauri::async_runtime::{self, Mutex};
 use tauri::{AppHandle, Runtime, State};
 use url::Url;
-use zettel_tls::CertificateProblem;
+use zettel_client::pairing::{normalize_fingerprint, server_address};
+use zettel_client::tls::{self, CertificateProblem};
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -27,6 +28,8 @@ const LIMITS: Limits = Limits {
     // Exports and a year's change log are the largest results; a larger reply is not read.
     max_reply_bytes: 256 * 1024 * 1024,
 };
+/// An error body is Zettel's short JSON; a longer one is not read, the status speaks for it.
+const ERROR_BODY_BYTES: usize = 64 * 1024;
 
 const NOT_PAIRED: &str = "Die Desktop-App ist mit keinem Zettel Server gekoppelt.";
 const UNREADABLE_PAIRING: &str = "Die gespeicherte Kopplung ist unlesbar. Bitte neu koppeln.";
@@ -40,14 +43,33 @@ const LOCKED: &str = "Diese Desktop-App ist am Zettel Server gesperrt. Entsperre
 const TOO_LARGE: &str =
     "Die Antwort des Zettel Servers ist zu groß. Die Aufrufe sind dort trotzdem gelaufen.";
 const UNEXPECTED: &str = "Der Zettel Server hat unerwartet geantwortet.";
+const NOT_SENT: &str = "Die Anfrage an den Zettel Server ließ sich nicht aufbauen.";
 
 /// The pairing as the key store holds it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct StoredPairing {
+    server: String,
+    fingerprint: Option<String>,
+    token: String,
+}
+
+/// A stored pairing that passed the checks of pairing itself.
 pub struct Pairing {
     server: Url,
     fingerprint: Option<String>,
     token: String,
+}
+
+impl Pairing {
+    fn checked(stored: StoredPairing) -> Option<Self> {
+        let fingerprint = stored.fingerprint.as_deref().map(normalize_fingerprint);
+        Some(Self {
+            server: server_address(&stored.server).ok()?,
+            fingerprint: fingerprint.transpose().ok()?,
+            token: stored.token,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -112,10 +134,17 @@ fn stored_pairing(service: &str) -> Result<Pairing, String> {
 /// so the token is never kept anywhere else.
 fn pairing_from(stored: keyring::Result<String>) -> Result<Pairing, String> {
     match stored {
-        Ok(json) => serde_json::from_str(&json).map_err(|_| UNREADABLE_PAIRING.to_owned()),
+        Ok(json) => serde_json::from_str(&json)
+            .ok()
+            .and_then(Pairing::checked)
+            .ok_or_else(|| UNREADABLE_PAIRING.to_owned()),
         Err(keyring::Error::NoEntry) => Err(NOT_PAIRED.to_owned()),
+        Err(keyring::Error::BadEncoding(_) | keyring::Error::BadDataFormat(..)) => {
+            Err(UNREADABLE_PAIRING.to_owned())
+        }
+        // keyring sets its store up once per process, so a store started later needs a restart.
         Err(e) => Err(format!(
-            "Ohne den Schlüsselspeicher des Betriebssystems verbindet Zettel nicht mit einem Server (unter Linux: Secret Service, etwa GNOME Keyring oder KWallet). Er meldet: {e}"
+            "Ohne den Schlüsselspeicher des Betriebssystems verbindet Zettel nicht mit einem Server (unter Linux: Secret Service, etwa GNOME Keyring oder KWallet; danach Zettel neu starten). Er meldet: {e}"
         )),
     }
 }
@@ -132,10 +161,10 @@ impl CoreClient {
     /// `version` is the app's: the server runs the calls only for its own version.
     fn new(pairing: &Pairing, version: String, limits: Limits) -> Result<Self, String> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = zettel_tls::client_config(pairing.fingerprint.as_deref(), provider)
+        let config = tls::client_config(pairing.fingerprint.as_deref(), provider)
             .map_err(|e| format!("TLS ließ sich nicht einrichten: {e}"))?;
         let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
+            .tls_backend_preconfigured(config)
             // A redirect could carry the token to plain HTTP or another host.
             .redirect(Policy::none())
             .https_only(true)
@@ -166,41 +195,42 @@ impl CoreClient {
             .await
             .map_err(request_error)?;
         let status = response.status();
-        let body = self.body(response).await?;
         if !status.is_success() {
+            let body = body(response, ERROR_BODY_BYTES).await.unwrap_or_default();
             return Err(refusal(status, &body));
         }
+        let body = body(response, self.max_reply_bytes).await?;
         serde_json::from_slice::<Reply>(&body)
             .map(|reply| reply.results)
             .map_err(|_| UNEXPECTED.to_owned())
     }
+}
 
-    /// The body, at most `max_reply_bytes`.
-    async fn body(&self, mut response: Response) -> Result<Vec<u8>, String> {
-        let limit = self.max_reply_bytes;
-        if response
-            .content_length()
-            .is_some_and(|length| length > limit as u64)
-        {
+/// The body, at most `limit` bytes.
+async fn body(mut response: Response, limit: usize) -> Result<Vec<u8>, String> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(TOO_LARGE.to_owned());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+        if bytes.len() + chunk.len() > limit {
             return Err(TOO_LARGE.to_owned());
         }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(request_error)? {
-            if bytes.len() + chunk.len() > limit {
-                return Err(TOO_LARGE.to_owned());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
+        bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
 }
 
 /// Without a connection nothing went out. After it, a lost answer may hide calls that ran, so that
 /// case gets its own message.
 fn request_error(error: reqwest::Error) -> String {
-    match zettel_tls::certificate_problem(&error) {
+    match tls::certificate_problem(&error) {
         Some(CertificateProblem::NotPinned) => NOT_PINNED,
         Some(CertificateProblem::Untrusted) => UNTRUSTED,
+        None if error.is_builder() => NOT_SENT,
         None if error.is_connect() => UNREACHABLE,
         None => NO_ANSWER,
     }
@@ -227,6 +257,7 @@ fn refusal(status: StatusCode, body: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;
@@ -255,7 +286,7 @@ mod tests {
     fn serve(reply: Option<String>) -> (Pairing, mpsc::Receiver<Received>) {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
         let cert = certified.cert.der().clone();
-        let fingerprint = zettel_tls::fingerprint(cert.as_ref());
+        let fingerprint = tls::fingerprint(cert.as_ref());
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
             certified.signing_key.serialize_der(),
         ));
@@ -322,6 +353,18 @@ mod tests {
 
     fn json_response(status: &str, body: &str) -> Option<String> {
         response(status, &format!("content-length: {}\r\n", body.len()), body)
+    }
+
+    /// A plain TCP listener that should never see a connection; its port.
+    fn untouched_listener() -> (TcpListener, u16) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (listener, port)
+    }
+
+    fn nobody_connected(listener: &TcpListener) -> bool {
+        listener.set_nonblocking(true).unwrap();
+        matches!(listener.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock)
     }
 
     fn list_customers() -> Value {
@@ -453,6 +496,45 @@ mod tests {
     }
 
     #[test]
+    fn a_redirect_is_not_followed() {
+        let (elsewhere, port) = untouched_listener();
+        let location =
+            format!("location: https://127.0.0.1:{port}/api/core/calls\r\ncontent-length: 0\r\n");
+        let (pairing, _) = serve(response("307 Temporary Redirect", &location, ""));
+
+        assert_eq!(
+            call(&pairing, LIMITS).unwrap_err(),
+            "Der Zettel Server hat mit Fehler 307 geantwortet."
+        );
+        assert!(nobody_connected(&elsewhere));
+    }
+
+    #[test]
+    fn plain_http_is_never_sent() {
+        let (listener, port) = untouched_listener();
+        let pairing = Pairing {
+            server: Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(),
+            fingerprint: None,
+            token: TOKEN.to_owned(),
+        };
+
+        assert_eq!(call(&pairing, LIMITS).unwrap_err(), NOT_SENT);
+        assert!(nobody_connected(&listener));
+    }
+
+    #[test]
+    fn a_long_error_body_is_not_read() {
+        let message = "x".repeat(ERROR_BODY_BYTES);
+        let long = json!({ "error": { "code": "BAD_REQUEST", "message": message } }).to_string();
+        let (pairing, _) = serve(json_response("400 Bad Request", &long));
+
+        assert_eq!(
+            call(&pairing, LIMITS).unwrap_err(),
+            "Der Zettel Server hat mit Fehler 400 geantwortet."
+        );
+    }
+
+    #[test]
     fn a_reply_without_results_is_unexpected() {
         let (pairing, _) = serve(json_response("200 OK", r#"{"result":1}"#));
 
@@ -470,10 +552,12 @@ mod tests {
             pairing_from(Err(keyring::Error::NoEntry)).err().unwrap(),
             NOT_PAIRED
         );
-        assert_eq!(
-            pairing_from(Ok("{".to_owned())).err().unwrap(),
-            UNREADABLE_PAIRING
-        );
+        for unreadable in [
+            pairing_from(Ok("{".to_owned())),
+            pairing_from(Err(keyring::Error::BadEncoding(vec![0xff]))),
+        ] {
+            assert_eq!(unreadable.err().unwrap(), UNREADABLE_PAIRING);
+        }
         for refused in [
             keyring::Error::NoDefaultStore,
             keyring::Error::NoStorageAccess("gesperrt".into()),
@@ -482,6 +566,34 @@ mod tests {
             assert!(
                 message.starts_with("Ohne den Schlüsselspeicher"),
                 "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stored_pairing_is_checked_like_a_new_one() {
+        let fingerprint = "7a1dd22a9f30aa76f90dd046d0f08a9c82aae1f5159964980c413643adcaa82e";
+        let stored = |server: &str, fingerprint: &str| {
+            json!({ "server": server, "fingerprint": fingerprint, "token": "t" }).to_string()
+        };
+
+        let pairing = pairing_from(Ok(stored(
+            "https://zettel.example:8443",
+            &fingerprint.to_uppercase(),
+        )))
+        .unwrap();
+        assert_eq!(pairing.fingerprint.as_deref(), Some(fingerprint));
+
+        for (server, pin) in [
+            ("http://zettel.example:8443", fingerprint),
+            ("https://zettel.example/zettel", fingerprint),
+            ("https://user:secret@zettel.example", fingerprint),
+            ("https://zettel.example:8443", "abc"),
+        ] {
+            assert_eq!(
+                pairing_from(Ok(stored(server, pin))).err().unwrap(),
+                UNREADABLE_PAIRING,
+                "{server} {pin}"
             );
         }
     }

@@ -46,3 +46,9 @@ impl fmt::Display for AppError {
 }
 
 impl std::error::Error for AppError {}
+
+impl From<zettel_client::pairing::InvalidPairing> for AppError {
+    fn from(error: zettel_client::pairing::InvalidPairing) -> Self {
+        Self::new(ErrorCode::InvalidInput, error.0)
+    }
+}

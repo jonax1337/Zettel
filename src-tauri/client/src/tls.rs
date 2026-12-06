@@ -1,5 +1,4 @@
-//! TLS of the apps that talk to a Zettel Server, the desktop app and the phone app. With the
-//! pairing's fingerprint a connection trusts exactly that certificate; without one (a server behind a
+//! TLS of the apps. With the pairing's fingerprint a connection trusts exactly that certificate; without one (a server behind a
 //! reverse proxy) the certificate is checked against the public root certificates.
 
 use std::error::Error as StdError;
@@ -148,12 +147,58 @@ mod tests {
     use std::thread;
 
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-    use rustls::{ClientConnection, ServerConfig, ServerConnection, StreamOwned};
+    use rustls::server::{ClientHello, ResolvesServerCert};
+    use rustls::sign::CertifiedKey;
+    use rustls::{
+        ClientConnection, ServerConfig, ServerConnection, StreamOwned, SupportedProtocolVersion,
+    };
 
     use super::*;
 
     fn provider() -> Arc<CryptoProvider> {
         Arc::new(rustls::crypto::ring::default_provider())
+    }
+
+    /// Hands out one certificate with whatever key it was given.
+    #[derive(Debug)]
+    struct Fixed(Arc<CertifiedKey>);
+
+    impl ResolvesServerCert for Fixed {
+        fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// Accepts one connection on `listener` and runs the handshake; a rejected one ends here.
+    fn accept_once(listener: TcpListener, config: ServerConfig) {
+        thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let connection = ServerConnection::new(Arc::new(config)).unwrap();
+            let _ = StreamOwned::new(connection, socket).read(&mut [0; 1]);
+        });
+    }
+
+    /// A server that shows `certificate` but signs the handshake with another key, as anyone could
+    /// who copied the (public) certificate; its port.
+    fn serve_without_the_key(
+        certificate: CertificateDer<'static>,
+        version: &'static SupportedProtocolVersion,
+    ) -> u16 {
+        let other = rcgen::KeyPair::generate().unwrap();
+        let other = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(other.serialize_der()));
+        let key = provider().key_provider.load_private_key(other).unwrap();
+        let config = ServerConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(Fixed(Arc::new(CertifiedKey::new(
+                vec![certificate],
+                key,
+            )))));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        accept_once(listener, config);
+        port
     }
 
     /// A TLS server with a fresh self-signed certificate that takes one connection; its port and the
@@ -173,12 +218,7 @@ mod tests {
             .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        thread::spawn(move || {
-            let (socket, _) = listener.accept().unwrap();
-            let connection = ServerConnection::new(Arc::new(config)).unwrap();
-            // Runs the handshake; a rejected one ends here.
-            let _ = StreamOwned::new(connection, socket).read(&mut [0; 1]);
-        });
+        accept_once(listener, config);
         (port, pin)
     }
 
@@ -207,6 +247,22 @@ mod tests {
             certificate_problem(&error),
             Some(CertificateProblem::NotPinned)
         );
+    }
+
+    #[test]
+    fn the_pinned_certificate_without_its_key_is_refused() {
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let certificate = certified.cert.der().clone();
+        let pin = fingerprint(certificate.as_ref());
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            let port = serve_without_the_key(certificate.clone(), version);
+            let error = connect(port, Some(&pin)).unwrap_err();
+            assert_eq!(
+                certificate_problem(&error),
+                Some(CertificateProblem::Untrusted),
+                "{version:?}: {error}"
+            );
+        }
     }
 
     #[test]

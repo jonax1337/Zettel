@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
-use zettel_tls::CertificateProblem;
+use zettel_client::tls::{self, CertificateProblem};
 
 use crate::error::{AppError, ErrorCode};
 
@@ -221,7 +221,7 @@ pub fn check_api_version(meta: &Meta) -> Result<(), AppError> {
 
 fn tls_config(fingerprint: Option<&str>) -> Result<ClientConfig, AppError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    zettel_tls::client_config(fingerprint, provider).map_err(|e| {
+    tls::client_config(fingerprint, provider).map_err(|e| {
         AppError::new(
             ErrorCode::Certificate,
             format!("TLS ließ sich nicht einrichten: {e}"),
@@ -322,7 +322,7 @@ fn too_many_attempts(retry_after: Option<u64>) -> String {
 }
 
 fn request_error(error: reqwest::Error) -> AppError {
-    match zettel_tls::certificate_problem(&error) {
+    match tls::certificate_problem(&error) {
         Some(CertificateProblem::NotPinned) => AppError::new(
             ErrorCode::FingerprintMismatch,
             "Das Zertifikat des Servers passt nicht zum Fingerabdruck. Ist das die richtige Adresse? Hat der Server ein neues Zertifikat, bitte neu koppeln.",
@@ -356,7 +356,7 @@ mod tests {
     fn serve_reply(status: &'static str, headers: &'static str, body: String) -> (Url, String) {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
         let cert = certified.cert.der().clone();
-        let fingerprint = zettel_tls::fingerprint(cert.as_ref());
+        let fingerprint = zettel_client::tls::fingerprint(cert.as_ref());
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
             certified.signing_key.serialize_der(),
         ));

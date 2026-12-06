@@ -19,12 +19,12 @@ const CARGO_PACKAGES = [
   { name: "zettel", manifest: "src-tauri/Cargo.toml" },
   { name: "zettel-core", manifest: "src-tauri/core/Cargo.toml" },
   { name: "zettel-host", manifest: "src-tauri/host/Cargo.toml" },
-  { name: "zettel-tls", manifest: "src-tauri/tls/Cargo.toml" },
+  { name: "zettel-client", manifest: "src-tauri/client/Cargo.toml" },
 ];
 /** The phone app's crate, a workspace of its own with its own lock file. */
 const MOBILE_CRATE = { name: "zettel-mobile", manifest: "mobile/src-tauri/Cargo.toml", lock: "mobile/src-tauri/Cargo.lock" };
 /** The crates of src-tauri the phone app uses too; its lock file carries their version as well. */
-const SHARED_CRATES = ["zettel-tls"];
+const SHARED_CRATES = ["zettel-client"];
 
 const read = (path) => readFileSync(ROOT + path, "utf8");
 const write = (path, text) => writeFileSync(ROOT + path, text);

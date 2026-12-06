@@ -6,11 +6,11 @@ use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_zettel_device::DeviceExt;
 use url::Url;
+use zettel_client::pairing::{pairing_target, parse_link, PairingTarget};
 
 use crate::demo;
 use crate::error::{AppError, ErrorCode};
 use crate::outbox::Outbox;
-use crate::pairing_link::{self, PairingTarget};
 use crate::reads;
 use crate::server::{self, Server};
 use crate::timer::{self, TimerLock};
@@ -87,7 +87,7 @@ pub async fn pair_from_link<R: Runtime>(
     link: String,
     device_name: String,
 ) -> Result<ConnectionInfo, AppError> {
-    pair(&app, pairing_link::parse_link(&link)?, &device_name).await
+    pair(&app, parse_link(&link)?, &device_name).await
 }
 
 #[tauri::command]
@@ -98,7 +98,7 @@ pub async fn pair_by_hand<R: Runtime>(
     fingerprint: Option<String>,
     device_name: String,
 ) -> Result<ConnectionInfo, AppError> {
-    let target = pairing_link::pairing_target(&server, &code, fingerprint.as_deref())?;
+    let target = pairing_target(&server, &code, fingerprint.as_deref())?;
     pair(&app, target, &device_name).await
 }
 
