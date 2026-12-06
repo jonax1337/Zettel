@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CallResult, WireCall } from "$lib/core/codec";
-import { blockedReason, guardCoreSend, nextProbeDelay, NOTHING_SENT, reloadsPagesAfter, type ConnectionView } from "./connection-state";
+import { blockedReason, guardCoreSend, nextProbeDelay, NOTHING_SENT, reloadsPagesAfter, startupChecksMayRun, type ConnectionView } from "./connection-state";
 import type { ServerInfo } from "./core-server";
 
 const INFO: ServerInfo = { address: "https://zettel.example", name: "nas", version: "1.0.0", timeZone: "Europe/Berlin", deviceId: "d1" };
@@ -39,6 +39,18 @@ describe("nextProbeDelay", () => {
   it.each(["locked", "unpaired", "refused", "checking"] as const)("leaves %s to the user: asking again would only be turned away", (state) => {
     const view = state === "checking" ? { state } : { state, message: "" };
     expect(nextProbeDelay(view)).toBeNull();
+  });
+});
+
+describe("startupChecksMayRun", () => {
+  it("runs at once on this computer's own data", () => {
+    expect(startupChecksMayRun(false, { state: "checking" })).toBe(true);
+  });
+
+  it("waits for a usable link when connected, and runs when it turns up", () => {
+    expect(startupChecksMayRun(true, { state: "checking" })).toBe(false);
+    for (const problem of PROBLEMS) expect(startupChecksMayRun(true, problem)).toBe(false);
+    expect(startupChecksMayRun(true, CONNECTED)).toBe(true);
   });
 });
 

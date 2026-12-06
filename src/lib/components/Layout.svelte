@@ -7,7 +7,7 @@
   import { Toaster, Titlebar, CommandPalette, ConfirmDialog, toast } from "$lib/ui";
   import { isSandboxActive } from "$lib/device/data-set";
   import { isConnected } from "$lib/core/transport";
-  import { reloadsPagesAfter } from "$lib/device/connection-state";
+  import { reloadsPagesAfter, startupChecksMayRun } from "$lib/device/connection-state";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { localTimeZone, timeZoneNotice } from "$lib/device/core-server";
   import { loadSettings } from "$lib/db/queries";
@@ -93,8 +93,6 @@
   onMount(async () => {
     if (connected) checkServer();
     sandbox = await isSandboxActive();
-    openOnboardingOnFreshInstall();
-    sealUnsealedInvoices();
     if (backsUpLocally(sandbox, connected)) {
       runAutoBackup()
         .then((outcome) => {
@@ -104,6 +102,17 @@
         })
         .catch((e) => console.error("Auto-backup failed", e));
     }
+  });
+
+  // Connected, these wait for a usable link (once, whenever it first turns up) instead of failing under the notice.
+  let startupChecksDone = false;
+  $effect(() => {
+    if (startupChecksDone || !startupChecksMayRun(connected, connectionWatch.view)) return;
+    startupChecksDone = true;
+    untrack(() => {
+      openOnboardingOnFreshInstall();
+      sealUnsealedInvoices();
+    });
   });
 
   onMount(() => {

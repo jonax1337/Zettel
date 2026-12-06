@@ -37,6 +37,14 @@ export function nextProbeDelay(view: ConnectionView): number | null {
 }
 
 /**
+ * The checks at start-up that read or write the data (the onboarding wizard, sealing invoices) wait
+ * for a usable link when connected: through the guard they would only fail with "nothing sent".
+ */
+export function startupChecksMayRun(connected: boolean, view: ConnectionView): boolean {
+  return !connected || view.state === "connected";
+}
+
+/**
  * Pages whose loads were turned away while calls stayed home do not recover by themselves, so they
  * start over once the link is usable again, unless a form holds input that would be lost.
  */
