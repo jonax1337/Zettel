@@ -29,6 +29,8 @@
       await push("/mehr");
     } catch (e) {
       error = errorMessage(e);
+      // A pairing that failed after its first step has already ended a running demo.
+      void connection.load();
     } finally {
       working = false;
     }

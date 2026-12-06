@@ -2,6 +2,7 @@
 //! webview: the commands return what the app shows and keep the rest here.
 
 use serde::{Deserialize, Serialize};
+use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_zettel_device::DeviceExt;
 use url::Url;
@@ -26,6 +27,10 @@ pub struct Connection {
     device_id: String,
     server_name: Option<String>,
 }
+
+/// Pairing, unpairing and starting the demo, one at a time: each looks at what is there, then changes it.
+#[derive(Default)]
+pub struct PairingLock(Mutex<()>);
 
 /// What the phone is connected to: a Zettel Server, or the demo in its place.
 pub enum Pairing {
@@ -111,6 +116,8 @@ pub async fn start_demo<R: Runtime>(
     app: AppHandle<R>,
     utc_offset_minutes: i32,
 ) -> Result<ConnectionInfo, AppError> {
+    let lock = app.state::<PairingLock>();
+    let _turn = lock.0.lock().await;
     if load(&app).await?.is_some() {
         return Err(already_paired());
     }
@@ -143,8 +150,11 @@ pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerSta
 /// What waited for this server goes with the pairing: readings, the outbox and a phone timer.
 #[tauri::command]
 pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
+    let lock = app.state::<PairingLock>();
+    let _turn = lock.0.lock().await;
     forget_pairing_data(&app).await?;
-    blocking(move || app.device().delete_secret(STORE_KEY)).await
+    let handle = app.clone();
+    blocking(move || handle.device().delete_secret(STORE_KEY)).await
 }
 
 /// Readings, the outbox and a phone timer belong to one pairing. The timer stays locked until the
@@ -152,10 +162,11 @@ pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
 async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
     let timer_lock = app.state::<TimerLock>();
     let _timer = timer_lock.0.lock().await;
+    // First: once the demo is gone, a reading or an entry begun meanwhile finds no pairing.
+    demo::remove(app).await?;
     reads::forget(app).await?;
     app.state::<Outbox>().clear(app).await?;
     timer::remove_with_copies(app)?;
-    demo::remove(app).await?;
     // A camera copy left behind goes with the next receipt; it does not hold up the pairing.
     let _ = app.device().discard_camera_photos();
     Ok(())
@@ -220,8 +231,14 @@ async fn pair<R: Runtime>(
     };
     let info = ConnectionInfo::from(&connection);
     let stored = serde_json::to_string(&connection).expect("a connection serialises");
+    let lock = app.state::<PairingLock>();
+    let _turn = lock.0.lock().await;
+    // Paired meanwhile, by a second attempt.
+    if load(app).await?.is_some() {
+        return Err(already_paired());
+    }
     // Unpairing empties these; what is left came through a restore or reinstall and belongs to an
-    // earlier pairing. Dropped first: should that fail, nothing is paired.
+    // earlier pairing, or to the demo. Dropped first: should that fail, nothing is paired.
     forget_pairing_data(app).await?;
     let handle = app.clone();
     blocking(move || handle.device().set_secret(STORE_KEY, &stored)).await?;

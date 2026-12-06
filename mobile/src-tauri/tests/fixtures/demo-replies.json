@@ -33,14 +33,6 @@
   "customers": {
     "customers": [
       {
-        "city": "Berlin",
-        "email": "lena.sommer@example.com",
-        "id": 1,
-        "name": "Bäckerei Sommer GmbH",
-        "number": "K-0001",
-        "phone": "030 23125 101"
-      },
-      {
         "city": "Hamburg",
         "email": "hallo@example.org",
         "id": 2,
@@ -49,12 +41,12 @@
         "phone": "040 66969 102"
       },
       {
-        "city": "Frankfurt am Main",
-        "email": "kanzlei@example.net",
-        "id": 3,
-        "name": "Weber & Kraus Steuerberatung",
-        "number": "K-0003",
-        "phone": "069 90009 103"
+        "city": "Berlin",
+        "email": "lena.sommer@example.com",
+        "id": 1,
+        "name": "Bäckerei Sommer GmbH",
+        "number": "K-0001",
+        "phone": "030 23125 101"
       },
       {
         "city": "Leipzig",
@@ -63,6 +55,14 @@
         "name": "Fahrradladen Speiche",
         "number": "K-0004",
         "phone": null
+      },
+      {
+        "city": "Frankfurt am Main",
+        "email": "kanzlei@example.net",
+        "id": 3,
+        "name": "Weber & Kraus Steuerberatung",
+        "number": "K-0003",
+        "phone": "069 90009 103"
       }
     ]
   },
@@ -131,13 +131,6 @@
   "projects": {
     "projects": [
       {
-        "customerId": 1,
-        "customerName": "Bäckerei Sommer GmbH",
-        "hourlyRateCent": 9500,
-        "id": 1,
-        "name": "Website-Relaunch"
-      },
-      {
         "customerId": 2,
         "customerName": "Atelier Nordlicht",
         "hourlyRateCent": 8500,
@@ -145,35 +138,30 @@
         "name": "Logo und Geschäftspapiere"
       },
       {
+        "customerId": 1,
+        "customerName": "Bäckerei Sommer GmbH",
+        "hourlyRateCent": 9500,
+        "id": 1,
+        "name": "Website-Relaunch"
+      },
+      {
+        "customerId": 4,
+        "customerName": "Fahrradladen Speiche",
+        "hourlyRateCent": 8000,
+        "id": 4,
+        "name": "Kassensystem"
+      },
+      {
         "customerId": 3,
         "customerName": "Weber & Kraus Steuerberatung",
         "hourlyRateCent": 9000,
         "id": 3,
         "name": "Server-Wartung"
-      },
-      {
-        "customerId": null,
-        "customerName": null,
-        "hourlyRateCent": null,
-        "id": 4,
-        "name": "Verwaltung"
       }
     ]
   },
   "timeEntries": {
     "entries": [
-      {
-        "customerName": "Bäckerei Sommer GmbH",
-        "date": "2026-12-05",
-        "description": "Kontaktformular gebaut",
-        "durationMinutes": 120,
-        "endedAt": null,
-        "id": 3,
-        "projectId": 1,
-        "projectName": "Website-Relaunch",
-        "startedAt": null,
-        "status": "open"
-      },
       {
         "customerName": "Atelier Nordlicht",
         "date": "2026-12-05",
@@ -184,6 +172,18 @@
         "projectId": 2,
         "projectName": "Logo und Geschäftspapiere",
         "startedAt": 1796475600,
+        "status": "open"
+      },
+      {
+        "customerName": "Bäckerei Sommer GmbH",
+        "date": "2026-12-05",
+        "description": "Kontaktformular gebaut",
+        "durationMinutes": 120,
+        "endedAt": null,
+        "id": 3,
+        "projectId": 1,
+        "projectName": "Website-Relaunch",
+        "startedAt": null,
         "status": "open"
       }
     ]

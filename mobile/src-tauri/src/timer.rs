@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Runtime, State};
 
+use crate::connection;
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
 use crate::files::{self, storage_error, write_atomically};
@@ -103,6 +104,8 @@ pub async fn start_timer<R: Runtime>(
 ) -> Result<PhoneTimer, AppError> {
     outbox::check_project(project_id, &project_name)?;
     outbox::check_description(&description)?;
+    // Like an entry, a timer belongs to the pairing: unpairing removes it.
+    connection::require(&app).await?;
     let _turn = lock.0.lock().await;
     if load(&app)?.is_some() {
         return Err(AppError::new(

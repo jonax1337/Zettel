@@ -1,7 +1,8 @@
 <script lang="ts" module>
-  // Outlives the page: leaving it while a receipt is handed over must not free the camera, whose
-  // next photo the handover's tidying would remove.
+  // Outlive the page: leaving it while a receipt is handed over must not free the camera, whose
+  // next photo the handover's tidying would remove, nor hide that the handover failed.
   let preparing = $state(false);
+  let error = $state<string | null>(null);
 </script>
 
 <script lang="ts">
@@ -27,7 +28,6 @@
 
   let camera: HTMLInputElement;
   let picker: HTMLInputElement;
-  let error = $state<string | null>(null);
   let cameraClosed = $state(false);
   let confirmOpen = $state(false);
   let toDiscard = $state<ReceiptOp | null>(null);

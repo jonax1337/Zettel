@@ -188,7 +188,7 @@ impl Demo {
             project(1, "Website-Relaunch", Some(1), Some(9_500)),
             project(2, "Logo und Geschäftspapiere", Some(2), Some(8_500)),
             project(3, "Server-Wartung", Some(3), Some(9_000)),
-            project(4, "Verwaltung", None, None),
+            project(4, "Kassensystem", Some(4), Some(8_000)),
         ];
         let year = today.year();
         let invoice =
@@ -248,7 +248,10 @@ impl Demo {
         Ok(match resource {
             Resource::Overview => self.overview(today),
             Resource::Customers => {
-                json!({ "customers": self.customers.iter().map(customer_row).collect::<Vec<_>>() })
+                // By name, like the server.
+                let mut customers: Vec<_> = self.customers.iter().collect();
+                customers.sort_by_key(|customer| customer.name.to_lowercase());
+                json!({ "customers": customers.into_iter().map(customer_row).collect::<Vec<_>>() })
             }
             Resource::Customer { id } => {
                 let customer = self
@@ -268,22 +271,33 @@ impl Demo {
             Resource::Invoices { filter } => {
                 let shown: Vec<_> = self
                     .open_invoices()
-                    .filter(|invoice| filter == InvoiceFilter::Open || invoice.due_date < today)
+                    .filter(|invoice| filter == InvoiceFilter::Open || invoice.due_date <= today)
                     .map(|invoice| self.invoice_out(invoice, today))
                     .collect();
                 json!({ "invoices": shown })
             }
             Resource::Projects => {
-                json!({ "projects": self.projects.iter().map(|project| self.project_out(project)).collect::<Vec<_>>() })
+                // By customer, then name, like the server.
+                let mut projects: Vec<_> = self.projects.iter().collect();
+                projects.sort_by_key(|project| {
+                    let customer = self
+                        .customer_name(project.customer_id)
+                        .map(str::to_lowercase);
+                    (customer, project.name.to_lowercase(), project.id)
+                });
+                json!({ "projects": projects.into_iter().map(|project| self.project_out(project)).collect::<Vec<_>>() })
             }
             Resource::Day { date } => {
-                let entries: Vec<_> = self
+                // Latest first, like the server: by start, then by id.
+                let mut entries: Vec<_> = self
                     .entries
                     .iter()
                     .filter(|entry| entry.date == date)
-                    .map(|entry| self.entry_out(entry))
                     .collect();
-                json!({ "entries": entries })
+                entries.sort_by_key(|entry| {
+                    std::cmp::Reverse((entry.started_at.unwrap_or(0), entry.id))
+                });
+                json!({ "entries": entries.into_iter().map(|entry| self.entry_out(entry)).collect::<Vec<_>>() })
             }
             // No desktop app runs a timer here.
             Resource::Timer => json!({ "timer": null }),
@@ -301,7 +315,7 @@ impl Demo {
         json!({
             "invoices": {
                 "open": sum(self.open_invoices().collect()),
-                "overdue": sum(self.open_invoices().filter(|invoice| invoice.due_date < today).collect()),
+                "overdue": sum(self.open_invoices().filter(|invoice| invoice.due_date <= today).collect()),
             },
             "time": {
                 "todayMinutes": self.minutes_between(today, today),
@@ -346,7 +360,7 @@ impl Demo {
             "customerName": self.customer_name(Some(invoice.customer_id)),
             "status": invoice.status,
             "dueDate": invoice.due_date,
-            "overdue": invoice.due_date < today,
+            "overdue": invoice.due_date <= today,
             "currency": "EUR",
             "totalCent": invoice.total_cent,
             "openCent": invoice.open_cent,
@@ -439,10 +453,14 @@ impl Demo {
         Ok(json!({ "entry": self.entry_out(&self.entries[index]) }))
     }
 
+    /// An entry that is not there counts as deleted, as on the server.
     fn delete_entry(&mut self, id: Option<u64>) -> Result<Value, AppError> {
-        let index = self.open_entry(id)?;
-        let removed = self.entries.remove(index);
-        Ok(json!({ "id": removed.id }))
+        let id = id.ok_or_else(|| refused("Der Eintrag ist unvollständig."))?;
+        if self.entries.iter().any(|entry| u64::from(entry.id) == id) {
+            let index = self.open_entry(Some(id))?;
+            self.entries.remove(index);
+        }
+        Ok(json!({ "id": id }))
     }
 
     /// The index of an entry that can still be changed.
@@ -495,8 +513,9 @@ impl Demo {
                     ));
                 }
                 // Rounded half up, at least a minute, like the server.
+                let seconds = ended_at.saturating_sub(started_at);
                 let minutes =
-                    ((ended_at - started_at + SECONDS_PER_MINUTE / 2) / SECONDS_PER_MINUTE).max(1);
+                    (seconds.saturating_add(SECONDS_PER_MINUTE / 2) / SECONDS_PER_MINUTE).max(1);
                 Ok(Some(Timing {
                     started_at: Some(started_at),
                     ended_at: Some(ended_at),
@@ -536,12 +555,14 @@ fn entry_payload(payload: &Value) -> Result<EntryPayload, AppError> {
 
 /// The receipt's name as the server gives it, `Handy YYYY-MM-DD hh-mm-ss.ext`.
 fn receipt_name(receipt: &Receipt, utc_offset_minutes: i32) -> String {
-    let local = i64::try_from(receipt.captured_at).unwrap_or(i64::MAX)
-        + i64::from(utc_offset_minutes) * SECONDS_PER_MINUTE;
+    let local = local_seconds(
+        i64::try_from(receipt.captured_at).unwrap_or(i64::MAX),
+        utc_offset_minutes,
+    );
     let seconds = local.rem_euclid(SECONDS_PER_DAY);
     format!(
         "Handy {} {:02}-{:02}-{:02}.{}",
-        day_of(receipt.captured_at as i64, utc_offset_minutes),
+        Day::from_unix_days(local.div_euclid(SECONDS_PER_DAY)),
         seconds / 3600,
         seconds / 60 % 60,
         seconds % 60,
@@ -551,9 +572,12 @@ fn receipt_name(receipt: &Receipt, utc_offset_minutes: i32) -> String {
 
 /// The calendar day at `at` (Unix seconds) for a phone `utc_offset_minutes` from UTC.
 fn day_of(at: i64, utc_offset_minutes: i32) -> Day {
-    Day::from_unix_days(
-        (at + i64::from(utc_offset_minutes) * SECONDS_PER_MINUTE).div_euclid(SECONDS_PER_DAY),
-    )
+    Day::from_unix_days(local_seconds(at, utc_offset_minutes).div_euclid(SECONDS_PER_DAY))
+}
+
+/// `at` moved by the offset; saturating, since the values come from the webview.
+fn local_seconds(at: i64, utc_offset_minutes: i32) -> i64 {
+    at.saturating_add(i64::from(utc_offset_minutes) * SECONDS_PER_MINUTE)
 }
 
 /// Midnight of `day` on the phone, in Unix seconds.
@@ -579,16 +603,42 @@ pub async fn start<R: Runtime>(
     app: &AppHandle<R>,
     utc_offset_minutes: i32,
 ) -> Result<(), AppError> {
-    if !(-MAX_UTC_OFFSET..=MAX_UTC_OFFSET).contains(&utc_offset_minutes) {
-        return Err(AppError::new(
-            ErrorCode::InvalidInput,
-            "Die Zeitzone des Telefons ist unbekannt.",
-        ));
-    }
+    check_offset(utc_offset_minutes)?;
     let lock = app.state::<DemoLock>();
     let _demo = lock.0.lock().await;
     let today = day_of(files::now() as i64, utc_offset_minutes);
     store(app, &Demo::seed(today, utc_offset_minutes))
+}
+
+/// Follows the phone's offset from UTC (summer time, travel); a phone without the demo ignores it.
+#[tauri::command]
+pub async fn demo_time_zone<R: Runtime>(
+    app: AppHandle<R>,
+    utc_offset_minutes: i32,
+) -> Result<(), AppError> {
+    check_offset(utc_offset_minutes)?;
+    let lock = app.state::<DemoLock>();
+    let _demo = lock.0.lock().await;
+    if !is_active(&app)? {
+        return Ok(());
+    }
+    let mut demo = load(&app)?;
+    if demo.utc_offset_minutes != utc_offset_minutes {
+        demo.utc_offset_minutes = utc_offset_minutes;
+        store(&app, &demo)?;
+    }
+    Ok(())
+}
+
+fn check_offset(utc_offset_minutes: i32) -> Result<(), AppError> {
+    if (-MAX_UTC_OFFSET..=MAX_UTC_OFFSET).contains(&utc_offset_minutes) {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Die Zeitzone des Telefons ist unbekannt.",
+        ))
+    }
 }
 
 /// Ends the demo; with the sample data goes what was recorded in it.
@@ -857,6 +907,61 @@ mod tests {
 
         assert_eq!(first, json!({ "name": "Handy 2026-12-06 12-05-09.jpg" }));
         assert_eq!(overview(&demo)["receipts"]["toRecord"], 3);
+    }
+
+    #[test]
+    fn counts_an_invoice_due_today_as_overdue() {
+        let mut demo = demo();
+        demo.invoices[2].due_date = today();
+        let overdue = demo
+            .reply(
+                Resource::Invoices {
+                    filter: InvoiceFilter::Overdue,
+                },
+                today(),
+            )
+            .unwrap();
+        assert_eq!(overdue["invoices"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn orders_like_the_server() {
+        let mut demo = demo();
+        demo.apply(&create(
+            "late",
+            json!({ "projectId": 1, "date": "2026-12-05", "minutes": 5 }),
+        ))
+        .unwrap();
+        let day = demo
+            .reply(
+                Resource::Day {
+                    date: today().add_days(-1),
+                },
+                today(),
+            )
+            .unwrap();
+        let ids: Vec<_> = day["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].clone())
+            .collect();
+        // The range entry by its start first, then the others latest first.
+        assert_eq!(ids, [json!(4), json!(6), json!(3)]);
+
+        let customers = demo.reply(Resource::Customers, today()).unwrap();
+        assert_eq!(customers["customers"][0]["name"], "Atelier Nordlicht");
+        let projects = demo.reply(Resource::Projects, today()).unwrap();
+        assert_eq!(projects["projects"][0]["customerName"], "Atelier Nordlicht");
+    }
+
+    #[test]
+    fn deletes_a_missing_entry_as_done() {
+        let mut demo = demo();
+        let reply = demo
+            .apply(&json!({ "opId": "gone", "kind": "time.delete", "payload": { "id": 99 } }))
+            .unwrap();
+        assert_eq!(reply, json!({ "id": 99 }));
     }
 
     #[test]

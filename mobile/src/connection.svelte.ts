@@ -33,6 +33,9 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
   }
 }
 
+/** The phone's offset from UTC in minutes; the demo tells its today by it. */
+const utcOffsetMinutes = () => -new Date().getTimezoneOffset();
+
 type Check =
   | { state: "unchecked" }
   | { state: "checking" }
@@ -48,6 +51,8 @@ class Connection {
   async load() {
     // Outside the app shell (`pnpm dev` in a browser) there is no key store: unpaired.
     this.info = isTauri() ? await call<ConnectionInfo | null>("connection") : null;
+    // Summer time or a journey since the demo began.
+    if (this.info?.demo) await call("demo_time_zone", { utcOffsetMinutes: utcOffsetMinutes() });
     this.loaded = true;
     if (this.info) await this.verify();
   }
@@ -70,8 +75,7 @@ class Connection {
   }
 
   async startDemo() {
-    // The demo tells its today by the phone's offset from UTC.
-    this.paired(await call<ConnectionInfo>("start_demo", { utcOffsetMinutes: -new Date().getTimezoneOffset() }));
+    this.paired(await call<ConnectionInfo>("start_demo", { utcOffsetMinutes: utcOffsetMinutes() }));
   }
 
   async unpair() {

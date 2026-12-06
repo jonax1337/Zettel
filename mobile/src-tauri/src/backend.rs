@@ -6,7 +6,7 @@ use tauri::{AppHandle, Runtime};
 
 use crate::connection::{self, Pairing};
 use crate::demo;
-use crate::error::AppError;
+use crate::error::{AppError, ErrorCode};
 use crate::reads::Resource;
 use crate::receipts::Receipt;
 use crate::server::{OpFailure, Server};
@@ -60,10 +60,10 @@ impl<R: Runtime> Backend<R> {
     }
 }
 
-/// The demo changes its file in one step: what failed did not apply.
+/// The demo applies in one write of its file; only a failed write may have reached the disk.
 fn unapplied(error: AppError) -> OpFailure {
     OpFailure {
+        may_have_arrived: error.code == ErrorCode::Storage,
         error,
-        may_have_arrived: false,
     }
 }
