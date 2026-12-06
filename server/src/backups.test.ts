@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -180,6 +180,20 @@ describe("restore over the admin API", () => {
     expect(readFileSync(join(backups(), kept))).toEqual(readFileSync(elsewhere));
     const listed = (await api.admin("GET", "/api/backups")).body.backups as { name: string; kind: string }[];
     expect(listed.find((b) => b.name === kept)?.kind).toBe("import");
+  });
+
+  it("keeps no second copy of a backup that lies in the Backup folder, whatever path names it", async () => {
+    const { name } = (await api.admin("POST", "/api/backups")).body.backup;
+    const alias = dataFile("state", "ablage");
+    symlinkSync(backups(), alias, "junction");
+
+    const answers = [await restore(join(backups(), name)), await restore(join(alias, name))];
+
+    expect(answers.map((a) => [a.status, a.body.kept])).toEqual([
+      [200, null],
+      [200, null],
+    ]);
+    expect(readdirSync(backups()).filter((file) => file.startsWith("import-"))).toEqual([]);
   });
 
   it("is for the admin: without the key nothing is listed, made or restored", async () => {

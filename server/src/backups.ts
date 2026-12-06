@@ -8,8 +8,9 @@
  * a schedule for the automatic backup, and a full restore that replaces the open database, which in
  * the app happens at its next start.
  */
-import { constants, copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { copyFile, realpath } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { CHANGE_TOPICS } from "$lib/core/change-topics";
 import type { CallQueue } from "$lib/db/driver-node";
@@ -128,6 +129,9 @@ export function describeIntegrity(check: IntegrityCheck): string[] {
   ];
 }
 
+/** A folder as the file system names it (links followed, Windows' case), or as given when it cannot be read. */
+const canonical = (folder: string) => realpath(folder).catch(() => resolve(folder));
+
 /** The schema a database file has, read without changing it. */
 function schemaOf(path: string): number {
   const db = new DatabaseSync(path, { readOnly: true });
@@ -232,7 +236,7 @@ export class BackupService {
       this.deps.changes.publish(CHANGE_TOPICS);
       // After the replacement, not inside it: the data set is restored whatever the check finds.
       const integrity = await checkIntegrity(this.deps.database.core);
-      const report: RestoreReport = { ...restored, ...this.keep(zip, restored.warnings), integrity };
+      const report: RestoreReport = { ...restored, ...(await this.keep(zip, restored.warnings)), integrity };
       this.deps.log(`Backup wiederhergestellt: ${file} (vorher gesichert als ${report.safetyBackup}).`);
       for (const line of describeIntegrity(integrity)) this.deps.log(line);
       return report;
@@ -246,11 +250,11 @@ export class BackupService {
    * what the data set came from; a file of that name is never replaced. A failed copy is a warning: the
    * restore is done.
    */
-  private keep(zip: string, warnings: string[]): Pick<RestoreReport, "kept" | "warnings"> {
-    if (resolve(dirname(zip)) === resolve(this.folder)) return { kept: null, warnings };
+  private async keep(zip: string, warnings: string[]): Promise<Pick<RestoreReport, "kept" | "warnings">> {
+    if ((await canonical(dirname(zip))) === (await canonical(this.folder))) return { kept: null, warnings };
     const name = `${IMPORT_PREFIX}-${backupTimestamp(new Date(this.deps.now()))}.zip`;
     try {
-      copyFileSync(zip, join(this.folder, name), constants.COPYFILE_EXCL);
+      await copyFile(zip, join(this.folder, name), constants.COPYFILE_EXCL);
       return { kept: name, warnings };
     } catch (e) {
       return { kept: null, warnings: [...warnings, `Das Backup ließ sich nicht in den Backup-Ordner kopieren: ${e instanceof Error ? e.message : String(e)}`] };
