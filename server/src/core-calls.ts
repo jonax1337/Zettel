@@ -9,20 +9,15 @@
  * the results of the other calls; anything else (a wrong request, another version) answers the whole
  * request with an error status, before any call runs.
  */
-import { decode, encode } from "$lib/core/codec";
+import { decode, encode, MAX_CORE_BODY_BYTES, MAX_CORE_CALLS, type CallResult } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import { badRequest } from "./api-values";
 import { asRemoteCall } from "./core-host";
 import { CORE_TABLE, type CoreFunction } from "./core-table";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
-/** Larger than the Mobile API's limit: a document with many positions, settings with a logo. */
-export const MAX_CORE_BODY_BYTES = 8 * 1024 * 1024;
-/** The most calls one request may bundle. */
-export const MAX_CALLS = 100;
 
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
-export type CallResult = { ok: true; value: string } | { ok: false; message: string };
 
 function decodedArgs(text: unknown, label: string): never[] {
   let args: unknown;
@@ -52,8 +47,8 @@ function parsedCalls(body: Record<string, unknown>, serverVersion: string): Core
       error(409, "VERSION_MISMATCH", `Die Desktop-App (${body.version}) und der Server (${serverVersion}) haben verschiedene Versionen; verbunden brauchen beide dieselbe.`),
     );
   }
-  if (!Array.isArray(body.calls) || body.calls.length === 0 || body.calls.length > MAX_CALLS) {
-    throw badRequest(`calls muss eine Liste mit 1 bis ${MAX_CALLS} Aufrufen sein.`);
+  if (!Array.isArray(body.calls) || body.calls.length === 0 || body.calls.length > MAX_CORE_CALLS) {
+    throw badRequest(`calls muss eine Liste mit 1 bis ${MAX_CORE_CALLS} Aufrufen sein.`);
   }
   return body.calls.map(parsedCall);
 }

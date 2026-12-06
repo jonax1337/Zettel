@@ -7,6 +7,15 @@
  */
 import { parse, stringify } from "devalue";
 
+/** One call as it crosses the wire: a module of `CORE_MODULES`, an export of it, the encoded arguments. */
+export type WireCall = { module: string; name: string; args: string };
+/** What a call returned (encoded) or the message it was rejected with. */
+export type CallResult = { ok: true; value: string } | { ok: false; message: string };
+/** The most calls one request may bundle. */
+export const MAX_CORE_CALLS = 100;
+/** The largest request body the server takes: a document with many positions, settings with a logo. */
+export const MAX_CORE_BODY_BYTES = 8 * 1024 * 1024;
+
 export const encode = (value: unknown): string => stringify(value);
 
 export const decode = <T>(text: string): T => parse(text) as T;
