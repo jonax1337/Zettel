@@ -16,7 +16,7 @@
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -28,6 +28,12 @@ use crate::Context;
 /// Rendering a large invoice takes seconds; a frozen bundle's first start
 /// unpacks itself, which can take far longer on a slow disk.
 pub const SIDECAR_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How often a request is sent while the sidecar does not answer in time. Every request is
+/// repeatable (it renders or reads a file). On Windows the pthread layer of the GTK runtime
+/// (`libwinpthread`) can spin forever when a thread of Pango's font loading ends, which hung
+/// about one render in a hundred with the CPU at 100 %; a new process does not meet it again.
+const SIDECAR_ATTEMPTS: u32 = 2;
 
 /// The folder of the frozen sidecar below the resources.
 const BUNDLE_DIR: &str = "sidecar";
@@ -124,12 +130,30 @@ impl SidecarLaunch {
 
     /// Sends one request and returns the sidecar's answer, which holds `success: false` and an
     /// error when the sidecar could not serve it. Blocks until the answer is in or
-    /// [`SIDECAR_TIMEOUT`] has passed, then fails with a message; call it from a blocking thread.
+    /// [`SIDECAR_TIMEOUT`] has passed; a sidecar that stays silent is ended and the request goes
+    /// to a new one once, then it fails with a message. Call it from a blocking thread.
     pub fn call(&self, command: &str, payload: Option<Value>) -> Result<Value, String> {
         self.run(&build_request(command, payload), SIDECAR_TIMEOUT)
     }
 
     fn run(&self, request: &Value, timeout: Duration) -> Result<Value, String> {
+        for _ in 0..SIDECAR_ATTEMPTS {
+            if let Some(out) = self.attempt(request, timeout)? {
+                return parse_response(
+                    &String::from_utf8_lossy(&out.stdout),
+                    &String::from_utf8_lossy(&out.stderr),
+                    out.status.code(),
+                );
+            }
+        }
+        Err(format!(
+            "Der PDF-Dienst hat nicht innerhalb von {} Sekunden geantwortet und wurde beendet, auch beim zweiten Versuch.",
+            timeout.as_secs()
+        ))
+    }
+
+    /// One sidecar process for the request; `None` when it was ended for not answering in time.
+    fn attempt(&self, request: &Value, timeout: Duration) -> Result<Option<Output>, String> {
         let mut cmd = background_command(&self.program);
         if let Some(script) = &self.script {
             cmd.arg(script);
@@ -158,19 +182,7 @@ impl SidecarLaunch {
             .map_err(|e| format!("Could not write to sidecar stdin: {e}"))?;
         drop(stdin);
 
-        let out = output_within(child, timeout)
-            .map_err(|e| format!("Sidecar wait failed: {e}"))?
-            .ok_or_else(|| {
-                format!(
-                    "Der PDF-Dienst hat nicht innerhalb von {} Sekunden geantwortet und wurde beendet.",
-                    timeout.as_secs()
-                )
-            })?;
-        parse_response(
-            &String::from_utf8_lossy(&out.stdout),
-            &String::from_utf8_lossy(&out.stderr),
-            out.status.code(),
-        )
+        output_within(child, timeout).map_err(|e| format!("Sidecar wait failed: {e}"))
     }
 
     pub fn generate_invoice(&self, payload: Value) -> Result<Value, String> {
@@ -399,6 +411,22 @@ mod tests {
         }
     }
 
+    /// A sidecar that does not answer the first time it is started and echoes after that.
+    fn sidecar_that_stalls_once(dir: &Path) -> SidecarLaunch {
+        let program = dir.join(if cfg!(windows) { "once.cmd" } else { "once.sh" });
+        let body = if cfg!(windows) {
+            "@if exist \"%~dp0asked\" (more) else (type nul > \"%~dp0asked\" & ping -n 30 127.0.0.1 >nul)\r\n"
+        } else {
+            "#!/bin/sh\nmarker=\"$(dirname \"$0\")/asked\"\nif [ -e \"$marker\" ]; then cat; else : > \"$marker\"; sleep 30; fi\n"
+        };
+        fs::write(&program, body).unwrap();
+        make_executable(&program);
+        SidecarLaunch {
+            program,
+            script: None,
+        }
+    }
+
     #[cfg(unix)]
     fn make_executable(path: &Path) {
         use std::os::unix::fs::PermissionsExt;
@@ -546,6 +574,30 @@ mod tests {
             err.starts_with("Der PDF-Dienst hat nicht innerhalb von"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_sidecar_that_stays_silent_twice_fails_after_the_second_attempt() {
+        let dir = TempDir::new("sidecar-timeout-twice");
+        let sidecar = stalling_sidecar(dir.path());
+
+        let err = sidecar
+            .run(&build_request("ping", None), Duration::from_millis(300))
+            .unwrap_err();
+
+        assert!(err.ends_with("auch beim zweiten Versuch."), "{err}");
+    }
+
+    #[test]
+    fn a_request_the_sidecar_left_unanswered_goes_to_a_new_process() {
+        let dir = TempDir::new("sidecar-timeout-once");
+        let sidecar = sidecar_that_stalls_once(dir.path());
+
+        let answer = sidecar
+            .run(&build_request("ping", None), Duration::from_secs(3))
+            .unwrap();
+
+        assert_eq!(answer, json!({ "command": "ping" }));
     }
 
     #[test]
