@@ -54,6 +54,13 @@ describe("parseCommand", () => {
     expect(parseCommand(["admin", "--data", "d"])).toEqual({ command: "admin", dataDir: "d" });
   });
 
+  it("lists devices, or locks or unlocks one first", () => {
+    expect(parseCommand(["devices", "--data", "d"])).toEqual({ command: "devices", dataDir: "d", lock: undefined });
+    expect(parseCommand(["devices", "--data", "d", "--lock", "abc"])).toEqual({ command: "devices", dataDir: "d", lock: { id: "abc", locked: true } });
+    expect(parseCommand(["devices", "--data", "d", "--unlock", "abc"])).toMatchObject({ lock: { id: "abc", locked: false } });
+    expect(() => parseCommand(["devices", "--data", "d", "--lock", "a", "--unlock", "b"])).toThrow("--lock und --unlock schließen sich aus.");
+  });
+
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
     expect(() => parseCommand(["start", "--data", "d"])).toThrow(USAGE);

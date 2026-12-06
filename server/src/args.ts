@@ -14,6 +14,7 @@ export const USAGE = [
   "                      [--public-url <https-Adresse>] [--admin-port <Port>] [--zettel-host <Pfad>]",
   "                      [--db <zettel.db der Desktop-App> --documents <Dokumente-Ordner der Desktop-App>]  (Begleitbetrieb, Vorschau)",
   "  zettel-server pair --data <Verzeichnis> [--role phone|desktop]",
+  "  zettel-server devices --data <Verzeichnis> [--lock <Kennung> | --unlock <Kennung>]",
   "  zettel-server admin --data <Verzeichnis>",
 ].join("\n");
 
@@ -30,6 +31,7 @@ export type ServeArgs = {
 };
 export type PairArgs = { command: "pair"; dataDir: string; role: Role };
 export type AdminArgs = { command: "admin"; dataDir: string };
+export type DevicesArgs = { command: "devices"; dataDir: string; lock: { id: string; locked: boolean } | undefined };
 
 function parsePort(value: string | undefined, fallback: number): number {
   if (value === undefined) return fallback;
@@ -38,8 +40,8 @@ function parsePort(value: string | undefined, fallback: number): number {
   return port;
 }
 
-/** One of the three commands with its options; behind a proxy the address is fixed to 127.0.0.1. */
-export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs {
+/** One of the commands with its options; behind a proxy the address is fixed to 127.0.0.1. */
+export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs | DevicesArgs {
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -54,6 +56,8 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs {
       db: { type: "string" },
       documents: { type: "string" },
       role: { type: "string" },
+      lock: { type: "string" },
+      unlock: { type: "string" },
     },
   });
   const [command] = positionals;
@@ -64,6 +68,11 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs {
     return { command, dataDir: values.data, role };
   }
   if (command === "admin") return { command, dataDir: values.data };
+  if (command === "devices") {
+    if (values.lock !== undefined && values.unlock !== undefined) throw new Error("--lock und --unlock schließen sich aus.");
+    const id = values.lock ?? values.unlock;
+    return { command, dataDir: values.data, lock: id === undefined ? undefined : { id, locked: values.lock !== undefined } };
+  }
   if (command !== "serve") throw new Error(USAGE);
   if (values["behind-proxy"] && values.listen !== undefined) {
     throw new Error("--listen und --behind-proxy schließen sich aus: hinter einem Proxy hört der Server nur auf 127.0.0.1.");

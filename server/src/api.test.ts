@@ -10,7 +10,7 @@ import { ADMIN_HEADER, adminAccessFile, readAdminAccess } from "./admin";
 import { FAILURE_WINDOW_MS, MAX_FAILURES } from "./attempts";
 import { MAX_BODY_BYTES, routeAccess } from "./http";
 import { CODE_VALIDITY_MS } from "./pairing";
-import { formatPairing, requestPairingCode } from "./pair-command";
+import { changeDeviceLock, formatDevices, formatPairing, listDevices, requestPairingCode } from "./admin-client";
 import { LOOPBACK, startServer, type RunningServer } from "./server";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
@@ -332,6 +332,28 @@ describe("admin listener", () => {
     await server.close();
     expect(existsSync(adminAccessFile(state()))).toBe(false);
     server = { ...server, close: async () => {} };
+  });
+});
+
+describe("zettel-server devices", () => {
+  it("lists the paired devices and locks one, whose token then stops working", async () => {
+    const phone = await pairDevice("phone", "Handy von Jonas");
+
+    const locked = await changeDeviceLock(state(), phone.id, true);
+    const printed = formatDevices(await listDevices(state()));
+
+    expect(locked).toMatchObject({ id: phone.id, locked: true });
+    expect(printed.split("\n")[0]).toMatch(/^Name +Rolle +Plattform +Gekoppelt +Zuletzt gesehen +Zustand +Kennung$/);
+    expect(printed).toMatch(new RegExp(`Handy von Jonas +Handy +android +.+ +gesperrt +${phone.id}`));
+    expect(await call("GET", "/api/v1/overview", { token: phone.token })).toMatchObject({ status: 401, body: { error: { code: "DEVICE_LOCKED" } } });
+
+    await changeDeviceLock(state(), phone.id, false);
+    expect((await call("GET", "/api/v1/meta", { token: phone.token })).body.role).toBe("phone");
+  });
+
+  it("names an unknown device and an empty list", async () => {
+    await expect(changeDeviceLock(state(), "gibt-es-nicht", true)).rejects.toThrow("Dieses Gerät gibt es nicht.");
+    expect(formatDevices([])).toBe("Noch kein Gerät gekoppelt.");
   });
 });
 
