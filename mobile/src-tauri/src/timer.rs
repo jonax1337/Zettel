@@ -147,17 +147,36 @@ pub async fn stop_timer<R: Runtime>(
     Ok(op)
 }
 
+/// A timer that was stopped but not removed after has its entry in the outbox already; it goes too,
+/// as discarding promises that the time is not kept.
 #[tauri::command]
 pub async fn discard_timer<R: Runtime>(
     app: AppHandle<R>,
     lock: State<'_, TimerLock>,
+    outbox: State<'_, Outbox>,
 ) -> Result<(), AppError> {
     let _turn = lock.0.lock().await;
+    if let Some(timer) = load(&app)? {
+        outbox
+            .change(&app, |ops| {
+                if ops.iter().any(|op| op.op_id == timer.op_id) {
+                    outbox::discard(&app, ops, &timer.op_id)?;
+                }
+                Ok(())
+            })
+            .await?;
+    }
     remove(&app)
 }
 
-/// Drops the timer with its set-aside copies. The caller holds the `TimerLock`.
+/// Drops the timer; a set-aside copy stays for its notice. The caller holds the `TimerLock`.
 pub(crate) fn remove<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    files::remove_durably(&path(app)?).map_err(storage_error)
+}
+
+/// Drops the timer with its set-aside copies, on pairing and unpairing. The caller holds the
+/// `TimerLock`.
+pub(crate) fn remove_with_copies<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
     files::remove_family(&files::data_dir(app)?, STEM).map_err(storage_error)
 }
 

@@ -8,7 +8,7 @@
   import RequiresPairing from "../components/RequiresPairing.svelte";
   import { minutesOf } from "../entry-form";
   import { OP_STATES } from "../op-state";
-  import { isChangeable, outbox } from "../outbox.svelte";
+  import { isDiscardable, outbox } from "../outbox.svelte";
 
   let sending = $state(false);
 
@@ -48,7 +48,7 @@
           project={op.entry.projectName}
           description={`${formatDate(fromIsoDate(op.entry.date))}${op.entry.description ? ` · ${op.entry.description}` : ""}`}
           minutes={minutesOf(op.entry)}
-          href={isChangeable(op) ? `/mehr/ausgangskorb/${op.opId}` : undefined}
+          href={isDiscardable(op) ? `/mehr/ausgangskorb/${op.opId}` : undefined}
           badge={OP_STATES[op.state]}
           note={op.error}
         />

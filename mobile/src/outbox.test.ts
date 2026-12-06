@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Op } from "./api";
-import { damagedNotice, isChangeable, retryDelaySeconds, RETRY_DELAYS_SECONDS } from "./outbox.svelte";
+import { damagedNotice, isChangeable, isDiscardable, newOpId, retryDelaySeconds, RETRY_DELAYS_SECONDS } from "./outbox.svelte";
 
 describe("retryDelaySeconds", () => {
   it("grows with each failed run and stays at the last pause", () => {
@@ -20,6 +20,13 @@ describe("isChangeable", () => {
   it("lets the user change what the server never recorded", () => {
     expect(isChangeable(op("waiting", false))).toBe(true);
     expect(isChangeable(op("rejected", false))).toBe(true);
+  });
+
+  it("lets the user drop anything not being sent right now", () => {
+    expect(isDiscardable(op("waiting", true))).toBe(true);
+    expect(isDiscardable(op("rejected", false))).toBe(true);
+    expect(isDiscardable(op("sending", true))).toBe(false);
+    expect(isDiscardable(op("sent", true))).toBe(false);
   });
 
   it("keeps what may already be on the server", () => {
@@ -42,5 +49,13 @@ describe("damagedNotice", () => {
   it("says nothing without set-aside files of its own", () => {
     expect(damagedNotice([])).toBeNull();
     expect(damagedNotice(["readings.corrupt-1.json"])).toBeNull();
+  });
+});
+
+describe("newOpId", () => {
+  it("has the server's form and differs each time", () => {
+    const id = newOpId();
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect(newOpId()).not.toBe(id);
   });
 });

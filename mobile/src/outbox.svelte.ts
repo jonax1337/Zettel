@@ -22,6 +22,14 @@ export const isUnfinished = (op: Op) => op.state !== "sent";
  */
 export const isChangeable = (op: Op) => op.state === "rejected" || (op.state === "waiting" && !op.attempted);
 
+/** Whether the user may drop it: anything not being sent right now. One that did arrive shows under Heute. */
+export const isDiscardable = (op: Op) => op.state === "waiting" || op.state === "rejected";
+
+/** An id for a new operation, in the server's form (32 hex digits); also outside a secure context. */
+export function newOpId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** Pause before asking again when another run was still busy and may have missed the newest. */
 const BUSY_RETRY_MS = 1000;
 
@@ -84,7 +92,9 @@ class Outbox {
   }
 
   async load() {
-    [this.ops, this.damaged] = await Promise.all([call<Op[]>("outbox"), call<string[]>("damaged_files")]);
+    // In turn: reading the outbox may set an unreadable file aside, which the notice then names.
+    this.ops = await call<Op[]>("outbox");
+    this.damaged = await call<string[]>("damaged_files");
   }
 
   /** Reads again without sending; a failure shows like that of a run. */
@@ -112,8 +122,13 @@ class Outbox {
     }
     // Unpaired meanwhile: the outbox is gone, and so is the reason this run stopped.
     if (!this.active) return;
-    await this.load();
+    try {
+      await this.load();
+    } catch (error) {
+      report.error ??= { code: "", message: errorMessage(error) };
+    }
     if (report.busy) {
+      clearTimeout(this.retryTimer);
       this.retryTimer = setTimeout(() => void this.send(), BUSY_RETRY_MS);
       return;
     }

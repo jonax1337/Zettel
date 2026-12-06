@@ -10,8 +10,11 @@ import { error, HttpError, type Reply } from "./reply";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
-/** Largest JSON body the server reads; uploads get their own limit (3.5). */
-export const MAX_BODY_BYTES = 4096;
+/**
+ * Largest JSON body the server reads; uploads get their own limit (3.5). An operation with a
+ * description of 2000 characters takes up to 12 000 bytes as JSON (\u escapes take six).
+ */
+export const MAX_BODY_BYTES = 16 * 1024;
 
 export type ApiContext = {
   /** The core's database calls, one transaction each. */

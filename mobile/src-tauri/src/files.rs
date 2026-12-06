@@ -108,6 +108,12 @@ pub fn remove_family(dir: &Path, stem: &str) -> io::Result<()> {
     sync_dir(dir)
 }
 
+/// Removes the file for good: a power loss right after does not bring it back.
+pub fn remove_durably(path: &Path) -> io::Result<()> {
+    ignore_missing(fs::remove_file(path))?;
+    sync_dir(path.parent().unwrap_or(Path::new(".")))
+}
+
 /// Removing what is not there counts as done.
 pub fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
     match result {

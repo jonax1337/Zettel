@@ -110,7 +110,7 @@ async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppEr
     let _timer = timer_lock.0.lock().await;
     reads::forget(app).await?;
     app.state::<Outbox>().clear(app).await?;
-    timer::remove(app)
+    timer::remove_with_copies(app)
 }
 
 /// The pairing, or the error that says there is none.

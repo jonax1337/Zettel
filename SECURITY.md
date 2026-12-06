@@ -68,7 +68,7 @@ Wir folgen **Coordinated Disclosure**. Reporter werden — sofern gewünscht —
   - **Geräte:** Jedes Gerät hat ein eigenes, sperrbares Token (256 Bit, auf der Platte nur als SHA-256-Hash in `state/devices.json`, nicht in der Datenbank und so nicht in Backups oder Exporten der Datenbank; ein Backup des Datenverzeichnisses enthält die Hashes und den TLS-Schlüssel und ist entsprechend zu schützen). Gekoppelt wird nur mit einem Einmal-Code, der zehn Minuten gilt.
   - **Fehlversuche:** zehn je Adresse in 15 Minuten, danach 429. Gültige Tokens kommen immer durch.
   - **Rollen:** Jede Route nennt die Rollen, die sie aufrufen dürfen; ohne Eintrag darf es niemand.
-  - **Eingaben:** JSON-Rümpfe höchstens 4 KB, Belege höchstens 25 MB und nur mit der Signatur eines erlaubten Formats; Uploads landen in `state/uploads/` und erst danach im Eingangsordner.
+  - **Eingaben:** JSON-Rümpfe höchstens 16 KB (eine Beschreibung mit 2000 Zeichen braucht als JSON bis zu 12 KB), Belege höchstens 25 MB und nur mit der Signatur eines erlaubten Formats; Uploads landen in `state/uploads/` und erst danach im Eingangsordner.
   - **Verwaltung:** eigener Listener auf `127.0.0.1`, prüft den `Host`-Kopf und verlangt einen Schlüssel, der bei jedem Start neu entsteht.
   - **Dateirechte:** Ordner, die der Server anlegt, gehören nur seinem Benutzer (`0700`, unter Windows eine ACL mit diesem Benutzer und SYSTEM); `state/` mit Tokens und Schlüsseln macht er bei jedem Start wieder privat.
   - **Release:** Das Container-Image geht erst mit dem veröffentlichten Release nach GHCR (`server-image.yml`), nicht mit dem Draft.

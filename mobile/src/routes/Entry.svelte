@@ -6,7 +6,7 @@
   import Input from "$lib/ui/Input.svelte";
   import Textarea from "$lib/ui/Textarea.svelte";
   import { formatDuration } from "$lib/time/duration";
-  import { nowUnix, toIsoDate } from "$lib/utils/date";
+  import { formatDate, fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
   import type { NewEntry, Project, TimeEntry } from "../api";
   import BackLink from "../components/BackLink.svelte";
@@ -15,7 +15,8 @@
   import RequiresPairing from "../components/RequiresPairing.svelte";
   import { call } from "../connection.svelte";
   import { checkEntry, minutesOf, type EntryErrors, type EntryFields, type Timing } from "../entry-form";
-  import { outbox } from "../outbox.svelte";
+  import { isChangeable, isDiscardable, newOpId, outbox } from "../outbox.svelte";
+  import { phoneTimer } from "../phone-timer.svelte";
   import { loadWhilePaired, Reading } from "../reading.svelte";
 
   /**
@@ -49,7 +50,7 @@
   let working = $state(false);
   let confirmDelete = $state(false);
   /** Made once per new entry: saving again after an error that came after the save adds it once. */
-  let newOpId = crypto.randomUUID();
+  let newEntryOpId = newOpId();
 
   function fill(entry: { projectId: number; date: string; description: string }, timing: Timing) {
     fields = { projectId: entry.projectId, date: entry.date, duration: formatDuration(minutesOf(timing)), description: entry.description };
@@ -63,7 +64,7 @@
       fields = { projectId: null, date: today, duration: "", description: "" };
       projectValue = "";
       kept = undefined;
-      newOpId = crypto.randomUUID();
+      newEntryOpId = newOpId();
     } else if (serverEntry && serverEntry.durationMinutes !== null) {
       fill(serverEntry, { minutes: serverEntry.durationMinutes, startedAt: serverEntry.startedAt, endedAt: serverEntry.endedAt });
     } else if (queued) {
@@ -136,29 +137,58 @@
       ...checked.timing,
     };
     void run(async () => {
-      await (params.opId
-        ? call("requeue_entry", { opId: params.opId, entry })
-        : call("queue_entry", { opId: newOpId, entry }));
+      if (params.opId) {
+        await call("requeue_entry", { opId: params.opId, entry });
+        // A timer stopped but not removed goes with its entry's old id.
+        await phoneTimer.load();
+      } else {
+        await call("queue_entry", { opId: newEntryOpId, entry });
+      }
       await outbox.changed();
     });
   }
 
   function remove() {
-    void run(() =>
-      params.opId
-        ? outbox.discard(params.opId)
-        : call("apply_now", { op: { kind: "time.delete", id: Number(params.id) } }),
-    );
+    const opId = params.opId;
+    void run(async () => {
+      if (opId) {
+        await outbox.discard(opId);
+        await phoneTimer.load();
+      } else {
+        await call("apply_now", { op: { kind: "time.delete", id: Number(params.id) } });
+      }
+    });
   }
 </script>
 
 <BackLink href={backHref} label={params.opId ? "Ausgangskorb" : "Heute"} />
-<PageTitle title={isNew ? "Neuer Eintrag" : "Eintrag ändern"} />
+<PageTitle title={isNew ? "Neuer Eintrag" : queued && !isChangeable(queued) ? "Eintrag" : "Eintrag ändern"} />
 <RequiresPairing message="Zeiten lassen sich erfassen, sobald die App mit einem Zettel Server gekoppelt ist.">
   {#if !filled}
     <p class="text-sm text-muted-foreground" role="status">
       {day.loading ? "Lädt …" : day.error ? errorMessage(day.error) : "Diesen Eintrag gibt es hier nicht mehr."}
     </p>
+  {:else if queued && !isChangeable(queued)}
+    <div class="flex flex-col gap-4">
+      <div class="rounded-xl bg-surface p-4">
+        <p class="font-bold">{queued.entry.projectName}</p>
+        <p class="text-sm text-muted-foreground tabular-nums">
+          {formatDate(fromIsoDate(queued.entry.date))} · {formatDuration(minutesOf(queued.entry))} h
+        </p>
+        {#if queued.entry.description}
+          <p class="mt-1 text-sm">{queued.entry.description}</p>
+        {/if}
+      </div>
+      <p class="text-sm text-muted-foreground">
+        Dieser Eintrag ging schon an den Server, die Antwort steht noch aus. Ändern lässt er sich erst danach, unter Heute.
+      </p>
+      {#if error}
+        <p class="text-sm text-destructive" role="alert">{error}</p>
+      {/if}
+      <Button type="button" variant="destructive" onclick={() => (confirmDelete = true)} disabled={working || !isDiscardable(queued)}>
+        Trotzdem verwerfen
+      </Button>
+    </div>
   {:else}
     {#if queued?.state === "rejected" && queued.error}
       <p class="mb-4 rounded-xl bg-status-bad-bg p-3 text-sm text-status-bad" role="alert">
@@ -207,9 +237,11 @@
 <ConfirmDialog
   bind:open={confirmDelete}
   title={params.opId ? "Eintrag verwerfen?" : "Eintrag löschen?"}
-  description={params.opId
-    ? "Der Eintrag ist noch nicht beim Server und geht verloren."
-    : "Der Eintrag wird auf dem Server gelöscht."}
+  description={!params.opId
+    ? "Der Eintrag wird auf dem Server gelöscht."
+    : queued?.attempted
+      ? "Ist der Eintrag beim Server angekommen, steht er unter Heute und lässt sich dort löschen. Sonst geht er verloren."
+      : "Der Eintrag ist noch nicht beim Server und geht verloren."}
   confirmLabel={params.opId ? "Verwerfen" : "Löschen"}
   destructive
   onConfirm={remove}

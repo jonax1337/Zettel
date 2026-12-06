@@ -169,6 +169,12 @@ impl Op {
             OpState::Sending | OpState::Sent => false,
         }
     }
+
+    /// Dropping never creates anything twice: an operation that did arrive shows under Heute and
+    /// can be deleted there. Only one being sent right now waits for its answer.
+    fn discardable(&self) -> bool {
+        matches!(self.state, OpState::Waiting | OpState::Rejected)
+    }
 }
 
 pub fn new_op_id() -> String {
@@ -185,7 +191,7 @@ pub struct Outbox {
 }
 
 impl Outbox {
-    async fn change<R: Runtime, T>(
+    pub(crate) async fn change<R: Runtime, T>(
         &self,
         app: &AppHandle<R>,
         change: impl FnOnce(&mut Vec<Op>) -> Result<T, AppError>,
@@ -301,7 +307,7 @@ pub async fn outbox<R: Runtime>(
 }
 
 /// The form names the id once per entry, so saving again after an error that came after the save
-/// adds nothing twice.
+/// adds nothing twice; it takes the newer content while the operation never went out.
 #[tauri::command]
 pub async fn queue_entry<R: Runtime>(
     app: AppHandle<R>,
@@ -310,9 +316,23 @@ pub async fn queue_entry<R: Runtime>(
     entry: NewEntry,
 ) -> Result<Op, AppError> {
     check_op_id(&op_id)?;
+    let op = Op::new(op_id, Operation::TimeCreate { entry }, files::now())?;
+    let generation = Some(outbox.generation().await);
     connection::require(&app).await?;
     outbox
-        .add_once(&app, op_id, Operation::TimeCreate { entry })
+        .change_within(&app, generation, |ops| {
+            let Some(present) = ops.iter_mut().find(|present| present.op_id == op.op_id) else {
+                ops.push(op.clone());
+                return Ok(op);
+            };
+            if present.operation != op.operation {
+                if !present.changeable() {
+                    return Err(invalid(NOT_CHANGEABLE));
+                }
+                present.operation = op.operation;
+            }
+            Ok(present.clone())
+        })
         .await
 }
 
@@ -330,9 +350,14 @@ pub async fn requeue_entry<R: Runtime>(
     let operation = Operation::TimeCreate { entry };
     operation.check()?;
     let _timer = timer_lock.0.lock().await;
-    let op = outbox
+    outbox
         .change(&app, |ops| {
-            let op = changeable(ops, &op_id)?;
+            let op = find(ops, &op_id)?;
+            if !op.changeable() {
+                return Err(invalid(NOT_CHANGEABLE));
+            }
+            // First, while the outbox still holds the entry under its old id.
+            timer::drop_if_entry(&app, &op_id)?;
             op.op_id = new_op_id();
             op.operation = operation;
             op.state = OpState::Waiting;
@@ -340,9 +365,7 @@ pub async fn requeue_entry<R: Runtime>(
             op.attempted = false;
             Ok(op.clone())
         })
-        .await?;
-    timer::drop_if_entry(&app, &op_id)?;
-    Ok(op)
+        .await
 }
 
 #[tauri::command]
@@ -353,14 +376,22 @@ pub async fn discard_op<R: Runtime>(
     op_id: String,
 ) -> Result<(), AppError> {
     let _timer = timer_lock.0.lock().await;
-    outbox
-        .change(&app, |ops| {
-            changeable(ops, &op_id)?;
-            ops.retain(|op| op.op_id != op_id);
-            Ok(())
-        })
-        .await?;
-    timer::drop_if_entry(&app, &op_id)
+    outbox.change(&app, |ops| discard(&app, ops, &op_id)).await
+}
+
+/// Drops the operation, and first a phone timer still holding its id. The caller holds the
+/// `TimerLock`.
+pub(crate) fn discard<R: Runtime>(
+    app: &AppHandle<R>,
+    ops: &mut Vec<Op>,
+    op_id: &str,
+) -> Result<(), AppError> {
+    if !find(ops, op_id)?.discardable() {
+        return Err(invalid("Dieser Eintrag wird gerade gesendet."));
+    }
+    timer::drop_if_entry(app, op_id)?;
+    ops.retain(|op| op.op_id != op_id);
+    Ok(())
 }
 
 /// The server's form of an id: at most 64 letters, digits, `-` and `_`.
@@ -376,17 +407,12 @@ fn check_op_id(op_id: &str) -> Result<(), AppError> {
     }
 }
 
-fn changeable<'a>(ops: &'a mut [Op], op_id: &str) -> Result<&'a mut Op, AppError> {
-    let op = ops
-        .iter_mut()
+const NOT_CHANGEABLE: &str = "Dieser Eintrag ging schon an den Server und wird erst zu Ende gesendet. Danach lässt er sich unter Heute ändern.";
+
+fn find<'a>(ops: &'a mut [Op], op_id: &str) -> Result<&'a mut Op, AppError> {
+    ops.iter_mut()
         .find(|op| op.op_id == op_id)
-        .ok_or_else(|| AppError::new(ErrorCode::NotFound, "Diesen Vorgang gibt es nicht mehr."))?;
-    if !op.changeable() {
-        return Err(invalid(
-            "Dieser Eintrag ging schon an den Server und wird erst zu Ende gesendet. Danach lässt er sich unter Heute ändern.",
-        ));
-    }
-    Ok(op)
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound, "Diesen Vorgang gibt es nicht mehr."))
 }
 
 /// Sends the waiting operations in their order. A refusal marks that operation and goes on; anything
@@ -659,6 +685,9 @@ mod tests {
         // A later run that fails before connecting keeps the mark.
         record_outcome(&mut op, &failure(ErrorCode::Unreachable, false), true, 4);
         assert!(!op.changeable());
+        assert!(op.discardable(), "dropping it creates nothing twice");
+        op.state = OpState::Sending;
+        assert!(!op.discardable(), "it waits for its answer");
         record_outcome(&mut op, &failure(ErrorCode::Rejected, false), true, 5);
         assert!(op.changeable(), "a refusal records nothing");
     }
