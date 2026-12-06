@@ -2,9 +2,11 @@
   import { link, router } from "svelte-spa-router";
   import { Search } from "$lib/brand-icons";
   import { NAV_GROUPS, SETTINGS_NAV_ITEM, isNavItemActive, type NavItem } from "$lib/navigation";
-  import { overdueInvoices, refreshOverdueCount } from "$lib/overdue-count.svelte";
+  import { followOverdueChanges, overdueInvoices, refreshOverdueCount } from "$lib/overdue-count.svelte";
   import { cn } from "$lib/utils";
   import { isMac } from "$lib/utils/platform";
+  import { isConnected } from "$lib/core/transport";
+  import ServerStatus from "./ServerStatus.svelte";
   import TenantSwitcher from "./TenantSwitcher.svelte";
   import logo from "../../assets/brand/horizontal-on-dark.svg";
 
@@ -12,6 +14,8 @@
   let { onOpenSearch }: Props = $props();
 
   const searchShortcut = isMac ? "⌘K" : "Strg K";
+  // A connected app has no tenants and no sandbox: the server holds its one data set.
+  const connected = isConnected();
 
   // Runs at start and on every route change; actions on a page refresh the count themselves.
   $effect(() => {
@@ -24,6 +28,9 @@
     window.addEventListener("focus", refreshOverdueCount);
     return () => window.removeEventListener("focus", refreshOverdueCount);
   });
+
+  // Connected to a Zettel Server, also when another device changes an invoice there.
+  $effect(() => followOverdueChanges());
 </script>
 
 {#snippet navLink(item: NavItem)}
@@ -90,6 +97,10 @@
     <nav aria-label="System" class="mb-1.5 flex flex-col">
       {@render navLink(SETTINGS_NAV_ITEM)}
     </nav>
-    <TenantSwitcher />
+    {#if connected}
+      <ServerStatus />
+    {:else}
+      <TenantSwitcher />
+    {/if}
   </div>
 </aside>

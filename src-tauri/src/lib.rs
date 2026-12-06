@@ -5,8 +5,8 @@ use tauri_plugin_sql::{Migration, MigrationKind, PluginConfig};
 use tauri_plugin_window_state::StateFlags;
 
 mod backup;
+mod core_events;
 mod core_server;
-mod crypto;
 mod eric;
 mod exchange;
 mod fs_export;
@@ -94,6 +94,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
+        .manage(core_events::CoreEvents::default())
         .setup(|app| {
             reveal_main_window_after_timeout(app.handle().clone());
             fs_export::clear_pdf_previews(app.handle());
@@ -160,7 +161,11 @@ pub fn run() {
             core_server::pair_core_server,
             core_server::core_server_address,
             core_server::core_server_info,
+            core_server::core_server_state,
+            core_server::core_server_devices,
+            core_server::core_server_set_device_locked,
             core_server::unpair_core_server,
+            core_events::watch_core_server,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -176,18 +181,13 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// Contiguity and `user_version` per file are checked in `zettel-core`; the
-    /// newest version must also be the one the restore accepts.
+    /// Contiguity, `user_version` per file and the backup schema are checked in
+    /// `zettel-core`; the app must register every migration of the core.
     #[test]
-    fn the_newest_migration_is_the_backup_schema() {
-        let migrations = build_migrations();
+    fn the_app_registers_every_migration_of_the_core() {
         assert_eq!(
-            migrations.len(),
+            build_migrations().len(),
             zettel_core::migrations::build_migrations().len()
-        );
-        assert_eq!(
-            migrations.last().map(|m| m.version),
-            Some(i64::from(backup::CURRENT_SCHEMA))
         );
     }
 

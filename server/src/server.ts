@@ -11,15 +11,18 @@ import { version } from "../package.json";
 import { guessNetworkAddress } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
+import { BackupService, forgetRestoreRequest, PENDING_MARKER, refusedStagedRestore, scheduleAutoBackups, type AutoBackupSchedule } from "./backups";
+import { CHANGE_HOLD_MS, ChangeFeed, publishWrites } from "./changes";
 import { useHostProcess } from "./core-host";
-import { prepareDataDir, type DesktopFiles } from "./data-dir";
+import { ServerDatabase } from "./database";
+import { prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { DeviceStore } from "./devices";
 import { createApi, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { loadCertificate } from "./tls";
-import { HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
+import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
 /** Where the server listens behind a reverse proxy: plain HTTP never reaches the network (plan, "TLS immer"). */
 export const LOOPBACK = "127.0.0.1";
@@ -47,6 +50,13 @@ export type ServerOptions = {
   log: Log;
   /** The clock for code validity, failure windows and "zuletzt gesehen"; the tests move it. */
   now?: () => number;
+  /**
+   * How often the automatic backup is looked at, in milliseconds (once at the start, too). Left out, the
+   * server makes none: the command line sets it, tests do not want backups on every start.
+   */
+  autoBackupEveryMs?: number;
+  /** How long a poll for changes waits when nothing changed (`CHANGE_HOLD_MS`); the tests shorten it. */
+  changeHoldMs?: number;
 };
 
 export type RunningServer = {
@@ -56,6 +66,8 @@ export type RunningServer = {
   address: string;
   /** Of the own certificate; null behind a proxy. */
   fingerprint: string | null;
+  /** The backups of the data set; null in companion mode, where the desktop app makes them. */
+  backups: BackupService | null;
   close(): Promise<void>;
 };
 
@@ -88,21 +100,61 @@ function openCurrentDatabase(path: string, desktop: boolean): NodeDatabase {
   return db;
 }
 
-/** The server's own database, migrated by `zettel-host` (created if missing; a new file comes out as `wal`). */
-async function openOwnDatabase(options: ServerOptions, path: string): Promise<NodeDatabase> {
-  const { applied, latest } = await migrateDatabase(options.zettelHost, path);
-  options.log(applied.length > 0 ? `Datenbank auf Schema ${latest} gebracht (${applied.length} Migrationen).` : `Datenbank aktuell (Schema ${latest}).`);
-  return openCurrentDatabase(path, false);
+/**
+ * A restore that was staged and not applied comes first, before the database opens: the admin's restore,
+ * if the server stopped in the middle of it, is finished. Any other (`refusedStagedRestore`) is logged and
+ * left for `zettel-host serve` to discard; the result says whether there is one. So is a restore that cannot
+ * be applied: the server starts on the database it has, and a later start must not apply that old backup
+ * over what was written in between.
+ */
+async function applyStagedRestore(options: ServerOptions, { root, state }: DataDir): Promise<boolean> {
+  if (!existsSync(join(state, PENDING_MARKER))) {
+    forgetRestoreRequest(state);
+    return false;
+  }
+  const refused = refusedStagedRestore(state);
+  if (refused) {
+    options.log(`Ein vorbereitetes Backup wird verworfen, nicht eingespielt: ${refused}`);
+    forgetRestoreRequest(state);
+    return true;
+  }
+  try {
+    const { applied, warnings } = await applyRestore(options.zettelHost, root);
+    if (applied) options.log("Ein vorbereitetes Backup wurde wiederhergestellt; die bisherige Datenbank liegt als zettel.db.bak daneben.");
+    for (const warning of warnings) options.log(`Wiederherstellung: ${warning}`);
+  } catch (e) {
+    options.log(
+      `Ein vorbereitetes Backup ließ sich nicht wiederherstellen; es wird verworfen, und der Server startet mit der vorhandenen Datenbank: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    forgetRestoreRequest(state);
+    return true;
+  }
+  forgetRestoreRequest(state);
+  return false;
 }
 
-/** The desktop app's database, never created or migrated here: that is the app's job on its own start. */
-function openDesktopDatabase({ database, documents }: DesktopFiles, log: Log): NodeDatabase {
+/** Discards a staged restore the start did not apply; one left behind is refused again at the next start. */
+async function discardStagedRestore(host: HostProcess, log: Log): Promise<void> {
+  try {
+    await host.call("discard_pending_restore", {});
+  } catch (e) {
+    log(`Die verworfene Wiederherstellung ließ sich nicht wegräumen: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Brings the server's own database to the current schema with `zettel-host` (creates it if missing; a new file comes out as `wal`). */
+async function migrateOwnDatabase(options: ServerOptions, path: string): Promise<void> {
+  const { applied, latest } = await migrateDatabase(options.zettelHost, path);
+  options.log(applied.length > 0 ? `Datenbank auf Schema ${latest} gebracht (${applied.length} Migrationen).` : `Datenbank aktuell (Schema ${latest}).`);
+}
+
+/** Checks the desktop app's database and documents folder; they are never created or migrated here: that is the app's job on its own start. */
+function checkDesktopFiles({ database, documents }: DesktopFiles, log: Log): void {
   if (!existsSync(database)) throw new Error(`Begleitbetrieb: Die Datenbank ${database} gibt es nicht. --db zeigt auf die zettel.db der Desktop-App.`);
   if (!existsSync(documents) || !statSync(documents).isDirectory()) {
     throw new Error(`Begleitbetrieb: Den Ordner ${documents} gibt es nicht. --documents zeigt auf den Dokumente-Ordner der Desktop-App.`);
   }
   log("Begleitbetrieb (Vorschau): Datenbank und Dokumente der Desktop-App, keine Migration.");
-  return openCurrentDatabase(database, true);
 }
 
 /**
@@ -119,7 +171,7 @@ function desktopCallQueue(db: NodeDatabase): CallQueue {
         if (version !== CURRENT_DB_SCHEMA_VERSION) throw new HttpError(error(503, "SCHEMA_CHANGED", schemaMismatch(version, true)));
         return call();
       });
-  return { write: checked(queue.write), read: checked(queue.read) };
+  return { write: checked(queue.write), read: checked(queue.read), exclusive: checked(queue.exclusive) };
 }
 
 function listen(server: Server, port: number, address: string): Promise<number> {
@@ -211,19 +263,35 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
 
-  const db = desktop ? openDesktopDatabase(desktop, log) : await openOwnDatabase(options, dir.database);
+  let unappliedRestore = false;
+  if (desktop) checkDesktopFiles(desktop, log);
+  else {
+    unappliedRestore = await applyStagedRestore(options, dir);
+    await migrateOwnDatabase(options, dir.database);
+  }
+  const changes = new ChangeFeed();
+  const database = new ServerDatabase(
+    () => {
+      const db = openCurrentDatabase(dir.database, desktop !== undefined);
+      // A restored file is a copy made by VACUUM INTO, which comes out in the default journal mode.
+      if (!desktop) db.exec("PRAGMA journal_mode = WAL");
+      return db;
+    },
+    (db) => publishWrites(desktop ? desktopCallQueue(db) : createCallQueue(db), () => db, changes),
+  );
+  const db = database.connect();
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
-  setDbDriver(nodeDriver(db));
+  setDbDriver(nodeDriver(database.connection));
   const closeDatabase = () => {
     setDbDriver(null);
-    db.close();
+    database.disconnect();
   };
 
   let hostProcess: HostProcess | null = null;
   try {
     const pairing = { address: "", fingerprint: null as string | null };
     const ctx: ApiContext = {
-      core: desktop ? desktopCallQueue(db) : createCallQueue(db),
+      core: database.core,
       uploads: { dir: dir.uploads, inFlight: new Set() },
       devices: DeviceStore.open(join(dir.state, "devices.json")),
       codes: new PairingCodes(),
@@ -234,19 +302,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       pairing,
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
+      changes,
+      changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
     };
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
     pairing.fingerprint = listener.fingerprint;
 
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
+    if (unappliedRestore) await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache });
     log(`Dokumente: ${documents}`);
+    const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
     pairing.address = listening.url;
-    const admin = await startAdmin(ctx, options.adminPort, dir.state).catch(async (e: unknown) => {
+    const admin = await startAdmin(ctx, backups, options.adminPort, dir.state).catch(async (e: unknown) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       throw e;
     });
@@ -258,12 +330,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
     const running = hostProcess;
+    const schedule: AutoBackupSchedule | null =
+      backups && options.autoBackupEveryMs !== undefined ? scheduleAutoBackups(backups, options.autoBackupEveryMs, log) : null;
     return {
       port,
       adminPort: admin.port,
       address: pairing.address,
       fingerprint: listener.fingerprint,
+      backups,
       async close() {
+        await schedule?.stop();
+        // A waiting poll would hold server.close() until its time is up.
+        changes.release();
         await admin.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         useHostProcess(null);

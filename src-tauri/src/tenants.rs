@@ -16,9 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::AppHandle;
-pub use zettel_core::tenants::{
-    active_db_file, active_documents_root, DEFAULT_DB_URL, SANDBOX_DB_URL,
-};
+pub use zettel_core::tenants::{active_documents_root, DEFAULT_DB_URL, SANDBOX_DB_URL};
 use zettel_core::tenants::{
     db_url_for_path, load_config, load_config_or_default, resolve_active_url, sandbox_active,
     write_config, TenantConfig, DEFAULT_ID,

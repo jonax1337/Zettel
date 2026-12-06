@@ -3,7 +3,8 @@
  * missing): HTTPS with its own certificate, or plain HTTP on 127.0.0.1 behind a reverse proxy.
  * `zettel-server pair --data <dir>` prints a pairing code as QR code, `zettel-server devices --data <dir>`
  * the paired devices (and locks or unlocks one), `zettel-server admin --data <dir>` the address of the
- * admin page; all ask the running server. `zettel-host` defaults to the file
+ * admin page, `zettel-server backups|backup|restore --data <dir>` the backups of the data set; all ask the
+ * running server. `zettel-host` defaults to the file
  * next to the server's executable, where the release puts it.
  */
 import { dirname, join } from "node:path";
@@ -12,8 +13,11 @@ import { adminPageUrl, readAdminAccess } from "./admin";
 import { parseCommand, type ServeArgs } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
-import { changeDeviceLock, formatDevices, formatPairing, listDevices, requestPairingCode } from "./admin-client";
+import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatRestore, listBackups, listDevices, requestPairingCode, restoreBackup } from "./admin-client";
 import { startServer } from "./server";
+
+/** The automatic backup is looked at once an hour; the settings decide how often it is made. */
+const AUTO_BACKUP_CHECK_MS = 3_600_000;
 
 function defaultZettelHost(): string {
   return join(dirname(process.execPath), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
@@ -29,6 +33,7 @@ async function serve(args: ServeArgs): Promise<void> {
     publicUrl: args.publicUrl,
     zettelHost: { command: args.zettelHost ?? defaultZettelHost() },
     desktop: args.desktop,
+    autoBackupEveryMs: args.autoBackup ? AUTO_BACKUP_CHECK_MS : undefined,
     log: stdoutLog,
   });
   const stop = () => {
@@ -51,7 +56,10 @@ async function main(): Promise<void> {
       console.log(`${device.locked ? "Gesperrt" : "Entsperrt"}: ${device.name} (${device.id})\n`);
     }
     console.log(formatDevices(await listDevices(state)));
-  } else console.log(adminPageUrl(readAdminAccess(state)));
+  } else if (args.command === "backups") console.log(formatBackups(await listBackups(state)));
+  else if (args.command === "backup") console.log(`Backup gespeichert: ${(await createBackup(state)).name}`);
+  else if (args.command === "restore") console.log(formatRestore(await restoreBackup(state, backupFile(args.file), process.env.ZETTEL_BACKUP_PASSWORD ?? null)));
+  else console.log(adminPageUrl(readAdminAccess(state)));
 }
 
 main().catch((e: unknown) => {

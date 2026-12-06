@@ -63,6 +63,8 @@ const DESKTOP_CALLS: Record<string, ConcreteCall> = {
     path: "/api/core/calls",
     body: { version, calls: [{ module: "db/queries", name: "listCustomers", args: encode([]) }] },
   },
+  // Without a cursor the poll answers at once.
+  "GET ^\\/api\\/core\\/events$": { method: "GET", path: "/api/core/events" },
 };
 /** …and for every route of the Mobile API. Customer 1 is seeded in the role test. */
 const MOBILE_CALLS: Record<string, ConcreteCall> = {
@@ -111,8 +113,8 @@ describe("pairing", () => {
     expect((await call("POST", "/api/v1/pair", { body: { code: inTime, deviceName: "Pünktlich" } })).status).toBe(201);
   });
 
-  it("gives the device the role of its code, which meta then reports with name and version", async () => {
-    const { token } = await pairDevice("phone");
+  it("gives the device the role of its code, which meta then reports with name, version and its own id", async () => {
+    const { token, id } = await pairDevice("phone");
 
     const meta = await call("GET", "/api/v1/meta", { token });
 
@@ -122,6 +124,7 @@ describe("pairing", () => {
       version,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       role: "phone",
+      deviceId: id,
     });
     expect((await call("GET", "/api/v1/meta")).body).toEqual({ apiVersions: [1] });
   });

@@ -1,4 +1,6 @@
+import { isConnected } from "$lib/core/transport";
 import { device, type TenantEntry } from "./commands";
+import { coreServerAddress } from "./core-server";
 
 export type { TenantEntry };
 
@@ -8,8 +10,9 @@ export const SANDBOX_DB_URL = "sqlite:zettel-sandbox.db";
 
 let sandboxPromise: Promise<boolean> | null = null;
 
-/** Whether this computer works on the sandbox data set. */
+/** Whether this computer works on the sandbox data set; a connected app works on the server's data, which is none. */
 export function isSandboxActive(): Promise<boolean> {
+  if (isConnected()) return Promise.resolve(false);
   sandboxPromise ??= device.call("is_sandbox").catch(() => false);
   return sandboxPromise;
 }
@@ -26,11 +29,15 @@ export async function activeDbUrl(): Promise<string> {
 
 /**
  * Identifies the open data set (sandbox or one tenant) for what this computer remembers per data
- * set in `localStorage`: recent searches, the last DATEV export, the dismissed onboarding.
+ * set in `localStorage`: recent searches, the last DATEV export, the dismissed onboarding. A
+ * connected app has the paired server's data, whatever database this computer would open.
  * Rejects when the app cannot tell; callers then keep nothing.
  */
-export function dataSetKey(): Promise<string> {
-  return device.call("get_active_db_url");
+export async function dataSetKey(): Promise<string> {
+  if (!isConnected()) return device.call("get_active_db_url");
+  const address = await coreServerAddress();
+  if (address === null) throw new Error("Die Desktop-App ist mit keinem Zettel Server gekoppelt.");
+  return `server:${address}`;
 }
 
 /** Reads the sandbox flag afresh; unlike `isSandboxActive` it reports a failure instead of assuming no sandbox. */

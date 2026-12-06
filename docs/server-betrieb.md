@@ -5,7 +5,7 @@ Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du se
 Stand dieser Fassung (Release 0.30):
 
 - Der Server hat einen Mandanten, keine Sandbox.
-- Er kann PDFs und E-Rechnungs-XML erzeugen (der Python-Sidecar liegt im Archiv und im Image), aber nichts im Server stößt das von sich aus an: Es geschieht erst, wenn die Desktop-App als Client verbunden ist (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)). Automatische Backups macht er nicht; sie kommen mit demselben Umbau.
+- Er kann PDFs und E-Rechnungs-XML erzeugen (der Python-Sidecar liegt im Archiv und im Image), aber nichts im Server stößt das von sich aus an: Es geschieht erst, wenn die Desktop-App als Client verbunden ist (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)). Backups macht er selbst (unten).
 - Die Handy-App (Android als APK am Release, iOS über Apple) liest Übersicht, Kunden, Rechnungen, Projekte und Zeiten, erfasst Zeiten und lädt Belege hoch; was sie ohne Verbindung erfasst, sendet sie beim nächsten Kontakt.
 - Der **Begleitbetrieb** auf den Dateien einer vorhandenen Desktop-App ist eine **Vorschau** (unten).
 
@@ -44,7 +44,7 @@ Server und Desktop-App müssen aus demselben Release stammen, sobald sie dieselb
 zettel-server serve --data <Datenverzeichnis>
 ```
 
-Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt (außer mit `--behind-proxy`) ein eigenes TLS-Zertifikat. Er hört auf allen IPv4-Adressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token.
+Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt (außer mit `--behind-proxy`) ein eigenes TLS-Zertifikat. Er hört auf allen IPv4-Adressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token. Eine verbundene Desktop-App fragt nach Änderungen anderer Geräte, etwa alle 25 Sekunden, solange sich nichts ändert, und bis zu einmal je Sekunde, solange sich laufend etwas ändert; das ist je eine Zeile `GET /api/core/events`.
 
 | Option | Bedeutung |
 |---|---|
@@ -87,6 +87,7 @@ zettel-server pair --data <Datenverzeichnis>
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
 - **Koppeln:** In der Handy-App unter Mehr → Koppeln den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
 - **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen.
+- **Desktop-App (Entwicklerfunktion):** Einstellungen → Gefahrenbereich → Zettel Server. Dort koppelt sie sich mit dem Link aus `pair --role desktop`; verbunden zeigt die Seitenleiste den Server mit seinem Zustand (Verbunden, Nicht erreichbar, Gesperrt, Nicht gekoppelt), und dieselben Einstellungen listen die Geräte des Servers mit Rolle und letztem Zugriff und sperren oder entsperren sie. Das eigene Gerät lässt sich dort nicht sperren; am Server geht es mit `devices --lock`.
 
 Gekoppelte Geräte anzeigen und ein verlorenes Gerät sperren (sein Token gilt dann sofort nicht mehr):
 
@@ -99,6 +100,8 @@ zettel-server devices --data <Datenverzeichnis> --unlock <Kennung>
 `zettel-server admin --data <Datenverzeichnis>` gibt die Adresse der Verwaltungsseite aus. Sie läuft nur auf `127.0.0.1` derselben Maschine und kann dasselbe im Browser: Geräte sehen, sperren, Kopplungscodes erzeugen.
 
 **Fehlversuche:** Falsche Codes oder Tokens sind auf zehn je Adresse in 15 Minuten begrenzt, danach antwortet der Server eine Weile mit 429. Gekoppelte Geräte mit gültigem Token sind davon nicht betroffen.
+
+**Gesperrte Desktop-App:** Die verbundene Desktop-App erreicht ihren Server dann nicht mehr und sagt das mit einem Hinweis über den Seiten (nichts wird gespeichert oder geöffnet). Sie fragt nicht von selbst nach, weil jede Anfrage eines gesperrten Geräts als Fehlversuch zählt; „Erneut prüfen“ fragt einmal. Mit `devices --unlock` geht sie ohne weiteres wieder; mit einem neuen Code kann sie auch neu koppeln. Ist der Server nur nicht erreichbar, versucht die App es alle paar Sekunden von selbst.
 
 ## Wie das Handy den Server erreicht
 
@@ -162,6 +165,7 @@ location / {
 
 - **`X-Forwarded-For`:** Der Proxy muss die Adresse des Clients anhängen (Caddy tut das von sich aus). Der Server begrenzt Fehlversuche nach dem letzten Eintrag. Fehlt er, teilen sich alle Clients beim Koppeln eine Grenze.
 - **Größe der Belege:** Belege dürfen bis 25 MB groß sein, nginx begrenzt Anfragen ohne `client_max_body_size` auf 1 MB.
+- **Änderungsmeldungen:** Der Server hält eine Abfrage der Desktop-App nach Änderungen bis zu 25 Sekunden offen; der Proxy sollte deshalb mindestens 30 Sekunden auf eine Antwort warten. nginx wartet von sich aus 60 Sekunden (`proxy_read_timeout`, wer ihn senkt, nicht unter `30s`), Caddy ohne Grenze. Wartet der Proxy kürzer als 25 Sekunden, bricht er jede Abfrage ab, in der sich nichts ändert (nginx antwortet dann 504, ein anderer Proxy vielleicht 408). Die App fragt nach jedem Abbruch erst nach einer Pause wieder, die bis auf eine Minute wächst; weil der Server dabei erreichbar bleibt, kürzt nichts diese Pause: Änderungen kommen dann bis zu gut eine Minute später an, und jeder Abbruch steht als Zeile im Protokoll. Hat die App dagegen bemerkt, dass der Server nicht erreichbar war (sie prüft dann alle 5 Sekunden), fragt sie nach Änderungen, sobald sie ihn wieder erreicht, nicht erst nach der Pause; einen kurzen Ausfall, den sie nicht bemerkt hat, holt erst die Pause nach. Verloren geht keine Änderung, die nächste Antwort nennt alle seit der letzten.
 - **Verwaltung:** Der Verwaltungsport 8421 gehört nicht in den Proxy.
 
 ### Im Internet
@@ -269,11 +273,25 @@ Danach `launchctl load ~/Library/LaunchAgents/de.zettel.server.plist`.
 
 ## Backup
 
-Automatische Backups macht der Server in dieser Fassung noch nicht. Bis dahin sicherst du das ganze Datenverzeichnis:
+Der Server macht Backups seines Datenbestands im Format der Desktop-App: eine ZIP-Datei mit der Datenbank und den Belegen, im Ordner `documents/Backups`. Ein Backup der Desktop-App lässt sich auf dem Server einspielen und umgekehrt, auch ein verschlüsseltes (mit seinem Passwort).
+
+**Automatisch:** Der Server schaut beim Start und dann jede Stunde, ob ein Backup fällig ist, und legt es als `auto-mon.zip` … `auto-sun.zip` ab, je Wochentag eine Datei; die nächste Woche überschreibt sie, es bleiben also sieben Stände. Wie oft, bestimmt die Einstellung „Auto-Backup“ (Einstellungen, Daten und Backup, in Tagen) im Datenbestand des Servers, die eine mit dem Server verbundene Desktop-App ändert; steht sie auf 0, so wie sie anfangs ist, macht der Server **täglich** eins. Abschalten: `zettel-server serve … --no-auto-backup`. Die Backups sind nicht verschlüsselt und liegen im Datenverzeichnis, das nur der Benutzer des Servers lesen darf; sie belegen so viel Platz wie Datenbank und Belege zusammen, siebenmal.
+
+**Von Hand:**
+
+```
+zettel-server backups --data <Datenverzeichnis>
+zettel-server backup --data <Datenverzeichnis>
+zettel-server restore --data <Datenverzeichnis> --file <Backup aus dem Backup-Ordner | Pfad>
+```
+
+`backups` listet die Dateien, `backup` legt jetzt eine als `manual-<Zeit>.zip` an. `restore` ersetzt den **ganzen Datenbestand** durch das Backup (`--file`: der Name aus `backups` oder ein Pfad; ein verschlüsseltes Backup braucht sein Passwort in der Umgebungsvariable `ZETTEL_BACKUP_PASSWORD`). Das läuft bei laufendem Server: Er hält Anfragen mit einer Meldung an (Handy und Desktop-App versuchen es später noch einmal), prüft das Backup und bringt es auf das Schema dieses Servers, sichert den jetzigen Stand als `pre-restore-<Zeit>.zip`, tauscht die Datenbank (die bisherige bleibt als `zettel.db.bak` daneben) und die Belege und nimmt dann wieder Anfragen an. Der Befehl wartet, bis der Server fertig ist, auch wenn das bei vielen Belegen dauert. Wird der Server mittendrin beendet, spielt der nächste Start das Backup fertig ein, sofern der Stand davor schon gesichert war; sonst verwirft er die Vorbereitung (steht im Protokoll), und der Datenbestand bleibt, wie er war. Scheitert das Einspielen beim Start (etwa weil ein anderes Programm `zettel.db` geöffnet hält), verwirft er die Vorbereitung ebenfalls und startet mit dem vorhandenen Datenbestand; ein späterer Start spielt das alte Backup also nicht über das, was inzwischen dazukam. Dann `restore` noch einmal aufrufen. Geräte bleiben gekoppelt, denn `state/` gehört nicht zum Backup. Ein Backup, das neuer ist als dieser Server, wird abgelehnt; dann zuerst den Server aktualisieren. Eine verbundene Desktop-App legt vor dem Löschen im Gefahrenbereich ihr Sicherheits-Backup hier als `pre-wipe-<Zeit>.zip` an (in der Liste als „andere“); gelingt das nicht, löscht sie nichts. `manual-`, `pre-restore-` und `pre-wipe-` löscht niemand für dich. Im Begleitbetrieb macht und spielt die Desktop-App die Backups, der Server nicht.
+
+Das Backup deckt Datenbank und Belege ab. Willst du den ganzen Server sichern, nimm das Datenverzeichnis:
 
 - **Bei gestopptem Server:** das Verzeichnis kopieren, an einen getrennten Ort. Liegen `zettel.db-wal` und `zettel.db-shm` neben der Datenbank, gehören sie dazu.
 - **Im laufenden Betrieb:** Die Datenbank mit SQLite sichern statt die Datei zu kopieren, die gerade geschrieben wird: `sqlite3 <daten>/zettel.db ".backup '<Ziel>/zettel.db'"`. Dazu `documents/` und `state/` kopieren.
-- **Was dazugehört:** `state/` mit Zertifikat und Geräten. Ohne sie bekommt ein wiederhergestellter Server ein neues Zertifikat, und jedes Gerät muss neu gekoppelt werden.
+- **Was dazugehört, auch wenn `zettel-server backup` es nicht enthält:** `state/` mit Zertifikat und Geräten. Ohne sie bekommt ein wiederhergestellter Server ein neues Zertifikat, und jedes Gerät muss neu gekoppelt werden.
 - **Schutz:** `state/tls/key.pem` ist der private Schlüssel des Servers, `state/devices.json` hält die Hashes der Geräte-Tokens. Ein Backup mit `state/` gehört deshalb verschlüsselt oder an einen Ort, auf den nur du zugreifst, wie die Geschäftsdaten selbst. `state/admin.json` entsteht bei jedem Start neu und braucht kein Backup.
 - **Begleitbetrieb:** Datenbank und Belege gehören dann der Desktop-App und sind Teil von deren Backup; hier sicherst du nur `state/`.
 
