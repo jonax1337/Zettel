@@ -176,9 +176,7 @@ const ROUTES: Route[] = [
     method: "GET",
     path: /^\/api\/core\/events$/,
     access: DESKTOP,
-    // Long polling: the answer waits until something changed after the cursor `after`, at most changeHoldMs.
-    handle: async ({ ctx, query }) =>
-      ctx.companion ? companionMode() : { status: 200, body: await ctx.changes.next(query.get("after"), ctx.changeHoldMs) },
+    handle: ({ ctx, req, device, query }) => (ctx.companion ? companionMode() : pollChanges(ctx, req, device!, query.get("after"))),
   },
   { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },
@@ -200,6 +198,21 @@ const ROUTES: Route[] = [
     },
   },
 ];
+
+/**
+ * Long polling: the answer waits until something changed after the cursor `after`, at most changeHoldMs.
+ * A client that gives up (the app quits, a proxy times out) ends the wait with its connection.
+ */
+async function pollChanges(ctx: ApiContext, req: IncomingMessage, device: Device, after: string | null): Promise<Reply> {
+  const gone = new AbortController();
+  const onClose = () => gone.abort();
+  req.socket.once("close", onClose);
+  try {
+    return { status: 200, body: await ctx.changes.next(after, ctx.changeHoldMs, { device: device.id, gone: gone.signal }) };
+  } finally {
+    req.socket.off("close", onClose);
+  }
+}
 
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */
 export const routeAccess = () => ROUTES.map(({ method, path, access }) => ({ method, path: path.source, access }));

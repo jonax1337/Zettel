@@ -77,6 +77,15 @@ export function topicsOf(tables: Iterable<string>): Set<ChangeTopic> {
 /** One answer to a poll: where the next poll starts, and what changed since the last. */
 export type Changes = { cursor: string; topics: ChangeTopic[] };
 
+/** Who waits: the device, and the signal that its connection is gone, which ends the wait. */
+export type Poller = { device: string; gone: AbortSignal };
+
+/**
+ * Polls one device may hold waiting at a time; the app holds one. Beyond that a poll is answered at
+ * once, so a device cannot pile up waiting requests.
+ */
+export const MAX_WAITING_PER_DEVICE = 8;
+
 const CURSOR = /^([0-9a-f]+)\.(\d+)$/;
 
 /**
@@ -90,6 +99,7 @@ export class ChangeFeed {
   private count = 0;
   private readonly changedAt = new Map<ChangeTopic, number>();
   private readonly waiting = new Set<() => void>();
+  private readonly waitingOf = new Map<string, number>();
   private released = false;
 
   publish(topics: Iterable<ChangeTopic>): void {
@@ -104,11 +114,11 @@ export class ChangeFeed {
    * The topics changed after `after`, waiting up to `holdMs` while there are none. Without a cursor only
    * the current one, to start from.
    */
-  async next(after: string | null, holdMs: number): Promise<Changes> {
+  async next(after: string | null, holdMs: number, poller: Poller): Promise<Changes> {
     if (after === null) return this.answer([]);
     const since = this.position(after);
     if (since === null) return this.answer([...CHANGE_TOPICS]);
-    if (this.changedSince(since).length === 0 && !this.released) await this.wait(holdMs);
+    if (this.changedSince(since).length === 0 && this.mayWait(poller.device)) await this.wait(holdMs, poller);
     return this.answer(this.changedSince(since));
   }
 
@@ -133,16 +143,32 @@ export class ChangeFeed {
     return CHANGE_TOPICS.filter((topic) => (this.changedAt.get(topic) ?? 0) > position);
   }
 
-  private wait(holdMs: number): Promise<void> {
+  private mayWait(device: string): boolean {
+    return !this.released && (this.waitingOf.get(device) ?? 0) < MAX_WAITING_PER_DEVICE;
+  }
+
+  /** Until `holdMs` is up, a change is published, or the poller's connection is gone. */
+  private wait(holdMs: number, { device, gone }: Poller): Promise<void> {
     return new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer);
+        gone.removeEventListener("abort", done);
         this.waiting.delete(done);
+        this.countWaiting(device, -1);
         resolve();
       };
       const timer = setTimeout(done, holdMs);
+      gone.addEventListener("abort", done);
       this.waiting.add(done);
+      this.countWaiting(device, +1);
+      if (gone.aborted) done();
     });
+  }
+
+  private countWaiting(device: string, by: number): void {
+    const count = (this.waitingOf.get(device) ?? 0) + by;
+    if (count === 0) this.waitingOf.delete(device);
+    else this.waitingOf.set(device, count);
   }
 
   private wake(): void {

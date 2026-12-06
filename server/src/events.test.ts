@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { decode, encode } from "$lib/core/codec";
 import { version } from "../package.json";
 import { CORE_TABLE } from "./core-table";
+import { MAX_WAITING_PER_DEVICE } from "./changes";
 import { INBOX_CHANGES } from "./core-calls";
 import { LOOPBACK, startServer } from "./server";
 import { apiClient } from "./testing/api-client";
@@ -159,7 +161,7 @@ describe("inbox calls", () => {
 });
 
 /** A server that holds a poll for a minute, so a test sees what happens while one waits. */
-async function withLongHold(test: (close: () => Promise<void>, client: ReturnType<typeof apiClient>) => Promise<void>) {
+async function withLongHold(test: (close: () => Promise<void>, client: ReturnType<typeof apiClient>, port: number) => Promise<void>) {
   const dataDir = join(mkdtempSync(join(tmpdir(), "zettel-events-")), "daten");
   const server = await startServer({
     dataDir,
@@ -174,7 +176,7 @@ async function withLongHold(test: (close: () => Promise<void>, client: ReturnTyp
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= server.close());
   try {
-    await test(close, apiClient(() => server, () => join(dataDir, "state")));
+    await test(close, apiClient(() => server, () => join(dataDir, "state")), server.port);
   } finally {
     await close();
     rmSync(join(dataDir, ".."), { recursive: true, force: true });
@@ -194,6 +196,27 @@ describe("a waiting poll", () => {
       const reply = await client.call("POST", "/api/core/calls", { token, body });
 
       expect(reply.status).toBe(200);
+      expect(answered).toBe(false);
+    });
+  });
+
+  it("ends with its connection, so polls the app gave up do not use up the places of the device", async () => {
+    await withLongHold(async (_close, client, port) => {
+      const { token } = await client.pairDevice("desktop");
+      const { cursor } = (await client.call("GET", "/api/core/events", { token })).body;
+      const abandoned = Array.from({ length: MAX_WAITING_PER_DEVICE }, () =>
+        request({ host: LOOPBACK, port, path: `/api/core/events?after=${cursor}`, headers: { authorization: `Bearer ${token}` } })
+          .on("error", () => {})
+          .end(),
+      );
+      await sleep(300);
+      for (const poll of abandoned) poll.destroy();
+      await sleep(300);
+
+      let answered = false;
+      void client.call("GET", `/api/core/events?after=${cursor}`, { token }).then(() => (answered = true));
+      await sleep(300);
+
       expect(answered).toBe(false);
     });
   });
