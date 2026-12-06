@@ -1,12 +1,12 @@
 # Zettel Server betreiben
 
-Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du selbst betreibst: einem PC, einem NAS, einem kleinen Server zu Hause oder einem gemieteten Server. Mit ihm spricht die Handy-App (sie folgt, siehe unten). Später kann auch die Desktop-App seine Daten nutzen, statt eigene zu führen. Es gibt keinen Dienst des Herstellers: Wer keinen Server betreibt, hat keinen, und die Desktop-App läuft wie bisher allein.
+Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du selbst betreibst: einem PC, einem NAS, einem kleinen Server zu Hause oder einem gemieteten Server. Mit ihm spricht die Handy-App. Später kann auch die Desktop-App seine Daten nutzen, statt eigene zu führen. Es gibt keinen Dienst des Herstellers: Wer keinen Server betreibt, hat keinen, und die Desktop-App läuft wie bisher allein.
 
 Stand dieser Fassung (Release 0.30):
 
 - Der Server hat einen Mandanten, keine Sandbox.
 - Er erzeugt keine PDFs und macht keine automatischen Backups. Beides kommt mit dem Umbau der Desktop-App zum Client (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)).
-- Die Schnittstelle für die Handy-App ist fertig: Übersicht, Kunden, Rechnungen und Zeiten lesen, Zeiten erfassen, Belege hochladen. Die Handy-App selbst folgt mit einem der nächsten Releases ([`server-und-mobile.md`](./server-und-mobile.md), Phase 4).
+- Die Handy-App (Android als APK am Release, iOS über Apple) liest Übersicht, Kunden, Rechnungen, Projekte und Zeiten, erfasst Zeiten und lädt Belege hoch; was sie ohne Verbindung erfasst, sendet sie beim nächsten Kontakt.
 - Der **Begleitbetrieb** auf den Dateien einer vorhandenen Desktop-App ist eine **Vorschau** (unten).
 
 ## Herunterladen
@@ -81,7 +81,7 @@ zettel-server pair --data <Datenverzeichnis>
 
 - **Was erscheint:** ein QR-Code mit Adresse, Einmal-Code und Fingerabdruck des Zertifikats, darunter dasselbe als Text.
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
-- **Koppeln:** Die Handy-App scannt den QR-Code, sobald es sie gibt. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
+- **Koppeln:** In der Handy-App unter Mehr → Koppeln den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
 - **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen.
 
 Gekoppelte Geräte anzeigen und ein verlorenes Gerät sperren (sein Token gilt dann sofort nicht mehr):

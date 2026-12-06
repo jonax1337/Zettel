@@ -174,7 +174,9 @@ zettel-server serve --data <Datenverzeichnis>
 zettel-server pair --data <Datenverzeichnis>     # QR-Code für das Handy
 ```
 
-Start, Autostart, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md). Die Handy-App und die Desktop-App als Client des Servers folgen; Plan und Stand: [`docs/server-und-mobile.md`](./docs/server-und-mobile.md).
+Start, Autostart, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md).
+
+Die Handy-App für Android liegt jedem Release als APK bei (`Zettel_<version>_android.apk`), die für iOS kommt über Apple. Gekoppelt wird sie per QR-Code mit deinem Server; „Ohne Server ausprobieren“ zeigt sie mit Beispieldaten, ohne etwas zu senden. Die Desktop-App als Client des Servers folgt; Plan und Stand: [`docs/server-und-mobile.md`](./docs/server-und-mobile.md).
 
 ## Quickstart
 
