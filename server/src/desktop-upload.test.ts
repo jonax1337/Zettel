@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkedDocument, isWin32Ambiguous, refusedArgument, rootsOf } from "./core-host";
-import { startUploadSweep, storedStem, sweepUploads, UPLOAD_MAX_AGE_MS, UPLOAD_SWEEP_INTERVAL_MS } from "./desktop-upload";
+import { startUploadSweep, storedStem, sweepUploads, UPLOAD_MAX_AGE_MS, UPLOAD_SWEEP_INTERVAL_MS, UploadBudget, uploadCost } from "./desktop-upload";
 import { MAX_RECEIPT_BYTES } from "./mobile-write";
 import { LOOPBACK, startServer, type RunningServer } from "./server";
 import { apiClient } from "./testing/api-client";
@@ -260,7 +260,7 @@ describe("how much the uploads may take together", () => {
   it("is kept by requests arriving together: only as many as fit are taken, the others are refused", async () => {
     const dataDir = join(state.base, "gleichzeitig");
     const each = 400;
-    const small = await start(dataDir, { uploadsMaxBytes: each * 2 + 100 });
+    const small = await start(dataDir, { uploadsMaxBytes: uploadCost(each) * 2 + 100 });
     try {
       const { token } = await apiClient(() => small, () => join(dataDir, "state")).pairDevice("desktop");
       const send = async () =>
@@ -276,9 +276,13 @@ describe("how much the uploads may take together", () => {
     }
   });
 
-  it("is limited: above it the next upload is refused with 507 and nothing of it is kept, until a day has passed", async () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is limited: above it the next upload is refused with 507 and nothing of it is kept, until the hourly sweep has cleared a day-old one", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let clock = Date.now();
     const dataDir = join(state.base, "kleiner-speicher");
-    const small = await start(dataDir, { uploadsMaxBytes: body.length * 2 });
+    const small = await start(dataDir, { uploadsMaxBytes: uploadCost(body.length) * 2, now: () => clock });
     try {
       const { token } = await apiClient(() => small, () => join(dataDir, "state")).pairDevice("desktop");
       const send = async () => {
@@ -290,16 +294,91 @@ describe("how much the uploads may take together", () => {
       const accepted = [(await send()).status, (await send()).status];
       const full = await send();
       const kept = readdirSync(uploads).length;
-      for (const folder of readdirSync(uploads)) utimesSync(join(uploads, folder), 1, 1);
+      clock += UPLOAD_MAX_AGE_MS + 60_000;
+      const stillFull = (await send()).status;
+      vi.advanceTimersByTime(UPLOAD_SWEEP_INTERVAL_MS);
       const afterADay = (await send()).status;
 
       expect(accepted).toEqual([201, 201]);
       expect(full).toMatchObject({ status: 507, body: { error: { code: "UPLOADS_FULL" } } });
       expect(kept).toBe(2);
+      expect(stillFull).toBe(507);
       expect(afterADay).toBe(201);
     } finally {
       await small.close();
     }
+  });
+});
+
+describe("how many uploads there may be", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is limited as well, so that thousands of tiny files cannot make every sweep a long walk: the next one gets 507", async () => {
+    const dataDir = join(state.base, "wenige-uploads");
+    const few = await start(dataDir, { uploadsMaxCount: 3 });
+    try {
+      const { token } = await apiClient(() => few, () => join(dataDir, "state")).pairDevice("desktop");
+      const send = async () =>
+        (await fetch(`http://${LOOPBACK}:${few.port}/api/desktop/uploads?purpose=document&name=a.pdf`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: PDF })).status;
+
+      const statuses = [await send(), await send(), await send(), await send()];
+
+      expect(statuses).toEqual([201, 201, 201, 507]);
+      expect(readdirSync(join(dataDir, "cache", "uploads"))).toHaveLength(3);
+    } finally {
+      await few.close();
+    }
+  });
+
+  it("counts a tiny file as a block of the disk, with its folder", () => {
+    // A 5-byte file and its folder are one block each: 8192 bytes an upload.
+    const budget = new UploadBudget(16_384, 100);
+
+    expect([budget.reserve("a", 5), budget.reserve("b", 5), budget.reserve("c", 5)]).toEqual([true, true, false]);
+  });
+});
+
+describe("the budget of the uploads", () => {
+  const dir = () => join(state.base, "budget");
+  const entry = (name: string, bytes: number) => {
+    mkdirSync(join(dir(), name), { recursive: true });
+    writeFileSync(join(dir(), name, "a.pdf"), Buffer.alloc(bytes));
+  };
+  beforeEach(() => rmSync(dir(), { recursive: true, force: true }));
+
+  it("gives the room of an upload back when it fails, and keeps its real size when it is stored", () => {
+    const budget = new UploadBudget(uploadCost(10_000) * 2, 100);
+    budget.reserve("failed", 10_000);
+    budget.reserve("stored", 10_000);
+
+    budget.settle("failed", null);
+    budget.settle("stored", 10);
+
+    expect(budget.reserve("next", 10_000)).toBe(true);
+    expect(budget.reserve("one more", 10_000)).toBe(false);
+  });
+
+  it("is brought in line with the disk by a sweep: what was deleted is dropped, what nobody reserved is counted", () => {
+    const budget = new UploadBudget(uploadCost(100) * 2, 100);
+    entry("lying-here", 100);
+    entry("also", 100);
+    budget.sync(dir());
+    expect(budget.reserve("x", 100)).toBe(false);
+
+    rmSync(join(dir(), "also"), { recursive: true });
+    budget.sync(dir());
+
+    expect(budget.reserve("x", 100)).toBe(true);
+  });
+
+  it("does not count the folder of an upload that is still being received twice", () => {
+    const budget = new UploadBudget(uploadCost(100) * 2, 100);
+    budget.reserve("busy", 100);
+    entry("busy", 100);
+
+    budget.sync(dir());
+
+    expect(budget.reserve("x", 100)).toBe(true);
   });
 });
 
@@ -368,16 +447,14 @@ describe("how long an upload stays", () => {
     expect(existsSync(young)).toBe(true);
   });
 
-  it("is cleared by the next upload, which leaves its own and the logo alone", async () => {
+  it("is left to the sweep: an upload does not read the folder, so it clears nothing", async () => {
     const token = await desktopToken();
-    const logo = (await upload(token, "logo", "l.png", PNG)).body.path!;
     const old = folder("old", UPLOAD_MAX_AGE_MS + 1000, Date.now());
 
     const fresh = await upload(token, "document", "neu.pdf");
 
-    expect(existsSync(old)).toBe(false);
+    expect(existsSync(old)).toBe(true);
     expect(existsSync(fresh.body.path!)).toBe(true);
-    expect(existsSync(logo)).toBe(true);
   });
 
   it("is cleared every hour as well, by the server and with its clock, so that it ends although nobody uploads", async () => {

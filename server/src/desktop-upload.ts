@@ -23,20 +23,80 @@ import { MAX_RECEIPT_BYTES, RECEIPT_SIGNATURES, receiveFile, type FileSignature 
 import { error, HttpError, type Reply } from "./reply";
 
 /**
- * Where uploads go: the transient ones, how much of them the server holds at most, and the folder the
- * logo stays in with what tells which logos the settings still use.
+ * Where uploads go: the transient ones, what they may take together, and the folder the logo stays
+ * in with what tells which logos the settings still use.
  */
 export type DesktopUploads = {
   dir: string;
-  maxBytes: number;
-  /** The folders being received into, with the bytes each may still take (what its request announced). */
-  inFlight: Map<string, number>;
+  budget: UploadBudget;
   logoDir: string;
   logosInUse: () => string[];
 };
 
 /** What the uploads of all desktop apps may take together; a stolen token cannot fill the disk faster than they leave. */
 export const UPLOADS_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+/** How many uploads there may be at once, however small: each is a folder and a file the sweep has to visit. */
+export const UPLOADS_MAX_COUNT = 1000;
+/** A file system hands out space in blocks: a 5-byte file takes this much, and so does its folder. */
+export const UPLOAD_BLOCK_BYTES = 4096;
+
+/** What an upload of `size` bytes counts against the cap: its folder and its file, each at least a block. */
+export const uploadCost = (size: number) => UPLOAD_BLOCK_BYTES + Math.max(size, UPLOAD_BLOCK_BYTES);
+
+/**
+ * What the uploads take, kept in memory so that no request has to read the folder: the folders being
+ * received into (with what their request announced) and those that are stored. A request reserves its
+ * room and checks the cap in one step; the sweep (`sweepUploads`) is what brings the stored ones back
+ * in line with the disk.
+ */
+export class UploadBudget {
+  private readonly stored = new Map<string, number>();
+  private readonly receiving = new Map<string, number>();
+  private storedCost = 0;
+  private receivingCost = 0;
+
+  constructor(
+    readonly maxBytes: number,
+    readonly maxCount: number,
+  ) {}
+
+  /** Takes the room for an upload of up to `size` bytes under the name `id`, or says there is none. */
+  reserve(id: string, size: number): boolean {
+    const cost = uploadCost(size);
+    if (this.stored.size + this.receiving.size >= this.maxCount || this.storedCost + this.receivingCost + cost > this.maxBytes) return false;
+    this.receiving.set(id, cost);
+    this.receivingCost += cost;
+    return true;
+  }
+
+  /** The upload is over: it counts with what it holds (`size` bytes) or, with null, gives its room back. */
+  settle(id: string, size: number | null): void {
+    const reserved = this.receiving.get(id);
+    if (reserved === undefined) return;
+    this.receiving.delete(id);
+    this.receivingCost -= reserved;
+    if (size !== null) this.record(id, size);
+  }
+
+  /** Brings the stored uploads in line with the entries of `dir`: what is gone is dropped, what nobody reserved is counted. */
+  sync(dir: string): void {
+    const present = new Set(readUploadEntries(dir));
+    for (const [id, cost] of this.stored) {
+      if (present.has(id)) continue;
+      this.stored.delete(id);
+      this.storedCost -= cost;
+    }
+    for (const id of present) {
+      if (!this.stored.has(id) && !this.receiving.has(id)) this.record(id, entryBytes(join(dir, id)));
+    }
+  }
+
+  private record(id: string, size: number): void {
+    const cost = uploadCost(size);
+    this.stored.set(id, cost);
+    this.storedCost += cost;
+  }
+}
 
 /** An upload nobody used within this long is deleted. */
 export const UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -97,31 +157,38 @@ function extensionOf(type: FileSignature, name: string): string {
 /** How often the server looks for uploads that are too old (and at start). */
 export const UPLOAD_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
-/** Deletes the uploads older than `UPLOAD_MAX_AGE_MS`; with `maxAgeMs` 0 all of them. */
-export function sweepUploads(dir: string, nowMs: number, maxAgeMs = UPLOAD_MAX_AGE_MS): void {
-  let entries: string[];
+/** The names in `dir`; none when it is not there. */
+function readUploadEntries(dir: string): string[] {
   try {
-    entries = readdirSync(dir);
+    return readdirSync(dir);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw e;
   }
-  for (const entry of entries) {
+}
+
+/**
+ * Deletes the uploads older than `UPLOAD_MAX_AGE_MS`; with `maxAgeMs` 0 all of them. Then the
+ * budget, when given, counts what is left: it never reads the folder itself.
+ */
+export function sweepUploads(dir: string, nowMs: number, maxAgeMs = UPLOAD_MAX_AGE_MS, budget?: UploadBudget): void {
+  for (const entry of readUploadEntries(dir)) {
     const path = join(dir, entry);
     // An upload that another request just swept is gone, not an error.
     const modified = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
     if (modified !== undefined && nowMs - modified >= maxAgeMs) rmSync(path, { recursive: true, force: true });
   }
+  budget?.sync(dir);
 }
 
 /**
  * Sweeps `dir` every `intervalMs`, so that an upload ends within an hour after its day even when
  * nobody uploads again; the timer does not keep the process alive. Returns what stops it.
  */
-export function startUploadSweep(dir: string, now: () => number, log: Log, intervalMs = UPLOAD_SWEEP_INTERVAL_MS): () => void {
+export function startUploadSweep(dir: string, now: () => number, log: Log, intervalMs = UPLOAD_SWEEP_INTERVAL_MS, budget?: UploadBudget): () => void {
   const timer = setInterval(() => {
     try {
-      sweepUploads(dir, now());
+      sweepUploads(dir, now(), UPLOAD_MAX_AGE_MS, budget);
     } catch (e) {
       log(`Hochgeladene Dateien konnten nicht aufgeräumt werden: ${errorMessage(e)}`);
     }
@@ -130,18 +197,11 @@ export function startUploadSweep(dir: string, now: () => number, log: Log, inter
   return () => clearInterval(timer);
 }
 
-/** The size of all files below `dir`, leaving out its entries named in `skip`. */
-function folderBytes(dir: string, skip: ReadonlySet<string> = new Set()): number {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw e;
-  }
-  return entries
-    .filter((entry) => !skip.has(entry.name))
-    .reduce((sum, entry) => sum + (entry.isDirectory() ? folderBytes(join(dir, entry.name)) : (statSync(join(dir, entry.name), { throwIfNoEntry: false })?.size ?? 0)), 0);
+/** The size of the file at `path`, or of all files below it when it is a folder; 0 when it is gone. */
+function entryBytes(path: string): number {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  if (!stat?.isDirectory()) return stat?.size ?? 0;
+  return readdirSync(path).reduce((sum, name) => sum + entryBytes(join(path, name)), 0);
 }
 
 const GENERATED_LOGO = new RegExp(`^${LOGO_STEM}-[0-9a-f]+\\.`);
@@ -177,44 +237,38 @@ function store(purpose: Purpose, uploads: DesktopUploads, dir: string, received:
   return stored(file);
 }
 
-/**
- * Takes the room for the file a request announces (25 MB when it announces none) before anything is
- * read, or refuses with 507: what lies in the folder, plus what the requests being received may still
- * write, plus this one must stay within the cap. Checked and entered in one go, so that requests
- * arriving together cannot each find room that is gone when all of them are written.
- */
+/** The room an upload asks for: what its request announces, 25 MB when it announces none; refuses with 507 when the cap leaves none. */
 function reserve(uploads: DesktopUploads, id: string, req: IncomingMessage): void {
   const announced = req.headers["content-length"] === undefined ? Number.NaN : Number(req.headers["content-length"]);
   const wanted = Number.isFinite(announced) ? Math.min(announced, MAX_RECEIPT_BYTES) : MAX_RECEIPT_BYTES;
-  const reserved = [...uploads.inFlight.values()].reduce((sum, bytes) => sum + bytes, 0);
-  if (folderBytes(uploads.dir, new Set(uploads.inFlight.keys())) + reserved + wanted > uploads.maxBytes) {
+  if (!uploads.budget.reserve(id, wanted)) {
     throw new HttpError(error(507, "UPLOADS_FULL", "Der Speicher für hochgeladene Dateien ist voll. Er leert sich nach einem Tag; bitte später noch einmal versuchen.", { connection: "close" }));
   }
-  uploads.inFlight.set(id, wanted);
 }
 
-export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMessage, query: URLSearchParams, nowMs: number): Promise<Reply> {
+export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMessage, query: URLSearchParams): Promise<Reply> {
   const purposeName = query.get("purpose") ?? "";
   const name = query.get("name") ?? "";
   if (!Object.hasOwn(PURPOSES, purposeName)) throw badRequest(`purpose muss eine von ${Object.keys(PURPOSES).join(", ")} sein.`);
   if (name === "" || name.length > MAX_REQUEST_NAME_LENGTH) throw badRequest(`name muss der Dateiname sein, höchstens ${MAX_REQUEST_NAME_LENGTH} Zeichen.`);
   const purpose = PURPOSES[purposeName];
 
-  sweepUploads(uploads.dir, nowMs);
   const id = randomUUID();
   reserve(uploads, id, req);
   const dir = join(uploads.dir, id);
   let reply: Reply | undefined;
+  let received = 0;
   try {
     mkdirSync(dir, { recursive: true });
-    const received = join(dir, "upload");
-    const { head, size } = await receiveFile(req, received);
-    reply = size === 0 ? error(400, "BAD_REQUEST", "Die Datei ist leer.") : store(purpose, uploads, dir, received, head, name);
+    const file = join(dir, "upload");
+    const { head, size } = await receiveFile(req, file);
+    received = size;
+    reply = size === 0 ? error(400, "BAD_REQUEST", "Die Datei ist leer.") : store(purpose, uploads, dir, file, head, name);
     return reply;
   } finally {
     // A rejected or failed upload goes at once; a stored one stays in its folder, the logo is a copy.
-    if (reply?.status !== 201 || purpose.keep === "logo") rmSync(dir, { recursive: true, force: true });
-    // What a stored upload took is on disk now and counts there.
-    uploads.inFlight.delete(id);
+    const kept = reply?.status === 201 && purpose.keep !== "logo";
+    if (!kept) rmSync(dir, { recursive: true, force: true });
+    uploads.budget.settle(id, kept ? received : null);
   }
 }

@@ -176,7 +176,7 @@ const ROUTES: Route[] = [
     handle: ({ ctx, req, query }) =>
       ctx.companion
         ? error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt mit ihren Dateien; verbinden kann sie sich nicht.")
-        : uploadDesktopFile(ctx.desktopUploads, req, query, ctx.now()),
+        : uploadDesktopFile(ctx.desktopUploads, req, query),
   },
   { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },
