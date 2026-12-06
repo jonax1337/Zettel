@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { CHANGE_TOPICS } from "$lib/core/change-topics";
 import { decode, encode } from "$lib/core/codec";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
@@ -15,7 +16,10 @@ const MONDAY = Date.UTC(2026, 11, 7, 12);
 const DAY = 86_400_000;
 let clock = MONDAY;
 
-const api = useServerWithPhone((db) => db.exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')"), { now: () => clock });
+const api = useServerWithPhone((db) => db.exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')"), {
+  now: () => clock,
+  changeHoldMs: 500,
+});
 
 const backups = () => join(api.state.dataDir, "documents", "Backups");
 const dataFile = (...parts: string[]) => join(api.state.dataDir, ...parts);
@@ -47,6 +51,14 @@ const addCustomer = (name: string) => api.state.db.prepare("INSERT INTO customer
 const customersOverHttp = async () => (await api.get("/api/v1/customers")).body.customers.map((c: { name: string }) => c.name);
 const state = (...parts: string[]) => dataFile("state", ...parts);
 
+/** A connected desktop app's change feed from now on: `changed()` gives the topics reported since. */
+async function watchChanges() {
+  const { token } = await api.pairDevice("desktop");
+  const poll = (after?: string) => api.call("GET", `/api/core/events${after === undefined ? "" : `?after=${encodeURIComponent(after)}`}`, { token });
+  const { cursor } = (await poll()).body as { cursor: string };
+  return { changed: async () => (await poll(cursor)).body.topics as string[] };
+}
+
 describe("restore over the admin API", () => {
   it("replaces the data of the server with the backup's and saves the data it had before", async () => {
     clock = MONDAY;
@@ -74,6 +86,15 @@ describe("restore over the admin API", () => {
     expect(customerNames(join(backups(), "pre-restore-2026-12-07_12-01-00.zip"))).toEqual(["Acme GmbH", "Beta KG"]);
     expect(customerNames(dataFile("zettel.db.bak"))).toEqual(["Acme GmbH", "Beta KG"]);
     expect([state("RESTORE_PENDING"), state(RESTORE_REQUEST)].filter(existsSync)).toEqual([]);
+  });
+
+  it("tells the connected desktop apps that anything may have changed", async () => {
+    const { name } = (await api.admin("POST", "/api/backups")).body.backup;
+    const office = await watchChanges();
+
+    expect((await restore(name)).status).toBe(200);
+
+    expect(await office.changed()).toEqual([...CHANGE_TOPICS]);
   });
 
   it("does not restore when it cannot save the data as they are first", async () => {
@@ -206,6 +227,14 @@ describe("automatic backup", () => {
     expect(await sendClock(4 * DAY)).toMatchObject({ status: "skipped" });
     expect(await sendClock(9 * DAY)).toMatchObject({ status: "ran" });
     expect(autoFiles()).toEqual(["auto-mon.zip", "auto-tue.zip", "auto-wed.zip"]);
+  });
+
+  it("tells the connected desktop apps of the time it noted in the settings", async () => {
+    const office = await watchChanges();
+
+    expect(await sendClock(0)).toMatchObject({ status: "ran" });
+
+    expect(await office.changed()).toEqual(["settings"]);
   });
 
   it("keeps one backup per weekday: the week after overwrites the slot", async () => {

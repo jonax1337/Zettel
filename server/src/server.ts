@@ -314,7 +314,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const documents = String(await hostProcess.call("get_documents_root", {}));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache });
     log(`Dokumente: ${documents}`);
-    const backups = desktop ? null : new BackupService({ database, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
+    const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
     pairing.address = listening.url;

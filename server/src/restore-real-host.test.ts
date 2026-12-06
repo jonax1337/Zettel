@@ -63,6 +63,7 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
       transport: { kind: "proxy" },
       publicUrl: "https://zettel.example.test",
       zettelHost: launcher,
+      changeHoldMs: 500,
       log: () => {},
     });
   });
@@ -96,11 +97,15 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
     expect((await client.admin("GET", "/api/backups")).body.backups.map((b: { kind: string }) => b.kind)).toContain("pre-restore");
   });
 
-  it("restores the customers on a desktop app's call, on a second connection of zettel-host, and keeps serving", async () => {
+  it("restores the customers on a desktop app's call, on a second connection of zettel-host, tells the other desktop apps and keeps serving", async () => {
     withDb(serverDb(), (db) => db.exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')"));
     const { name } = (await client.admin("POST", "/api/backups")).body.backup;
     withDb(serverDb(), (db) => db.exec("UPDATE customers SET name = 'Geändert'; INSERT INTO customers (customer_number, name) VALUES ('K-0002', 'Beta KG')"));
     const { token } = await client.pairDevice("desktop");
+    const { token: office } = await client.pairDevice("desktop");
+    const changesSince = async (cursor?: string) =>
+      (await client.call("GET", `/api/core/events${cursor === undefined ? "" : `?after=${encodeURIComponent(cursor)}`}`, { token: office })).body;
+    const { cursor } = await changesSince();
     const customersOnly = { customers: true, invoices: false, settings: false };
 
     const reply = await client.call("POST", "/api/core/calls", {
@@ -121,6 +126,7 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
       expect(db.prepare("SELECT action, table_name FROM audit_log WHERE action = 'restore'").all()).toEqual([{ action: "restore", table_name: "backup" }]);
     });
     expect(existsSync(join(serverData(), "state", "RESTORE_PENDING"))).toBe(false);
+    expect((await changesSince(cursor)).topics).toEqual(["customers"]);
     const { token: phone } = await client.pairDevice("phone");
     expect((await client.call("GET", "/api/v1/customers", { token: phone })).body.customers.map((c: { name: string }) => c.name)).toEqual(["Acme GmbH"]);
   });

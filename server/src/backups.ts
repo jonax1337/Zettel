@@ -10,8 +10,10 @@
  */
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
+import { CHANGE_TOPICS } from "$lib/core/change-topics";
 import { maybeRunAutoBackup, type AutoBackupOutcome } from "$lib/utils/auto-backup";
 import { writeSafetyBackup } from "$lib/utils/backup";
+import type { ChangeFeed } from "./changes";
 import type { ServerDatabase } from "./database";
 import type { Log } from "./log";
 import { error, HttpError } from "./reply";
@@ -79,6 +81,8 @@ const isBareName = (value: string) => !/[\\/]/.test(value);
 
 export type BackupDeps = {
   database: ServerDatabase;
+  /** Told what a restore or the automatic backup changed: they write past the queue's `publishWrites`. */
+  changes: ChangeFeed;
   /** The `zettel-host serve` process, for the commands of the restore itself. */
   host: HostProcess;
   launcher: HostLauncher;
@@ -123,7 +127,10 @@ export class BackupService {
   async autoBackup(): Promise<AutoBackupOutcome> {
     const { database, now } = this.deps;
     try {
-      return await database.core.exclusive(() => maybeRunAutoBackup({ nowMs: now(), fallbackIntervalDays: DEFAULT_AUTO_BACKUP_DAYS }));
+      const outcome = await database.core.exclusive(() => maybeRunAutoBackup({ nowMs: now(), fallbackIntervalDays: DEFAULT_AUTO_BACKUP_DAYS }));
+      // It notes the time of the backup in the settings.
+      if (outcome.status === "ran") this.deps.changes.publish(["settings"]);
+      return outcome;
     } catch (e) {
       if (e instanceof HttpError) return { status: "skipped", message: e.message };
       return { status: "failed", message: e instanceof Error ? e.message : String(e) };
@@ -159,6 +166,7 @@ export class BackupService {
     this.restoring = true;
     try {
       const report = await this.deps.database.replace(() => this.replaceDataSet(zip, file, password));
+      this.deps.changes.publish(CHANGE_TOPICS);
       this.deps.log(`Backup wiederhergestellt: ${file} (vorher gesichert als ${report.safetyBackup}).`);
       return report;
     } finally {

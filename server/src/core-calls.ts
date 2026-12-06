@@ -9,6 +9,7 @@
  * the results of the other calls; anything else (a wrong request, another version) answers the whole
  * request with an error status, before any call runs.
  */
+import type { ChangeTopic } from "$lib/core/change-topics";
 import { decode, encode, MAX_CORE_BODY_BYTES, MAX_CORE_CALLS, type CallResult } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import { badRequest } from "./api-values";
@@ -19,6 +20,15 @@ import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./re
 
 /** Calls that change the Eingang folder. It is no table, so the change feed hears of them here. */
 export const INBOX_CHANGES: ReadonlySet<string> = new Set(["inbox.addToInbox", "inbox.removeInboxFile", "inbox.setAsideInboxFile"]);
+
+/**
+ * The topics of the calls whose changes `publishWrites` does not see: the Eingang folder, and the customers
+ * a partial restore writes through a connection of `zettel-host`.
+ */
+const UNSEEN_CHANGES = new Map<string, readonly ChangeTopic[]>([
+  ...[...INBOX_CHANGES].map((label): [string, ChangeTopic[]] => [label, ["inbox"]]),
+  ["utils/backup.applyPendingPartialRestore", ["customers"]],
+]);
 
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
 
@@ -118,7 +128,8 @@ export async function coreCalls(core: CallQueue, body: Record<string, unknown>, 
   const results: CallResult[] = [];
   for (const call of calls) {
     const result = await asRemoteCall(() => run(core, call));
-    if (result.ok && INBOX_CHANGES.has(`${call.module}.${call.name}`)) changes.publish(["inbox"]);
+    const unseen = UNSEEN_CHANGES.get(`${call.module}.${call.name}`);
+    if (result.ok && unseen) changes.publish(unseen);
     results.push(result);
   }
   return { status: 200, body: { results } };
