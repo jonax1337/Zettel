@@ -230,7 +230,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       limiter: new FailureLimiter(),
       now,
       log,
-      server: { name: hostname(), version },
+      server: { name: hostname(), version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       pairing,
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
