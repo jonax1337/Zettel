@@ -19,7 +19,7 @@ jobs:
   frontend:
     name: Frontend (check, vitest, build)
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -33,7 +33,18 @@ jobs:
       - name: Versions in all manifests agree
         run: node scripts/version.mjs check
       - run: pnpm check
+      # The restore tests of the server (server/src/restore-real-host.test.ts) run the real zettel-host;
+      # without it they fail in CI instead of being skipped.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Build zettel-host
+        working-directory: src-tauri
+        run: cargo build -p zettel-host --locked
       - run: pnpm test
+        env:
+          ZETTEL_HOST: ${{ github.workspace }}/src-tauri/target/debug/zettel-host
       - run: pnpm build
 
   sidecar:
