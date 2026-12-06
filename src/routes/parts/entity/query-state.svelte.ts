@@ -10,12 +10,14 @@ import { errorMessage } from "$lib/utils/error-message";
  * runs inside an `$effect`, so filters used there re-trigger the query.
  *
  * Connected to a Zettel Server, the query refreshes whenever another device
- * changed data.
+ * changed data. A refresh that fails keeps what the page shows: the next report
+ * tries again.
  */
 export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
   let data = $state(initial);
   let loading = $state(true);
   let error = $state<string | null>(null);
+  let loaded = false;
   let latestRequest = 0;
 
   async function load(showLoading: boolean) {
@@ -27,8 +29,11 @@ export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
       if (!isLatest()) return;
       data = result;
       error = null;
+      loaded = true;
     } catch (e) {
-      if (isLatest()) error = errorMessage(e);
+      if (!isLatest()) return;
+      if (showLoading || !loaded) error = errorMessage(e);
+      else console.error("Refreshing what the page shows failed", e);
     } finally {
       if (isLatest()) loading = false;
     }

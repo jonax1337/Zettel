@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createQueryState } from "./query-state.svelte";
 
 function deferred<T>() {
@@ -66,6 +66,35 @@ describe("createQueryState", () => {
     next.resolve(["alt", "neu"]);
     await refreshing;
     expect(state.data).toEqual(["alt", "neu"]);
+  });
+
+  it("keeps the data and shows no error when a refresh fails, the next report tries again", async () => {
+    let fail = false;
+    const state = createQueryState<string[]>([], async () => {
+      if (fail) throw new Error("Server nicht erreichbar");
+      return ["a"];
+    });
+    await state.reload();
+    fail = true;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await state.refresh();
+
+    expect(state.data).toEqual(["a"]);
+    expect(state.error).toBeNull();
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
+  it("shows the error of a failed refresh while there is no data yet", async () => {
+    const state = createQueryState<string[]>([], async () => {
+      throw new Error("Server nicht erreichbar");
+    });
+
+    await state.refresh();
+
+    expect(state.error).toBe("Server nicht erreichbar");
+    expect(state.loading).toBe(false);
   });
 
   it("lets a refresh supersede a reload that is still running", async () => {
