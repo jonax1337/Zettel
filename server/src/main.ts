@@ -1,8 +1,9 @@
 /**
  * `zettel-server serve --data <dir> …` runs the Zettel Server on a data directory (created if
  * missing): HTTPS with its own certificate, or plain HTTP on 127.0.0.1 behind a reverse proxy.
- * `zettel-server pair --data <dir>` prints a pairing code as QR code, `zettel-server admin --data <dir>`
- * the address of the admin page; both ask the running server. `zettel-host` defaults to the file
+ * `zettel-server pair --data <dir>` prints a pairing code as QR code, `zettel-server devices --data <dir>`
+ * the paired devices (and locks or unlocks one), `zettel-server admin --data <dir>` the address of the
+ * admin page; all ask the running server. `zettel-host` defaults to the file
  * next to the server's executable, where the release puts it.
  */
 import { dirname, join } from "node:path";
@@ -11,7 +12,7 @@ import { adminPageUrl, readAdminAccess } from "./admin";
 import { parseCommand, type ServeArgs } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
-import { formatPairing, requestPairingCode } from "./pair-command";
+import { changeDeviceLock, formatDevices, formatPairing, listDevices, requestPairingCode } from "./admin-client";
 import { startServer } from "./server";
 
 function defaultZettelHost(): string {
@@ -44,7 +45,13 @@ async function main(): Promise<void> {
   // Only asks the running server, which prepared the directory; creates nothing (no documents/ in companion mode).
   const { state } = dataDirAt(args.dataDir);
   if (args.command === "pair") console.log(formatPairing(await requestPairingCode(state, args.role)));
-  else console.log(adminPageUrl(readAdminAccess(state)));
+  else if (args.command === "devices") {
+    if (args.lock) {
+      const device = await changeDeviceLock(state, args.lock.id, args.lock.locked);
+      console.log(`${device.locked ? "Gesperrt" : "Entsperrt"}: ${device.name} (${device.id})\n`);
+    }
+    console.log(formatDevices(await listDevices(state)));
+  } else console.log(adminPageUrl(readAdminAccess(state)));
 }
 
 main().catch((e: unknown) => {
