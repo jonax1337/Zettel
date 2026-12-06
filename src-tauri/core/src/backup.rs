@@ -956,10 +956,14 @@ fn place_restored_db(pending_db: &Path, live_db: &Path) -> Result<(), String> {
     }
     let live_files = sqlite_files(live_db);
     let backup_files = sqlite_files(&live_db.with_extension("db.bak"));
-    for stale in &backup_files {
-        remove_if_present(stale).map_err(|e| format!("{}: {e}", stale.display()))?;
+    // Without a live DB (a run that stopped between moving it away and placing the restored one),
+    // the `.bak` is the only copy of the previous data: it stays.
+    if live_db.exists() {
+        for stale in &backup_files {
+            remove_if_present(stale).map_err(|e| format!("{}: {e}", stale.display()))?;
+        }
+        move_present_files(&live_files, &backup_files)?;
     }
-    move_present_files(&live_files, &backup_files)?;
 
     let placed = fs::rename(pending_db, live_db)
         .or_else(|_| fs::copy(pending_db, live_db).map(|_| ()))
@@ -2520,6 +2524,22 @@ mod tests {
 
         assert_eq!(fs::read(&backup).unwrap(), b"live");
         assert!(!with_suffix(&backup, "-wal").exists());
+    }
+
+    #[test]
+    fn placing_a_restored_db_keeps_the_backup_when_no_live_db_is_left() {
+        let dir = TempDir::new("place-db-only-bak");
+        let live = dir.path().join("zettel.db");
+        let pending = dir.path().join("pending.db");
+        let backup = live.with_extension("db.bak");
+        // A run that moved the live DB away and stopped before it placed the restored one.
+        fs::write(&backup, b"previous").unwrap();
+        fs::write(&pending, b"restored").unwrap();
+
+        place_restored_db(&pending, &live).unwrap();
+
+        assert_eq!(fs::read(&live).unwrap(), b"restored");
+        assert_eq!(fs::read(&backup).unwrap(), b"previous");
     }
 
     #[test]
