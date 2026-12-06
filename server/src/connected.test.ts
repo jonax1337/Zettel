@@ -25,10 +25,12 @@ import { addToInbox, inboxContains } from "$lib/inbox";
 import { importFilingProtocol } from "$lib/documents";
 import { parseBankStatement } from "$lib/sidecar/bank";
 import { extractEinvoiceXml, extractTextPdf, extractZugferd, importExpensePdf, importTransactionDocument } from "$lib/sidecar/extract";
+import { writeYearArchive } from "$lib/reports/year-archive";
 import { previewInvoicePdf } from "$lib/sidecar/invoice";
 import { validatePdf, validateXml } from "$lib/validator";
 import { loadProjectTimeFigures } from "$lib/db/project-overview";
 import { createCustomer, listCustomers } from "$lib/db/queries";
+import { exportPath } from "$lib/documents";
 import { runDangerAction } from "../../src/routes/settings/danger-run";
 import { version } from "../package.json";
 import { pendingHostCommands } from "./testing/pending-commands.mjs";
@@ -452,6 +454,18 @@ describe("the PDF preview of a connected app", () => {
     // Not a check that cannot fail: discarding the same draft does change what the server holds.
     await cancelInvoice(id);
     expect(serverContent()).not.toBe(before);
+  });
+
+  it("fetches a Jahresarchiv from where the host was told to write it, and the server then deletes it", async () => {
+    useCoreTransport(send);
+
+    const target = await exportPath("Jahresarchiv_2025.zip");
+    await writeYearArchive(target, 2025, new Date(), false);
+    const file = await download(target);
+
+    expect(target).toContain(join(tempDir, "daten", "cache", "archives"));
+    expect([file.status, file.bytes.toString("latin1")]).toEqual([200, "ZIP"]);
+    await vi.waitFor(() => expect(existsSync(dirname(target))).toBe(false));
   });
 
   it("is the only kind of file the app gets by a path: the server's database stays where it is", async () => {

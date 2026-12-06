@@ -167,6 +167,8 @@ function generatePdfPreview(cache, { kind, id }) {
   return { success: true, pdfPath };
 }
 
+let exportCount = 0;
+
 const ANSWERS = {
   get_documents_root: ({ documents }) => documents,
   list_inbox: ({ documents }) => listInbox(documents),
@@ -187,6 +189,12 @@ const ANSWERS = {
   validator_status: () => ({ installed: true, validator_dir: "kosit-validator", has_java: true, java_version: "17" }),
   validate_einvoice_xml: validateXml,
   validate_einvoice_pdf: reading(REPORT),
+  // Like export_target of the real host: a folder of its own in cache/archives, the one folder a device may name.
+  export_target: (ctx, { filename }) => {
+    const dir = join(ctx.data, "cache", "archives", `fake-${process.pid}-${exportCount++}`);
+    mkdirSync(dir, { recursive: true });
+    return join(dir, basename(filename));
+  },
   write_year_archive: (_ctx, { target, texts }) => (writeFileSync(target, "ZIP"), { written: texts.length, missing: [] }),
   import_expense_pdf: (ctx, { srcPath, vendorSlug }) => copyInto(ctx, srcPath, join(ctx.documents, "Eingangsrechnungen", ...(vendorSlug ? [vendorSlug] : []))),
   import_transaction_document: (ctx, { srcPath, year }) => copyInto(ctx, srcPath, join(ctx.documents, "Vorgaenge", String(year))),
