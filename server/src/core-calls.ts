@@ -12,10 +12,13 @@
 import { decode, encode, MAX_CORE_BODY_BYTES, MAX_CORE_CALLS, type CallResult } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import { badRequest } from "./api-values";
+import type { ChangeFeed } from "./changes";
 import { asRemoteCall } from "./core-host";
 import { CORE_TABLE, type CoreFunction } from "./core-table";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
+/** Calls that change the Eingang folder. It is no table, so the change feed hears of them here. */
+export const INBOX_CHANGES: ReadonlySet<string> = new Set(["inbox.addToInbox", "inbox.removeInboxFile", "inbox.setAsideInboxFile"]);
 
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
 
@@ -63,9 +66,13 @@ async function run(core: CallQueue, { fn, args }: CoreCall): Promise<CallResult>
 }
 
 /** Runs the calls one after another, in order; a call the core rejects does not stop the ones after it. */
-export async function coreCalls(core: CallQueue, body: Record<string, unknown>, serverVersion: string): Promise<Reply> {
+export async function coreCalls(core: CallQueue, body: Record<string, unknown>, serverVersion: string, changes: ChangeFeed): Promise<Reply> {
   const calls = parsedCalls(body, serverVersion);
   const results: CallResult[] = [];
-  for (const call of calls) results.push(await asRemoteCall(() => run(core, call)));
+  for (const call of calls) {
+    const result = await asRemoteCall(() => run(core, call));
+    if (result.ok && INBOX_CHANGES.has(`${call.module}.${call.name}`)) changes.publish(["inbox"]);
+    results.push(result);
+  }
   return { status: 200, body: { results } };
 }

@@ -63,6 +63,8 @@ const DESKTOP_CALLS: Record<string, ConcreteCall> = {
     path: "/api/core/calls",
     body: { version, calls: [{ module: "db/queries", name: "listCustomers", args: encode([]) }] },
   },
+  // Without a cursor the poll answers at once.
+  "GET ^\\/api\\/core\\/events$": { method: "GET", path: "/api/core/events" },
 };
 /** …and for every route of the Mobile API. Customer 1 is seeded in the role test. */
 const MOBILE_CALLS: Record<string, ConcreteCall> = {

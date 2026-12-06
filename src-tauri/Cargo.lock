@@ -7129,6 +7129,7 @@ dependencies = [
  "tauri-plugin-sql",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tokio",
  "url",
  "walkdir",
  "windows",
