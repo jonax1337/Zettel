@@ -73,15 +73,20 @@ pub fn dispatch(ctx: &Context, command: &str, payload: Value) -> Result<Value, F
     if let Some(spec) = COMMANDS.iter().find(|c| c.name == command) {
         return (spec.run)(ctx, payload);
     }
-    if let Some((_, follows)) = PENDING.iter().find(|(name, _)| *name == command) {
-        return Err(Failure::new(
-            code::NOT_AVAILABLE,
-            format!("{command} ist im Server noch nicht verfügbar (folgt in {follows})."),
-        ));
-    }
-    Err(Failure::new(
-        code::UNKNOWN_COMMAND,
-        format!("Unbekannter Host-Befehl: {command}"),
+    Err(pending_failure(PENDING, command).unwrap_or_else(|| {
+        Failure::new(
+            code::UNKNOWN_COMMAND,
+            format!("Unbekannter Host-Befehl: {command}"),
+        )
+    }))
+}
+
+/// The failure for a command that `pending` lists, or `None` for any other.
+pub(crate) fn pending_failure(pending: &[(&str, &str)], command: &str) -> Option<Failure> {
+    let (_, follows) = pending.iter().find(|(name, _)| *name == command)?;
+    Some(Failure::new(
+        code::NOT_AVAILABLE,
+        format!("{command} ist im Server noch nicht verfügbar (folgt in {follows})."),
     ))
 }
 

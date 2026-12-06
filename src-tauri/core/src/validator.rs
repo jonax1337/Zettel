@@ -648,6 +648,7 @@ mod tests {
             data_dir: root.to_path_buf(),
             config_dir: root.to_path_buf(),
             cache_dir: root.join("cache"),
+            snapshot_dir: root.to_path_buf(),
             resource_dir,
             documents: crate::Documents::Fixed(root.join("documents")),
         }

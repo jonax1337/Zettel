@@ -321,7 +321,6 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             "{ not json".to_string(),
             r#"{"id": 7, "payload": {}}"#.to_string(),
             request(8, "bogus", json!({})),
-            request(9, "snapshot_db_path", json!({})),
             request(10, "remove_inbox_file", json!({ "path": 3 })),
             request(11, "remove_inbox_file", json!({})),
             request(12, "remove_inbox_file", json!({ "path": outside })),
@@ -341,20 +340,30 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             (&Value::Null, code::INVALID_JSON),
             (&json!(7), code::INVALID_JSON),
             (&json!(8), code::UNKNOWN_COMMAND),
-            (&json!(9), code::NOT_AVAILABLE),
             (&json!(10), code::INVALID_ARGS),
             (&json!(11), code::INVALID_ARGS),
             (&json!(12), code::FAILED),
         ]
     );
-    assert!(responses[3]["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("5c"));
-    assert!(responses[6]["error"]["message"]
+    assert!(responses[5]["error"]["message"]
         .as_str()
         .unwrap()
         .starts_with("Kein Beleg im Eingangsordner"));
+}
+
+#[test]
+fn a_pending_command_is_refused_with_the_step_that_brings_it() {
+    let pending = [("backup_cloud", "5c")];
+
+    let failure = pending_failure(&pending, "backup_cloud").unwrap();
+
+    assert_eq!(failure.code, code::NOT_AVAILABLE);
+    assert!(
+        failure.message.contains("folgt in 5c"),
+        "{}",
+        failure.message
+    );
+    assert!(pending_failure(&pending, "bogus").is_none());
 }
 
 #[test]
