@@ -759,7 +759,9 @@ impl CoreClient {
             .send()
             .await
             .map_err(|e| request_error(e, &UPLOAD))?;
-        success_body(response, SHORT_BODY_BYTES, &UPLOAD).await
+        success_body(response, SHORT_BODY_BYTES, &UPLOAD)
+            .await
+            .map_err(String::from)
     }
 }
 
