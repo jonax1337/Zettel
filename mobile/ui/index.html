@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Zettel S5</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; background: #fafaf9; color: #1c1917; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  label { display: block; font-size: 13px; margin-top: 8px; color: #57534e; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 14px; border: 1px solid #d6d3d1; border-radius: 6px; }
+  button { margin: 8px 8px 0 0; padding: 10px 12px; font-size: 14px; border-radius: 6px; border: 1px solid #a8a29e; background: white; }
+  pre { white-space: pre-wrap; word-break: break-all; background: #f5f5f4; padding: 8px; border-radius: 6px; font-size: 12px; min-height: 80px; }
+</style>
+</head>
+<body>
+<h1>Zettel – Spike S5</h1>
+<label>Server <input id="url" value="https://10.0.2.2:18443" /></label>
+<label>Fingerabdruck <input id="fp" /></label>
+<label>Code <input id="code" /></label>
+<div>
+  <button id="probe">Meta (gepinnt)</button>
+  <button id="probeWrong">Meta (falscher Fingerabdruck)</button>
+  <button id="pair">Koppeln</button>
+  <button id="overview">Übersicht</button>
+</div>
+<label>Foto <input id="photo" type="file" accept="image/*" capture="environment" /></label>
+<div>
+  <button id="upload">Foto hochladen</button>
+  <button id="camera">Kamera</button>
+  <button id="gallery">Galerie</button>
+  <button id="uploadFile">Aufnahme hochladen</button>
+  <button id="saveNote">Notiz speichern</button>
+  <button id="loadNote">Notiz lesen</button>
+  <button id="keyInfo">Keystore</button>
+</div>
+<pre id="log"></pre>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const $ = (id) => document.getElementById(id);
+  const log = (label, value) => { $("log").textContent = label + ": " + (typeof value === "string" ? value : JSON.stringify(value, null, 1)) + "\n" + $("log").textContent; };
+  const run = (label, fn) => async () => { try { log(label, await fn()); } catch (e) { log(label + " FEHLER", String(e)); } };
+  const base = () => $("url").value.replace(/\/$/, "");
+  const token = async () => (await invoke("plugin:securestore|get", { key: "token" })).value;
+  $("probe").onclick = run("meta", () => invoke("request", { method: "GET", url: base() + "/api/v1/meta", fingerprint: $("fp").value }));
+  $("probeWrong").onclick = run("meta falsch", () => invoke("request", { method: "GET", url: base() + "/api/v1/meta", fingerprint: "00".repeat(32) }));
+  $("pair").onclick = run("pair", async () => {
+    const reply = await invoke("request", { method: "POST", url: base() + "/api/v1/pair", fingerprint: $("fp").value, json: { code: $("code").value, deviceName: "Emulator S5", platform: "android" } });
+    if (reply.status === 201) await invoke("plugin:securestore|set", { key: "token", value: JSON.parse(reply.body).token });
+    return { status: reply.status };
+  });
+  $("overview").onclick = run("overview", async () => invoke("request", { method: "GET", url: base() + "/api/v1/overview", fingerprint: $("fp").value, token: await token() }));
+  $("upload").onclick = run("upload", async () => {
+    const file = $("photo").files[0];
+    if (!file) throw new Error("kein Foto gewählt");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const opId = "s5-" + Date.now();
+    const reply = await invoke("upload", bytes, { headers: { "x-url": base() + "/api/v1/receipts?opId=" + opId, "x-fingerprint": $("fp").value, "x-token": await token() } });
+    return { name: file.name, type: file.type, size: bytes.length, reply };
+  });
+  let shot = null;
+  $("camera").onclick = run("kamera", async () => (shot = await invoke("plugin:capture|capture")));
+  $("gallery").onclick = run("galerie", async () => (shot = await invoke("plugin:capture|pick")));
+  $("uploadFile").onclick = run("aufnahme hochgeladen", async () => {
+    if (!shot) throw new Error("keine Aufnahme");
+    const url = base() + "/api/v1/receipts?opId=s5-" + Date.now();
+    return invoke("upload_file", { path: shot.path, url, fingerprint: $("fp").value, token: await token() });
+  });
+  $("saveNote").onclick = run("note gespeichert", () => invoke("save_note", { text: "S5 " + new Date().toISOString() }));
+  $("loadNote").onclick = run("note", () => invoke("load_note"));
+  $("keyInfo").onclick = run("keystore", () => invoke("plugin:securestore|info"));
+</script>
+</body>
+</html>
