@@ -17,8 +17,36 @@ const SOURCES = import.meta.glob<string>(["../../**/*.ts", "../../**/*.svelte", 
   eager: true,
 });
 
-/** Modules (glob keys, relative to this file) that may call the system's opener on a path: this one and the opener itself. */
-const MAY_OPEN_PATHS = ["./download.ts", "./opener.ts"];
+/** Modules (paths from the repository root) that may call the system's opener on a path: this one and the opener itself. */
+const MAY_OPEN_PATHS = ["src/lib/device/download.ts", "src/lib/device/opener.ts"];
+const THIS_FOLDER = "src/lib/device";
+const OPENER_MODULES = ["src/lib/device/opener", "@tauri-apps/plugin-opener"];
+const PATH_FUNCTIONS = ["openPath", "revealItemInDir"];
+
+function normalize(path: string): string {
+  const kept: string[] = [];
+  for (const segment of path.split("/")) {
+    if (segment === "..") kept.pop();
+    else if (segment !== "" && segment !== ".") kept.push(segment);
+  }
+  return kept.join("/");
+}
+
+/** What a module specifier names, as a path from the repository root without extension, or the package name. */
+function resolveSpecifier(from: string, specifier: string): string {
+  const path = specifier.startsWith("$lib/") ? `src/lib/${specifier.slice(5)}` : specifier.startsWith(".") ? `${from.slice(0, from.lastIndexOf("/"))}/${specifier}` : specifier;
+  return normalize(path).replace(/\.(ts|js|svelte)$/, "");
+}
+
+/** Whether `source` (the file `from`) takes the opener's path functions: named, as a namespace, re-exported or loaded dynamically. */
+export function usesOpenerOnPaths(from: string, source: string): boolean {
+  const statics = [...source.matchAll(/\b(?:import|export)\b([^;'"]*?)\bfrom\s*["']([^"']+)["']/g)].map(([, clause, specifier]) => ({ clause, specifier }));
+  const bare = [...source.matchAll(/\bimport\s*["']([^"']+)["']/g), ...source.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)].map(([, specifier]) => ({ clause: "*", specifier }));
+  return [...statics, ...bare].some(
+    ({ clause, specifier }) =>
+      OPENER_MODULES.includes(resolveSpecifier(from, specifier)) && (clause.includes("*") || PATH_FUNCTIONS.some((name) => new RegExp(`\\b${name}\\b`).test(clause))),
+  );
+}
 
 const SERVER_PDF = "/srv/zettel/documents/Rechnungen/RE-2026-0001.pdf";
 const COPY = "C:\\cache\\server-files\\1\\RE-2026-0001.pdf";
@@ -157,12 +185,38 @@ describe("connected to a server", () => {
 
 describe("a stored file", () => {
   it("is opened and shown only through this module, so that a connected app never hands the system a path of the server", () => {
-    const opener = /import\s*\{[^}]*\b(?:openPath|revealItemInDir)\b[^}]*\}\s*from\s*["'](?:\$lib\/device\/opener|\.\/opener|@tauri-apps\/plugin-opener)["']/;
     const offenders = Object.entries(SOURCES)
-      .filter(([path, source]) => opener.test(source) && !MAY_OPEN_PATHS.includes(path))
+      .map(([key, source]) => [normalize(`${THIS_FOLDER}/${key}`), source] as const)
+      .filter(([path, source]) => usesOpenerOnPaths(path, source) && !MAY_OPEN_PATHS.includes(path))
       .map(([path]) => path);
 
     expect(offenders).toEqual([]);
+  });
+
+  it("recognizes every way a module can take the opener's path functions", () => {
+    const from = "src/routes/invoice/Datei.svelte";
+    for (const source of [
+      `import { openPath } from "$lib/device/opener";`,
+      `import { openUrl, revealItemInDir as show } from "../../lib/device/opener";`,
+      `import {\n  openUrl,\n  openPath,\n} from "@tauri-apps/plugin-opener";`,
+      `import * as opener from "$lib/device/opener";`,
+      `import * as opener from "$lib/device/opener.ts";`,
+      `export { openPath } from "$lib/device/opener";`,
+      `export * from "@tauri-apps/plugin-opener";`,
+      `const { openPath } = await import("$lib/device/opener");`,
+      `import "@tauri-apps/plugin-opener";`,
+    ]) {
+      expect(usesOpenerOnPaths(from, source), source).toBe(true);
+    }
+    expect(usesOpenerOnPaths("src/lib/device/save-file.ts", `import { revealItemInDir } from "./opener";`)).toBe(true);
+    for (const source of [
+      `import { openUrl } from "$lib/device/opener";`,
+      `import { openPath } from "$lib/device/download";`,
+      `import { openPath } from "./opener";`,
+      `const text = "openPath";`,
+    ]) {
+      expect(usesOpenerOnPaths(from, source), source).toBe(false);
+    }
   });
 });
 
