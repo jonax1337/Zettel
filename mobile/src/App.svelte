@@ -1,11 +1,17 @@
 <script lang="ts">
   import Router from "svelte-spa-router";
   import { theme } from "$lib/theme.svelte";
+  import ScanOverlay from "./components/ScanOverlay.svelte";
   import TabBar from "./components/TabBar.svelte";
+  import { connection } from "./connection.svelte";
+  import Pair from "./routes/Pair.svelte";
+  import { scanner } from "./scanner.svelte";
   import { TABS } from "./tabs";
   import { matchSystemBarIcons } from "./system-bars";
 
-  const routes = Object.fromEntries(TABS.map((tab) => [tab.path, tab.page]));
+  const routes = { ...Object.fromEntries(TABS.map((tab) => [tab.path, tab.page])), "/mehr/koppeln": Pair };
+
+  void connection.load();
 
   $effect(() => matchSystemBarIcons(theme.resolved));
 </script>
@@ -16,3 +22,6 @@
   </main>
   <TabBar />
 </div>
+{#if scanner.active}
+  <ScanOverlay />
+{/if}

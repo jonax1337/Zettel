@@ -57,6 +57,7 @@ export { default as Pencil } from "./Pencil.svelte";
 export { default as Plus } from "./Plus.svelte";
 export { default as Power } from "./Power.svelte";
 export { default as PowerOff } from "./PowerOff.svelte";
+export { default as QrCode } from "./QrCode.svelte";
 export { default as RefreshCw } from "./RefreshCw.svelte";
 export { default as Repeat } from "./Repeat.svelte";
 export { default as Scale } from "./Scale.svelte";
