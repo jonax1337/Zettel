@@ -13,7 +13,7 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "lib": ["ES2023"],
-    "types": ["node"],
+    "types": ["node", "svelte"],
     "paths": {
       "$lib": ["../src/lib"],
       "$lib/*": ["../src/lib/*"]

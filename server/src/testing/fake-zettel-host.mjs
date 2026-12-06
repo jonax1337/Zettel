@@ -7,12 +7,17 @@
 // serve answers get_documents_root, list_inbox (the files directly in <documents>/Eingang) and
 // add_to_inbox (copies under a free name; without zettel-host's check of extensions) and
 // remove_inbox_file (without zettel-host's check that the file lies in the folder), exits on
-// "exit_now", and reports any other command as unknown.
+// "exit_now", and reports any other command as unknown. It also reads the files of the commands that
+// take a file picked on the desktop (extract_*, parse_bank_statement, validate_*, inbox_contains,
+// import_*) like the real ones do, or fails with "Quelldatei nicht gefunden"; with FAKE_HOST_READS=<file> set, each file it read goes
+// into that file as { command, path, size, sha256 }, and the import commands copy it
+// where the real ones do (Eingangsrechnungen/, Vorgaenge/<year>/, Steuer/<form>/<year>/).
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 
@@ -64,21 +69,66 @@ function addToInbox(documents, { paths }) {
   });
 }
 
+/** Reads a source file as the real commands do and notes what it read. */
+function readSource(ctx, path) {
+  if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`Quelldatei nicht gefunden: ${path}`);
+  const content = readFileSync(path);
+  if (process.env.FAKE_HOST_READS) appendFileSync(process.env.FAKE_HOST_READS, `${JSON.stringify({ command: ctx.command, path, size: content.length, sha256: createHash("sha256").update(content).digest("hex") })}\n`);
+}
+
+function copyInto(ctx, source, dir) {
+  readSource(ctx, source);
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, basename(source));
+  copyFileSync(source, target);
+  return target;
+}
+
+const reading = (shape) => (ctx, args) => {
+  readSource(ctx, args.pdfPath ?? args.xmlPath ?? args.path);
+  return shape;
+};
+
 const ANSWERS = {
-  get_documents_root: (documents) => documents,
-  list_inbox: listInbox,
-  add_to_inbox: addToInbox,
-  remove_inbox_file: (_documents, { path }) => rmSync(path) ?? null,
+  get_documents_root: ({ documents }) => documents,
+  list_inbox: ({ documents }) => listInbox(documents),
+  add_to_inbox: (ctx, { paths }) => {
+    for (const path of paths) readSource(ctx, path);
+    return addToInbox(ctx.documents, { paths });
+  },
+  remove_inbox_file: (_ctx, { path }) => rmSync(path) ?? null,
+  inbox_contains: (ctx, { path }) => {
+    readSource(ctx, path);
+    return dirname(path) === join(ctx.documents, "Eingang");
+  },
+  extract_zugferd: reading({ success: true, found: false }),
+  extract_text_pdf: reading({ success: true, found: false }),
+  extract_einvoice_xml: reading({ success: true, found: false }),
+  parse_bank_statement: reading({ success: true, format: "camt", bookings: [], statements: [] }),
+  validate_einvoice_xml: reading({ valid: true, scenario: null, findings: [] }),
+  validate_einvoice_pdf: reading({ valid: true, scenario: null, findings: [] }),
+  import_expense_pdf: (ctx, { srcPath, vendorSlug }) => copyInto(ctx, srcPath, join(ctx.documents, "Eingangsrechnungen", ...(vendorSlug ? [vendorSlug] : []))),
+  import_transaction_document: (ctx, { srcPath, year }) => copyInto(ctx, srcPath, join(ctx.documents, "Vorgaenge", String(year))),
+  import_filing_protocol: (ctx, { srcPath, form, year }) => {
+    const target = copyInto(ctx, srcPath, join(ctx.documents, "Steuer", form.toUpperCase(), String(year)));
+    return target.slice(ctx.documents.length + 1).replaceAll("\\", "/");
+  },
 };
 
 function serve(documents) {
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
-    const response =
-      command in ANSWERS
-        ? { id, success: true, result: ANSWERS[command](documents, payload) }
-        : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
+    let response;
+    if (!(command in ANSWERS)) {
+      response = { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
+    } else {
+      try {
+        response = { id, success: true, result: ANSWERS[command]({ documents, command }, payload) };
+      } catch (e) {
+        response = { id, success: false, error: { code: "FAILED", message: e.message } };
+      }
+    }
     process.stdout.write(`${JSON.stringify(response)}\n`);
   });
 }
