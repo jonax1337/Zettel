@@ -21,8 +21,12 @@ const moduleOf = (file: string) => file.replace(/^\/src\/lib\//, "").replace(/\.
 const CORE_FILES = new Set(CORE_MODULES.map((m) => fileOf(m)).filter((f): f is string => f !== null));
 const SEAM_FILES = new Set(CORE_SEAMS.map((m) => fileOf(m)!));
 
-/** Wiring that may import the seams without being core: the Tauri side of the driver and its installer. */
-const SEAM_INFRASTRUCTURE = new Set(["/src/lib/db/driver-tauri.ts", "/src/lib/db/use-tauri-driver.ts"]);
+/** Wiring that may import the seams without being core: the Tauri side of the driver and the data source. */
+const SEAM_INFRASTRUCTURE = new Set([
+  "/src/lib/db/driver-tauri.ts",
+  "/src/lib/db/data-source.ts",
+  "/src/lib/db/use-data-source.ts",
+]);
 
 /** Parts of the app the core must never load: they exist only in the window or on the device. */
 const FORBIDDEN_FOR_CORE = [

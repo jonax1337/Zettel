@@ -1,19 +1,19 @@
-//! Core calls of a connected desktop app (plan 5.2). `core/transport.ts` hands the calls of a tick to
-//! `core_calls`, which sends them to the paired Zettel Server and returns its results unchanged. The
-//! pairing lives in the system's key store, so the token never reaches the webview, and TLS trusts
-//! the pairing's certificate as the phone app does (`zettel-client`).
+//! Core calls of a connected desktop app (plan 5.2) and its pairing (5.3). `core/transport.ts` hands
+//! the calls of a tick to `core_calls`, which sends them to the paired Zettel Server and returns its
+//! results unchanged. The pairing lives in the system's key store, so the token never reaches the
+//! webview, and TLS trusts the pairing's certificate as the phone app does (`zettel-client`).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::redirect::Policy;
 use reqwest::{Response, StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::async_runtime::{self, Mutex};
 use tauri::{AppHandle, Runtime, State};
 use url::Url;
-use zettel_client::pairing::{normalize_fingerprint, server_address};
+use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address};
 use zettel_client::tls::{self, CertificateProblem};
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
@@ -28,8 +28,13 @@ const LIMITS: Limits = Limits {
     // Exports and a year's change log are the largest results; a larger reply is not read.
     max_reply_bytes: 256 * 1024 * 1024,
 };
-/// An error body is Zettel's short JSON; a longer one is not read, the status speaks for it.
-const ERROR_BODY_BYTES: usize = 64 * 1024;
+/// An error body is Zettel's short JSON; a longer one is not read, the status speaks for it. Pairing
+/// and the server's description are as short.
+const SHORT_BODY_BYTES: usize = 64 * 1024;
+/// Pairing and asking for the server's description are single short exchanges.
+const SHORT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The role a pairing code has to carry for the desktop app; a phone may not send core calls.
+const DESKTOP_ROLE: &str = "desktop";
 
 const NOT_PAIRED: &str = "Die Desktop-App ist mit keinem Zettel Server gekoppelt.";
 const UNREADABLE_PAIRING: &str = "Die gespeicherte Kopplung ist unlesbar. Bitte neu koppeln.";
@@ -44,9 +49,10 @@ const TOO_LARGE: &str =
     "Die Antwort des Zettel Servers ist zu groß. Die Aufrufe sind dort trotzdem gelaufen.";
 const UNEXPECTED: &str = "Der Zettel Server hat unerwartet geantwortet.";
 const NOT_SENT: &str = "Die Anfrage an den Zettel Server ließ sich nicht aufbauen.";
+const PHONE_CODE: &str = "Dieser Code ist für ein Handy. Für die Desktop-App am Server einen Code mit „zettel-server pair --role desktop“ erzeugen; das eben angelegte Handy-Gerät lässt sich dort sperren.";
 
 /// The pairing as the key store holds it.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredPairing {
     server: String,
@@ -76,6 +82,39 @@ impl Pairing {
 struct Limits {
     timeout: Duration,
     max_reply_bytes: usize,
+}
+
+/// The paired server as the settings show it; name, version and time zone are the server's answer.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    address: String,
+    name: Option<String>,
+    version: Option<String>,
+    /// The server computes day boundaries in its own time zone.
+    time_zone: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Meta {
+    name: Option<String>,
+    version: Option<String>,
+    time_zone: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairRequest<'a> {
+    code: &'a str,
+    device_name: &'a str,
+    platform: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Paired {
+    token: String,
+    role: String,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +147,53 @@ pub async fn core_calls<R: Runtime>(
     server.client(&app).await?.calls(calls).await
 }
 
+/// Pairs the app with the server of a pairing link, as a device of the role "desktop", and keeps the
+/// pairing in the key store. The next core call uses it.
+#[tauri::command]
+pub async fn pair_core_server<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, CoreServer>,
+    link: String,
+    device_name: String,
+) -> Result<ServerInfo, String> {
+    let stored = pair(&link, &device_name).await?;
+    let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
+    let service = app.config().identifier.clone();
+    off_runtime(move || store_pairing(&service, &json)).await?;
+    server.forget().await;
+    server.client(&app).await?.info().await
+}
+
+/// The paired server's address, read from the key store without asking the server; `None` when the
+/// app is not paired.
+#[tauri::command]
+pub async fn core_server_address<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+    let service = app.config().identifier.clone();
+    let pairing = off_runtime(move || stored_pairing(&service)).await?;
+    Ok(pairing.map(|pairing| pairing.server.to_string()))
+}
+
+/// Name, version and time zone of the paired server, asked with the pairing's token.
+#[tauri::command]
+pub async fn core_server_info<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, CoreServer>,
+) -> Result<ServerInfo, String> {
+    server.client(&app).await?.info().await
+}
+
+/// Removes the pairing from the key store. The server keeps the device until it is locked there.
+#[tauri::command]
+pub async fn unpair_core_server<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, CoreServer>,
+) -> Result<(), String> {
+    let service = app.config().identifier.clone();
+    off_runtime(move || remove_pairing(&service)).await?;
+    server.forget().await;
+    Ok(())
+}
+
 impl CoreServer {
     async fn client<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Arc<CoreClient>, String> {
         let mut client = self.0.lock().await;
@@ -115,41 +201,131 @@ impl CoreServer {
             return Ok(client.clone());
         }
         let service = app.config().identifier.clone();
-        // The Secret Service store talks D-Bus synchronously; it must not block the async runtime.
-        let pairing = async_runtime::spawn_blocking(move || stored_pairing(&service))
-            .await
-            .map_err(|e| e.to_string())??;
+        let pairing = off_runtime(move || stored_pairing(&service))
+            .await?
+            .ok_or_else(|| NOT_PAIRED.to_owned())?;
         let version = app.package_info().version.to_string();
         let created = Arc::new(CoreClient::new(&pairing, version, LIMITS)?);
         *client = Some(created.clone());
         Ok(created)
     }
+
+    /// Drops the client, so the next call reads the pairing again.
+    async fn forget(&self) {
+        *self.0.lock().await = None;
+    }
 }
 
-fn stored_pairing(service: &str) -> Result<Pairing, String> {
-    pairing_from(keyring::Entry::new(service, PAIRING_ENTRY).and_then(|entry| entry.get_password()))
+/// The Secret Service store talks D-Bus synchronously; it must not block the async runtime.
+async fn off_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn pairing_entry(service: &str) -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new(service, PAIRING_ENTRY)
+}
+
+fn stored_pairing(service: &str) -> Result<Option<Pairing>, String> {
+    pairing_from(pairing_entry(service).and_then(|entry| entry.get_password()))
+}
+
+fn store_pairing(service: &str, json: &str) -> Result<(), String> {
+    pairing_entry(service)
+        .and_then(|entry| entry.set_password(json))
+        .map_err(|e| key_store_error(&e))
+}
+
+fn remove_pairing(service: &str) -> Result<(), String> {
+    match pairing_entry(service).and_then(|entry| entry.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(key_store_error(&e)),
+    }
 }
 
 /// Only a missing entry means "not paired". Any other failure of the key store refuses to connect,
 /// so the token is never kept anywhere else.
-fn pairing_from(stored: keyring::Result<String>) -> Result<Pairing, String> {
+fn pairing_from(stored: keyring::Result<String>) -> Result<Option<Pairing>, String> {
     match stored {
         Ok(json) => serde_json::from_str(&json)
             .ok()
             .and_then(Pairing::checked)
+            .map(Some)
             .ok_or_else(|| UNREADABLE_PAIRING.to_owned()),
-        Err(keyring::Error::NoEntry) => Err(NOT_PAIRED.to_owned()),
+        Err(keyring::Error::NoEntry) => Ok(None),
         Err(keyring::Error::BadEncoding(_) | keyring::Error::BadDataFormat(..)) => {
             Err(UNREADABLE_PAIRING.to_owned())
         }
-        // keyring sets its store up once per process, so a store started later needs a restart.
-        Err(e) => Err(format!(
-            "Ohne den Schlüsselspeicher des Betriebssystems verbindet Zettel nicht mit einem Server (unter Linux: Secret Service, etwa GNOME Keyring oder KWallet; danach Zettel neu starten). Er meldet: {e}"
-        )),
+        Err(e) => Err(key_store_error(&e)),
     }
 }
 
+/// keyring sets its store up once per process, so a store started later needs a restart.
+fn key_store_error(error: &keyring::Error) -> String {
+    format!(
+        "Ohne den Schlüsselspeicher des Betriebssystems verbindet Zettel nicht mit einem Server (unter Linux: Secret Service, etwa GNOME Keyring oder KWallet; danach Zettel neu starten). Er meldet: {error}"
+    )
+}
+
+/// Redeems the code of a pairing link at its server. Only a code for the role "desktop" gives a
+/// pairing; the pairing to store.
+async fn pair(link: &str, device_name: &str) -> Result<StoredPairing, String> {
+    let target = parse_link(link).map_err(|e| e.to_string())?;
+    let client = http_client(target.fingerprint.as_deref(), SHORT_TIMEOUT)?;
+    let url = target
+        .server
+        .join("api/v1/pair")
+        .map_err(|_| UNEXPECTED.to_owned())?;
+    let request = PairRequest {
+        code: &target.code,
+        device_name: device_name.trim(),
+        platform: std::env::consts::OS,
+    };
+    let response = client
+        .post(url)
+        .json(&request)
+        .send()
+        .await
+        .map_err(request_error)?;
+    let status = response.status();
+    let body = body(response, SHORT_BODY_BYTES).await?;
+    if !status.is_success() {
+        // A refused code is no unknown device: the server's own message says why.
+        return Err(server_message(status, error_detail(&body)));
+    }
+    let paired: Paired = serde_json::from_slice(&body).map_err(|_| UNEXPECTED.to_owned())?;
+    if paired.role != DESKTOP_ROLE {
+        return Err(PHONE_CODE.to_owned());
+    }
+    Ok(StoredPairing {
+        server: target.server.to_string(),
+        fingerprint: target.fingerprint,
+        token: paired.token,
+    })
+}
+
+/// A client that trusts only the pinned certificate (without a fingerprint, the web PKI), never
+/// follows a redirect and never speaks plain HTTP.
+fn http_client(fingerprint: Option<&str>, timeout: Duration) -> Result<reqwest::Client, String> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = tls::client_config(fingerprint, provider)
+        .map_err(|e| format!("TLS ließ sich nicht einrichten: {e}"))?;
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(config)
+        // A redirect could carry the token or the code to plain HTTP or another host.
+        .redirect(Policy::none())
+        .https_only(true)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(timeout)
+        .build()
+        .map_err(|e| format!("Die Verbindung ließ sich nicht einrichten: {e}"))
+}
+
 pub struct CoreClient {
+    server: Url,
     calls_url: Url,
     token: String,
     version: String,
@@ -160,23 +336,13 @@ pub struct CoreClient {
 impl CoreClient {
     /// `version` is the app's: the server runs the calls only for its own version.
     fn new(pairing: &Pairing, version: String, limits: Limits) -> Result<Self, String> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = tls::client_config(pairing.fingerprint.as_deref(), provider)
-            .map_err(|e| format!("TLS ließ sich nicht einrichten: {e}"))?;
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(config)
-            // A redirect could carry the token to plain HTTP or another host.
-            .redirect(Policy::none())
-            .https_only(true)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(limits.timeout)
-            .build()
-            .map_err(|e| format!("Die Verbindung ließ sich nicht einrichten: {e}"))?;
+        let client = http_client(pairing.fingerprint.as_deref(), limits.timeout)?;
         let calls_url = pairing
             .server
             .join("api/core/calls")
             .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
         Ok(Self {
+            server: pairing.server.clone(),
             calls_url,
             token: pairing.token.clone(),
             version,
@@ -194,16 +360,44 @@ impl CoreClient {
             .send()
             .await
             .map_err(request_error)?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = body(response, ERROR_BODY_BYTES).await.unwrap_or_default();
-            return Err(refusal(status, &body));
-        }
-        let body = body(response, self.max_reply_bytes).await?;
+        let body = success_body(response, self.max_reply_bytes).await?;
         serde_json::from_slice::<Reply>(&body)
             .map(|reply| reply.results)
             .map_err(|_| UNEXPECTED.to_owned())
     }
+
+    async fn info(&self) -> Result<ServerInfo, String> {
+        let url = self
+            .server
+            .join("api/v1/meta")
+            .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
+        let response = self
+            .client
+            .get(url)
+            .bearer_auth(&self.token)
+            .timeout(SHORT_TIMEOUT)
+            .send()
+            .await
+            .map_err(request_error)?;
+        let body = success_body(response, SHORT_BODY_BYTES).await?;
+        let meta: Meta = serde_json::from_slice(&body).map_err(|_| UNEXPECTED.to_owned())?;
+        Ok(ServerInfo {
+            address: self.server.to_string(),
+            name: meta.name,
+            version: meta.version,
+            time_zone: meta.time_zone,
+        })
+    }
+}
+
+/// The body of a successful response, at most `limit` bytes; an error status becomes its message.
+async fn success_body(response: Response, limit: usize) -> Result<Vec<u8>, String> {
+    let status = response.status();
+    if !status.is_success() {
+        let body = body(response, SHORT_BODY_BYTES).await.unwrap_or_default();
+        return Err(refusal(status, &body));
+    }
+    body(response, limit).await
 }
 
 /// The body, at most `limit` bytes.
@@ -237,22 +431,30 @@ fn request_error(error: reqwest::Error) -> String {
     .to_owned()
 }
 
-/// The message of an error status: Zettel's own where the server sent one.
+/// The message of an error status to a paired device: Zettel's own where the server sent one.
 fn refusal(status: StatusCode, body: &[u8]) -> String {
-    let detail = serde_json::from_slice::<ErrorBody>(body)
-        .ok()
-        .map(|body| body.error);
-    match (status, detail) {
+    match (status, error_detail(body)) {
         (StatusCode::UNAUTHORIZED, Some(detail)) if detail.code == "DEVICE_LOCKED" => {
             LOCKED.to_owned()
         }
         (StatusCode::UNAUTHORIZED, _) => UNKNOWN_DEVICE.to_owned(),
-        (_, Some(detail)) => detail.message,
-        (_, None) => format!(
+        (status, detail) => server_message(status, detail),
+    }
+}
+
+fn error_detail(body: &[u8]) -> Option<ErrorDetail> {
+    serde_json::from_slice::<ErrorBody>(body)
+        .ok()
+        .map(|body| body.error)
+}
+
+fn server_message(status: StatusCode, detail: Option<ErrorDetail>) -> String {
+    detail.map(|detail| detail.message).unwrap_or_else(|| {
+        format!(
             "Der Zettel Server hat mit Fehler {} geantwortet.",
             status.as_u16()
-        ),
-    }
+        )
+    })
 }
 
 #[cfg(test)]
@@ -524,7 +726,7 @@ mod tests {
 
     #[test]
     fn a_long_error_body_is_not_read() {
-        let message = "x".repeat(ERROR_BODY_BYTES);
+        let message = "x".repeat(SHORT_BODY_BYTES);
         let long = json!({ "error": { "code": "BAD_REQUEST", "message": message } }).to_string();
         let (pairing, _) = serve(json_response("400 Bad Request", &long));
 
@@ -544,14 +746,13 @@ mod tests {
     #[test]
     fn only_a_missing_entry_means_not_paired() {
         let stored = r#"{"server":"https://zettel.example:8443/","fingerprint":null,"token":"t","deviceId":"d"}"#;
-        let pairing = pairing_from(Ok(stored.to_owned())).unwrap();
+        let pairing = pairing_from(Ok(stored.to_owned())).unwrap().unwrap();
         assert_eq!(pairing.server.as_str(), "https://zettel.example:8443/");
         assert_eq!(pairing.token, "t");
 
-        assert_eq!(
-            pairing_from(Err(keyring::Error::NoEntry)).err().unwrap(),
-            NOT_PAIRED
-        );
+        assert!(pairing_from(Err(keyring::Error::NoEntry))
+            .unwrap()
+            .is_none());
         for unreadable in [
             pairing_from(Ok("{".to_owned())),
             pairing_from(Err(keyring::Error::BadEncoding(vec![0xff]))),
@@ -581,6 +782,7 @@ mod tests {
             "https://zettel.example:8443",
             &fingerprint.to_uppercase(),
         )))
+        .unwrap()
         .unwrap();
         assert_eq!(pairing.fingerprint.as_deref(), Some(fingerprint));
 
@@ -615,8 +817,147 @@ mod tests {
         let pairing = stored_pairing(&service);
         entry.delete_credential().unwrap();
 
-        assert_eq!(pairing.unwrap().token, "t".repeat(64));
-        assert_eq!(stored_pairing(&service).err().unwrap(), NOT_PAIRED);
+        assert_eq!(pairing.unwrap().unwrap().token, "t".repeat(64));
+        assert!(stored_pairing(&service).unwrap().is_none());
+    }
+
+    /// Stores, reads and removes a pairing in the real key store as the commands do.
+    #[test]
+    #[ignore = "uses the system's key store"]
+    fn pairing_and_unpairing_use_the_key_store() {
+        let service = format!("digital.laux.zettel.test-pair-{}", std::process::id());
+        let stored = StoredPairing {
+            server: "https://zettel.example:8443/".to_owned(),
+            fingerprint: Some("b".repeat(64)),
+            token: "u".repeat(64),
+        };
+
+        store_pairing(&service, &serde_json::to_string(&stored).unwrap()).unwrap();
+        let read = stored_pairing(&service);
+        remove_pairing(&service).unwrap();
+
+        assert_eq!(read.unwrap().unwrap().token, "u".repeat(64));
+        assert!(stored_pairing(&service).unwrap().is_none());
+        assert_eq!(remove_pairing(&service), Ok(()));
+    }
+
+    fn link_to(pairing: &Pairing) -> String {
+        let fingerprint = pairing.fingerprint.as_deref().unwrap();
+        format!(
+            "zettel://pair?u=https%3A%2F%2F{}&c=abcd-2345&f={fingerprint}",
+            pairing.server.authority().replace(':', "%3A")
+        )
+    }
+
+    fn pair_with(link: &str, name: &str) -> Result<StoredPairing, String> {
+        async_runtime::block_on(pair(link, name))
+    }
+
+    #[test]
+    fn pairing_redeems_the_code_with_name_and_platform_and_keeps_the_token() {
+        let reply = r#"{"token":"new-token","deviceId":"d1","role":"desktop"}"#;
+        let (pairing, received) = serve(json_response("201 Created", reply));
+
+        let stored = pair_with(&link_to(&pairing), "  Büro-PC ").unwrap();
+
+        let request = received.recv().unwrap();
+        assert!(
+            request.head.starts_with("POST /api/v1/pair HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+        assert!(!request.head.contains("authorization"), "{}", request.head);
+        assert_eq!(
+            request.body,
+            json!({ "code": "ABCD2345", "deviceName": "Büro-PC", "platform": std::env::consts::OS })
+        );
+        assert_eq!(stored.token, "new-token");
+        let checked = Pairing::checked(stored).unwrap();
+        assert_eq!(checked.server, pairing.server);
+        assert_eq!(checked.fingerprint, pairing.fingerprint);
+    }
+
+    #[test]
+    fn a_code_for_a_phone_gives_no_pairing() {
+        let reply = r#"{"token":"phone-token","deviceId":"d1","role":"phone"}"#;
+        let (pairing, _) = serve(json_response("201 Created", reply));
+
+        assert_eq!(
+            pair_with(&link_to(&pairing), "Büro-PC").err().unwrap(),
+            PHONE_CODE
+        );
+    }
+
+    #[test]
+    fn a_refused_code_shows_the_message_of_the_server() {
+        let reply = r#"{"error":{"code":"PAIRING_FAILED","message":"Der Code ist ungültig, abgelaufen oder schon verwendet."}}"#;
+        let (pairing, _) = serve(json_response("401 Unauthorized", reply));
+
+        assert_eq!(
+            pair_with(&link_to(&pairing), "Büro-PC").err().unwrap(),
+            "Der Code ist ungültig, abgelaufen oder schon verwendet."
+        );
+    }
+
+    #[test]
+    fn another_certificate_gets_no_pairing_code() {
+        let (mut pairing, received) = serve(json_response("201 Created", "{}"));
+        pairing.fingerprint = Some("0".repeat(64));
+
+        assert_eq!(
+            pair_with(&link_to(&pairing), "Büro-PC").err().unwrap(),
+            NOT_PINNED
+        );
+        assert_eq!(received.recv().unwrap().head, "");
+    }
+
+    #[test]
+    fn a_link_that_is_none_is_refused_before_anything_is_sent() {
+        assert_eq!(
+            pair_with("https://zettel.example/?c=ABCD2345", "Büro-PC")
+                .err()
+                .unwrap(),
+            "Das ist kein Kopplungslink von Zettel."
+        );
+    }
+
+    #[test]
+    fn the_server_describes_itself_with_its_time_zone() {
+        let reply = r#"{"apiVersions":[1],"name":"nas","version":"9.9.9","role":"desktop","timeZone":"Europe/Berlin"}"#;
+        let (pairing, received) = serve(json_response("200 OK", reply));
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+
+        let info = async_runtime::block_on(client.info()).unwrap();
+
+        let request = received.recv().unwrap();
+        assert!(
+            request.head.starts_with("GET /api/v1/meta HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+        assert!(
+            request
+                .head
+                .contains(&format!("authorization: Bearer {TOKEN}\r\n")),
+            "{}",
+            request.head
+        );
+        assert_eq!(
+            serde_json::to_value(info).unwrap(),
+            json!({ "address": pairing.server.as_str(), "name": "nas", "version": "9.9.9", "timeZone": "Europe/Berlin" })
+        );
+    }
+
+    #[test]
+    fn a_locked_device_learns_so_when_asking_for_the_server() {
+        let reply = r#"{"error":{"code":"DEVICE_LOCKED","message":"gesperrt"}}"#;
+        let (pairing, _) = serve(json_response("401 Unauthorized", reply));
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+
+        assert_eq!(
+            async_runtime::block_on(client.info()).err().unwrap(),
+            LOCKED
+        );
     }
 
     /// Calls a running Zettel Server of this version. `ZETTEL_LIVE_URL`, `ZETTEL_LIVE_FINGERPRINT`

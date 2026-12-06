@@ -3,9 +3,11 @@
   import { push, router } from "svelte-spa-router";
   import { onMount, type Snippet } from "svelte";
   import { getCurrentWindow } from "$lib/device/window";
-  import { FlaskConical } from "$lib/brand-icons";
+  import { Database, FlaskConical } from "$lib/brand-icons";
   import { Toaster, Titlebar, CommandPalette, ConfirmDialog, toast } from "$lib/ui";
   import { isSandboxActive } from "$lib/device/data-set";
+  import { isConnected } from "$lib/core/transport";
+  import { coreServerInfo, localTimeZone, timeZoneNotice } from "$lib/device/core-server";
   import { loadSettings } from "$lib/db/queries";
   import { sealPendingInvoices } from "$lib/db/seals";
   import { runAutoBackup } from "./auto-backup-run";
@@ -18,6 +20,7 @@
   let { children }: { children?: Snippet } = $props();
 
   let sandbox = $state(false);
+  const connected = isConnected();
   let paletteOpen = $state(false);
   let onboardingOpen = $state(false);
   let windowTitle = $state("Zettel");
@@ -57,12 +60,24 @@
     }
   }
 
+  /** A connected app follows the server's day boundaries; it says so when they are not this computer's. */
+  async function checkServer() {
+    try {
+      const info = await coreServerInfo();
+      const notice = timeZoneNotice(info.timeZone, localTimeZone());
+      if (notice) toast.warning("Andere Zeitzone als dieser Rechner", notice);
+    } catch (e) {
+      toast.error("Zettel Server nicht verbunden", errorMessage(e));
+    }
+  }
+
   onMount(async () => {
+    if (connected) checkServer();
     sandbox = await isSandboxActive();
     openOnboardingOnFreshInstall();
     sealUnsealedInvoices();
-    // Sandbox data is disposable, so it is never backed up.
-    if (!sandbox) {
+    // Sandbox data is disposable, so it is never backed up; a server backs up its own data.
+    if (!sandbox && !connected) {
       runAutoBackup()
         .then((outcome) => {
           if (outcome.status === "failed") {
@@ -94,7 +109,18 @@
 
 <div class="flex flex-col h-full bg-background text-foreground">
   <Titlebar title={windowTitle}>
-    {#if sandbox}
+    {#if connected}
+      <button
+        type="button"
+        onclick={() => push("/settings/advanced")}
+        class="inline-flex h-5 items-center gap-1.5 rounded-full bg-muted px-2 text-[11px] font-bold text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
+        title="Verbunden mit einem Zettel Server – öffnet die Einstellungen dazu"
+        style="-webkit-app-region: no-drag"
+      >
+        <Database class="size-3" />
+        Server
+      </button>
+    {:else if sandbox}
       <button
         type="button"
         onclick={() => push("/settings/data")}

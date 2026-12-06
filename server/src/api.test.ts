@@ -116,7 +116,13 @@ describe("pairing", () => {
 
     const meta = await call("GET", "/api/v1/meta", { token });
 
-    expect(meta.body).toEqual({ apiVersions: [1], name: expect.any(String), version, role: "phone" });
+    expect(meta.body).toEqual({
+      apiVersions: [1],
+      name: expect.any(String),
+      version,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      role: "phone",
+    });
     expect((await call("GET", "/api/v1/meta")).body).toEqual({ apiVersions: [1] });
   });
 

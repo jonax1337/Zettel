@@ -157,6 +157,10 @@ pub fn run() {
             eric::eric_validate,
             eric::eric_send,
             core_server::core_calls,
+            core_server::pair_core_server,
+            core_server::core_server_address,
+            core_server::core_server_info,
+            core_server::unpair_core_server,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
