@@ -67,6 +67,16 @@ describe("maybeRunAutoBackup", () => {
     expect((await maybeRunAutoBackup({ nowMs, fallbackIntervalDays: 3 })).status).toBe("skipped");
   });
 
+  it("is due when the last backup lies in the future, as a clock that ran fast leaves it", async () => {
+    const nowMs = Date.UTC(2026, 11, 7, 12);
+    mocks.loadSettings.mockResolvedValue({ ...DUE, lastAutoBackupAt: nowMs / 1000 + 30 * 86_400 });
+
+    const outcome = await maybeRunAutoBackup({ nowMs });
+
+    expect(outcome.status).toBe("ran");
+    expect(mocks.saveLastAutoBackupAt).toHaveBeenCalledWith(nowMs / 1000);
+  });
+
   it("skips when auto-backup is switched off", async () => {
     mocks.loadSettings.mockResolvedValue({ ...DUE, autoBackupIntervalDays: 0 });
 

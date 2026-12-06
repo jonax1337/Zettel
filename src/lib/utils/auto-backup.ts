@@ -45,7 +45,8 @@ function skipReason(settings: Settings, now: number, fallbackIntervalDays: numbe
 
   const last = settings.lastAutoBackupAt ?? 0;
   const dueAt = last + intervalDays * SECONDS_PER_DAY;
-  if (last > 0 && now < dueAt) {
+  // A last backup in the future (a clock that ran fast, a backup from such a machine) would put off every next one.
+  if (last > 0 && last <= now && now < dueAt) {
     const hoursLeft = Math.round((dueAt - now) / SECONDS_PER_HOUR);
     return `Nächstes Auto-Backup in ~${hoursLeft} h.`;
   }
