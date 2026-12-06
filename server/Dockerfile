@@ -5,6 +5,11 @@
 # Pair from the host: docker exec <container> zettel-server pair --data /data
 FROM debian:bookworm-slim
 
+# Links the package on GHCR to the repository (visibility, and the workflow token may push to it).
+LABEL org.opencontainers.image.source="https://github.com/jonax1337/Zettel" \
+      org.opencontainers.image.description="Zettel Server" \
+      org.opencontainers.image.licenses="MIT"
+
 # ca-certificates for the ECB exchange rates zettel-host fetches.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \

@@ -1,6 +1,6 @@
 # Datenschutz / Privacy
 
-**Kurz-Fassung:** Zettel ist eine lokale Desktop-Anwendung. Sie sendet keine Telemetrie, kein Tracking, keine Analytics. Es gibt keinen Server, der Daten empfangen könnte. Daten verlassen den Rechner nur, wenn du eine Umsatzsteuer-Voranmeldung selbst an ELSTER sendest (siehe unten).
+**Kurz-Fassung:** Zettel ist eine lokale Desktop-Anwendung. Sie sendet keine Telemetrie, kein Tracking, keine Analytics, und es gibt keinen Dienst des Herstellers, der Daten empfangen könnte. Daten verlassen den Rechner nur, wenn du selbst etwas an ELSTER sendest (siehe unten) oder einen eigenen Zettel Server betreibst, mit dem deine Geräte sprechen (siehe „Zettel Server“). Wer keinen Server betreibt, hat keinen.
 
 ## Daten, die Zettel verarbeitet
 
@@ -129,9 +129,19 @@ Das kannst du selbst verifizieren — z.B. mit Wireshark/Little Snitch/`tcpdump`
 
 „Per E-Mail senden“ (Rechnungen, Angebote, Mahnungen) baut **keine** Verbindung auf: Zettel übergibt Empfänger, Betreff, Text und PDF an dein lokales Mail-Programm (Windows: Simple MAPI, macOS: Mail.app, Linux: `xdg-email`; Fallback: `mailto:`-Link plus Anzeige des PDF-Ordners). Versendet wird dort, mit den Servern und Einstellungen deines Mail-Programms. Zettel hat keine SMTP-Anbindung, speichert keine Zugangsdaten und keine Kopie der gesendeten Nachricht. In der Datenbank liegen nur die **Mail-Vorlagen** (Betreff und Text je Dokumenttyp) in den Einstellungen.
 
+## Zettel Server
+
+Den Zettel Server gibt es als eigenen Download für einen Rechner, den du selbst betreibst (PC, NAS, Server zu Hause oder gemietet). Er hält eine eigene Datenbank und einen eigenen Belegordner; mit ihm spricht die Handy-App. Betrieb und Einrichtung: [`docs/server-betrieb.md`](./docs/server-betrieb.md).
+
+- **Wo die Daten liegen:** im Datenverzeichnis, das du beim Start angibst: `zettel.db` (dieselben Inhalte wie die Datenbank der Desktop-App, siehe oben), `documents/` (Belege, auch die vom Handy fotografierten unter `documents/Eingang/`), `state/` (Zertifikat und privater Schlüssel des Servers, gekoppelte Geräte mit Name, Rolle, Plattform, Kopplungs- und letztem Kontaktzeitpunkt, Tokens nur als SHA-256-Hash, Schlüssel der Verwaltungsseite), `cache/`. Im Begleitbetrieb (Vorschau) nutzt er stattdessen Datenbank und Dokumente-Ordner der Desktop-App.
+- **Was übertragen wird:** zwischen Handy und Server die Daten, die die Handy-App anzeigt oder erfasst (Übersicht, Kunden, Rechnungen, Projekte, Zeiten, fotografierte Belege), immer über TLS. Andere Ziele hat der Server nicht: Er sendet keine Telemetrie, sucht nicht nach Updates und gibt nichts an den Hersteller.
+- **Protokoll:** Der Server schreibt je Anfrage Zeitpunkt, Methode, Pfad, Status und Dauer auf die Standardausgabe, ohne Parameter, Inhalt, Token oder Adresse des Geräts. Dazu kommen Name und Kennung eines Geräts, wenn es gekoppelt, gesperrt oder entsperrt wird, und bei einem Fehler dessen Text. Adressen hält er nur im Arbeitsspeicher, um Fehlversuche zu begrenzen; nach einem Neustart sind sie weg. Wohin die Standardausgabe geht (Terminal, systemd-Journal, Container-Log), bestimmst du.
+- **Gemieteter Server oder Hosting:** Läuft der Server bei einem Anbieter, verarbeitet dieser die Geschäftsdaten deiner Kunden in deinem Auftrag. Dafür brauchst du mit ihm einen Vertrag zur Auftragsverarbeitung (Art. 28 DSGVO). Auf einem eigenen Gerät zu Hause entfällt das.
+- **Löschen:** Ein gesperrtes Gerät verliert sofort den Zugriff. Für die Daten im Datenverzeichnis gelten dieselben Regeln wie für die Desktop-App (Abschnitte „Änderungsprotokoll und Löschung“ und „Löschung“).
+
 ## DSGVO / GDPR
 
-Da Zettel keine personenbezogenen Daten an einen Verantwortlichen außerhalb deines Geräts überträgt, ist Zettel selbst kein „Auftragsverarbeiter" im Sinne der DSGVO (Art. 28).
+Da Zettel keine personenbezogenen Daten an einen Verantwortlichen außerhalb deiner Geräte überträgt, ist Zettel selbst kein „Auftragsverarbeiter" im Sinne der DSGVO (Art. 28). Das gilt auch für den Zettel Server: Er läuft bei dir, nicht beim Hersteller. Ein Hoster, bei dem du ihn betreibst, ist dagegen Auftragsverarbeiter (siehe „Zettel Server“).
 
 **Du als Nutzer bist Verantwortlicher** für die Daten deiner Kunden und Lieferanten, die du in Zettel speicherst. Das umfasst u.a.:
 
@@ -141,7 +151,7 @@ Da Zettel keine personenbezogenen Daten an einen Verantwortlichen außerhalb dei
 
 Zettel unterstützt dich dabei durch:
 
-- **Lokale Speicherung** — keine Auftragsverarbeitungsvereinbarung mit einem Cloud-Anbieter nötig
+- **Lokale Speicherung** — keine Auftragsverarbeitungsvereinbarung mit einem Cloud-Anbieter nötig, solange du den Zettel Server, wenn überhaupt, auf eigener Hardware betreibst
 - **Verschlüsselte Backups** (AES-256-GCM + Argon2id) — siehe `src-tauri/src/crypto.rs`
 - **Restore** komplett oder nur der Kunden und **Sandbox-Modus** zum Testen ohne Risiko für die Echtdaten
 - **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, die UStVA als XML-Datei für Mein ELSTER, das Änderungsprotokoll als CSV und die XRechnung-XML
