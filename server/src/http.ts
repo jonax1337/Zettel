@@ -208,7 +208,9 @@ async function pollChanges(ctx: ApiContext, req: IncomingMessage, device: Device
   const onClose = () => gone.abort();
   req.socket.once("close", onClose);
   try {
-    return { status: 200, body: await ctx.changes.next(after, ctx.changeHoldMs, { device: device.id, gone: gone.signal }) };
+    const changes = await ctx.changes.next(after, ctx.changeHoldMs, { device: device.id, gone: gone.signal });
+    // The token was checked when the poll came in; a lock while it waited counts as well.
+    return device.locked ? deviceLocked() : { status: 200, body: changes };
   } finally {
     req.socket.off("close", onClose);
   }
@@ -216,6 +218,8 @@ async function pollChanges(ctx: ApiContext, req: IncomingMessage, device: Device
 
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */
 export const routeAccess = () => ROUTES.map(({ method, path, access }) => ({ method, path: path.source, access }));
+
+const deviceLocked = () => error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.");
 
 /** The bearer token of the request: none, or the device it belongs to (undefined for an unknown one). */
 function presentedToken(ctx: ApiContext, req: IncomingMessage): { presented: false } | { presented: true; device: Device | undefined } {
@@ -240,7 +244,7 @@ function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device |
   ctx.limiter.fail(address, ctx.now());
   return {
     reply: token.device
-      ? error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.")
+      ? deviceLocked()
       : error(401, "UNAUTHORIZED", "Das Token ist ungültig.", { "www-authenticate": "Bearer" }),
   };
 }

@@ -34,9 +34,10 @@ type Call = [module: string, name: string, args: unknown[]];
 
 /** A second computer: a desktop app of its own, sending core calls. */
 async function desktop() {
-  const { token } = await api.pairDevice("desktop");
+  const { token, id } = await api.pairDevice("desktop");
   return {
     token,
+    id,
     async calls(...calls: Call[]): Promise<unknown[]> {
       const body = { version, calls: calls.map(([module, name, args]) => ({ module, name, args: encode(args) })) };
       const reply = await api.call("POST", "/api/core/calls", { token, body });
@@ -131,6 +132,16 @@ describe("change events", () => {
     const { status, body } = await poll;
     expect(status).toBe(200);
     expect(body.topics).toEqual([]);
+  });
+
+  it("tell a device locked while its poll waited that it is locked", async () => {
+    const office = await desktop();
+    const laptop = await desktop();
+    const poll = office.poll(await cursorOf(office));
+
+    expect((await api.call("POST", `/api/v1/devices/${office.id}/lock`, { token: laptop.token })).status).toBe(200);
+
+    expect(await poll).toMatchObject({ status: 401, body: { error: { code: "DEVICE_LOCKED" } } });
   });
 
   it("are for the desktop app only", async () => {
