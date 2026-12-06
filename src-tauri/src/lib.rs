@@ -6,6 +6,7 @@ use tauri_plugin_window_state::StateFlags;
 
 mod backup;
 mod core_server;
+mod core_upload;
 mod crypto;
 mod eric;
 mod exchange;
@@ -161,6 +162,7 @@ pub fn run() {
             core_server::core_server_address,
             core_server::core_server_info,
             core_server::unpair_core_server,
+            core_upload::upload_to_server,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
