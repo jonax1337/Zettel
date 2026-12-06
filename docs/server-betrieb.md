@@ -285,7 +285,7 @@ zettel-server backup --data <Datenverzeichnis>
 zettel-server restore --data <Datenverzeichnis> --file <Backup aus dem Backup-Ordner | Pfad>
 ```
 
-`backups` listet die Dateien, `backup` legt jetzt eine als `manual-<Zeit>.zip` an. `restore` ersetzt den **ganzen Datenbestand** durch das Backup (`--file`: der Name aus `backups` oder ein Pfad; ein verschlüsseltes Backup braucht sein Passwort in der Umgebungsvariable `ZETTEL_BACKUP_PASSWORD`). Das läuft bei laufendem Server: Er hält Anfragen mit einer Meldung an (Handy und Desktop-App versuchen es später noch einmal), prüft das Backup und bringt es auf das Schema dieses Servers, sichert den jetzigen Stand als `pre-restore-<Zeit>.zip`, tauscht die Datenbank (die bisherige bleibt als `zettel.db.bak` daneben) und die Belege und nimmt dann wieder Anfragen an. Der Befehl wartet, bis der Server fertig ist, auch wenn das bei vielen Belegen dauert. Wird der Server mittendrin beendet, spielt der nächste Start das Backup fertig ein, sofern der Stand davor schon gesichert war; sonst verwirft er die Vorbereitung (steht im Protokoll), und der Datenbestand bleibt, wie er war. Scheitert das Einspielen beim Start (etwa weil ein anderes Programm `zettel.db` geöffnet hält), verwirft er die Vorbereitung ebenfalls und startet mit dem vorhandenen Datenbestand; ein späterer Start spielt das alte Backup also nicht über das, was inzwischen dazukam. Dann `restore` noch einmal aufrufen. Geräte bleiben gekoppelt, denn `state/` gehört nicht zum Backup. Ein Backup, das neuer ist als dieser Server, wird abgelehnt; dann zuerst den Server aktualisieren. Eine verbundene Desktop-App legt vor dem Löschen im Gefahrenbereich ihr Sicherheits-Backup hier als `pre-wipe-<Zeit>.zip` an (in der Liste als „andere“); gelingt das nicht, löscht sie nichts. `manual-`, `pre-restore-` und `pre-wipe-` löscht niemand für dich. Im Begleitbetrieb macht und spielt die Desktop-App die Backups, der Server nicht.
+`backups` listet die Dateien, `backup` legt jetzt eine als `manual-<Zeit>.zip` an. `restore` ersetzt den **ganzen Datenbestand** durch das Backup (`--file`: der Name aus `backups` oder ein Pfad; ein verschlüsseltes Backup braucht sein Passwort in der Umgebungsvariable `ZETTEL_BACKUP_PASSWORD`). Das läuft bei laufendem Server: Er hält Anfragen mit einer Meldung an (Handy und Desktop-App versuchen es später noch einmal), prüft das Backup und bringt es auf das Schema dieses Servers, sichert den jetzigen Stand als `pre-restore-<Zeit>.zip`, tauscht die Datenbank (die bisherige bleibt als `zettel.db.bak` daneben) und die Belege und nimmt dann wieder Anfragen an. Der Befehl wartet, bis der Server fertig ist, auch wenn das bei vielen Belegen dauert. Wird der Server mittendrin beendet, spielt der nächste Start das Backup fertig ein, sofern der Stand davor schon gesichert war; sonst verwirft er die Vorbereitung (steht im Protokoll), und der Datenbestand bleibt, wie er war. Scheitert das Einspielen beim Start (etwa weil ein anderes Programm `zettel.db` geöffnet hält), verwirft er die Vorbereitung ebenfalls und startet mit dem vorhandenen Datenbestand; ein späterer Start spielt das alte Backup also nicht über das, was inzwischen dazukam. Dann `restore` noch einmal aufrufen. Geräte bleiben gekoppelt, denn `state/` gehört nicht zum Backup. Ein Backup, das neuer ist als dieser Server, wird abgelehnt; dann zuerst den Server aktualisieren. Danach nennt `restore` das Schema des Backups, legt ein Backup, das du als Pfad angegeben hast, zusätzlich als `import-<Zeit>.zip` in den Backup-Ordner und prüft die Siegel der Rechnungen (siehe Umzug). Eine verbundene Desktop-App legt vor dem Löschen im Gefahrenbereich ihr Sicherheits-Backup hier als `pre-wipe-<Zeit>.zip` an (in der Liste als „andere“); gelingt das nicht, löscht sie nichts. `manual-`, `pre-restore-` und `pre-wipe-` löscht niemand für dich. Im Begleitbetrieb macht und spielt die Desktop-App die Backups, der Server nicht.
 
 Das Backup deckt Datenbank und Belege ab. Willst du den ganzen Server sichern, nimm das Datenverzeichnis:
 
@@ -296,6 +296,55 @@ Das Backup deckt Datenbank und Belege ab. Willst du den ganzen Server sichern, n
 - **Begleitbetrieb:** Datenbank und Belege gehören dann der Desktop-App und sind Teil von deren Backup; hier sicherst du nur `state/`.
 
 Die Aufbewahrungspflichten für Belege (siehe [`COMPLIANCE.md`](../COMPLIANCE.md)) gelten für das Datenverzeichnis wie für die Daten der Desktop-App.
+
+## Umzug
+
+Datenbestand und Belege ziehen mit einem Backup um, von der Desktop-App zum Server und zurück. Einen eigenen Weg über das Netz gibt es dafür nicht: Du trägst die ZIP-Datei selbst hinüber. Ziehe auf ein Programm desselben oder eines neueren Release um; ein Backup, dessen Datenbank neuer ist als das Programm, das es einspielt, wird abgelehnt, bevor sich etwas ändert.
+
+### Von der Desktop-App zum Server
+
+1. In der Desktop-App unter Einstellungen → Daten und Backup „Backup erstellen“. Verschlüsseln geht, das Passwort brauchst du beim Einspielen.
+2. Die ZIP-Datei auf die Maschine des Servers kopieren. Der Server liest sie mit den Rechten seines Benutzers. Im Container kopierst du sie hinein und gibst sie dem Benutzer des Servers: `docker cp umzug.zip zettel:/data/umzug.zip`, dann `docker exec -u 0 zettel chown 10001 /data/umzug.zip`.
+3. Bei laufendem Server einspielen (verschlüsselt mit dem Passwort in `ZETTEL_BACKUP_PASSWORD`):
+
+   ```
+   zettel-server restore --data <Datenverzeichnis> --file <Pfad zur ZIP-Datei>
+   ```
+
+   Im Container: `docker exec zettel zettel-server restore --data /data --file /data/umzug.zip` (verschlüsselt mit `-e ZETTEL_BACKUP_PASSWORD=…` nach `exec`). Der Server ersetzt seinen Datenbestand wie unter Backup beschrieben und sichert den bisherigen als `pre-restore-<Zeit>.zip`. Die ZIP-Datei legt er zusätzlich als `import-<Zeit>.zip` in seinen Backup-Ordner (in `backups` als „eingespielt“); die Datei, die du hinübergetragen hast, kannst du danach löschen.
+4. Die Ausgabe lesen, etwa:
+
+   ```
+   Wiederhergestellt: /data/umzug.zip
+   Im Backup-Ordner abgelegt als: import-2026-12-07_12-00-00.zip
+   Schema: Backup 52, auf 54 gebracht.
+   Der Stand davor liegt als Backup bereit: /data/documents/Backups/pre-restore-2026-12-07_12-00-00.zip
+   Integritätsprüfung: ohne Befund (48 Siegel, 48 versiegelte Rechnungen).
+   ```
+
+5. Die Desktop-App behält ihren Datenbestand. Arbeite nach dem Umzug nur noch auf einer Seite, sonst laufen die beiden Bestände auseinander.
+
+### Vom Server zur Desktop-App
+
+1. Auf dem Server `zettel-server backup --data <Datenverzeichnis>` (im Container `docker exec zettel zettel-server backup --data /data`); die Datei liegt dann als `manual-<Zeit>.zip` in `documents/Backups`. Ein automatisches Backup (`auto-…zip`) geht ebenso, wenn es frisch genug ist.
+2. Die Datei auf den Rechner der App kopieren, aus dem Container mit `docker cp zettel:/data/documents/Backups/<Datei> .`.
+3. In der Desktop-App, nicht mit dem Server verbunden: Einstellungen → Daten und Backup → „Backup auswählen…“, Umfang „Alles“, „Wiederherstellen“ und die App neu starten. Beim Start spielt sie das Backup ein und bringt es auf ihr Schema; die bisherige Datenbank bleibt als `zettel.db.bak` daneben.
+4. Danach unter Einstellungen → Daten und Backup → Integritätsprüfung „Jetzt prüfen“. Die App prüft nach dem Einspielen nicht von selbst.
+
+### Was geprüft wird
+
+- **Schema:** Vor dem Einspielen liest Zettel das Schema der Datenbank im Backup selbst, nicht nur die Angabe im Manifest. Ist es neuer als das des Programms, bleibt alles, wie es war. Ein älteres bringt der Server vor dem Austausch auf sein Schema, die App beim Start; `restore` nennt beide Stände.
+- **Siegel:** Nach dem Einspielen prüft der Server die Siegel der ausgestellten Rechnungen, dieselbe Prüfung wie „Jetzt prüfen“ in der App, und schreibt das Ergebnis in die Ausgabe und sein Protokoll (auch wenn er ein unterbrochenes Einspielen beim Start beendet). Findet sie Fehler oder kann sie nicht laufen, endet `restore` mit dem Exitcode 2; der Datenbestand ist trotzdem eingespielt, und der Stand davor liegt als `pre-restore-…zip` bereit. Der Umzug ändert keine versiegelte Angabe einer Rechnung. Ein Befund heißt also, dass das Backup schon so war; die Rechnungen, die die Prüfung nennt, siehst du dir dann in der Quelle an. „Noch nicht versiegelt“ ist ein Hinweis, kein Fehler: Solche Rechnungen versiegelt die Desktop-App bei ihrem nächsten Start.
+- **Belege:** Die Zeilen, die auf Dateien zeigen (PDFs von Rechnungen, Angeboten und Mahnungen, Belege von Ausgaben und Vorgängen, das Logo), zeigen danach auf die Kopien im Dokumente-Ordner der neuen Seite, auch wenn App und Server auf derselben Maschine laufen. Was fehlt oder auf dem Server außerhalb von `documents/` liegt, nennt der Server in der Ausgabe als „Hinweis:“; die App schreibt es nur in ihre Konsolenausgabe.
+
+### Was mitkommt
+
+- die Datenbank mit Änderungsprotokoll und Siegeln;
+- die Ordner `Rechnungen/`, `Angebote/`, `Mahnungen/`, `Eingangsrechnungen/`, `Vorgaenge/`, `Steuer/` (Übermittlungsprotokolle) und `Eingang/` (Belege, die auf das Erfassen warten);
+- das Logo, als `Logo/<Dateiname>` im Dokumente-Ordner der neuen Seite;
+- aus der Desktop-App auch PDFs außerhalb ihres Dokumente-Ordners, auf die eine Zeile zeigt (etwa von einem früheren Mandanten oder Cloud-Ordner). Der Server nimmt nur Dateien unter seinem `documents/` mit.
+
+Nicht mit kommen der Ordner `Backups/`, `state/` des Servers (Geräte, Zertifikat) und die Merker der App außerhalb der Datenbank (Update-Kanal, Suchverlauf). Die App sichert den Datenbestand, der gerade aktiv ist (Standard, Sandbox oder ein eigener Mandant); ein anderer Mandant zieht mit seinem eigenen Backup um. Ein Backup einer Version vor 0.30 bringt weder Logo noch `Eingang/` mit; seine Zeilen zeigen nur dann auf die Kopien, wenn die Datei am alten Ort fehlt.
 
 ## Aktualisieren
 
