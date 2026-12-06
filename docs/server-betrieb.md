@@ -44,7 +44,7 @@ Server und Desktop-App müssen aus demselben Release stammen, sobald sie dieselb
 zettel-server serve --data <Datenverzeichnis>
 ```
 
-Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt (außer mit `--behind-proxy`) ein eigenes TLS-Zertifikat. Er hört auf allen IPv4-Adressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token. Eine verbundene Desktop-App fragt etwa alle 25 Sekunden nach Änderungen anderer Geräte; das ist je eine Zeile `GET /api/core/events`.
+Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt (außer mit `--behind-proxy`) ein eigenes TLS-Zertifikat. Er hört auf allen IPv4-Adressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token. Eine verbundene Desktop-App fragt nach Änderungen anderer Geräte, etwa alle 25 Sekunden, solange sich nichts ändert, und bis zu einmal je Sekunde, solange sich laufend etwas ändert; das ist je eine Zeile `GET /api/core/events`.
 
 | Option | Bedeutung |
 |---|---|

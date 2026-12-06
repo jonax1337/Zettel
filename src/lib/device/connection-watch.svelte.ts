@@ -53,7 +53,13 @@ export class ConnectionWatch implements ConnectionStatus {
     return () => this.connectedListeners.delete(listener);
   }
 
-  /** A state learned without asking (the server refused the change feed): shown at once. */
+  /**
+   * A state the change feed learned (the server turned the device away), shown at once and not asked
+   * after: a probe would meet the same token check and count one more failed attempt at the server's
+   * limit, and where only the feed's path turns the device away (a proxy), probing, following again
+   * and the next refusal would chase each other at the pace of the network. Nor is it stale: the feed
+   * hands it on as the answer arrives. The user's retry asks again.
+   */
   report(state: ConnectionState): void {
     clearTimeout(this.timer);
     this.show(state);
@@ -79,9 +85,10 @@ export class ConnectionWatch implements ConnectionStatus {
     const wasConnected = this.view.state === "connected";
     this.view = state;
     this.firstAnswered();
-    if (state.state === "connected" && !wasConnected) for (const listener of [...this.connectedListeners]) listener();
     const delay = nextProbeDelay(state);
     if (delay !== null) this.timer = setTimeout(() => void this.refresh(), delay);
+    // After the timer: a listener may report a state of its own, and with it the pace of asking.
+    if (state.state === "connected" && !wasConnected) for (const listener of [...this.connectedListeners]) listener();
   }
 }
 

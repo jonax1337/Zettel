@@ -167,5 +167,16 @@ describe("ConnectionWatch", () => {
     expect(watch.view).toEqual(LOCKED);
     expect(probe).toHaveBeenCalledOnce();
   });
-});
 
+  it("keeps the state a listener reports as the link becomes usable", async () => {
+    const probe = vi.fn().mockResolvedValue(CONNECTED);
+    const watch = new ConnectionWatch(probe);
+    watch.onConnected(() => watch.report(LOCKED));
+
+    watch.start();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(watch.view).toEqual(LOCKED);
+    expect(probe).toHaveBeenCalledOnce();
+  });
+});
