@@ -86,7 +86,7 @@ zettel-server pair --data <Datenverzeichnis>
 - **Was erscheint:** ein QR-Code mit Adresse, Einmal-Code und Fingerabdruck des Zertifikats, darunter dasselbe als Text.
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
 - **Koppeln:** In der Handy-App unter Mehr → Koppeln den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
-- **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen.
+- **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen. Ein Desktop-Gerät darf auch Dateien des Dokumente- und Cache-Ordners herunterladen (PDF ansehen, mailen, Exporte); `cache/exports/` und `cache/pdf-preview/` leert der Server beim Start und Beenden.
 
 Gekoppelte Geräte anzeigen und ein verlorenes Gerät sperren (sein Token gilt dann sofort nicht mehr):
 
