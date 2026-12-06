@@ -271,6 +271,7 @@
   ],
   "documents": [
     "documentPath",
+    "exportPath",
     "importFilingProtocol"
   ],
   "exchange-rate": [

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -64,6 +64,7 @@ const DESKTOP_CALLS: Record<string, ConcreteCall> = {
     path: "/api/core/calls",
     body: { version, calls: [{ module: "db/queries", name: "listCustomers", args: encode([]) }] },
   },
+  "POST ^\\/api\\/core\\/files$": { method: "POST", path: "/api/core/files", body: { path: "some-file" } },
   // Without a cursor the poll answers at once.
   "GET ^\\/api\\/core\\/events$": { method: "GET", path: "/api/core/events" },
 };
@@ -225,6 +226,9 @@ describe("tokens", () => {
 describe("roles", () => {
   it("keeps the phone inside the Mobile API, where the desktop gets through everywhere", async () => {
     seedCustomer();
+    const document = join(dataDir, "documents", "RE-1.pdf");
+    mkdirSync(join(dataDir, "documents"), { recursive: true });
+    writeFileSync(document, "%PDF-1.7");
     const desktop = await pairDevice("desktop");
     const phone = await pairDevice("phone");
     // A fresh opId per call: the desktop repeating the phone's operation would be another device's opId.
@@ -232,7 +236,12 @@ describe("roles", () => {
       Object.values(calls).map((c) => ({
         ...c,
         path: c.path.replace("some-id", phone.id).replace("some-op", randomUUID()),
-        body: typeof c.body === "string" ? c.body.replace("some-op", randomUUID()) : c.body,
+        body:
+          typeof c.body === "string"
+            ? c.body.replace("some-op", randomUUID())
+            : c.path === "/api/core/files"
+              ? { path: document }
+              : c.body,
       }));
 
     for (const { method, path, body } of concrete(DESKTOP_CALLS)) {

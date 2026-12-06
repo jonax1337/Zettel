@@ -16,17 +16,21 @@ import type { CallResult, WireCall } from "$lib/core/codec";
 import { LOCAL_ONLY_MESSAGE, useCoreTransport, type CoreSend } from "$lib/core/transport";
 import { guardCoreSend, NOTHING_SENT, requireUsableLink, type ConnectionView } from "$lib/device/connection-state";
 import { writeDatabaseCopy } from "$lib/db/database-copy";
+import { DatabaseSync } from "node:sqlite";
 import { listYears } from "$lib/db/doc-queries";
-import { cancelInvoice, getInvoiceYears } from "$lib/db/invoices";
+import { cancelInvoice, createInvoice, getInvoiceYears } from "$lib/db/invoices";
 import { pathForCore, pickFiles, useUploadGate, type PickedFile, type UploadPurpose } from "$lib/device/upload";
 import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import { addToInbox, inboxContains } from "$lib/inbox";
 import { importFilingProtocol } from "$lib/documents";
 import { parseBankStatement } from "$lib/sidecar/bank";
 import { extractEinvoiceXml, extractTextPdf, extractZugferd, importExpensePdf, importTransactionDocument } from "$lib/sidecar/extract";
+import { writeYearArchive } from "$lib/reports/year-archive";
+import { previewInvoicePdf } from "$lib/sidecar/invoice";
 import { validatePdf, validateXml } from "$lib/validator";
 import { loadProjectTimeFigures } from "$lib/db/project-overview";
 import { createCustomer, listCustomers } from "$lib/db/queries";
+import { exportPath } from "$lib/documents";
 import { runDangerAction } from "../../src/routes/settings/danger-run";
 import { version } from "../package.json";
 import { pendingHostCommands } from "./testing/pending-commands.mjs";
@@ -387,5 +391,86 @@ describe("a connected desktop app whose link to the server is not usable", () =>
     await createCustomer(customer("Wieder da GmbH"));
 
     expect((await listCustomers()).map((c) => c.name)).toContain("Wieder da GmbH");
+  });
+});
+
+/** What the server holds: every row of every table of its database, and the files below its data directory. */
+function serverContent(): string {
+  const db = new DatabaseSync(join(tempDir, "daten", "zettel.db"), { readOnly: true });
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[];
+    const rows = tables.map(({ name }) => [name, db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all()]);
+    const files = (readdirSync(join(tempDir, "daten", "documents"), { recursive: true }) as string[]).sort();
+    return JSON.stringify([rows, files], (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+  } finally {
+    db.close();
+  }
+}
+
+/** What the app's Rust command does: asks for the file by the path the core returned. */
+async function download(path: string): Promise<{ status: number; bytes: Buffer }> {
+  const res = await fetch(`http://127.0.0.1:${access.port}/api/core/files`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${access.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+}
+
+describe("the PDF preview of a connected app", () => {
+  const ISSUE_DATE = 1_750_000_000;
+
+  it("comes down from the server by the path the core returned, and the preview changes nothing there", async () => {
+    const seed = new DatabaseSync(join(tempDir, "daten", "zettel.db"));
+    seed.exec(`
+      INSERT OR IGNORE INTO settings (id) VALUES (1);
+      UPDATE settings SET company_name = 'Muster GmbH', street = 'Hauptstr. 1', postal_code = '10115', city = 'Berlin', tax_number = '12/345/67890', is_kleinunternehmer = 0 WHERE id = 1;
+    `);
+    seed.close();
+    useCoreTransport(send);
+    const customerId = await createCustomer(customer("Vorschau GmbH"));
+    const id = await createInvoice({
+      customerId,
+      issueDate: ISSUE_DATE,
+      deliveryDate: null,
+      dueDate: ISSUE_DATE,
+      notes: null,
+      paymentTerms: null,
+      reverseChargeType: "none",
+      supplyKind: "services",
+      items: [{ description: "Beratung", quantity: 1, unit: "h", unitPrice: 10_000, vatRate: 19 }],
+    });
+    const before = serverContent();
+
+    const response = await previewInvoicePdf(id);
+
+    expect(response).toMatchObject({ success: true, pdfPath: expect.stringMatching(/Vorschau-Rechnung-\d+\.pdf$/) });
+    const { pdfPath } = response as { pdfPath: string };
+    const file = await download(pdfPath);
+    expect(file.status).toBe(200);
+    expect(file.bytes.toString("latin1")).toBe("%PDF-1.7\n\u0000\u00ff Vorschau\n");
+    expect(serverContent()).toBe(before);
+
+    // Not a check that cannot fail: discarding the same draft does change what the server holds.
+    await cancelInvoice(id);
+    expect(serverContent()).not.toBe(before);
+  });
+
+  it("fetches a Jahresarchiv from where the host was told to write it, and the server then deletes it", async () => {
+    useCoreTransport(send);
+
+    const target = await exportPath("Jahresarchiv_2025.zip");
+    await writeYearArchive(target, 2025, new Date(), false);
+    const file = await download(target);
+
+    expect(target).toContain(join(tempDir, "daten", "cache", "archives"));
+    expect([file.status, file.bytes.toString("latin1")]).toEqual([200, "ZIP"]);
+    await vi.waitFor(() => expect(existsSync(dirname(target))).toBe(false));
+  });
+
+  it("is the only kind of file the app gets by a path: the server's database stays where it is", async () => {
+    const refused = await download(join(tempDir, "daten", "zettel.db"));
+
+    expect(refused.status).toBe(403);
   });
 });

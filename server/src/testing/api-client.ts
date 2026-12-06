@@ -17,7 +17,10 @@ export function apiClient(server: () => RunningServer, stateDir: () => string) {
       },
       body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
     });
-    return { status: res.status, headers: res.headers, body: (await res.json()) as Record<string, any> };
+    // A downloaded file is no JSON; its bytes are read and dropped, the tests that care fetch it themselves.
+    const isJson = res.headers.get("content-type")?.includes("json") ?? false;
+    const parsed = isJson ? await res.json() : (await res.arrayBuffer(), {});
+    return { status: res.status, headers: res.headers, body: parsed as Record<string, any> };
   }
 
   async function admin(method: string, path: string, body?: unknown) {

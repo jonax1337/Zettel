@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { openPath, revealItemInDir } from "$lib/device/opener";
+  import { openStoredFile, revealStoredFile } from "$lib/device/download";
   import { Badge, Button } from "$lib/ui";
   import { formatDateTime } from "$lib/utils/date";
   import { FileText, FolderOpen } from "$lib/brand-icons";
@@ -30,10 +30,10 @@
           {/if}
         </div>
       </div>
-      <Button size="sm" variant="outline" onclick={() => openPath(v.path)}>Öffnen</Button>
+      <Button size="sm" variant="outline" onclick={() => openStoredFile(v.path)}>Öffnen</Button>
       <button
         type="button"
-        onclick={() => revealItemInDir(v.path)}
+        onclick={() => revealStoredFile(v.path)}
         class="inline-flex size-[30px] shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-surface-strong hover:text-foreground"
         title="Im Ordner zeigen"
         aria-label="Im Ordner zeigen"

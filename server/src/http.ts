@@ -1,16 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
 import type { ChangeFeed } from "./changes";
 import { coreCalls } from "./core-calls";
+import { coreFile } from "./core-files";
 import { uploadDesktopFile, type DesktopUploads } from "./desktop-upload";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
 import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
-import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
+import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
@@ -176,6 +178,13 @@ const ROUTES: Route[] = [
       ctx.companion ? companionMode() : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version, ctx.changes),
   },
   {
+    // POST, so that the path of a document is not part of the URL the server logs.
+    method: "POST",
+    path: /^\/api\/core\/files$/,
+    access: DESKTOP,
+    handle: async ({ ctx, req }) => (ctx.companion ? companionMode() : coreFile(await readJson(req))),
+  },
+  {
     method: "GET",
     path: /^\/api\/core\/events$/,
     access: DESKTOP,
@@ -292,14 +301,48 @@ function requestUrl(target: string | undefined): URL | null {
 
 export const requestPath = (target: string | undefined): string | null => requestUrl(target)?.pathname ?? null;
 
-export function send(res: ServerResponse, reply: Reply): void {
+export function send(res: ServerResponse, reply: Reply, fileIdleMs = FILE_IDLE_TIMEOUT_MS): void {
+  const { file } = reply;
   res.writeHead(reply.status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
+    ...(file ? { "content-length": String(file.size) } : {}),
     ...reply.headers,
   });
-  res.end(JSON.stringify(reply.body));
+  if (file) sendFile(res, file, fileIdleMs);
+  else res.end(JSON.stringify(reply.body));
+}
+
+/** A file transfer that moves no byte for this long is cut: a client that stopped reading must not hold the handle for good. */
+const FILE_IDLE_TIMEOUT_MS = 60_000;
+
+/**
+ * Streams exactly the bytes the handle reported. A file that changes meanwhile never grows the response,
+ * and one that shrinks breaks the connection instead of ending a response that promised more: the app
+ * must see a failed download, not a short file.
+ */
+function sendFile(res: ServerResponse, { handle, size, afterSent }: ReplyFile, idleMs: number): void {
+  const finished = () => void afterSent?.().catch(() => {});
+  const sent = () =>
+    res.end(() => {
+      res.setTimeout(0);
+      finished();
+    });
+  res.setTimeout(idleMs, () => {
+    res.destroy();
+    finished();
+  });
+  if (size === 0) {
+    void handle.close().then(sent, () => res.destroy());
+    return;
+  }
+  const stream = handle.createReadStream({ start: 0, end: size - 1 });
+  // `end: false`: the response is ended only once the byte count is known to be right.
+  pipeline(stream, res, { end: false }).then(
+    () => (stream.bytesRead === size ? sent() : res.destroy()),
+    () => res.destroy(),
+  );
 }
 
 const BUSY_RETRY_SECONDS = 2;

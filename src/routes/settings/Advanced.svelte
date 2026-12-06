@@ -5,7 +5,7 @@
   import DangerSection from "./DangerSection.svelte";
   import ServerSection from "./ServerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
-  import { discardPdfPreviews as discardPreviewFiles } from "$lib/sidecar/pdf-preview";
+  import { discardCachedFiles } from "./discard-files";
   import { isSandboxActive } from "$lib/device/data-set";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
   import { WIPEABLE_TABLE_LABELS, type WipeableTable } from "$lib/db/danger";
@@ -55,10 +55,13 @@
     selectedTables = next;
   }
 
-  /** Draft PDFs of the wiped invoices and offers should not stay in the cache folder; a file a viewer still holds goes at the next start. */
+  /**
+   * Draft PDFs of the wiped invoices and offers should not stay in the cache folder, and neither should
+   * what a connected app downloaded from the server; a file a viewer still holds goes at the next start.
+   */
   async function discardPdfPreviews() {
     try {
-      await discardPreviewFiles();
+      await discardCachedFiles();
     } catch (e) {
       toast.warning("Vorschau-Dateien konnten nicht entfernt werden", errorMessage(e));
     }

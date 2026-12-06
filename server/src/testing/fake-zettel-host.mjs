@@ -7,7 +7,8 @@
 // "stale" leaves out the newest one, "fail" fails as zettel-host does (message on stderr, exit 1).
 // serve answers get_documents_root, list_inbox (the files directly in <documents>/Eingang) and
 // add_to_inbox (copies under a free name; without zettel-host's check of extensions) and
-// remove_inbox_file (without zettel-host's check that the file lies in the folder), exits on
+// remove_inbox_file (without zettel-host's check that the file lies in the folder),
+// generate_pdf_preview (writes a stand-in PDF to <data>/cache/pdf-preview/Vorschau-<Art>-<id>.pdf), exits on
 // "exit_now", and reports any other command as unknown. It also reads the files of the commands that
 // take a file picked on the desktop (extract_*, parse_bank_statement, validate_*, inbox_contains,
 // import_*) like the real ones do, or fails with "Quelldatei nicht gefunden"; with FAKE_HOST_READS=<file> set, each file it read goes
@@ -155,6 +156,19 @@ async function validateXml(ctx, { xmlPath }) {
   return REPORT;
 }
 
+// What a preview file holds; the tests of the download compare against it.
+const PREVIEW_PDF = "%PDF-1.7\n\u0000\u00ff Vorschau\n";
+
+function generatePdfPreview(cache, { kind, id }) {
+  const dir = join(cache, "pdf-preview");
+  mkdirSync(dir, { recursive: true });
+  const pdfPath = join(dir, `Vorschau-${kind === "offer" ? "Angebot" : "Rechnung"}-${id}.pdf`);
+  writeFileSync(pdfPath, PREVIEW_PDF, "latin1");
+  return { success: true, pdfPath };
+}
+
+let exportCount = 0;
+
 const ANSWERS = {
   get_documents_root: ({ documents }) => documents,
   list_inbox: ({ documents }) => listInbox(documents),
@@ -163,6 +177,7 @@ const ANSWERS = {
     return addToInbox(ctx.documents, { paths });
   },
   remove_inbox_file: (_ctx, { path }) => rmSync(path) ?? null,
+  generate_pdf_preview: (ctx, payload) => generatePdfPreview(join(ctx.data, "cache"), payload),
   inbox_contains: (ctx, { path }) => {
     readSource(ctx, path);
     return dirname(path) === join(ctx.documents, "Eingang");
@@ -174,6 +189,12 @@ const ANSWERS = {
   validator_status: () => ({ installed: true, validator_dir: "kosit-validator", has_java: true, java_version: "17" }),
   validate_einvoice_xml: validateXml,
   validate_einvoice_pdf: reading(REPORT),
+  // Like export_target of the real host: a folder of its own in cache/archives, the one folder a device may name.
+  export_target: (ctx, { filename }) => {
+    const dir = join(ctx.data, "cache", "archives", `fake-${process.pid}-${exportCount++}`);
+    mkdirSync(dir, { recursive: true });
+    return join(dir, basename(filename));
+  },
   write_year_archive: (_ctx, { target, texts }) => (writeFileSync(target, "ZIP"), { written: texts.length, missing: [] }),
   import_expense_pdf: (ctx, { srcPath, vendorSlug }) => copyInto(ctx, srcPath, join(ctx.documents, "Eingangsrechnungen", ...(vendorSlug ? [vendorSlug] : []))),
   import_transaction_document: (ctx, { srcPath, year }) => copyInto(ctx, srcPath, join(ctx.documents, "Vorgaenge", String(year))),

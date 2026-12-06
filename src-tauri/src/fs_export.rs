@@ -114,6 +114,13 @@ pub async fn discard_pdf_previews(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Where an export for a connected app is written; the server's host offers the same command
+/// (`zettel_core::files::export_target`).
+#[tauri::command]
+pub async fn export_target(app: AppHandle, filename: String) -> Result<String, String> {
+    files::export_target(&context(&app)?, &filename).map(|path| path.to_string_lossy().into_owned())
+}
+
 /// Opens a preview with the system's PDF viewer. The opener plugin's own command only
 /// reaches the documents folders, so this one opens previews and nothing else.
 #[tauri::command]

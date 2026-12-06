@@ -141,7 +141,7 @@ const below = (parent: string, path: string) => {
 /** A `.` or `..` segment: the text could name one folder and the file system, after a link, another. */
 const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
 /** Device names of Win32, also with an extension (`nul.pdf`). */
-export const WIN32_DEVICE = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
+export const WIN32_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
 
 /**
  * Text that Win32 opens as something other than what Node checks: Node passes names as they are, Win32
@@ -156,18 +156,21 @@ export function isWin32Ambiguous(path: string): boolean {
 
 const hasWin32Segment = (path: string) => path.split(/[\\/]/).some((segment) => /[. ]$/.test(segment) || WIN32_DEVICE.test(segment));
 
-function isInside(path: string, roots: Root[]): boolean {
-  if (!isAbsolute(path) || DOT_SEGMENT.test(path) || (process.platform === "win32" && isWin32Ambiguous(path))) return false;
+/** The real path of `path` when it lies inside one of the roots (a file still to be written included); null otherwise. */
+function realPathInside(path: string, roots: Root[]): string | null {
+  if (!isAbsolute(path) || DOT_SEGMENT.test(path) || (process.platform === "win32" && isWin32Ambiguous(path))) return null;
   // The text first: a path that names no folder of the data set never reaches the file system.
   const resolved = resolve(path);
-  if (!roots.some((r) => below(r.given, resolved) || below(r.real, resolved))) return false;
+  if (!roots.some((r) => below(r.given, resolved) || below(r.real, resolved))) return null;
   try {
     const real = realPath(resolved);
-    return roots.some((r) => below(r.real, real) && !r.except?.some((folder) => below(folder.real, real)));
+    return roots.some((r) => below(r.real, real) && !r.except?.some((folder) => below(folder.real, real))) ? real : null;
   } catch {
-    return false;
+    return null;
   }
 }
+
+const isInside = (path: string, roots: Root[]): boolean => realPathInside(path, roots) !== null;
 
 /**
  * A stored path as the data set keeps it, absolute or relative, with plain text: no empty path, no `.` or
@@ -380,6 +383,26 @@ export const host: typeof desktopHost = {
     }
   },
 };
+
+/**
+ * The real path of a file a connected desktop app may read: inside the documents or the cache, like
+ * its host paths, never the phones' uploads or the server's state. Null for any other path.
+ */
+export function remoteFilePath(path: string): string | null {
+  return connected ? realPathInside(path, connected.remote) : null;
+}
+
+/** Whether the core is connected to a running `zettel-host` and so knows the folders of the data set. */
+export const hostConnected = (): boolean => connected !== null;
+
+/**
+ * The folder of an export (`<cache>/archives/<folder>`: `export_target` of zettel-host, `core/src/files.rs`,
+ * puts each export into a folder of its own in the one folder a device may name as a target) when `real`
+ * is the file of one; null for any other file.
+ */
+export function exportFolderOf(real: string): string | null {
+  return connected && dirname(dirname(real)) === connected.archives[0].real ? dirname(real) : null;
+}
 
 /** The host is the server's own machine, so its paths join as Node joins them. */
 export const joinHostPath = (...paths: string[]): Promise<string> => Promise.resolve(join(...paths));
