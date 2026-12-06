@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { decode, encode, MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import { version } from "../package.json";
+import type { CallQueue } from "$lib/db/driver-node";
+import { coreCalls, READ_CALLS } from "./core-calls";
+import { CORE_TABLE } from "./core-table";
 import { LOOPBACK } from "./server";
 import { useServerWithPhone } from "./testing/server-fixture";
 
@@ -147,5 +150,44 @@ describe("core calls", () => {
       req.write("{");
     });
     expect(status).toBe(413);
+  });
+});
+
+describe("the queue a core call runs in", () => {
+  const spyQueue = () => {
+    const used: string[] = [];
+    const runner = (kind: string) => async () => (used.push(kind), encodedNothing);
+    const queue: CallQueue = { write: runner("write"), read: runner("read") };
+    return { queue, used };
+  };
+  const encodedNothing = encode(null);
+  const requestOf = (calls: Call[]) => body(calls) as Record<string, unknown>;
+
+  it.each<[string, Call]>([
+    ["the validator's status", ["validator", "getValidatorStatus", []]],
+    ["the validation of a PDF", ["validator", "validatePdf", ["a.pdf"]]],
+    ["the validation of an XML", ["validator", "validateXml", ["a.xml"]]],
+    ["the Jahresarchiv", ["reports/year-archive", "writeYearArchive", ["archiv.zip", 2025, new Date(0), false]]],
+  ])("is read for %s, so the long run holds no write lock", async (_, call) => {
+    const { queue, used } = spyQueue();
+
+    await coreCalls(queue, requestOf([call]), version);
+
+    expect(used).toEqual(["read"]);
+  });
+
+  it("is write for every other call", async () => {
+    const { queue, used } = spyQueue();
+
+    await coreCalls(queue, requestOf([["db/queries", "createCustomer", [customer("Beta KG")]]]), version);
+
+    expect(used).toEqual(["write"]);
+  });
+
+  it("names only calls that exist", () => {
+    for (const key of READ_CALLS) {
+      const [module, name] = key.split(".");
+      expect(CORE_TABLE.get(module)?.has(name), key).toBe(true);
+    }
   });
 });

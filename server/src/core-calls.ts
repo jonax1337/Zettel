@@ -19,6 +19,21 @@ import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./re
 
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
 
+/**
+ * Calls that take long and write nothing to the database (the validator's JVM takes 8 to 9 seconds, the
+ * Jahresarchiv packs every file of a year): they run in `read`, so the write lock stays free for the desktop app
+ * and the CLI on the same file instead of failing them with "database is locked" after five seconds. `read` runs
+ * with `query_only`, so a call that starts to write fails instead of writing unprotected.
+ */
+export const READ_CALLS: ReadonlySet<string> = new Set([
+  "validator.getValidatorStatus",
+  "validator.validatePdf",
+  "validator.validateXml",
+  "reports/year-archive.writeYearArchive",
+]);
+
+const callKey = ({ module, name }: CoreCall) => `${module}.${name}`;
+
 function decodedArgs(text: unknown, label: string): never[] {
   let args: unknown;
   try {
@@ -54,9 +69,11 @@ function parsedCalls(body: Record<string, unknown>, serverVersion: string): Core
 }
 
 /** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */
-async function run(core: CallQueue, { fn, args }: CoreCall): Promise<CallResult> {
+async function run(core: CallQueue, call: CoreCall): Promise<CallResult> {
+  const { fn, args } = call;
+  const runner = READ_CALLS.has(callKey(call)) ? core.read : core.write;
   try {
-    return { ok: true, value: await core.write(async () => encode(await fn(...args))) };
+    return { ok: true, value: await runner(async () => encode(await fn(...args))) };
   } catch (e) {
     return { ok: false, message: isDatabaseBusy(e) ? BUSY_MESSAGE : e instanceof Error ? e.message : String(e) };
   }
