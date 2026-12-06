@@ -14,6 +14,7 @@ import {
   HOST_NAME_ARGS,
   HOST_PATH_ARGS,
   HOST_READING_DOCUMENT_COMMANDS,
+  HOST_STORED_PATH_ARGS,
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
   host,
@@ -46,7 +47,7 @@ const outside = /nicht im Datenbestand/;
 
 describe("host arguments on the server", () => {
   it("are each classified as a path, a file name or a value, and nothing else is taken", () => {
-    const classified = [...HOST_PATH_ARGS, ...HOST_NAME_ARGS, ...HOST_VALUE_ARGS, ...HOST_DOCUMENT_ARGS];
+    const classified = [...HOST_PATH_ARGS, ...HOST_STORED_PATH_ARGS, ...HOST_NAME_ARGS, ...HOST_VALUE_ARGS, ...HOST_DOCUMENT_ARGS];
     const all = new Set(hostCommands.commands.flatMap((command) => command.args));
 
     expect([...all].filter((name) => !classified.includes(name))).toEqual([]);
@@ -134,6 +135,25 @@ describe("host arguments on the server", () => {
     expect(checkedPayload({ path: inside, previous: join(base, "state", "devices.json") }, roots)).toEqual({ path: inside, previous: null });
     expect(checkedPayload({ path: inside, previous: "" }, roots)).toEqual({ path: inside, previous: null });
     expect(checkedPayload({ path: inside, previous: inside }, roots)).toEqual({ path: inside, previous: inside });
+  });
+
+  it("take the stored paths of a Jahresarchiv relative to the documents folder, or absolute inside the data set", () => {
+    const stored = ["Steuer/UStVA/2025/Protokoll.pdf", "Eingangsrechnungen/Acme/Beleg 1.pdf", join(documents, "Rechnungen", "RE-1.pdf")];
+
+    expect(refusedArgument("files", stored, roots)).toBeNull();
+    expect(refusedArgument("files", [], roots)).toBeNull();
+  });
+
+  it("refuse a stored path that is absolute outside the data set, empty, has a . or .. segment or is no text", () => {
+    const refused = [join(base, "state", "devices.json"), join(base, "zettel.db"), "", "../state/devices.json", "Steuer/../../state/devices.json", "./a.pdf", "Steuer/.", 7];
+
+    for (const path of refused) expect(refusedArgument("files", ["Steuer/ok.pdf", path], roots), String(path)).toMatch(outside);
+  });
+
+  it.runIf(process.platform === "win32")("refuse a relative stored path that Win32 opens as something else", () => {
+    for (const path of ["Steuer/NUL", "Steuer\\aux.pdf", "Steuer./a.pdf", "Steuer /a.pdf", "a.pdf:versteckt", "C:a.pdf"]) {
+      expect(refusedArgument("files", [path], roots), path).toMatch(outside);
+    }
   });
 
   it("take a bare file name only", () => {
@@ -315,6 +335,32 @@ describe("host.call on the server", () => {
 
     for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Unbekanntes Pfadfeld/);
     expect(forwarded).not.toHaveBeenCalled();
+  });
+
+  it("checks the files the validator and the Jahresarchiv name before zettel-host sees them", async () => {
+    const inside = join(documents, "Rechnungen", "RE-1.xml");
+    const state = join(base, "state", "devices.json");
+    const refused = [
+      host.call("validate_einvoice_xml", { xmlPath: state }),
+      host.call("validate_einvoice_pdf", { pdfPath: join(documents, "..", "zettel.db") }),
+      host.call("validate_einvoice_xml", { xmlPath: "Rechnungen/RE-1.xml" }),
+      host.call("write_year_archive", { target: join(base, "archiv.zip"), texts: [], files: [] }),
+      host.call("write_year_archive", { target: join(documents, "archiv.zip"), texts: [], files: [state] }),
+    ];
+
+    for (const call of refused) await expect(call).rejects.toThrow(outside);
+    expect(forwarded).not.toHaveBeenCalled();
+
+    await host.call("validate_einvoice_xml", { xmlPath: inside });
+    expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside });
+  });
+
+  it("sends the stored paths of a Jahresarchiv as they are, relative ones included", async () => {
+    const archive = { target: join(base, "cache", "Jahresarchiv.zip"), texts: [{ name: "Inhalt.txt", content: "x" }], files: ["Steuer/UStVA/2025/Protokoll.pdf", join(documents, "Rechnungen", "RE-1.pdf")] };
+
+    await host.call("write_year_archive", archive);
+
+    expect(forwarded.mock.calls).toEqual([["write_year_archive", archive]]);
   });
 
   it("refuses a document on a command it does not know as one, before anything is sent", () => {

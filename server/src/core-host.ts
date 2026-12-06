@@ -14,8 +14,15 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { host as desktopHost } from "$lib/host";
 import type { HostProcess } from "./zettel-host";
 
-/** Arguments that name a file or folder of the server. `core-host.test.ts` checks the three lists against `host-commands.json`. */
-export const HOST_PATH_ARGS: ReadonlySet<string> = new Set(["archived", "files", "path", "paths", "pdfPath", "previous", "snapshotPath", "sourceZip", "srcPath", "target", "targetZip", "xmlPath"]);
+/** Arguments that name a file or folder of the server. `core-host.test.ts` checks the lists against `host-commands.json`. */
+export const HOST_PATH_ARGS: ReadonlySet<string> = new Set(["archived", "path", "paths", "pdfPath", "previous", "snapshotPath", "sourceZip", "srcPath", "target", "targetZip", "xmlPath"]);
+/**
+ * Arguments that hold paths as the data set stored them: the Belege and filing protocols of a Jahresarchiv,
+ * absolute or relative to the documents folder. A relative one is no path of the caller's machine, so it
+ * passes as long as its text is plain; `zettel-host` resolves it against the documents folder and takes only
+ * a file whose real path lies below it, listing every other as missing instead of reading it.
+ */
+export const HOST_STORED_PATH_ARGS: ReadonlySet<string> = new Set(["files"]);
 /** Path arguments that may be left out: one outside the data set is dropped, not refused. */
 export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
@@ -110,11 +117,10 @@ const WIN32_DEVICE = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?
  */
 export function isWin32Ambiguous(path: string): boolean {
   if (!/^[a-z]:[\\/]/i.test(path) || path.includes(":", 2)) return true;
-  return path
-    .slice(3)
-    .split(/[\\/]/)
-    .some((segment) => /[. ]$/.test(segment) || WIN32_DEVICE.test(segment));
+  return hasWin32Segment(path.slice(3));
 }
+
+const hasWin32Segment = (path: string) => path.split(/[\\/]/).some((segment) => /[. ]$/.test(segment) || WIN32_DEVICE.test(segment));
 
 function isInside(path: string, roots: Root[]): boolean {
   if (!isAbsolute(path) || DOT_SEGMENT.test(path) || (process.platform === "win32" && isWin32Ambiguous(path))) return false;
@@ -129,15 +135,25 @@ function isInside(path: string, roots: Root[]): boolean {
   }
 }
 
+/**
+ * A stored path as the data set keeps it: absolute and inside the data set, or relative with plain text:
+ * no empty path, no `.` or `..` segment, and on Windows no name that Win32 opens as something else.
+ */
+function isStoredPath(path: string, roots: Root[]): boolean {
+  if (isAbsolute(path)) return isInside(path, roots);
+  return path !== "" && !DOT_SEGMENT.test(path) && !(process.platform === "win32" && (path.includes(":") || hasWin32Segment(path)));
+}
+
 const isBareName = (name: string) => name !== "." && name !== ".." && /^[^\\/:]+$/.test(name);
 
 /** The message for an argument a caller may not pass; null when it is fine. */
 export function refusedArgument(name: string, value: unknown, roots: Root[]): string | null {
   // An optional path is never refused; `checkedPayload` leaves it out when it lies outside.
   if (HOST_VALUE_ARGS.has(name) || HOST_DOCUMENT_ARGS.has(name) || HOST_OPTIONAL_PATH_ARGS.has(name) || value === null || value === undefined) return null;
-  if (HOST_PATH_ARGS.has(name)) {
+  const allowed = HOST_PATH_ARGS.has(name) ? isInside : HOST_STORED_PATH_ARGS.has(name) ? isStoredPath : null;
+  if (allowed) {
     const paths = Array.isArray(value) ? value : [value];
-    const outside = paths.find((path) => typeof path !== "string" || !isInside(path, roots));
+    const outside = paths.find((path) => typeof path !== "string" || !allowed(path, roots));
     return outside === undefined ? null : `Der Pfad ${String(outside)} liegt nicht im Datenbestand des Servers.`;
   }
   if (HOST_NAME_ARGS.has(name)) return typeof value === "string" && isBareName(value) ? null : `${String(value)} ist kein Dateiname.`;
