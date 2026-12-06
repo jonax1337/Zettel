@@ -208,6 +208,8 @@ mod tests {
     #[test]
     fn migrate_reports_the_applied_versions_and_the_latest_as_the_server_reads_them() {
         let dir = std::env::temp_dir().join(format!("zettel-host-migrate-{}", std::process::id()));
+        // A run with the same process id may have left its migrated database (cleanup is best effort).
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("zettel.db");
         let latest = migrations::build_migrations().last().unwrap().version;
@@ -230,6 +232,7 @@ mod tests {
     #[test]
     fn apply_restore_reports_what_it_did_as_the_server_reads_it() {
         let dir = std::env::temp_dir().join(format!("zettel-host-apply-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("state")).unwrap();
         let ctx = context(&args(&["--data", &dir.to_string_lossy()]), None).unwrap();
 
