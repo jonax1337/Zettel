@@ -1,0 +1,169 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { EricFilingRecord, EricReceipt } from "$lib/db/eric-filings";
+import type { PendingEricFiling } from "./eric";
+
+const device = vi.hoisted(() => ({
+  pending: [] as PendingEricFiling[],
+  calls: [] as [string, unknown][],
+  upload: null as null | ((id: string) => Promise<{ path: string; name: string }>),
+}));
+const core = vi.hoisted(() => ({
+  connected: false,
+  gate: null as null | Error,
+  recorded: [] as [EricFilingRecord, EricReceipt][],
+  fail: null as null | ((receipt: EricReceipt) => Error | null),
+  alreadyRecorded: new Set<string>(),
+}));
+
+vi.mock("$lib/device/commands", () => ({
+  device: {
+    call: async (command: string, args?: { id: string }) => {
+      device.calls.push([command, args]);
+      if (command === "eric_pending_filings") return device.pending;
+      if (command === "eric_upload_protocol") return device.upload!(args!.id);
+      if (command === "eric_forget_filing") return undefined;
+      throw new Error(`Kein Geräte-Befehl im Test: ${command}`);
+    },
+  },
+}));
+vi.mock("$lib/device/data-set", () => ({ dataSetKey: async () => (core.connected ? "server:https://zettel.local:8420/" : "sqlite:zettel.db") }));
+vi.mock("$lib/core/transport", () => ({ isConnected: () => core.connected }));
+vi.mock("$lib/device/upload", () => ({
+  linkUsable: async () => {
+    if (core.gate) throw core.gate;
+  },
+}));
+vi.mock("$lib/db/eric-filings", () => ({
+  recordEricFiling: async (record: EricFilingRecord, receipt: EricReceipt) => {
+    const failure = core.fail?.(receipt);
+    if (failure) throw failure;
+    if (core.alreadyRecorded.has(receipt.transferTicket)) return false;
+    core.recorded.push([record, receipt]);
+    core.alreadyRecorded.add(receipt.transferTicket);
+    return true;
+  },
+}));
+
+import { pendingEricFilings, recordPendingEricFiling, recordPendingEricFilings, requireLinkForSending } from "./eric-pending";
+
+const RECORD: EricFilingRecord = { table: "zm", filing: { period: { year: 2025, firstMonth: 7, lastMonth: 9 }, lines: [] } };
+
+function pending(id: string, overrides: Partial<PendingEricFiling> = {}): PendingEricFiling {
+  return {
+    id,
+    dataSet: "sqlite:zettel.db",
+    record: RECORD,
+    transferTicket: `ticket-${id}`,
+    acceptedAt: 1_796_000_000,
+    protocolPath: `C:/Users/x/AppData/eric-pending/${id}/ZM_Protokoll.pdf`,
+    ...overrides,
+  };
+}
+
+const forgotten = () => device.calls.filter(([command]) => command === "eric_forget_filing").map(([, args]) => (args as { id: string }).id);
+const uploaded = () => device.calls.filter(([command]) => command === "eric_upload_protocol").map(([, args]) => (args as { id: string }).id);
+
+beforeEach(() => {
+  device.pending = [];
+  device.calls = [];
+  device.upload = null;
+  core.connected = false;
+  core.gate = null;
+  core.recorded = [];
+  core.fail = null;
+  core.alreadyRecorded = new Set();
+});
+
+describe("pending ERiC filings", () => {
+  it("records only the sends of the open data set", async () => {
+    device.pending = [pending("a"), pending("b", { dataSet: "sqlite:zettel-sandbox.db" })];
+
+    expect((await pendingEricFilings()).map((p) => p.id)).toEqual(["a"]);
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [] });
+    expect(forgotten()).toEqual(["a"]);
+  });
+
+  it("records a local send with the kept protocol, at the time ELSTER accepted it", async () => {
+    await recordPendingEricFiling(pending("a"));
+
+    expect(core.recorded).toEqual([
+      [RECORD, { transferTicket: "ticket-a", acceptedAt: 1_796_000_000, protocolSource: "C:/Users/x/AppData/eric-pending/a/ZM_Protokoll.pdf" }],
+    ]);
+    expect(uploaded()).toEqual([]);
+  });
+
+  it("sends the protocol of a connected app to the server by the send's id and records the server's copy", async () => {
+    core.connected = true;
+    device.upload = async (id) => ({ path: `/srv/cache/uploads/${id}/ZM_Protokoll.pdf`, name: "ZM_Protokoll.pdf" });
+
+    await recordPendingEricFiling(pending("a"));
+
+    expect(uploaded()).toEqual(["a"]);
+    expect(core.recorded[0][1].protocolSource).toBe("/srv/cache/uploads/a/ZM_Protokoll.pdf");
+    expect(forgotten()).toEqual(["a"]);
+  });
+
+  it("keeps a send while the link is not usable: nothing is uploaded, recorded or forgotten", async () => {
+    core.connected = true;
+    core.gate = new Error("Es wurde nichts an den Zettel Server gesendet. Der Zettel Server ist nicht erreichbar.");
+    device.pending = [pending("a", { dataSet: "server:https://zettel.local:8420/" })];
+
+    const { recorded, failed } = await recordPendingEricFilings();
+
+    expect(recorded).toBe(0);
+    expect(failed.map(({ pending, error }) => [pending.id, (error as Error).message])).toEqual([["a", core.gate.message]]);
+    expect([uploaded(), core.recorded, forgotten()]).toEqual([[], [], []]);
+  });
+
+  it("keeps a send whose record failed and goes on with the next", async () => {
+    core.fail = (receipt) => (receipt.transferTicket === "ticket-a" ? new Error("Der Zettel Server hat nicht geantwortet.") : null);
+    device.pending = [pending("a"), pending("b")];
+
+    const { recorded, failed } = await recordPendingEricFilings();
+
+    expect([recorded, failed.map(({ pending }) => pending.id)]).toEqual([1, ["a"]]);
+    expect(forgotten()).toEqual(["b"]);
+  });
+
+  it("forgets a send whose filing is recorded already, without counting it again", async () => {
+    core.alreadyRecorded.add("ticket-a");
+    device.pending = [pending("a")];
+
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 0, failed: [] });
+    expect(forgotten()).toEqual(["a"]);
+  });
+
+  it("records a send this computer could not keep without protocol and has nothing to forget", async () => {
+    core.connected = true;
+
+    await recordPendingEricFiling(pending("a", { id: null, protocolPath: null }));
+
+    expect(core.recorded[0][1].protocolSource).toBeNull();
+    expect([uploaded(), forgotten()]).toEqual([[], []]);
+  });
+
+  it("runs one round at a time, so two triggers never send a protocol twice", async () => {
+    device.pending = [pending("a")];
+
+    const [first, second] = await Promise.all([recordPendingEricFilings(), recordPendingEricFilings()]);
+
+    expect(second).toBe(first);
+    expect(device.calls.filter(([command]) => command === "eric_pending_filings")).toHaveLength(1);
+    expect(core.recorded).toHaveLength(1);
+  });
+});
+
+describe("requireLinkForSending", () => {
+  it("lets a local app send whatever the link", async () => {
+    core.gate = new Error("nicht erreichbar");
+
+    await expect(requireLinkForSending()).resolves.toBeUndefined();
+  });
+
+  it("stops a connected app from sending while the link is not usable", async () => {
+    core.connected = true;
+    core.gate = new Error("Es wurde nichts an den Zettel Server gesendet. Diese Desktop-App ist am Zettel Server gesperrt.");
+
+    await expect(requireLinkForSending()).rejects.toThrow(core.gate.message);
+  });
+});

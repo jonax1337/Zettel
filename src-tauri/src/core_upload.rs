@@ -7,13 +7,13 @@
 
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 use zettel_core::inbox::RECEIPT_EXTENSIONS;
 
-use crate::core_server::CoreServer;
+use crate::core_server::{CoreClient, CoreServer};
 use crate::picked_files::{PickedFiles, Taken};
 
 /// As the server takes it (`MAX_RECEIPT_BYTES`): larger files are not read.
@@ -145,20 +145,7 @@ pub async fn upload_to_server<R: Runtime>(
     let taken = picked_for(&picked, &handle, purpose)?;
     let sent = async {
         let client = server.client(&app).await?;
-        let file = {
-            let path = taken.path.clone();
-            tauri::async_runtime::spawn_blocking(move || read_file_to_send(&path, MAX_UPLOAD_BYTES))
-                .await
-                .map_err(|e| e.to_string())??
-        };
-        let reply = client
-            .post_file(
-                UPLOAD_ROUTE,
-                &[("purpose", purpose.name()), ("name", &file.name)],
-                file.content,
-            )
-            .await?;
-        uploaded(&reply)
+        send_file(&client, taken.path.clone(), purpose).await
     }
     .await;
     if sent.is_err() {
@@ -167,9 +154,31 @@ pub async fn upload_to_server<R: Runtime>(
     sent
 }
 
+/// Reads the file at `path`, a file this app chose (picked by the user, or kept by Rust itself),
+/// sends it to the server for `purpose` and returns the path the server keeps it under.
+pub(crate) async fn send_file(
+    client: &CoreClient,
+    path: PathBuf,
+    purpose: UploadPurpose,
+) -> Result<UploadedFile, String> {
+    let file =
+        tauri::async_runtime::spawn_blocking(move || read_file_to_send(&path, MAX_UPLOAD_BYTES))
+            .await
+            .map_err(|e| e.to_string())??;
+    let reply = client
+        .post_file(
+            UPLOAD_ROUTE,
+            &[("purpose", purpose.name()), ("name", &file.name)],
+            file.content,
+        )
+        .await?;
+    uploaded(&reply)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core_server::tests::{client_answering, json_response};
     use crate::testutil::TempDir;
 
     #[test]
@@ -297,6 +306,29 @@ mod tests {
             );
         }
         assert!(!UploadPurpose::Protocol.extensions().contains(&"xml"));
+    }
+
+    #[test]
+    fn a_file_this_app_kept_goes_to_the_server_for_its_purpose() {
+        let dir = TempDir::new("upload-kept");
+        let protocol = dir.path().join("UStVA_2026-11_Protokoll.pdf");
+        fs::write(&protocol, b"%PDF-1.7").unwrap();
+        let reply = r#"{"path":"/srv/cache/uploads/1/p.pdf","name":"p.pdf"}"#;
+        let (client, received) = client_answering(json_response("201 Created", reply));
+
+        let sent =
+            tauri::async_runtime::block_on(send_file(&client, protocol, UploadPurpose::Protocol));
+
+        assert_eq!(sent.unwrap(), uploaded(reply.as_bytes()).unwrap());
+        let request = received.recv().unwrap();
+        assert!(
+            request.head.starts_with(
+                "POST /api/desktop/uploads?purpose=protocol&name=UStVA_2026-11_Protokoll.pdf HTTP/1.1\r\n"
+            ),
+            "{}",
+            request.head
+        );
+        assert_eq!(request.raw, b"%PDF-1.7");
     }
 
     #[test]

@@ -60,11 +60,16 @@ export function useUploadGate(next: (() => Promise<void>) | null): void {
   linkGate = next;
 }
 
+/** Resolves when a file may go to the server; throws the reason while the link is not usable. */
+export async function linkUsable(): Promise<void> {
+  await linkGate?.();
+}
+
 /** The path the core takes for the file: its own path, or connected the one of its copy on the server. */
 export async function pathForCore(file: PickedFile, purpose: UploadPurpose): Promise<string> {
   if (!isConnected()) return file.path;
   if (!file.handle) throw new Error("Diese Datei wurde nicht für den Server gewählt; bitte noch einmal wählen.");
-  await linkGate?.();
+  await linkUsable();
   const uploaded = await device.call("upload_to_server", { handle: file.handle, purpose });
   pickedHere.set(uploaded.path, file.path);
   if (pickedHere.size > MAX_PICKED_HERE) pickedHere.delete(pickedHere.keys().next().value!);

@@ -8,6 +8,7 @@
 
 mod document;
 mod ffi;
+mod pending;
 
 use std::ffi::CStr;
 use std::fs;
@@ -16,15 +17,15 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
-use crate::fs_export::{new_protocol_path, relative_to_root, FilingForm};
-use crate::tenants::active_documents_root_for;
-use document::{
-    accepted, elster_document, is_digits, transfer_ticket, Return, Submission, TEST_MARKER,
-};
+use crate::core_server::CoreServer;
+use crate::core_upload::{send_file, UploadPurpose, UploadedFile};
+use document::{accepted, elster_document, is_digits, transfer_ticket, Submission, TEST_MARKER};
+use pending::{PendingFiling, Receipt, Sent};
 
 /// The Hersteller-ID of the official builds, from the build environment.
 const MANUFACTURER_ID: Option<&str> = option_env!("ERIC_HERSTELLER_ID");
@@ -39,7 +40,6 @@ const BUNDLED_ERIC_DIR: &str = "eric";
 const PRIVACY_NOTICE_FILE: &str = "ERiC-Datenschutzhinweise.pdf";
 const LOG_SUBDIR: &str = "eric";
 const CONSENT_FILE: &str = "eric-consent.json";
-const PROTOCOL_EXTENSION: &str = "pdf";
 const TEST_TRANSMISSION: bool = cfg!(debug_assertions);
 /// Transfer errors after which the data may have reached ELSTER anyway.
 const UNCERTAIN_TRANSFER_CODES: [i32; 5] = [
@@ -98,11 +98,21 @@ pub struct EricResult {
     transfer_ticket: Option<String>,
     /// Only for a send.
     delivery: Option<Delivery>,
-    /// The transmission protocol below the documents root (real sends only).
-    protocol_path: Option<String>,
+    /// A real send ELSTER accepted, to be recorded as a filing.
+    pending: Option<PendingFiling>,
     /// Set when ELSTER accepted a real send but the protocol is missing.
     protocol_error: Option<String>,
+    /// Set when this computer could not keep the accepted send (`pending` then has no id).
+    keep_error: Option<String>,
     test_transmission: bool,
+}
+
+/// What a send leaves to be recorded (`EricResult`'s fields of the same names).
+#[derive(Default)]
+struct Filed {
+    pending: Option<PendingFiling>,
+    protocol_error: Option<String>,
+    keep_error: Option<String>,
 }
 
 fn manufacturer_id() -> Option<&'static str> {
@@ -135,6 +145,15 @@ fn log_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .join(LOG_SUBDIR);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
+}
+
+/// Where accepted sends wait to be recorded (`pending.rs`).
+fn pending_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join(pending::PENDING_DIR))
 }
 
 fn consent_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -222,15 +241,18 @@ pub async fn eric_validate(app: AppHandle, submission: Submission) -> Result<Eri
         let (document, version) = prepare(&app, &submission)?;
         with_eric(&app, |eric| {
             let outcome = eric.process(&document, &version, None)?;
-            Ok(result(eric, outcome, None, None, None))
+            Ok(result(eric, outcome, None, Filed::default()))
         })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Sends a return to ELSTER, signed with the user's certificate file, and
-/// stores ERiC's transmission protocol as `Steuer/<form>/<year>/<stem>.pdf`.
+/// Sends a return to ELSTER, signed with the user's certificate file. A real send ELSTER accepted is
+/// kept on this computer with `record` (what its filing records, built by the webview for the data
+/// set `data_set`) and ERiC's transmission protocol, named `<protocol_stem>.pdf`, until the
+/// webview has recorded the filing (`pending.rs`). Nothing goes to the documents folder here: the
+/// core files the protocol where the data lives, which for a connected app is the server.
 #[tauri::command]
 pub async fn eric_send(
     app: AppHandle,
@@ -238,8 +260,15 @@ pub async fn eric_send(
     certificate_path: String,
     pin: String,
     protocol_stem: String,
+    data_set: String,
+    record: Value,
 ) -> Result<EricResult, String> {
     let pin = Zeroizing::new(pin);
+    let sent = Sent {
+        data_set,
+        record,
+        protocol_stem,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let (document, version) = prepare(&app, &submission)?;
         let pin = nul_terminated(&pin);
@@ -256,36 +285,49 @@ pub async fn eric_send(
         with_eric(&app, |eric| {
             let outcome = eric.process(&document, &version, Some(credentials))?;
             let delivery = delivery_of(&outcome);
-            let (protocol_path, protocol_error) = if delivery == Delivery::Accepted
-                && !TEST_TRANSMISSION
-            {
-                match &outcome.protocol_pdf {
-                    Some(pdf) => match store_protocol(&app, submission.kind, &protocol_stem, pdf) {
-                        Ok(path) => (Some(path), None),
-                        Err(e) => (None, Some(e)),
-                    },
-                    None => (
-                        None,
-                        Some(format!(
-                            "ERiC hat kein Übermittlungsprotokoll erzeugt: {}",
-                            eric.error_text(outcome.code)
-                        )),
-                    ),
-                }
-            } else {
-                (None, None)
-            };
-            Ok(result(
-                eric,
-                outcome,
-                Some(delivery),
-                protocol_path,
-                protocol_error,
-            ))
+            let filed = file_accepted(
+                &outcome,
+                delivery,
+                TEST_TRANSMISSION,
+                &Accepted {
+                    sent,
+                    at: unix_now(),
+                    dir: pending_dir(&app),
+                },
+                || eric.error_text(outcome.code),
+            );
+            Ok(result(eric, outcome, Some(delivery), filed))
         })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The sends ELSTER accepted whose filing is not recorded yet, of every data set.
+#[tauri::command]
+pub fn eric_pending_filings(app: AppHandle) -> Result<Vec<PendingFiling>, String> {
+    pending::list(&pending_dir(&app)?)
+}
+
+/// Sends the protocol kept for the accepted send `id` to the paired server, where a connected
+/// app's core files it; the path the server keeps the copy under. The webview names the send, never
+/// a file.
+#[tauri::command]
+pub async fn eric_upload_protocol<R: Runtime>(
+    app: AppHandle<R>,
+    server: State<'_, CoreServer>,
+    id: String,
+) -> Result<UploadedFile, String> {
+    let protocol = pending::protocol_of(&pending_dir(&app)?, &id)?
+        .ok_or("Zu dieser Abgabe gibt es kein Übermittlungsprotokoll.")?;
+    let client = server.client(&app).await?;
+    send_file(&client, protocol, UploadPurpose::Protocol).await
+}
+
+/// Removes the accepted send `id` once its filing is recorded.
+#[tauri::command]
+pub fn eric_forget_filing(app: AppHandle, id: String) -> Result<(), String> {
+    pending::forget(&pending_dir(&app)?, &id)
 }
 
 /// Ends ERiC before the app exits, as the ERiC manual asks.
@@ -347,12 +389,74 @@ fn delivery_of(outcome: &ffi::Outcome) -> Delivery {
     }
 }
 
+/// An accepted send as `eric_send` keeps it: what the webview handed over, when ELSTER accepted it
+/// and where it is kept.
+struct Accepted {
+    sent: Sent,
+    at: i64,
+    dir: Result<PathBuf, String>,
+}
+
+/// What a send leaves to be recorded. Only a real send ELSTER accepted is a filing; it is kept on
+/// this computer before the webview hears of it, and when that fails, the dialog holds it while it is
+/// open. Never an error: ELSTER has the return either way.
+fn file_accepted(
+    outcome: &ffi::Outcome,
+    delivery: Delivery,
+    test_transmission: bool,
+    accepted: &Accepted,
+    error_text: impl FnOnce() -> String,
+) -> Filed {
+    let ticket = outcome.server_response.as_deref().and_then(transfer_ticket);
+    let (Delivery::Accepted, false, Some(transfer_ticket)) = (delivery, test_transmission, ticket)
+    else {
+        return Filed::default();
+    };
+    let receipt = Receipt {
+        transfer_ticket,
+        accepted_at: accepted.at,
+        protocol: outcome.protocol_pdf.as_deref(),
+    };
+    let protocol_error = receipt.protocol.is_none().then(|| {
+        format!(
+            "ERiC hat kein Übermittlungsprotokoll erzeugt: {}",
+            error_text()
+        )
+    });
+    let kept = accepted
+        .dir
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(|dir| pending::keep(dir, &accepted.sent, &receipt));
+    match kept {
+        Ok(pending) => Filed {
+            pending: Some(pending),
+            protocol_error,
+            keep_error: None,
+        },
+        Err(e) => Filed {
+            pending: Some(PendingFiling::unkept(&accepted.sent, &receipt)),
+            protocol_error,
+            keep_error: Some(format!(
+                "Zettel konnte die Abgabe auf diesem Rechner nicht zwischenspeichern: {e}"
+            )),
+        },
+    }
+}
+
+/// Unix seconds; a clock before 1970 does not undo a send ELSTER accepted.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or_default()
+}
+
 fn result(
     eric: &ffi::Eric,
     outcome: ffi::Outcome,
     delivery: Option<Delivery>,
-    protocol_path: Option<String>,
-    protocol_error: Option<String>,
+    filed: Filed,
 ) -> EricResult {
     let message = if outcome.code == ffi::ERIC_OK {
         String::new()
@@ -366,23 +470,11 @@ fn result(
         details: outcome.details,
         server_response: outcome.server_response,
         delivery,
-        protocol_path,
-        protocol_error,
+        pending: filed.pending,
+        protocol_error: filed.protocol_error,
+        keep_error: filed.keep_error,
         test_transmission: TEST_TRANSMISSION,
     }
-}
-
-fn store_protocol(app: &AppHandle, kind: Return, stem: &str, pdf: &[u8]) -> Result<String, String> {
-    let documents_root = active_documents_root_for(app)?;
-    let (form, year) = match kind {
-        Return::Ustva { year } => (FilingForm::Ustva, year),
-        Return::Ust { year } => (FilingForm::Ust, year),
-        Return::Euer { year } => (FilingForm::Euer, year),
-        Return::Zm { year } => (FilingForm::Zm, year),
-    };
-    let path = new_protocol_path(&documents_root, form, year, stem, PROTOCOL_EXTENSION)?;
-    fs::write(&path, pdf).map_err(|e| format!("Protokoll nicht gespeichert: {e}"))?;
-    relative_to_root(&path, &documents_root)
 }
 
 #[cfg(test)]
@@ -487,6 +579,132 @@ mod tests {
         assert_eq!(
             delivery_of(&outcome(610_101_292, Some(rejected))),
             Delivery::NotAccepted
+        );
+    }
+
+    fn accepted_in(dir: &std::path::Path) -> Accepted {
+        Accepted {
+            sent: Sent {
+                data_set: "sqlite:zettel.db".to_owned(),
+                record: serde_json::json!({ "table": "vat" }),
+                protocol_stem: "UStVA_2026-11_Protokoll".to_owned(),
+            },
+            at: 1_796_000_000,
+            dir: Ok(dir.to_path_buf()),
+        }
+    }
+
+    fn printed(mut outcome: ffi::Outcome) -> ffi::Outcome {
+        outcome.protocol_pdf = Some(b"%PDF-1.7".to_vec());
+        outcome
+    }
+
+    fn no_text() -> String {
+        unreachable!("only asked for a missing protocol")
+    }
+
+    #[test]
+    fn a_real_send_elster_accepted_is_kept_with_its_protocol_before_anything_else() {
+        let dir = crate::testutil::TempDir::new("eric-file-accepted");
+
+        let filed = file_accepted(
+            &printed(outcome(ffi::ERIC_OK, Some(ACCEPTED))),
+            Delivery::Accepted,
+            false,
+            &accepted_in(dir.path()),
+            no_text,
+        );
+
+        let kept = pending::list(dir.path()).unwrap();
+        assert_eq!(filed.pending.as_ref(), kept.first());
+        let json = serde_json::to_value(&kept[0]).unwrap();
+        assert_eq!(json["transferTicket"], "t1");
+        assert_eq!(json["acceptedAt"], 1_796_000_000);
+        assert_eq!(json["dataSet"], "sqlite:zettel.db");
+        assert!(json["protocolPath"]
+            .as_str()
+            .unwrap()
+            .ends_with("UStVA_2026-11_Protokoll.pdf"));
+        assert_eq!(filed.protocol_error, None);
+        assert_eq!(filed.keep_error, None);
+    }
+
+    #[test]
+    fn an_accepted_send_without_protocol_is_kept_and_says_why_the_protocol_is_missing() {
+        let dir = crate::testutil::TempDir::new("eric-file-no-protocol");
+
+        let filed = file_accepted(
+            &outcome(ERIC_PRINT_PDFCALLBACK, Some(ACCEPTED)),
+            Delivery::Accepted,
+            false,
+            &accepted_in(dir.path()),
+            || "Druck fehlgeschlagen".to_owned(),
+        );
+
+        assert_eq!(pending::list(dir.path()).unwrap().len(), 1);
+        assert_eq!(
+            filed.protocol_error.as_deref(),
+            Some("ERiC hat kein Übermittlungsprotokoll erzeugt: Druck fehlgeschlagen")
+        );
+    }
+
+    #[test]
+    fn a_test_case_a_rejection_or_an_open_delivery_leaves_nothing_to_record() {
+        let dir = crate::testutil::TempDir::new("eric-file-nothing");
+        let rejected = "<Elster><TransferTicket>t1</TransferTicket><RC><Rueckgabe><Code>610101292</Code><Text>x</Text></Rueckgabe></RC></Elster>";
+
+        for (outcome, delivery, test_transmission) in [
+            (
+                printed(outcome(ffi::ERIC_OK, Some(ACCEPTED))),
+                Delivery::Accepted,
+                true,
+            ),
+            (
+                printed(outcome(610_101_292, Some(rejected))),
+                Delivery::NotAccepted,
+                false,
+            ),
+            (
+                outcome(UNCERTAIN_TRANSFER_CODES[0], None),
+                Delivery::Unknown,
+                false,
+            ),
+        ] {
+            let filed = file_accepted(
+                &outcome,
+                delivery,
+                test_transmission,
+                &accepted_in(dir.path()),
+                no_text,
+            );
+            assert!(
+                filed.pending.is_none()
+                    && filed.protocol_error.is_none()
+                    && filed.keep_error.is_none()
+            );
+        }
+        assert_eq!(pending::list(dir.path()).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn an_accepted_send_this_computer_cannot_keep_stays_with_the_dialog() {
+        let mut accepted = accepted_in(std::path::Path::new("unused"));
+        accepted.dir = Err("kein Datenordner".to_owned());
+
+        let filed = file_accepted(
+            &printed(outcome(ffi::ERIC_OK, Some(ACCEPTED))),
+            Delivery::Accepted,
+            false,
+            &accepted,
+            no_text,
+        );
+
+        let json = serde_json::to_value(filed.pending.unwrap()).unwrap();
+        assert_eq!(json["id"], serde_json::Value::Null);
+        assert_eq!(json["transferTicket"], "t1");
+        assert_eq!(
+            filed.keep_error.as_deref(),
+            Some("Zettel konnte die Abgabe auf diesem Rechner nicht zwischenspeichern: kein Datenordner")
         );
     }
 

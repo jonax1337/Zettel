@@ -4,15 +4,14 @@
  * module builds the Nutzdaten and reads ERiC's answers.
  */
 import { device } from "$lib/device/commands";
-import { recordAnnualFiling, type AnnualFiledValues, type AnnualReturnKind } from "$lib/db/annual-filings";
-import { recordVatFiling, type NewVatFiling } from "$lib/db/vat-filings";
+import type { AnnualFiledValues } from "$lib/db/annual-filings";
+import type { EricFilingRecord } from "$lib/db/eric-filings";
 import { buildUstvaPayload, ustvaFiledValues, ustvaSupplierName, type UstvaXmlInput } from "./ustva-xml";
 import { senderName } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
 import { buildUstPayload, type UstXmlInput } from "./ust-xml";
 import { buildEuerPayload, type EuerXmlInput } from "./euer-xml";
 import { buildZmPayload, type ZmXmlInput } from "./zm-xml";
-import { recordZmFiling } from "$lib/db/zm-filings";
 
 export type EricStatus = {
   available: boolean;
@@ -44,9 +43,29 @@ export type EricResult = {
   transferTicket: string | null;
   /** Only for a send, judged by ELSTER's answer: a failed protocol print still means filed. */
   delivery: EricDelivery | null;
-  protocolPath: string | null;
+  /** A real send ELSTER accepted, until its filing is recorded. */
+  pending: PendingEricFiling | null;
   protocolError: string | null;
+  /** Why this computer could not keep the accepted send (`pending.id` is then null). */
+  keepError: string | null;
   testTransmission: boolean;
+};
+
+/**
+ * A send ELSTER accepted whose filing is not recorded yet. Rust keeps it on this computer from the moment ERiC
+ * returns (`src-tauri/src/eric/pending.rs`) until the filing is recorded where the data lives (`eric-pending.ts`).
+ */
+export type PendingEricFiling = {
+  /** Null when this computer could not keep the send: then it lives only as long as the dialog. */
+  id: string | null;
+  /** The data set the return was built from (`dataSetKey`); the filing is recorded there and nowhere else. */
+  dataSet: string;
+  record: EricFilingRecord;
+  transferTicket: string;
+  /** When ELSTER accepted the return (Unix seconds); the filing's date. */
+  acceptedAt: number;
+  /** ERiC's protocol PDF on this computer, if it printed one. */
+  protocolPath: string | null;
 };
 
 /** `unknown`: the connection broke off, only Mein ELSTER tells whether the return arrived. */
@@ -77,13 +96,18 @@ export function validateWithEric(submission: EricSubmission): Promise<EricResult
   return device.call("eric_validate", { submission });
 }
 
-export function sendWithEric(
-  submission: EricSubmission,
-  certificatePath: string,
-  pin: string,
-  protocolStem: string,
-): Promise<EricResult> {
-  return device.call("eric_send", { submission, certificatePath, pin, protocolStem });
+/** What a send needs besides the return: the user's credentials, and what an accepted send records where. */
+export type EricSendRequest = {
+  certificatePath: string;
+  pin: string;
+  /** The name the protocol PDF gets in the documents folder, without extension. */
+  protocolStem: string;
+  dataSet: string;
+  record: EricFilingRecord;
+};
+
+export function sendWithEric(submission: EricSubmission, request: EricSendRequest): Promise<EricResult> {
+  return device.call("eric_send", { submission, ...request });
 }
 
 /** The Voranmeldung as ERiC submission; call `ustvaXmlProblems` first. */
@@ -138,54 +162,32 @@ function taxOfficeOf(settings: UstXmlInput["settings"]): string {
  */
 export type EricFiling = {
   submission: (manufacturerId: string) => EricSubmission;
-  /** Records the filing after ELSTER accepted it. */
-  record: (result: EricResult, filedAt: number) => Promise<unknown>;
+  /** What the filing records once ELSTER accepted the return. */
+  record: EricFilingRecord;
 };
 
 export function ustvaEricFiling(input: UstvaXmlInput): EricFiling {
   return {
     submission: (manufacturerId) => ustvaSubmission(input, manufacturerId),
-    record: (result, filedAt) => recordVatFiling(ericVatFiling(input, result, filedAt)),
+    record: ustvaFilingRecord(input),
   };
 }
 
 /** An annual return; its Nutzdaten carry no Hersteller-ID, Rust puts it into the envelope. */
 export function annualEricFiling(
-  kind: AnnualReturnKind,
+  kind: "vat_return" | "euer",
   year: number,
   values: AnnualFiledValues,
   build: () => EricSubmission,
 ): EricFiling {
-  return {
-    submission: build,
-    record: (result, filedAt) =>
-      recordAnnualFiling({
-        ...values,
-        kind,
-        year,
-        filedAt,
-        channel: "eric",
-        transferTicket: result.transferTicket,
-        protocolPath: result.protocolPath,
-        note: null,
-      }),
-  };
+  return { submission: build, record: { table: "annual", filing: { ...values, kind, year } } };
 }
 
 /** The ZM; the filing keeps every line the BZSt has afterwards, also after a berichtigte Meldung. */
 export function zmEricFiling(input: ZmXmlInput): EricFiling {
   return {
     submission: () => zmSubmission(input),
-    record: (result, filedAt) =>
-      recordZmFiling({
-        period: input.report.period,
-        filedAt,
-        channel: "eric",
-        lines: input.report.lines,
-        transferTicket: result.transferTicket,
-        protocolPath: result.protocolPath,
-        note: null,
-      }),
+    record: { table: "zm", filing: { period: input.report.period, lines: input.report.lines } },
   };
 }
 
@@ -214,19 +216,11 @@ export function serverProblems(serverResponse: string | null): string[] {
     .map(({ text }) => text as string);
 }
 
-/** What a successful send records: the declared values, ELSTER's ticket and the stored protocol. */
-export function ericVatFiling(input: UstvaXmlInput, result: EricResult, filedAt: number): NewVatFiling {
+/** What a sent Voranmeldung records: the declared values of its period. */
+export function ustvaFilingRecord(input: UstvaXmlInput): Extract<EricFilingRecord, { table: "vat" }> {
   const values = ustvaFiledValues(input.report, input.summary);
   if (values === null) throw new Error("Für diesen Zeitraum ist keine Voranmeldung abzugeben.");
-  return {
-    ...values,
-    period: input.report.period,
-    filedAt,
-    channel: "eric",
-    transferTicket: result.transferTicket,
-    protocolPath: result.protocolPath,
-    note: null,
-  };
+  return { table: "vat", filing: { ...values, period: input.report.period } };
 }
 
 function childText(body: string, tag: string): string | null {

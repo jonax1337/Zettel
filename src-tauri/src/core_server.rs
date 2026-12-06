@@ -986,11 +986,11 @@ pub(crate) mod tests {
     };
 
     /// A request as the fake server got it: the request and header lines, and the body.
-    struct Received {
-        head: String,
+    pub(crate) struct Received {
+        pub(crate) head: String,
         body: Value,
         /// The body as it came, for a request that is no JSON.
-        raw: Vec<u8>,
+        pub(crate) raw: Vec<u8>,
     }
 
     /// A one-request HTTPS server with a fresh self-signed certificate. It answers with `reply`
@@ -1066,6 +1066,15 @@ pub(crate) mod tests {
 
     pub(crate) fn json_response(status: &str, body: &str) -> Option<String> {
         response(status, &format!("content-length: {}\r\n", body.len()), body)
+    }
+
+    /// The client of a pairing with a one-request server answering `reply`, and the request it got.
+    pub(crate) fn client_answering(
+        reply: Option<String>,
+    ) -> (CoreClient, mpsc::Receiver<Received>) {
+        let (pairing, received) = serve(reply);
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+        (client, received)
     }
 
     /// The app's state of a paired app whose client asks a one-request server answering `reply`.

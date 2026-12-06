@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { migratedDatabase, type SqliteState } from "./sqlite-test-db";
+
+const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
+vi.mock("./client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./client")>()),
+  ...(await import("./sqlite-test-db")).sqliteClient(sqlite),
+}));
+const copied = vi.hoisted(() => [] as [string, string, number][]);
+vi.mock("$lib/documents", () => ({
+  importFilingProtocol: async (srcPath: string, form: string, year: number) => {
+    copied.push([srcPath, form, year]);
+    return `Steuer/${form}/${year}/Protokoll-${copied.length}.pdf`;
+  },
+}));
+
+import { listAnnualFilings } from "./annual-filings";
+import { recordEricFiling, type EricFilingRecord, type EricReceipt } from "./eric-filings";
+import { listVatFilings, recordVatFiling } from "./vat-filings";
+import { listZmFilings } from "./zm-filings";
+import { ustvaFilingRecord } from "$lib/elster/eric";
+import type { UstvaXmlInput } from "$lib/elster/ustva-xml";
+import type { Settings } from "./schema";
+
+const NOVEMBER = { year: 2026, kind: "month", index: 11 } as const;
+const INPUT: UstvaXmlInput = {
+  report: {
+    period: NOVEMBER,
+    dateFrom: 0,
+    dateTo: 0,
+    vatAccounting: "accrual",
+    rows: [
+      { kz: "81", label: "", amount: 1_000_000, wholeEuros: true, computedFrom: "" },
+      { kz: "66", label: "", amount: 12_345, wholeEuros: false, computedFrom: "" },
+    ],
+  },
+  summary: { kind: "computed", outputVatCent: 190_000, inputVatCent: 12_345, payableCent: 177_655 },
+  settings: {} as Settings,
+  isCorrection: false,
+  createdOn: new Date(2026, 11, 3),
+};
+const VAT = ustvaFilingRecord(INPUT);
+const RECEIPT: EricReceipt = { transferTicket: "eh33abc", acceptedAt: 1_796_000_000, protocolSource: "/kept/UStVA_2026-11_Protokoll.pdf" };
+
+beforeEach(() => {
+  sqlite.current = migratedDatabase();
+  copied.length = 0;
+});
+
+describe("recordEricFiling", () => {
+  it("records a Voranmeldung ELSTER accepted with its ticket, the time of acceptance and its protocol below the documents", async () => {
+    expect(await recordEricFiling(VAT, RECEIPT)).toBe(true);
+
+    expect(copied).toEqual([["/kept/UStVA_2026-11_Protokoll.pdf", "ustva", 2026]]);
+    expect(await listVatFilings(NOVEMBER)).toMatchObject([
+      {
+        channel: "eric",
+        filedAt: 1_796_000_000,
+        isCorrection: false,
+        payableCent: 177_655,
+        kennzahlen: { "81": 1_000_000, "66": 12_345 },
+        transferTicket: "eh33abc",
+        protocolPath: "Steuer/ustva/2026/Protokoll-1.pdf",
+        note: null,
+      },
+    ]);
+  });
+
+  it("records a send whose answer got lost only once, and copies its protocol only once", async () => {
+    await recordEricFiling(VAT, RECEIPT);
+
+    expect(await recordEricFiling(VAT, RECEIPT)).toBe(false);
+
+    expect(copied).toHaveLength(1);
+    expect((await listVatFilings(NOVEMBER)).map((f) => [f.transferTicket, f.isCorrection])).toEqual([["eh33abc", false]]);
+  });
+
+  it("leaves a send alone that was recorded by hand with its ticket", async () => {
+    await recordVatFiling({ ...VAT.filing, filedAt: 1_796_000_000, channel: "elster_form", transferTicket: " eh33abc ", protocolPath: null, note: null });
+
+    expect(await recordEricFiling(VAT, RECEIPT)).toBe(false);
+
+    expect(copied).toEqual([]);
+    expect(await listVatFilings(NOVEMBER)).toHaveLength(1);
+  });
+
+  it("records the next send of the period as its correction", async () => {
+    await recordEricFiling(VAT, RECEIPT);
+
+    await recordEricFiling(ustvaFilingRecord({ ...INPUT, isCorrection: true }), { ...RECEIPT, transferTicket: "eh33def", acceptedAt: 1_796_100_000 });
+
+    expect((await listVatFilings(NOVEMBER)).map((f) => [f.channel, f.transferTicket, f.isCorrection])).toEqual([
+      ["eric", "eh33abc", false],
+      ["eric", "eh33def", true],
+    ]);
+  });
+
+  it("records a send without a protocol without copying one", async () => {
+    await recordEricFiling(VAT, { ...RECEIPT, protocolSource: null });
+
+    expect(copied).toEqual([]);
+    expect((await listVatFilings(NOVEMBER))[0].protocolPath).toBeNull();
+  });
+
+  it("files the Umsatzsteuererklärung and the Anlage EÜR as annual returns with their own protocol folders", async () => {
+    const annual = (kind: "vat_return" | "euer"): EricFilingRecord => ({
+      table: "annual",
+      filing: { kind, year: 2025, resultCent: 179_976, kennzahlen: { "816": 179_976 } },
+    });
+
+    await recordEricFiling(annual("vat_return"), { ...RECEIPT, transferTicket: "ust" });
+    await recordEricFiling(annual("euer"), { ...RECEIPT, transferTicket: "euer" });
+
+    expect(copied.map(([, form, year]) => [form, year])).toEqual([
+      ["ust", 2025],
+      ["euer", 2025],
+    ]);
+    expect(await listAnnualFilings("vat_return", 2025)).toMatchObject([{ channel: "eric", transferTicket: "ust", resultCent: 179_976 }]);
+    expect(await listAnnualFilings("euer", 2025)).toMatchObject([{ channel: "eric", transferTicket: "euer" }]);
+  });
+
+  it("files a ZM with its lines", async () => {
+    const period = { year: 2025, firstMonth: 7, lastMonth: 9 };
+    const lines = [{ countryCode: "PL", vatNumber: "5630292567", kind: "L" as const, amountCent: 1_234_500 }];
+
+    await recordEricFiling({ table: "zm", filing: { period, lines } }, RECEIPT);
+    expect(await recordEricFiling({ table: "zm", filing: { period, lines } }, RECEIPT)).toBe(false);
+
+    expect(copied.map(([, form, year]) => [form, year])).toEqual([["zm", 2025]]);
+    expect(await listZmFilings(period)).toMatchObject([{ channel: "eric", lines, transferTicket: "eh33abc", isCorrection: false }]);
+  });
+});

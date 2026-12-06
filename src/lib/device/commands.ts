@@ -13,7 +13,8 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { CallResult, WireCall } from "$lib/core/codec";
 import type { ConnectionState, ServerDevice, ServerInfo } from "./core-server";
-import type { EricResult, EricStatus, EricSubmission } from "$lib/elster/eric";
+import type { EricFilingRecord } from "$lib/db/eric-filings";
+import type { EricResult, EricStatus, EricSubmission, PendingEricFiling } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
 import type { UpdateChannel, UpdateMetadata } from "./updater";
@@ -41,9 +42,19 @@ export type DeviceCommands = {
   eric_open_privacy_notice: [NoArgs, void];
   eric_validate: [{ submission: EricSubmission }, EricResult];
   eric_send: [
-    { submission: EricSubmission; certificatePath: string; pin: string; protocolStem: string },
+    {
+      submission: EricSubmission;
+      certificatePath: string;
+      pin: string;
+      protocolStem: string;
+      dataSet: string;
+      record: EricFilingRecord;
+    },
     EricResult,
   ];
+  eric_pending_filings: [NoArgs, PendingEricFiling[]];
+  eric_upload_protocol: [{ id: string }, UploadedFile];
+  eric_forget_filing: [{ id: string }, void];
   core_calls: [{ calls: WireCall[] }, CallResult[]];
   pair_core_server: [{ link: string; deviceName: string }, ServerInfo];
   core_server_address: [NoArgs, string | null];
@@ -88,7 +99,10 @@ export const DEVICE_COMMAND_ARGS = {
   eric_record_consent: [],
   eric_open_privacy_notice: [],
   eric_validate: ["submission"],
-  eric_send: ["submission", "certificatePath", "pin", "protocolStem"],
+  eric_send: ["submission", "certificatePath", "pin", "protocolStem", "dataSet", "record"],
+  eric_pending_filings: [],
+  eric_upload_protocol: ["id"],
+  eric_forget_filing: ["id"],
   core_calls: ["calls"],
   pair_core_server: ["link", "deviceName"],
   core_server_address: [],

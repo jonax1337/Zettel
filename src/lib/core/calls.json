@@ -77,6 +77,9 @@
     "wipeAllBusinessData",
     "wipeTables"
   ],
+  "db/eric-filings": [
+    "recordEricFiling"
+  ],
   "db/expense-categories": [
     "createCategory",
     "listCategories",

@@ -12,6 +12,7 @@
   import { localTimeZone, timeZoneNotice } from "$lib/device/core-server";
   import { loadSettings } from "$lib/db/queries";
   import { sealPendingInvoices } from "$lib/db/seals";
+  import { recordPendingEricFilings } from "$lib/elster/eric-pending";
   import { backsUpLocally, runAutoBackup } from "./auto-backup-run";
   import { isMac } from "$lib/utils/platform";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
@@ -40,7 +41,10 @@
     const isBlocked = blocked;
     untrack(() => {
       if (reloadsPagesAfter(wasBlocked, isBlocked, dirtyForms.isDirty())) pageEpoch++;
-      if (wasBlocked && !isBlocked) void refreshOverdueCount();
+      if (wasBlocked && !isBlocked) {
+        void refreshOverdueCount();
+        void recordAcceptedSends();
+      }
       wasBlocked = isBlocked;
     });
   });
@@ -79,6 +83,20 @@
     }
   }
 
+  /** Sends ELSTER accepted whose filing a lost link or a closed app left unrecorded. */
+  async function recordAcceptedSends() {
+    try {
+      const { recorded, failed } = await recordPendingEricFilings();
+      if (recorded > 0) {
+        toast.success(recorded === 1 ? "Abgabe an ELSTER nachträglich vermerkt" : `${recorded} Abgaben an ELSTER nachträglich vermerkt`);
+      }
+      if (failed.length > 0) toast.error("Abgabe an ELSTER nicht vermerkt", errorMessage(failed[0].error));
+    } catch (e) {
+      console.error("Recording accepted ELSTER sends failed", e);
+      toast.error("Abgabe an ELSTER nicht vermerkt", errorMessage(e));
+    }
+  }
+
   /**
    * A connected app follows the server's day boundaries; it says so when they are not this computer's.
    * When the server cannot be reached, the notice over the pages says why.
@@ -112,6 +130,7 @@
     untrack(() => {
       openOnboardingOnFreshInstall();
       sealUnsealedInvoices();
+      recordAcceptedSends();
     });
   });
 

@@ -1,0 +1,63 @@
+import { importFilingProtocol } from "$lib/documents";
+import type { FilingProtocolForm } from "$lib/host";
+import { recordAnnualFiling, type NewAnnualFiling } from "./annual-filings";
+import { select } from "./client";
+import { recordVatFiling, type NewVatFiling } from "./vat-filings";
+import { recordZmFiling, type NewZmFiling } from "./zm-filings";
+
+/** What only the send decides: ELSTER's receipt, and that it went through ERiC. */
+type SentFields = "filedAt" | "channel" | "transferTicket" | "protocolPath" | "note";
+
+/**
+ * What a return sent from Zettel records, built from what the page showed when it was sent: the figures of a
+ * Voranmeldung, of an Umsatzsteuererklärung or Anlage EÜR, or the lines of a ZM.
+ */
+export type EricFilingRecord =
+  | { table: "vat"; filing: Omit<NewVatFiling, SentFields> }
+  | { table: "annual"; filing: Omit<NewAnnualFiling, SentFields> & { kind: "vat_return" | "euer" } }
+  | { table: "zm"; filing: Omit<NewZmFiling, SentFields> };
+
+/** What ELSTER confirmed for a send; `protocolSource` is where the host finds ERiC's protocol PDF, if ERiC printed one. */
+export type EricReceipt = { transferTicket: string; acceptedAt: number; protocolSource: string | null };
+
+const TABLES = { vat: "vat_filings", annual: "annual_filings", zm: "zm_filings" } as const;
+
+/**
+ * Records a return ELSTER accepted from Zettel, with its protocol below the documents root, unless a filing with
+ * its transfer ticket is recorded already (by an earlier try whose answer got lost, or by hand). Every filing after
+ * the first of a period counts as a correction, so recording a send twice would file a correction nobody sent.
+ * The check comes before the protocol is copied: a repeated call copies nothing. Returns whether it recorded.
+ */
+export async function recordEricFiling(record: EricFilingRecord, receipt: EricReceipt): Promise<boolean> {
+  if (await ticketRecorded(record.table, receipt.transferTicket)) return false;
+  const { form, year } = protocolPlace(record);
+  const sent = {
+    filedAt: receipt.acceptedAt,
+    channel: "eric" as const,
+    transferTicket: receipt.transferTicket,
+    protocolPath: receipt.protocolSource === null ? null : await importFilingProtocol(receipt.protocolSource, form, year),
+    note: null,
+  };
+  if (record.table === "vat") await recordVatFiling({ ...record.filing, ...sent });
+  else if (record.table === "annual") await recordAnnualFiling({ ...record.filing, ...sent });
+  else await recordZmFiling({ ...record.filing, ...sent });
+  return true;
+}
+
+async function ticketRecorded(table: EricFilingRecord["table"], transferTicket: string): Promise<boolean> {
+  const rows = await select<{ found: number }>(`SELECT 1 AS found FROM ${TABLES[table]} WHERE transfer_ticket = ? LIMIT 1`, [
+    transferTicket.trim(),
+  ]);
+  return rows.length > 0;
+}
+
+function protocolPlace(record: EricFilingRecord): { form: FilingProtocolForm; year: number } {
+  switch (record.table) {
+    case "vat":
+      return { form: "ustva", year: record.filing.period.year };
+    case "annual":
+      return { form: record.filing.kind === "vat_return" ? "ust" : "euer", year: record.filing.year };
+    case "zm":
+      return { form: "zm", year: record.filing.period.year };
+  }
+}

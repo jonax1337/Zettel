@@ -1,5 +1,6 @@
 <script lang="ts">
   import { open as openDialog } from "$lib/device/dialog";
+  import { dataSetKey } from "$lib/device/data-set";
   import { Button, CheckField, Dialog, Field, Input, toast } from "$lib/ui";
   import {
     ericFindings,
@@ -12,10 +13,10 @@
     type EricFiling,
     type EricResult,
     type EricStatus,
+    type PendingEricFiling,
   } from "$lib/elster/eric";
-  import { nowUnix } from "$lib/utils/date";
+  import { recordPendingEricFiling, recordPendingEricFilings, requireLinkForSending } from "$lib/elster/eric-pending";
   import { errorMessage } from "$lib/utils/error-message";
-  import { openFilingProtocol } from "./filing-protocol";
   import Notice from "./Notice.svelte";
 
   type Props = {
@@ -50,16 +51,19 @@
   /** Only the path, never the PIN. */
   const CERTIFICATE_KEY = "zettel.eric_certificate";
 
-  /** A send ELSTER accepted whose filing is not recorded yet. */
-  type Unrecorded = { filing: EricFiling; result: EricResult; filedAt: number };
-
   let noticeOpened = $state(false);
   let acknowledged = $state(false);
   let certificatePath = $state("");
   let pin = $state("");
   let busy = $state<"validate" | "send" | "record" | "consent" | null>(null);
   let result = $state<{ action: "validate" | "send"; value: EricResult } | null>(null);
-  let unrecorded = $state<Unrecorded | null>(null);
+  /** This dialog's send, accepted by ELSTER, while its filing is not recorded. */
+  let unrecorded = $state<PendingEricFiling | null>(null);
+  /**
+   * Why sending waits: an earlier accepted send of this data set is not recorded yet (or it could not be told
+   * whether one is). Another send would be filed after it and read as a correction.
+   */
+  let earlier = $state<string | null>(null);
 
   $effect(() => {
     if (!open) {
@@ -71,7 +75,25 @@
     certificatePath = localStorage.getItem(CERTIFICATE_KEY) ?? "";
     result = null;
     unrecorded = null;
+    void recordEarlierSends();
   });
+
+  async function recordEarlierSends() {
+    busy = "record";
+    try {
+      const { recorded, failed } = await recordPendingEricFilings();
+      earlier = failed.length === 0 ? null : earlierNotice(failed[0].pending, failed[0].error);
+      if (recorded > 0) onSent();
+    } catch (e) {
+      earlier = `Zettel kann nicht prüfen, ob eine frühere Abgabe noch zu vermerken ist: ${errorMessage(e)}`;
+    } finally {
+      busy = null;
+    }
+  }
+
+  function earlierNotice(pending: PendingEricFiling, error: unknown): string {
+    return `ELSTER hat eine Abgabe mit dem Transferticket ${pending.transferTicket} angenommen, die Zettel noch nicht vermerkt hat (${errorMessage(error)}). Zettel versucht es beim nächsten Start und sobald die Verbindung zum Zettel Server wieder steht. Senden lässt sich erst, wenn sie vermerkt ist.`;
+  }
 
   const certificateName = $derived(certificatePath.split(/[\\/]/).at(-1) ?? "");
   const findings = $derived(result ? ericFindings(result.value.details) : []);
@@ -127,12 +149,12 @@
     unrecorded = null;
     try {
       const filing = prepare();
-      const value = await sendWithEric(submission(filing), certificatePath, pin, protocolStem);
+      await requireLinkForSending();
+      const request = { certificatePath, pin, protocolStem, dataSet: await dataSetKey(), record: filing.record };
+      const value = await sendWithEric(submission(filing), request);
       pin = "";
       result = { action: "send", value };
-      if (value.delivery === "accepted" && !value.testTransmission) {
-        unrecorded = { filing, result: value, filedAt: nowUnix() };
-      }
+      unrecorded = value.pending;
     } catch (e) {
       toast.error("Senden fehlgeschlagen", errorMessage(e));
     } finally {
@@ -144,13 +166,13 @@
   /** Kept apart from the send: a failed record must not look like a failed send. */
   async function recordFiling() {
     if (unrecorded === null) return;
-    const { filing, result: value, filedAt } = unrecorded;
+    const pending = unrecorded;
     busy = "record";
     try {
-      await filing.record(value, filedAt);
+      await recordPendingEricFiling(pending);
       unrecorded = null;
-      toast.success(sentMessage, `Transferticket ${value.transferTicket ?? "–"}`);
-      if (value.protocolError) toast.error("Übermittlungsprotokoll fehlt", value.protocolError);
+      toast.success(sentMessage, `Transferticket ${pending.transferTicket}`);
+      if (result?.value.protocolError) toast.error("Übermittlungsprotokoll fehlt", result.value.protocolError);
       open = false;
       onSent();
     } catch (e) {
@@ -158,10 +180,9 @@
     } finally {
       busy = null;
     }
-  }
-</script>
+  }</script>
 
-<Dialog bind:open dismissible={busy === null && unrecorded === null} {title} {description}>
+<Dialog bind:open dismissible={busy === null && (unrecorded === null || unrecorded.id !== null)} {title} {description}>
   {#if status.consentedAt === null}
     <div class="space-y-3 text-sm">
       <p>
@@ -181,6 +202,9 @@
   {:else}
     {#if status.testTransmission}
       <Notice tone="warn">Testübermittlung: ELSTER nimmt die Daten an, verarbeitet sie aber nicht. Zettel vermerkt keine Abgabe.</Notice>
+    {/if}
+    {#if earlier}
+      <Notice tone="warn">{earlier}</Notice>
     {/if}
     <Field label="Zertifikatsdatei" hint="Die .pfx-Datei deines ELSTER-Kontos.">
       <div class="flex items-center gap-2">
@@ -203,15 +227,17 @@
           {/if}
         {:else if value.delivery === "accepted"}
           <p class="font-medium">Gesendet{value.testTransmission ? " (Testfall)" : ""}. Transferticket {value.transferTicket ?? "–"}.</p>
-          {#if unrecorded}
+          {#if unrecorded?.id === null}
             <p class="text-status-warn">
-              ELSTER hat die {noun} angenommen, Zettel hat die Abgabe aber nicht vermerkt. Vermerke sie hier oder nach dem
-              Schließen von Hand mit diesem Transferticket, bevor du erneut sendest.
+              ELSTER hat die {noun} angenommen, Zettel hat die Abgabe aber nicht vermerkt. {value.keepError} Vermerke sie
+              hier oder nach dem Schließen von Hand mit diesem Transferticket, bevor du erneut sendest.
             </p>
-          {/if}
-          {#if value.protocolPath}
-            {@const protocolPath = value.protocolPath}
-            <Button variant="outline" size="sm" onclick={() => openFilingProtocol(protocolPath)}>Protokoll öffnen</Button>
+          {:else if unrecorded}
+            <p class="text-status-warn">
+              ELSTER hat die {noun} angenommen, Zettel hat die Abgabe aber noch nicht vermerkt. Sie ist auf diesem Rechner
+              gespeichert; Zettel vermerkt sie beim nächsten Start oder sobald die Verbindung zum Zettel Server wieder
+              steht. Sende sie nicht erneut.
+            </p>
           {/if}
         {:else if value.delivery === "unknown"}
           <p class="font-medium text-status-warn">
@@ -238,8 +264,14 @@
 
   {#snippet footer()}
     {#if unrecorded}
-      <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>Ohne Vermerk schließen</Button>
+      <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>
+        {unrecorded.id === null ? "Ohne Vermerk schließen" : "Später vermerken"}
+      </Button>
       <Button onclick={recordFiling} disabled={busy !== null}>{busy === "record" ? "Vermerke…" : "Abgabe vermerken"}</Button>
+    {:else if earlier && status.consentedAt !== null}
+      <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>Abbrechen</Button>
+      <Button variant="outline" onclick={validate} disabled={busy !== null}>{busy === "validate" ? "Prüfe…" : "Prüfen"}</Button>
+      <Button onclick={recordEarlierSends} disabled={busy !== null}>{busy === "record" ? "Vermerke…" : "Abgabe vermerken"}</Button>
     {:else}
       <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>Abbrechen</Button>
       {#if status.consentedAt === null}

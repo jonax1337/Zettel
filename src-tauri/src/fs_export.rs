@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, PdfVersion};
-pub(crate) use zettel_core::files::{new_protocol_path, relative_to_root, FilingForm, PreviewKind};
+pub(crate) use zettel_core::files::{FilingForm, PreviewKind};
 
 use crate::paths::context;
 
