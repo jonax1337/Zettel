@@ -16,7 +16,7 @@
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -134,11 +134,7 @@ impl SidecarLaunch {
         if let Some(script) = &self.script {
             cmd.arg(script);
         }
-        if cfg!(target_os = "macos") {
-            if let Some(path) = macos_library_path(std::env::var_os(MACOS_LIBRARY_PATH_ENV)) {
-                cmd.env(MACOS_LIBRARY_PATH_ENV, path);
-            }
-        }
+        prepare_environment(&mut cmd);
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -245,6 +241,16 @@ impl SidecarLaunch {
     }
 }
 
+/// The environment a sidecar process needs, for the one `run` starts and for a test that starts the
+/// sidecar by hand.
+pub fn prepare_environment(cmd: &mut Command) {
+    if cfg!(target_os = "macos") {
+        if let Some(path) = macos_library_path(std::env::var_os(MACOS_LIBRARY_PATH_ENV)) {
+            cmd.env(MACOS_LIBRARY_PATH_ENV, path);
+        }
+    }
+}
+
 /// The `DYLD_FALLBACK_LIBRARY_PATH` a sidecar on macOS is started with, or None where the
 /// environment sets one already. WeasyPrint loads Pango, Cairo and gdk-pixbuf by name at run time,
 /// which PyInstaller does not bundle, and dyld does not search Homebrew's folder by itself: from a
@@ -255,7 +261,8 @@ fn macos_library_path(current: Option<OsString>) -> Option<&'static str> {
     (!already_set).then_some(MACOS_LIBRARY_FALLBACK)
 }
 
-fn dev_python(project_root: &Path) -> PathBuf {
+/// The Python of a source checkout: `ZETTEL_PYTHON`, else the venv in `sidecar/.venv`, else `python`.
+pub fn dev_python(project_root: &Path) -> PathBuf {
     if let Ok(p) = std::env::var(PYTHON_ENV) {
         if !p.is_empty() {
             return PathBuf::from(p);

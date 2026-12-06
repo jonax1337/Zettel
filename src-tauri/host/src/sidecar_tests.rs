@@ -4,13 +4,16 @@
 //! They need the sidecar's Python requirements (the repository venv, `ZETTEL_PYTHON`) or a frozen
 //! sidecar (`ZETTEL_SIDECAR`). Without either they say so on stderr and pass, so the Rust job of the
 //! CI, which has no Python packages, stays green; `ZETTEL_REQUIRE_SIDECAR=1` turns that into a
-//! failure. The smoke test of the server archive creates an invoice with the frozen sidecar.
+//! failure; `server.yml` sets it and runs them against the frozen sidecar of each system. The smoke
+//! test of the server archive creates an invoice with the frozen sidecar.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
+
+use zettel_core::sidecar::{dev_python, prepare_environment};
 
 use crate::dispatch;
 use crate::tests::Data;
@@ -34,23 +37,25 @@ fn test_payload(name: &str) -> (String, Value) {
 }
 
 /// What the desktop app does: one sidecar process, the request on stdin, the answer on stdout.
-/// Spawned here by hand, so that the host's path to the sidecar is compared with another one.
+/// Spawned here by hand, so that the host's path to the sidecar is compared with another one; the
+/// interpreter is the one the host picks (`dev_python`), so both sides run the same Python.
 fn run_directly(command: &str, payload: &Value) -> Value {
     let request = json!({ "command": command, "payload": payload });
-    let mut child = match std::env::var_os("ZETTEL_SIDECAR").filter(|p| !p.is_empty()) {
+    let mut sidecar = match std::env::var_os("ZETTEL_SIDECAR").filter(|p| !p.is_empty()) {
         Some(frozen) => Command::new(frozen),
         None => {
-            let mut python =
-                Command::new(std::env::var_os("ZETTEL_PYTHON").unwrap_or("python".into()));
+            let mut python = Command::new(dev_python(&repository()));
             python.arg(repository().join("sidecar/main.py"));
             python
         }
-    }
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-    .unwrap();
+    };
+    prepare_environment(&mut sidecar);
+    let mut child = sidecar
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
     std::io::Write::write_all(
         &mut child.stdin.take().unwrap(),
         request.to_string().as_bytes(),
@@ -82,8 +87,7 @@ fn declaration_of(pdf: &Path) -> (String, Vec<String>) {
     let script = "import json, sys\nfrom pypdf import PdfReader\nr = PdfReader(sys.argv[1])\n\
         xmp = r.trailer['/Root']['/Metadata'].get_object().get_data().decode('utf-8')\n\
         print(json.dumps({'xmp': xmp, 'attachments': list(r.attachments)}))";
-    let python = std::env::var_os("ZETTEL_PYTHON").unwrap_or("python".into());
-    let output = Command::new(python)
+    let output = Command::new(dev_python(&repository()))
         .args(["-I", "-c", script])
         .arg(pdf)
         .output()
