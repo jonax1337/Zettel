@@ -55,6 +55,7 @@ let tempDir: string;
 const HOST_READS = () => join(tempDir, "host-reads.jsonl");
 let server: ChildProcess;
 let send: CoreSend;
+let access: { port: number; token: string };
 const requests: WireCall[][] = [];
 
 /** Builds `testing/connected-server.ts` like the server bundle and starts it; resolves its port and a desktop token. */
@@ -74,7 +75,7 @@ async function startServerProcess(): Promise<{ port: number; token: string }> {
 
 beforeAll(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "zettel-connected-"));
-  const { port, token } = await startServerProcess();
+  const { port, token } = (access = await startServerProcess());
   const handles = new Map<string, string>();
   rust.pick = async () =>
     rust.chosen.map((path) => {
@@ -255,6 +256,21 @@ describe("a connected desktop app with files of its own computer", () => {
 
     expect(hostReads()).toContainEqual({ command, path: corePath, size: place.content.length, sha256: sha256(place.content) });
     if (place.copy) expect(readFileSync(place.copy(result))).toEqual(place.content);
+  });
+
+  it("lets the change feed hear a file put into the Eingang from here, as it hears one from a phone", async () => {
+    useCoreTransport(send);
+    const poll = async (after?: string) => {
+      const query = after === undefined ? "" : `?after=${encodeURIComponent(after)}`;
+      const res = await fetch(`http://127.0.0.1:${access.port}/api/core/events${query}`, { headers: { authorization: `Bearer ${access.token}` } });
+      return (await res.json()) as { cursor: string; topics: string[] };
+    };
+    const { cursor } = await poll();
+    const place = PLACES.add_to_inbox;
+
+    await place.run(await pathForCore(await pick(fileOnThisComputer(place.file, place.content)), place.purpose));
+
+    expect((await poll(cursor)).topics).toContain("inbox");
   });
 
   it("does not let the path of a file of this computer reach the host", async () => {
