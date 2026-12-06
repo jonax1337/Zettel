@@ -9,7 +9,7 @@
  * the device tokens in `state/`) is refused before `zettel-host` sees it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { host as desktopHost } from "$lib/host";
 import type { HostProcess } from "./zettel-host";
@@ -133,6 +133,16 @@ function isInside(path: string, roots: Root[]): boolean {
   }
 }
 
+/** Whether nothing lies at `path` yet; anything but "not found" (no access, an I/O error) counts as taken. */
+function isFree(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
 const isBareName = (name: string) => name !== "." && name !== ".." && /^[^\\/:]+$/.test(name);
 
 /** The message for an argument a caller may not pass; null when it is fine. */
@@ -249,7 +259,7 @@ export function checkedArguments(command: string, args: Record<string, unknown>,
  */
 export function keptOutOfBackups(command: string, args: Record<string, unknown>, backups: Root[]): Record<string, unknown> {
   const inBackups = (value: unknown): value is string => typeof value === "string" && isAtOrBelow(value, backups);
-  const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command] === name && (name === "sourceZip" || !existsSync(path));
+  const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command] === name && (name === "sourceZip" || isFree(path));
   const refusal = (path: string) => `Im Backup-Ordner des Servers darf ein Gerät nur neue Backups anlegen: ${path}`;
   const kept = { ...args };
   for (const [name, value] of Object.entries(args)) {
