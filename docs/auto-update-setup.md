@@ -60,7 +60,7 @@ which is the endpoint configured in `tauri.conf.json`.
 
 `build.yml` always creates a **draft**, so nothing reaches clients until you publish it by hand. Check the draft first:
 
-1. **Assets.** A stable release has 9: `Zettel_<v>_x64_en-US.msi` + `.sig`, `Zettel_<v>_x64-setup.exe` + `.sig`, `Zettel_<v>_aarch64.dmg`, `Zettel.app.tar.gz` + `.sig`, `Zettel_<v>_amd64.deb`, `latest.json`. A release candidate has 7: the same without the MSI and its `.sig` (WiX cannot build `-rc` versions).
+1. **Assets.** The desktop app: `Zettel_<v>_x64_en-US.msi` + `.sig`, `Zettel_<v>_x64-setup.exe` + `.sig`, `Zettel_<v>_aarch64.dmg`, `Zettel.app.tar.gz` + `.sig`, `Zettel_<v>_amd64.deb`, `latest.json`; a release candidate has no MSI and no MSI `.sig` (WiX cannot build `-rc` versions). The server: three `zettel-server-<v>-…` archives (Windows, macOS, Linux) and `zettel-server-<v>-image-linux-x86_64.tar.gz`. The phone app: `Zettel_<v>_android.apk` (only with the Android key, `docs/mobile-release.md`).
 2. **`latest.json`.** `version` equals the tag without the `v`; `platforms` contains `windows-x86_64` and `darwin-aarch64`, each with a non-empty `signature` and a `url` pointing at this release. There is no `linux-x86_64` entry: Linux builds only a `.deb`, which has no updater artifact.
 3. **Publish.** Stable: `gh release edit vX.Y.Z --draft=false`. Release candidate: `gh release edit vX.Y.Z-rc.N --draft=false --prerelease --latest=false` (the draft already carries the pre-release flag; this keeps it that way).
 4. **Verify.** Publishing triggers `update-feed.yml`; wait for the run to finish, then check:

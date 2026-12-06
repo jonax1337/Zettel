@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       prerelease: ${{ steps.kind.outputs.prerelease }}
+      has_apple: ${{ steps.mobile_keys.outputs.has_apple }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,6 +50,22 @@ jobs:
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The phone app's keys (docs/mobile-release.md); only whether they are set, never their values. A
+      # tag without them still builds the desktop release, with a warning instead of the APK and the
+      # TestFlight upload.
+      - name: Phone app keys
+        id: mobile_keys
+        env:
+          HAS_ANDROID: ${{ secrets.ANDROID_KEY_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+          HAS_APPLE: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_P8 != '' && secrets.APPLE_DEVELOPMENT_TEAM != '' }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          echo "has_apple=$HAS_APPLE" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = tag ]; then
+            [ "$HAS_ANDROID" = true ] || echo "::warning::ANDROID_KEY_* fehlen: Das Release bekommt kein Android-APK (docs/mobile-release.md)."
+            [ "$HAS_APPLE" = true ] || echo "::warning::APPLE_* fehlen: Kein Upload nach TestFlight (docs/mobile-release.md)."
           fi
 
       - name: Tag matches app version
@@ -287,6 +304,160 @@ jobs:
             src-tauri/target/${{ matrix.rust-target }}/release/bundle/**/*.deb
           if-no-files-found: warn
 
+  # The phone app for Android: an APK signed with the release key, attached to the release. Without
+  # the key the build still runs, as a check that the minified release build compiles.
+  android:
+    name: Android APK
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      HAS_ANDROID_KEY: ${{ secrets.ANDROID_KEY_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: gradle/actions/wrapper-validation@v6
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 64- and 32-bit ARM: every Android phone; one universal APK.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      # build.gradle.kts signs the release build with what keystore.properties names (gitignored).
+      - name: Release key
+        if: env.HAS_ANDROID_KEY == 'true'
+        working-directory: mobile/src-tauri/gen/android
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          base64 -d <<< "$ANDROID_KEY_BASE64" > "$RUNNER_TEMP/zettel-release.jks"
+          {
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "password=$ANDROID_KEY_PASSWORD"
+            echo "storeFile=$RUNNER_TEMP/zettel-release.jks"
+          } > keystore.properties
+
+      - name: Build APK
+        working-directory: mobile
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/$(ls "$ANDROID_HOME/ndk" | sort -V | tail -n1)"
+          pnpm tauri android build --apk --target aarch64 armv7 --ci
+
+      - name: Check and name the APK
+        if: env.HAS_ANDROID_KEY == 'true'
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./mobile/src-tauri/tauri.conf.json').version")"
+          APKSIGNER="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n1)/apksigner"
+          mkdir -p android-out
+          cp mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "android-out/Zettel_${VERSION}_android.apk"
+          "$APKSIGNER" verify --print-certs "android-out/Zettel_${VERSION}_android.apk"
+
+      - name: Upload APK
+        if: env.HAS_ANDROID_KEY == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: zettel-android
+          path: android-out/*.apk
+          if-no-files-found: error
+
+  # The phone app for iOS: built for the App Store and uploaded to TestFlight on a tag. Where it goes
+  # from there (testers, App Store review) is decided in App Store Connect.
+  ios:
+    name: iOS TestFlight
+    needs: prepare
+    if: github.ref_type == 'tag' && needs.prepare.outputs.has_apple == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      # The App Store takes at most three numbers as the version (CFBundleShortVersionString), so
+      # 0.30.0-rc.2 goes up as 0.30.0; the run number tells its builds apart (CFBundleVersion).
+      - name: App Store version
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = "mobile/src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(path, "utf8"));
+            conf.version = conf.version.replace(/-.*$/, "");
+            conf.bundle.iOS = { ...conf.bundle.iOS, bundleVersion: process.env.BUILD_NUMBER };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
+            console.log(conf.version, conf.bundle.iOS.bundleVersion);
+          '
+
+      - name: Generate the Xcode project
+        working-directory: mobile
+        run: pnpm tauri ios init --ci
+
+      # Automatic signing through the App Store Connect API key; the key file lives only on the runner.
+      - name: App Store Connect key
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/private_keys"
+          printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/private_keys/AuthKey_$APPLE_API_KEY.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/private_keys/AuthKey_$APPLE_API_KEY.p8" >> "$GITHUB_ENV"
+          echo "API_PRIVATE_KEYS_DIR=$RUNNER_TEMP/private_keys" >> "$GITHUB_ENV"
+
+      - name: Build for the App Store
+        working-directory: mobile
+        run: pnpm tauri ios build --export-method app-store-connect --ci
+
+      - name: Upload to TestFlight
+        run: |
+          set -euo pipefail
+          ipa="$(find mobile/src-tauri/gen/apple/build -name '*.ipa' | head -n1)"
+          test -n "$ipa"
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+
   # The server's archives and container image (server.yml); no secrets, so it also runs where the
   # desktop build cannot.
   server:
@@ -294,7 +465,7 @@ jobs:
     uses: ./.github/workflows/server.yml
 
   release:
-    needs: [prepare, build, server]
+    needs: [prepare, build, server, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
