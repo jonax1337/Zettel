@@ -138,10 +138,10 @@ const ROUTES: Route[] = [
     method: "GET",
     path: /^\/api\/v1\/meta$/,
     access: "public",
-    // Without a token only the versions; with one also name, version, time zone and the device's role.
+    // Without a token only the versions; with one also name, version, time zone and the device's role and id.
     handle: ({ device, ctx }) => ({
       status: 200,
-      body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role } : { apiVersions: API_VERSIONS },
+      body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role, deviceId: device.id } : { apiVersions: API_VERSIONS },
     }),
   },
   { method: "POST", path: /^\/api\/v1\/pair$/, access: "public", handle: pair },
