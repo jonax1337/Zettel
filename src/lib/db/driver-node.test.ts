@@ -248,18 +248,18 @@ describe("createCallQueue", () => {
 });
 
 /**
- * The desktop app in a thread of its own, as a second process would be: rounds of one write
- * transaction with a short break, each waiting for the lock up to `timeoutMs` (SQLite's busy handler,
- * as sqlx uses it).
+ * The desktop app in a thread of its own, as a second process would be: a fixed number of rounds of
+ * one write transaction with a short break, each waiting for the lock up to `timeoutMs` (SQLite's busy
+ * handler, as sqlx uses it). The number of rounds, not a stretch of time, ends it, so how many calls
+ * the machine manages in that time does not decide what the test sees.
  */
 const DESKTOP_WRITER = `
 const { workerData, parentPort } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 const db = new DatabaseSync(workerData.file, { timeout: workerData.timeoutMs });
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const end = Date.now() + workerData.durationMs;
 let rounds = 0, failures = 0, longestWaitMs = 0;
-while (Date.now() < end) {
+for (let attempt = 0; attempt < workerData.attempts; attempt++) {
   const started = Date.now();
   try {
     db.exec("BEGIN IMMEDIATE");
@@ -280,31 +280,44 @@ parentPort.postMessage({ rounds, failures, longestWaitMs });
 type DesktopResult = { rounds: number; failures: number; longestWaitMs: number };
 
 describe("a queue that leaves the file free between calls", () => {
-  const DURATION_MS = 3000;
+  const DESKTOP_ATTEMPTS = 10;
   const DESKTOP_TIMEOUT_MS = 1000;
 
-  it.each(["wal", "delete"])("lets a second writer in while it runs under sustained load (journal %s)", async (journal) => {
+  // How long a call holds the lock decides how many calls and rounds fit in a stretch of time, so
+  // the queue has to let the desktop in whether calls are quick or slow.
+  it.each(
+    [
+      ["wal", 5],
+      ["wal", 250],
+      ["delete", 5],
+      ["delete", 250],
+    ] as const,
+  )("lets a second writer in while it runs under sustained load (journal %s, calls of %i ms)", async (journal, callMs) => {
     const db = connect();
     db.exec(`PRAGMA journal_mode = ${journal}; CREATE TABLE load (writer TEXT NOT NULL)`);
     const queue = createCallQueue(db, { pauseMs: YIELD_PAUSE_MS });
-    const desktop = new Worker(DESKTOP_WRITER, { eval: true, workerData: { file, timeoutMs: DESKTOP_TIMEOUT_MS, durationMs: DURATION_MS } });
-    const desktopDone = new Promise<DesktopResult>((resolve, reject) => desktop.once("message", resolve).once("error", reject));
+    const desktop = new Worker(DESKTOP_WRITER, { eval: true, workerData: { file, timeoutMs: DESKTOP_TIMEOUT_MS, attempts: DESKTOP_ATTEMPTS } });
+    let desktopFinished = false;
+    const desktopDone = new Promise<DesktopResult>((resolve, reject) => desktop.once("message", resolve).once("error", reject)).finally(
+      () => (desktopFinished = true),
+    );
 
     // Each call holds the lock across an await, as core calls do; the next one is always waiting.
-    const end = Date.now() + DURATION_MS;
-    while (Date.now() < end) {
+    let calls = 0;
+    while (!desktopFinished) {
       await queue.write(async () => {
         db.prepare("INSERT INTO load (writer) VALUES ('server')").run();
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise((resolve) => setTimeout(resolve, callMs));
         db.prepare("INSERT INTO load (writer) VALUES ('server')").run();
       });
+      calls++;
     }
     const result = await desktopDone;
 
     expect(result.failures).toBe(0);
+    expect(result.rounds).toBe(DESKTOP_ATTEMPTS);
     expect(result.longestWaitMs).toBeLessThan(DESKTOP_TIMEOUT_MS);
-    expect(result.rounds).toBeGreaterThan(20);
-    expect(one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM load WHERE writer = 'server'").n).toBeGreaterThan(20);
+    expect(one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM load WHERE writer = 'server'").n).toBe(2 * calls);
   });
 
   it("waits longer than the longest sleep of SQLite's busy handler", () => {
