@@ -1,7 +1,10 @@
 package digital.laux.zettel.device
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -30,6 +33,11 @@ class KeyValueArgs {
     lateinit var value: String
 }
 
+@InvokeArg
+class UriArgs {
+    lateinit var uri: String
+}
+
 private const val KEY_ALIAS = "zettel-secrets"
 private const val PREFERENCES = "zettel-secrets"
 private const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -37,7 +45,8 @@ private const val TAG_BITS = 128
 
 /**
  * Secrets encrypted with an AES key that never leaves the Android Keystore; the app's files hold only
- * IV and ciphertext. Called by the app's Rust code, not by the webview.
+ * IV and ciphertext. Also hands links to the phone's own apps. Called by the app's Rust code, not by
+ * the webview.
  */
 @TauriPlugin
 class DevicePlugin(private val activity: Activity) : Plugin(activity) {
@@ -92,6 +101,17 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(KeyArgs::class.java)
         preferences.edit().remove(args.key).commit()
         invoke.resolve()
+    }
+
+    @Command
+    fun openUri(invoke: Invoke) {
+        val args = invoke.parseArgs(UriArgs::class.java)
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(args.uri)))
+            invoke.resolve()
+        } catch (e: ActivityNotFoundException) {
+            invoke.reject("Auf diesem Telefon ist keine App dafür eingerichtet.")
+        }
     }
 
     /** A value the key can no longer open (the Keystore key was lost, say after a restore) counts as missing. */

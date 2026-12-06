@@ -1,12 +1,12 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
-  import { link, push } from "svelte-spa-router";
-  import ArrowLeft from "$lib/brand-icons/ArrowLeft.svelte";
+  import { push } from "svelte-spa-router";
   import QrCode from "$lib/brand-icons/QrCode.svelte";
   import Button from "$lib/ui/Button.svelte";
   import Field from "$lib/ui/Field.svelte";
   import Input from "$lib/ui/Input.svelte";
   import { errorMessage } from "$lib/utils/error-message";
+  import BackLink from "../components/BackLink.svelte";
   import PageTitle from "../components/PageTitle.svelte";
   import { connection } from "../connection.svelte";
   import { openAppSettings, scanQrCode } from "../scanner.svelte";
@@ -56,10 +56,7 @@
   }
 </script>
 
-<a href="/mehr" use:link class="mb-3 inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-  <ArrowLeft class="size-4" />
-  Mehr
-</a>
+<BackLink href="/mehr" label="Mehr" />
 <PageTitle
   title="Mit Server koppeln"
   subtitle="Den Code zeigt der Zettel Server mit „zettel-server pair“ oder eine verbundene Desktop-App unter Einstellungen."

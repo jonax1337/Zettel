@@ -31,6 +31,11 @@ struct KeyValue<'a> {
     value: &'a str,
 }
 
+#[derive(Serialize)]
+struct Uri<'a> {
+    uri: &'a str,
+}
+
 #[derive(Deserialize)]
 struct Secret {
     value: Option<String>,
@@ -55,6 +60,13 @@ impl<R: Runtime> Device<R> {
     pub fn delete_secret(&self, key: &str) -> crate::Result<()> {
         self.0
             .run_mobile_plugin::<serde_json::Value>("deleteSecret", Key { key })?;
+        Ok(())
+    }
+
+    /// Hands a `tel:`, `mailto:` or map link to the app the system has for it.
+    pub fn open_uri(&self, uri: &str) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>("openUri", Uri { uri })?;
         Ok(())
     }
 }

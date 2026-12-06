@@ -4,12 +4,23 @@
   import ScanOverlay from "./components/ScanOverlay.svelte";
   import TabBar from "./components/TabBar.svelte";
   import { connection } from "./connection.svelte";
+  import Customer from "./routes/Customer.svelte";
+  import Customers from "./routes/Customers.svelte";
+  import Invoices from "./routes/Invoices.svelte";
   import Pair from "./routes/Pair.svelte";
+  import Projects from "./routes/Projects.svelte";
   import { scanner } from "./scanner.svelte";
   import { TABS } from "./tabs";
   import { matchSystemBarIcons } from "./system-bars";
 
-  const routes = { ...Object.fromEntries(TABS.map((tab) => [tab.path, tab.page])), "/mehr/koppeln": Pair };
+  const routes = {
+    ...Object.fromEntries(TABS.map((tab) => [tab.path, tab.page])),
+    "/uebersicht/rechnungen/:filter": Invoices,
+    "/uebersicht/kunden": Customers,
+    "/uebersicht/kunden/:id": Customer,
+    "/uebersicht/projekte": Projects,
+    "/mehr/koppeln": Pair,
+  };
 
   void connection.load();
 

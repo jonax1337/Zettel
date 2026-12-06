@@ -14,8 +14,12 @@ struct KeyValueArgs: Decodable {
   let value: String
 }
 
-/// Secrets in the iOS Keychain, readable only on this device and only after its first unlock.
-/// Called by the app's Rust code, not by the webview.
+struct UriArgs: Decodable {
+  let uri: String
+}
+
+/// Secrets in the iOS Keychain, readable only on this device and only after its first unlock, and
+/// links handed to the phone's own apps. Called by the app's Rust code, not by the webview.
 class DevicePlugin: Plugin {
   private let service = "digital.laux.zettel.mobile"
   /// Set in UserDefaults, which an uninstall removes; the Keychain survives it.
@@ -75,6 +79,23 @@ class DevicePlugin: Plugin {
       invoke.resolve(["value": value])
     } else {
       invoke.reject("Der Schlüsselbund ist nicht lesbar (\(status)).")
+    }
+  }
+
+  @objc public func openUri(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(UriArgs.self)
+    guard let url = URL(string: args.uri) else {
+      invoke.reject("Der Link ist ungültig.")
+      return
+    }
+    DispatchQueue.main.async {
+      UIApplication.shared.open(url) { opened in
+        if opened {
+          invoke.resolve()
+        } else {
+          invoke.reject("Auf diesem Telefon ist keine App dafür eingerichtet.")
+        }
+      }
     }
   }
 

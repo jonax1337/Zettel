@@ -10,7 +10,8 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     Device(PhantomData)
 }
 
-/// The desktop build only checks and tests the phone app's Rust code; it has no key store.
+/// The desktop build only checks and tests the phone app's Rust code; it has no key store and no
+/// phone apps to hand links to.
 pub struct Device<R: Runtime>(PhantomData<fn() -> R>);
 
 impl<R: Runtime> Device<R> {
@@ -23,6 +24,10 @@ impl<R: Runtime> Device<R> {
     }
 
     pub fn delete_secret(&self, _key: &str) -> crate::Result<()> {
+        Err(crate::Error::Unsupported)
+    }
+
+    pub fn open_uri(&self, _uri: &str) -> crate::Result<()> {
         Err(crate::Error::Unsupported)
     }
 }

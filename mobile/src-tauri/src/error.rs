@@ -16,8 +16,10 @@ pub enum ErrorCode {
     DeviceLocked,
     Unauthorized,
     TooManyAttempts,
+    NotFound,
     Server,
     Storage,
+    Device,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
