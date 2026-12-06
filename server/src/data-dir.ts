@@ -13,6 +13,8 @@ export type DataDir = {
   /** Receipts from phones until zettel-host has copied them into the Eingang folder. */
   uploads: string;
   cache: string;
+  /** Files of a connected desktop app, below `cache/` so that remote host calls reach them and no backup does. */
+  desktopUploads: string;
 };
 
 /** Companion mode: the desktop app's database and documents folder instead of the server's own. */
@@ -27,6 +29,7 @@ export function dataDirAt(root: string): DataDir {
     tls: join(root, "state", "tls"),
     uploads: join(root, "state", "uploads"),
     cache: join(root, "cache"),
+    desktopUploads: join(root, "cache", "uploads"),
   };
 }
 

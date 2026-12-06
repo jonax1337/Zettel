@@ -67,7 +67,9 @@ Beenden mit Strg+C oder `SIGTERM`.
 <daten>/state/admin.json          Schlüssel der Verwaltung, bei jedem Start neu
 <daten>/state/tls/                Zertifikat und privater Schlüssel des Servers
 <daten>/state/uploads/            Belege während des Hochladens
-<daten>/cache/
+<daten>/cache/pdf-preview/         PDF-Vorschau einer verbundenen Desktop-App
+<daten>/cache/uploads/             Dateien, die eine verbundene Desktop-App hochlädt (nach 24 Stunden gelöscht)
+<daten>/documents/Logo/            das hochgeladene Firmenlogo
 ```
 
 - **Rechte:** Neue Ordner gehören nur dem Benutzer des Servers (Linux und macOS Modus `0700`, Windows nur dieser Benutzer und SYSTEM). `state/` macht der Server bei jedem Start wieder privat.
@@ -164,7 +166,7 @@ location / {
 ```
 
 - **`X-Forwarded-For`:** Der Proxy muss die Adresse des Clients anhängen (Caddy tut das von sich aus). Der Server begrenzt Fehlversuche nach dem letzten Eintrag. Fehlt er, teilen sich alle Clients beim Koppeln eine Grenze.
-- **Größe der Belege:** Belege dürfen bis 25 MB groß sein, nginx begrenzt Anfragen ohne `client_max_body_size` auf 1 MB.
+- **Größe der Belege:** Belege und Dateien, die die Desktop-App hochlädt, dürfen bis 25 MB groß sein, nginx begrenzt Anfragen ohne `client_max_body_size` auf 1 MB.
 - **Änderungsmeldungen:** Der Server hält eine Abfrage der Desktop-App nach Änderungen bis zu 25 Sekunden offen; der Proxy sollte deshalb mindestens 30 Sekunden auf eine Antwort warten. nginx wartet von sich aus 60 Sekunden (`proxy_read_timeout`, wer ihn senkt, nicht unter `30s`), Caddy ohne Grenze. Wartet der Proxy kürzer als 25 Sekunden, bricht er jede Abfrage ab, in der sich nichts ändert (nginx antwortet dann 504, ein anderer Proxy vielleicht 408). Die App fragt nach jedem Abbruch erst nach einer Pause wieder, die bis auf eine Minute wächst; weil der Server dabei erreichbar bleibt, kürzt nichts diese Pause: Änderungen kommen dann bis zu gut eine Minute später an, und jeder Abbruch steht als Zeile im Protokoll. Hat die App dagegen bemerkt, dass der Server nicht erreichbar war (sie prüft dann alle 5 Sekunden), fragt sie nach Änderungen, sobald sie ihn wieder erreicht, nicht erst nach der Pause; einen kurzen Ausfall, den sie nicht bemerkt hat, holt erst die Pause nach. Verloren geht keine Änderung, die nächste Antwort nennt alle seit der letzten.
 - **Verwaltung:** Der Verwaltungsport 8421 gehört nicht in den Proxy.
 

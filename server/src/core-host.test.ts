@@ -312,7 +312,7 @@ describe("host.call on the server", () => {
 
   beforeEach(() => {
     forwarded.mockClear();
-    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache") });
+    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache"), desktopUploads: join(base, "cache", "uploads") });
   });
 
   afterEach(() => useHostProcess(null));
@@ -340,6 +340,119 @@ describe("host.call on the server", () => {
 
     for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Unbekanntes Pfadfeld/);
     expect(forwarded).not.toHaveBeenCalled();
+  });
+
+  describe("a file a desktop app uploaded", () => {
+    const uploaded = (...names: string[]) => join(base, "cache", "uploads", "id", ...names);
+
+    it("goes only to the commands that read what the user picked", async () => {
+      await host.call("import_expense_pdf", { srcPath: uploaded("a.pdf"), vendorSlug: null });
+      await host.call("add_to_inbox", { paths: [uploaded("a.pdf"), join(documents, "Eingang", "b.pdf")] });
+      await host.call("validate_einvoice_xml", { xmlPath: uploaded("x.xml") });
+
+      expect(forwarded.mock.calls.map(([command]) => command)).toEqual(["import_expense_pdf", "add_to_inbox", "validate_einvoice_xml"]);
+    });
+
+    it("is never the file of a command that restores, archives, deletes or writes: a PDF that is also a ZIP stays out of stage_restore", async () => {
+      const refused = [
+        host.call("stage_restore", { sourceZip: uploaded("backup.zip"), sections: null, password: null }),
+        host.call("bundle_backup", { snapshotPath: uploaded("a.db"), targetZip: join(documents, "Backups", "b.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null }),
+        host.call("bundle_backup", { snapshotPath: join(documents, "a.db"), targetZip: uploaded("b.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null }),
+        host.call("write_year_archive", { target: uploaded("jahr.zip"), texts: [], files: [] }),
+        host.call("write_year_archive", { target: join(documents, "jahr.zip"), texts: [], files: [uploaded("a.pdf")] }),
+        host.call("remove_inbox_file", { path: uploaded("a.pdf") }),
+        host.call("restore_pdf_version", { archived: uploaded("a.pdf"), path: join(documents, "Rechnungen", "RE-1.pdf") }),
+        host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: uploaded("a.pdf") }),
+        host.call("list_pdf_versions", { path: join(base, "cache", "uploads") }),
+      ];
+
+      for (const call of refused) await expect(call).rejects.toThrow(/hochgeladene Datei/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    describe("however the path is spelled or reached", () => {
+      const uploadsFolder = () => join(base, "cache", "uploads");
+      const refusedAsUploaded = (path: string) => host.call("stage_restore", { sourceZip: path, sections: null, password: null });
+
+      beforeEach(() => {
+        mkdirSync(join(uploadsFolder(), "id"), { recursive: true });
+        writeFileSync(join(uploadsFolder(), "id", "a.zip"), "PK");
+      });
+
+      it("counts a junction or link from another folder into the uploads, for a file there or not yet", async () => {
+        const link = join(documents, "Verweis");
+        rmSync(link, { recursive: true, force: true });
+        try {
+          symlinkSync(join(uploadsFolder(), "id"), link, process.platform === "win32" ? "junction" : "dir");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "EPERM") return;
+          throw e;
+        }
+
+        await expect(refusedAsUploaded(join(link, "a.zip"))).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(join(link, "neu.zip"))).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(link)).rejects.toThrow(/hochgeladene Datei/);
+        expect(forwarded).not.toHaveBeenCalled();
+      });
+
+      it("counts what it cannot place, such as a path through a link that points nowhere", () => {
+        const dangling = join(documents, "Nirgends");
+        try {
+          symlinkSync(join(base, "gibt-es-nicht"), dangling, process.platform === "win32" ? "junction" : "dir");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "EPERM") return;
+          throw e;
+        }
+
+        expect(isAtOrBelow(join(dangling, "a.zip"), rootsOf(uploadsFolder()))).toBe(true);
+        expect(isAtOrBelow(join(documents, "Rechnungen", "a.zip"), rootsOf(uploadsFolder()))).toBe(false);
+        expect(isAtOrBelow(uploadsFolder(), rootsOf(uploadsFolder()))).toBe(true);
+        expect(isAtOrBelow(join(uploadsFolder(), "..", "pdf-preview", "a.pdf"), rootsOf(uploadsFolder()))).toBe(false);
+      });
+
+      it("counts the folder itself, with a trailing separator, and a file spelled with ..", async () => {
+        await expect(refusedAsUploaded(uploadsFolder())).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(`${uploadsFolder()}${sep}`)).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(join(uploadsFolder(), "id", "..", "id", "a.zip"))).rejects.toThrow(/nicht im Datenbestand|hochgeladene Datei/);
+        expect(forwarded).not.toHaveBeenCalled();
+      });
+
+      it.runIf(process.platform === "win32")("counts another spelling of the case on a system that ignores it", async () => {
+        await expect(refusedAsUploaded(join(base, "CACHE", "Uploads", "ID", "A.ZIP"))).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(join(base, "CACHE", "UPLOADS", "neu.zip"))).rejects.toThrow(/hochgeladene Datei/);
+      });
+    });
+
+    it("forwards an archive without a previous version, or with one outside the data set (left out), as before", async () => {
+      const path = join(documents, "Rechnungen", "RE-1.pdf");
+
+      await host.call("archive_pdf_version", { path, previous: null });
+      await host.call("archive_pdf_version", { path, previous: join(base, "anderer-rechner", "RE-1.pdf") });
+
+      expect(forwarded.mock.calls).toEqual([
+        ["archive_pdf_version", { path, previous: null }],
+        ["archive_pdf_version", { path, previous: null }],
+      ]);
+    });
+
+    it("is not the output of a document, and not its logo: the logo goes to documents/Logo on upload", async () => {
+      const output = join(documents, "Rechnungen", "RE-1.pdf");
+
+      await expect(host.call("generate_invoice", { payload: documentOf(uploaded("RE-1.pdf")) })).rejects.toThrow(/nicht im Datenbestand/);
+      await host.call("generate_invoice", { payload: documentOf(output, uploaded("logo.png")) });
+      await host.call("render_document_html", { payload: documentOf("", uploaded("logo.png")) });
+
+      expect(forwarded.mock.calls).toEqual([
+        ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }],
+        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }],
+      ]);
+    });
+
+    it("leaves the rest of the cache to the commands that use it", async () => {
+      await host.call("list_pdf_versions", { path: join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf") });
+
+      expect(forwarded).toHaveBeenCalledOnce();
+    });
   });
 
   describe("from a device, the backups folder", () => {

@@ -1,7 +1,7 @@
 <script lang="ts" generics="Channel extends string">
   import type { Snippet } from "svelte";
   import { importFilingProtocol } from "$lib/documents";
-  import { open as openDialog } from "$lib/device/dialog";
+  import { pathForCore, pickFile } from "$lib/device/upload";
   import { Button, DatePicker, Dialog, Field, Input, Select, Textarea, toast } from "$lib/ui";
   import { fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
@@ -64,9 +64,18 @@
 
   const protocolName = $derived(protocolSource?.split(/[\\/]/).at(-1) ?? null);
 
+  /** Connected, the protocol goes to the server when it is picked; `protocolSource` is the path the core can use. */
   async function pickProtocol() {
-    const picked = await openDialog({ multiple: false, filters: [{ name: "PDF", extensions: ["pdf"] }] });
-    if (typeof picked === "string") protocolSource = picked;
+    try {
+      const picked = await pickFile({ filters: [{ name: "PDF", extensions: ["pdf"] }] });
+      if (!picked) return;
+      busy = true;
+      protocolSource = await pathForCore(picked, "protocol");
+    } catch (e) {
+      toast.error("Protokoll konnte nicht gewählt werden", errorMessage(e));
+    } finally {
+      busy = false;
+    }
   }
 
   async function submit(chosen: Channel) {
