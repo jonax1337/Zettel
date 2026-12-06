@@ -14,6 +14,10 @@ pub struct Context {
     pub config_dir: PathBuf,
     /// The app's cache: PDF previews.
     pub cache_dir: PathBuf,
+    /// Where the snapshot of a backup is written before it is bundled. The
+    /// desktop app keeps it in its data dir; the server in its cache folder,
+    /// the one place besides the documents where a host command may write.
+    pub snapshot_dir: PathBuf,
     /// Bundled resources (sidecar, validator, JRE); `None` where there are none.
     pub resource_dir: Option<PathBuf>,
     pub documents: Documents,
@@ -55,6 +59,7 @@ mod tests {
         Context {
             config_dir: data_dir.clone(),
             cache_dir: data_dir.join("cache"),
+            snapshot_dir: data_dir.clone(),
             data_dir,
             resource_dir: None,
             documents,

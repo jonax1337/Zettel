@@ -105,6 +105,7 @@ impl Data {
             data_dir: self.root.clone(),
             config_dir: self.root.clone(),
             cache_dir: self.root.join("cache"),
+            snapshot_dir: self.root.join("cache"),
             resource_dir: None,
             documents: Documents::Fixed(self.root.join("documents")),
         }

@@ -153,7 +153,7 @@ Da Zettel keine personenbezogenen Daten an einen Verantwortlichen außerhalb dei
 Zettel unterstützt dich dabei durch:
 
 - **Lokale Speicherung** — keine Auftragsverarbeitungsvereinbarung mit einem Cloud-Anbieter nötig, solange du den Zettel Server, wenn überhaupt, auf eigener Hardware betreibst
-- **Verschlüsselte Backups** (AES-256-GCM + Argon2id) — siehe `src-tauri/src/crypto.rs`
+- **Verschlüsselte Backups** (AES-256-GCM + Argon2id) — siehe `src-tauri/core/src/crypto.rs`
 - **Restore** komplett oder nur der Kunden und **Sandbox-Modus** zum Testen ohne Risiko für die Echtdaten
 - **Datenexport** über Backup-ZIP, DATEV-CSV, UStVA- und Anlage-EÜR-CSV, die UStVA als XML-Datei für Mein ELSTER, das Änderungsprotokoll als CSV und die XRechnung-XML
 

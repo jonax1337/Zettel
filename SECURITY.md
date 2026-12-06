@@ -31,14 +31,14 @@ Bitte enthalten:
 
 ## In Scope
 
-- Backup-Verschlüsselung (AES-256-GCM + Argon2id, `src-tauri/src/crypto.rs`)
+- Backup-Verschlüsselung (AES-256-GCM + Argon2id, `src-tauri/core/src/crypto.rs`)
 - Sidecar-IPC (JSON über stdin/stdout, `src-tauri/src/sidecar.rs`)
 - SQL-Injection im Query-Layer (`src/lib/db/`)
 - Tauri-Capabilities und Datei-System-Zugriff (`src-tauri/capabilities/`)
 - Updater-Signaturprüfung (Ed25519)
 - XML-Parsing eingehender ZUGFeRD-PDFs (XXE, Billion-Laughs in `sidecar/invoice/extract.py`)
 - PDF/HTML-Rendering (XSS in user-controlled fields, Jinja-Escaping)
-- Restore-Pfad (`src-tauri/src/backup.rs`, insbesondere staged `pending_restore/`)
+- Restore-Pfad (`src-tauri/core/src/backup.rs`, insbesondere staged `pending_restore/`)
 - Mail-Übergabe (`src-tauri/src/mail.rs`): Simple-MAPI-FFI unter Windows und die Argumente an `osascript` (macOS) bzw. `xdg-email` (Linux) — etwa Argument-Injection über Empfänger, Betreff oder Pfad, oder ein Anhang außerhalb des Dokumente-Ordners
 - E-Rechnungs-Validierung (`src-tauri/src/validator.rs`): der Java-Subprozess (KoSIT-Validator) und das Parsen seines XML-Reports
 - PDF-Vorschau (`src-tauri/core/src/files.rs`, Hüllen in `src-tauri/src/fs_export.rs`): Dateien im Cache-Ordner der App, Löschen beim Start und Beenden, `open_pdf_preview` darf nur Vorschaudateien öffnen, und die Vorschau darf nichts in die Datenbank oder in den Dokumente-Root schreiben

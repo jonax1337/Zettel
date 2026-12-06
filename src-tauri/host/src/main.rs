@@ -48,6 +48,7 @@ fn context(args: &[String]) -> Result<Context, String> {
     Ok(Context {
         config_dir: data.clone(),
         cache_dir: data.join("cache"),
+        snapshot_dir: data.join("cache"),
         documents: Documents::Fixed(documents.unwrap_or_else(|| data.join("documents"))),
         resource_dir: resources,
         data_dir: data,
