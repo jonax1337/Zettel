@@ -72,6 +72,11 @@ jobs:
         working-directory: mobile/src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # Pairing and pinning against a TLS test server on the host.
+      - name: cargo test
+        working-directory: mobile/src-tauri
+        run: cargo test --locked
+
       # The newest NDK of the runner image.
       - name: Build APK
         working-directory: mobile

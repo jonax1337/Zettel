@@ -19,6 +19,12 @@ struct KeyValueArgs: Decodable {
 class DevicePlugin: Plugin {
   private let service = "digital.laux.zettel.mobile"
 
+  /// The page lays itself out under the system bars with env(safe-area-inset-*); a scroll view that
+  /// insets its content as well leaves an empty band below the tab bar.
+  override func load(webview: WKWebView) {
+    webview.scrollView.contentInsetAdjustmentBehavior = .never
+  }
+
   private func item(_ key: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
