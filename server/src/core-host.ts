@@ -204,6 +204,22 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
 }
 
 /**
+ * Whether `path` is the uploads folder or lies in it, decided on the real path: a link or junction
+ * from elsewhere into the folder, another spelling (case, a trailing separator, `..`) and a file not
+ * yet there (through its nearest existing parent) all count. What cannot be resolved counts as inside:
+ * this check lets nothing through that it cannot place.
+ */
+export function isAtOrInUploads(path: unknown, uploads: Root): boolean {
+  if (typeof path !== "string" || !isAbsolute(path)) return true;
+  try {
+    const real = realPath(resolve(path));
+    return relative(uploads.real, real) === "" || below(uploads.real, real);
+  } catch {
+    return true;
+  }
+}
+
+/**
  * The message for a path argument that names a file an upload left in `cache/uploads` although its
  * origin is not `upload` (`HOST_PATH_ORIGINS`): an uploaded file is the user's choice for the
  * commands that read what was picked, and nothing else may be fed with it (a PDF that is also a ZIP
@@ -213,7 +229,7 @@ function refusedUploadedFile(command: string, name: string, value: unknown, uplo
   const origin = (HOST_PATH_ORIGINS as Record<string, Record<string, string> | undefined>)[command]?.[name];
   if (!HOST_PATH_ARGS.has(name) || origin === "upload") return null;
   const paths = Array.isArray(value) ? value : [value];
-  const uploaded = paths.find((path) => typeof path === "string" && (isInside(path, [uploads]) || resolve(path) === uploads.given));
+  const uploaded = paths.find((path) => isAtOrInUploads(path, uploads));
   return uploaded === undefined ? null : `Der Pfad ${String(uploaded)} ist eine hochgeladene Datei; ${command} nimmt sie nicht als ${name}.`;
 }
 

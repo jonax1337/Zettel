@@ -17,6 +17,7 @@ import {
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
   host,
+  isAtOrInUploads,
   isPathLikeField,
   isWin32Ambiguous,
   refusedArgument,
@@ -343,6 +344,58 @@ describe("host.call on the server", () => {
 
       for (const call of refused) await expect(call).rejects.toThrow(/hochgeladene Datei/);
       expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    describe("however the path is spelled or reached", () => {
+      const uploadsFolder = () => join(base, "cache", "uploads");
+      const refusedAsUploaded = (path: string) => host.call("stage_restore", { sourceZip: path });
+
+      beforeEach(() => {
+        mkdirSync(join(uploadsFolder(), "id"), { recursive: true });
+        writeFileSync(join(uploadsFolder(), "id", "a.zip"), "PK");
+      });
+
+      it("counts a junction or link from another folder into the uploads, for a file there or not yet", async () => {
+        const link = join(documents, "Verweis");
+        rmSync(link, { recursive: true, force: true });
+        try {
+          symlinkSync(join(uploadsFolder(), "id"), link, process.platform === "win32" ? "junction" : "dir");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "EPERM") return;
+          throw e;
+        }
+
+        await expect(refusedAsUploaded(join(link, "a.zip"))).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(join(link, "neu.zip"))).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(link)).rejects.toThrow(/hochgeladene Datei/);
+        expect(forwarded).not.toHaveBeenCalled();
+      });
+
+      it("counts what it cannot place, such as a path through a link that points nowhere", () => {
+        const dangling = join(documents, "Nirgends");
+        try {
+          symlinkSync(join(base, "gibt-es-nicht"), dangling, process.platform === "win32" ? "junction" : "dir");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "EPERM") return;
+          throw e;
+        }
+
+        expect(isAtOrInUploads(join(dangling, "a.zip"), rootsOf(uploadsFolder())[0])).toBe(true);
+        expect(isAtOrInUploads(join(documents, "Rechnungen", "a.zip"), rootsOf(uploadsFolder())[0])).toBe(false);
+        expect(isAtOrInUploads("relativ/a.zip", rootsOf(uploadsFolder())[0])).toBe(true);
+      });
+
+      it("counts the folder itself, with a trailing separator, and a file spelled with ..", async () => {
+        await expect(refusedAsUploaded(uploadsFolder())).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(`${uploadsFolder()}${sep}`)).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(join(uploadsFolder(), "id", "..", "id", "a.zip"))).rejects.toThrow(/nicht im Datenbestand|hochgeladene Datei/);
+        expect(forwarded).not.toHaveBeenCalled();
+      });
+
+      it.runIf(process.platform === "win32")("counts another spelling of the case on a system that ignores it", async () => {
+        await expect(refusedAsUploaded(join(base, "CACHE", "Uploads", "ID", "A.ZIP"))).rejects.toThrow(/hochgeladene Datei/);
+        await expect(refusedAsUploaded(join(base, "CACHE", "UPLOADS", "neu.zip"))).rejects.toThrow(/hochgeladene Datei/);
+      });
     });
 
     it("leaves the rest of the cache to the commands that use it", async () => {
