@@ -121,7 +121,7 @@ Die gebündelte JRE wird unverändert verteilt; die Classpath-Exception erlaubt 
 
 Die Prüfkonfiguration bringt Drittartefakte mit, die ihr README nennt: das Schematron der EN 16931, das Schematron von CIUS und Extension XRechnung sowie die XML-Schemas von UBL 2.1 und UN/CEFACT (16B). Ihre Lizenztexte wurden hier nicht einzeln geprüft; das Schematron der EN 16931 weist GitHub in seinem Repository nicht als eine erkannte Lizenz aus.
 
-**Server-Bündel:** Die Archive des Zettel Servers (Windows, macOS, Linux) und das Container-Image enthalten dieselben unveränderten Teile als `kosit-validator/` und `jre/` neben `zettel-host` (`server/scripts/package.mjs`, `server/Dockerfile`); das Archiv liegt zusammen mit dieser Datei und der Lizenz des Projekts bei, die Lizenztexte der JRE stehen unter `jre/legal/`, der des Validators als `LICENSE.validator` im Jar. Das Image bringt kein Java außer dieser JRE mit.
+**Server-Bündel:** Die Archive des Zettel Servers (Windows, macOS, Linux) und das Container-Image enthalten dieselben unveränderten Teile als `kosit-validator/` und `jre/` neben `zettel-host` (`server/scripts/package.mjs`, `server/Dockerfile`); das Archiv enthält dazu diese Datei und die Lizenz des Projekts (`THIRD_PARTY_LICENSES.md`, `LICENSE`); das Image enthält beide nicht, nur die Lizenztexte der gebündelten Teile selbst. Die der JRE stehen unter `jre/legal/`, der des Validators als `LICENSE.validator` im Jar. Das Image bringt kein Java außer dieser JRE mit.
 
 ## Fonts
 
