@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { pipeline } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
@@ -266,14 +266,26 @@ export function send(res: ServerResponse, reply: Reply): void {
   else res.end(JSON.stringify(reply.body));
 }
 
-/** Streams exactly the bytes the handle reported; a file that changes meanwhile ends the response early instead of growing it. */
-function sendFile(res: ServerResponse, { handle, size }: ReplyFile): void {
-  if (size === 0) {
-    void handle.close();
+/**
+ * Streams exactly the bytes the handle reported. A file that changes meanwhile never grows the response,
+ * and one that shrinks breaks the connection instead of ending a response that promised more: the app
+ * must see a failed download, not a short file.
+ */
+function sendFile(res: ServerResponse, { handle, size, afterSent }: ReplyFile): void {
+  const sent = () => {
     res.end();
+    void afterSent?.().catch(() => {});
+  };
+  if (size === 0) {
+    void handle.close().then(sent);
     return;
   }
-  pipeline(handle.createReadStream({ start: 0, end: size - 1 }), res, () => {});
+  const stream = handle.createReadStream({ start: 0, end: size - 1 });
+  // `end: false`: the response is ended only once the byte count is known to be right.
+  pipeline(stream, res, { end: false }).then(
+    () => (stream.bytesRead === size ? sent() : res.destroy()),
+    () => res.destroy(),
+  );
 }
 
 const BUSY_RETRY_SECONDS = 2;

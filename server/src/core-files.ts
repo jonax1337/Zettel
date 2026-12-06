@@ -1,13 +1,13 @@
 /**
  * Files of the data set for a connected desktop app (plan 5.8): a PDF to look at, an attachment, a
- * ZIP the core wrote for an export. The app names the file by the path the core returned to it
- * (`pdfPath`, a protocol, a version), but the path is only a reference: the server resolves it and
+ * ZIP the core wrote for an export (deleted once sent). The app names the file by the path the core
+ * returned to it (`pdfPath`, a protocol, a version), but the path is only a reference: the server resolves it and
  * sends the file only when it lies in the documents or the cache, as it does for the paths in host
  * calls (`core-host.ts`). Nothing else leaves the machine, whatever the path says.
  */
-import { open } from "node:fs/promises";
+import { open, rm } from "node:fs/promises";
 import { badRequest } from "./api-values";
-import { remoteFilePath } from "./core-host";
+import { exportFolderOf, remoteFilePath } from "./core-host";
 import { error, HttpError, type Reply } from "./reply";
 
 /** The largest file the server sends; the app refuses a larger one as well (`core_download.rs`). */
@@ -30,7 +30,10 @@ export async function coreFile(body: Record<string, unknown>): Promise<Reply> {
     if (stat.size > MAX_DOWNLOAD_BYTES) {
       throw refuse(413, "PAYLOAD_TOO_LARGE", `Die Datei ist größer als ${MAX_DOWNLOAD_BYTES / 1024 / 1024} MB und lässt sich nicht herunterladen.`);
     }
-    return { status: 200, body: null, headers: { "content-type": "application/octet-stream" }, file: { handle, size: stat.size } };
+    // An export is a ZIP of the year's documents: it goes once the app has it (and at the latest with the next start).
+    const folder = exportFolderOf(real);
+    const afterSent = folder === null ? undefined : () => rm(folder, { recursive: true, force: true });
+    return { status: 200, body: null, headers: { "content-type": "application/octet-stream" }, file: { handle, size: stat.size, afterSent } };
   } catch (e) {
     await handle.close();
     throw e;

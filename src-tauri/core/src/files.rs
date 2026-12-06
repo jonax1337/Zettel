@@ -6,7 +6,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::paths::simplify;
 use crate::Context;
@@ -571,18 +572,31 @@ pub fn downloaded_preview_path(ctx: &Context, name: &str) -> Result<PathBuf, Str
 /// app to download, below the cache directory.
 const EXPORT_DIR: &str = "exports";
 
-/// The file an export is written to, `<cache>/exports/<filename>`. Earlier exports are removed: the
-/// app fetches the one it asked for right away, and a ZIP of the year's documents is not to stay
-/// behind on the server. The folder is emptied again when the server starts and stops.
+/// The file an export is written to, `<cache>/exports/<unique folder>/<filename>`. Each export gets a
+/// folder of its own, so two apps exporting at once do not take each other's file. The server deletes
+/// the folder once the app has fetched the file (`core-files.ts`, which relies on this layout), and
+/// whatever is left is removed when the server starts and stops and on `discard_pdf_previews`.
 pub fn export_target(ctx: &Context, filename: &str) -> Result<PathBuf, String> {
-    let dir = export_dir(ctx)?;
     let name = sanitize_segment(filename);
     if name.is_empty() {
         return Err(format!("Ungültiger Dateiname für den Export: {filename}"));
     }
-    clear_dir(&dir);
+    Ok(unique_dir(&export_dir(ctx)?)?.join(name))
+}
+
+/// A new, empty folder in `base` (made with its parents) that no other call of this process gets.
+pub fn unique_dir(base: &Path) -> Result<PathBuf, String> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = base.join(format!(
+        "{stamp:x}-{:x}-{:x}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(name))
+    Ok(dir)
 }
 
 /// Removes the exports left in the cache directory.
@@ -1082,19 +1096,36 @@ mod tests {
     }
 
     #[test]
-    fn an_export_is_written_to_the_cache_and_replaces_the_one_before() {
+    fn each_export_gets_a_folder_of_its_own_and_leaves_the_others_alone() {
         let dir = TempDir::new("export-target");
         let ctx = context(&dir);
 
         let first = export_target(&ctx, "Jahresarchiv_2025.zip").unwrap();
-        fs::write(&first, b"zip").unwrap();
-        let second = export_target(&ctx, "Betriebspruefung_2025.zip").unwrap();
+        fs::write(&first, b"zip of the first app").unwrap();
+        // The same name again, as two apps exporting the same year would ask.
+        let second = export_target(&ctx, "Jahresarchiv_2025.zip").unwrap();
+        fs::write(&second, b"zip of the second app").unwrap();
 
         let exports = dir.path().join("cache").join(EXPORT_DIR);
-        assert_eq!(first, exports.join("Jahresarchiv_2025.zip"));
-        assert_eq!(second, exports.join("Betriebspruefung_2025.zip"));
-        assert!(!first.exists());
-        assert!(exports.is_dir());
+        assert_ne!(first, second);
+        for file in [&first, &second] {
+            assert_eq!(file.parent().unwrap().parent().unwrap(), exports);
+            assert_eq!(file.file_name().unwrap(), "Jahresarchiv_2025.zip");
+        }
+        assert_eq!(fs::read(&first).unwrap(), b"zip of the first app");
+        assert_eq!(fs::read(&second).unwrap(), b"zip of the second app");
+    }
+
+    #[test]
+    fn each_call_gets_a_new_empty_folder() {
+        let dir = TempDir::new("unique-dirs");
+
+        let first = unique_dir(dir.path()).unwrap();
+        let second = unique_dir(dir.path()).unwrap();
+
+        assert_ne!(first, second);
+        assert!(first.is_dir() && second.is_dir());
+        assert_eq!(first.parent(), Some(dir.path()));
     }
 
     #[test]
@@ -1104,8 +1135,9 @@ mod tests {
 
         let flattened = export_target(&ctx, "../../etc/passwd").unwrap();
 
+        assert_eq!(flattened.file_name().unwrap(), "_.._etc_passwd");
         assert_eq!(
-            flattened.parent().unwrap(),
+            flattened.parent().unwrap().parent().unwrap(),
             dir.path().join("cache").join(EXPORT_DIR)
         );
         assert!(export_target(&ctx, "  ").is_err());

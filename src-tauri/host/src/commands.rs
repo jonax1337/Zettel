@@ -100,6 +100,7 @@ host_commands! {
     list_pdf_versions(path: String) => |ctx, a| files::list_pdf_versions(&a.path);
     discard_pdf_previews() => |ctx, a| {
         files::discard_pdf_previews(ctx);
+        files::clear_exports(ctx);
         Ok(())
     };
     export_target(filename: String) => |ctx, a| files::export_target(ctx, &a.filename)

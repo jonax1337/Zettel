@@ -1,6 +1,6 @@
-import { closeSync, mkdirSync, openSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_DOWNLOAD_BYTES } from "./core-files";
 import { LOOPBACK } from "./server";
 import { useServerWithPhone } from "./testing/server-fixture";
@@ -47,6 +47,32 @@ describe("downloading a file of the data set", () => {
 
     expect([empty.status, empty.bytes.length]).toEqual([200, 0]);
     expect([preview.status, preview.bytes.equals(PDF)]).toEqual([200, true]);
+  });
+
+  it("deletes an export, with the folder the host made for it, once it was sent", async () => {
+    const zip = put(join(cache(), "exports", "1a-2b", "Jahresarchiv_2025.zip"));
+    const other = put(join(cache(), "exports", "3c-4d", "Betriebspruefung_2025.zip"));
+
+    const reply = await download(zip);
+
+    expect([reply.status, reply.bytes.equals(PDF)]).toEqual([200, true]);
+    await vi.waitFor(() => expect(existsSync(join(cache(), "exports", "1a-2b"))).toBe(false));
+    expect(existsSync(other), "the export of another app stays").toBe(true);
+    expect((await download(zip)).status).toBe(404);
+  });
+
+  it("keeps every file that is not the file of an export", async () => {
+    const files = [
+      put(join(documents(), "Rechnungen", "RE-2026-0001.pdf")),
+      put(join(cache(), "pdf-preview", "Vorschau-Rechnung-1.pdf")),
+      put(join(cache(), "exports", "lose.zip")),
+      put(join(cache(), "exports", "a", "b", "tief.zip")),
+    ];
+
+    for (const path of files) expect((await download(path)).status).toBe(200);
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(files.map((path) => existsSync(path))).toEqual([true, true, true, true]);
   });
 
   it("refuses what lies outside the documents and the cache, whatever the path looks like", async () => {

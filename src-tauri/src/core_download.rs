@@ -8,8 +8,6 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use reqwest::Response;
 use tauri::{AppHandle, State};
@@ -189,27 +187,13 @@ async fn fetch(
     name: &str,
 ) -> Result<PathBuf, String> {
     let response = server.client(app).await?.file(reference).await?;
-    let dir = fresh_dir(&downloads_dir(app)?)?;
+    let dir = files::unique_dir(&downloads_dir(app)?)?;
     let target = dir.join(name);
     if let Err(e) = save_body(response, &target, MAX_FILE_BYTES).await {
         let _ = fs::remove_dir_all(&dir);
         return Err(e);
     }
     Ok(target)
-}
-
-/// A new, empty folder in `base`.
-fn fresh_dir(base: &Path) -> Result<PathBuf, String> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = base.join(format!(
-        "{stamp:x}-{:x}",
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
 }
 
 fn place_at(file: &Path, target: &Path) -> Result<(), String> {
@@ -498,13 +482,7 @@ mod tests {
 
     #[test]
     fn only_documents_and_pictures_are_opened() {
-        for name in [
-            "a.pdf",
-            "A.PDF",
-            "foto.JPG",
-            "beleg.png",
-            "beleg.heif",
-        ] {
+        for name in ["a.pdf", "A.PDF", "foto.JPG", "beleg.png", "beleg.heif"] {
             assert!(is_openable(name), "{name}");
         }
         for name in [
@@ -547,20 +525,11 @@ mod tests {
             downloads.join("1"),
             downloads.join("fehlt.pdf"),
         ] {
-            assert!(downloaded_file(&downloads, &outside).is_err(), "{outside:?}");
+            assert!(
+                downloaded_file(&downloads, &outside).is_err(),
+                "{outside:?}"
+            );
         }
-    }
-
-    #[test]
-    fn each_download_gets_a_folder_of_its_own() {
-        let dir = TempDir::new("download-dirs");
-
-        let first = fresh_dir(dir.path()).unwrap();
-        let second = fresh_dir(dir.path()).unwrap();
-
-        assert_ne!(first, second);
-        assert!(first.is_dir() && second.is_dir());
-        assert_eq!(first.parent(), Some(dir.path()));
     }
 
     #[test]

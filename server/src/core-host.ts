@@ -49,11 +49,14 @@ export const isPathLikeField = (name: string): boolean => {
   return !NOT_PATH_LIKE_ENDINGS.some((ending) => lower.endsWith(ending)) && PATH_LIKE_ENDINGS.some((ending) => lower.endsWith(ending));
 };
 
+/** Below the cache, where `export_target` of zettel-host (`core/src/files.rs`) writes each export into a folder of its own. */
+const EXPORT_FOLDER = "exports";
+
 /** The folders of the server that host paths may lie in. */
 export type HostFolders = { documents: string; uploads: string; cache: string };
 type Root = { given: string; real: string };
 
-let connected: { process: HostProcess; own: Root[]; remote: Root[] } | null = null;
+let connected: { process: HostProcess; own: Root[]; remote: Root[]; exports: string } | null = null;
 const remoteCall = new AsyncLocalStorage<true>();
 
 /** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
@@ -89,7 +92,7 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     return;
   }
   const [documents, uploads, cache] = [folders.documents, folders.uploads, folders.cache].map(root);
-  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache] };
+  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], exports: join(cache.real, EXPORT_FOLDER) };
 }
 
 const below = (parent: string, path: string) => {
@@ -243,6 +246,11 @@ export const host: typeof desktopHost = {
  */
 export function remoteFilePath(path: string): string | null {
   return connected ? realPathInside(path, connected.remote) : null;
+}
+
+/** The folder of an export (`<cache>/exports/<folder>`) when `real` is the file of one; null for any other file. */
+export function exportFolderOf(real: string): string | null {
+  return connected && dirname(dirname(real)) === connected.exports ? dirname(real) : null;
 }
 
 /** The host is the server's own machine, so its paths join as Node joins them. */
