@@ -8,11 +8,14 @@
  * a schedule for the automatic backup, and a full restore that replaces the open database, which in
  * the app happens at its next start.
  */
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { constants, copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { CHANGE_TOPICS } from "$lib/core/change-topics";
+import type { CallQueue } from "$lib/db/driver-node";
+import { INTEGRITY_PROBLEM_TEXT, verifyInvoiceChain, type IntegrityReport } from "$lib/db/seals";
 import { maybeRunAutoBackup, type AutoBackupOutcome } from "$lib/utils/auto-backup";
-import { writeSafetyBackup } from "$lib/utils/backup";
+import { backupTimestamp, writeSafetyBackup } from "$lib/utils/backup";
 import type { ChangeFeed } from "./changes";
 import type { ServerDatabase } from "./database";
 import type { Log } from "./log";
@@ -60,21 +63,81 @@ export function refusedStagedRestore(state: string): string | null {
  */
 export const DEFAULT_AUTO_BACKUP_DAYS = 1;
 
-export type BackupKind = "auto" | "manual" | "pre-restore" | "other";
+export type BackupKind = "auto" | "manual" | "pre-restore" | "import" | "other";
 
 export type BackupInfo = { name: string; kind: BackupKind; size: number; modified: string };
+
+/** The app's integrity check (GoBD, `verifyInvoiceChain`) on the data set, or why it could not run. */
+export type IntegrityCheck = IntegrityReport | { error: string };
 
 export type RestoreReport = {
   /** The backup the data set was restored from. */
   restored: string;
+  /** Its copy in the Backup folder, for a backup given by path, so that it is listed with the others. */
+  kept: string | null;
   /** What the data set was before, as a backup: nothing is lost by a restore. */
   safetyBackup: string;
-  /** Files that could not be put back (the database was restored all the same). */
+  /** The schema of the backup's database and the server's, which the restore brought it to. */
+  schema: { backup: number; current: number };
+  /** Files that could not be put back or that a row names but this server cannot reach (the database was restored all the same). */
   warnings: string[];
+  integrity: IntegrityCheck;
 };
 
+/** The exit code of `zettel-server restore` when the data set was restored but its integrity check found errors or could not run. */
+export const INTEGRITY_FINDINGS_EXIT_CODE = 2;
+
+const IMPORT_PREFIX = "import";
+
 const kindOf = (name: string): BackupKind =>
-  name.startsWith("auto-") ? "auto" : name.startsWith("manual-") ? "manual" : name.startsWith("pre-restore-") ? "pre-restore" : "other";
+  name.startsWith("auto-")
+    ? "auto"
+    : name.startsWith("manual-")
+      ? "manual"
+      : name.startsWith("pre-restore-")
+        ? "pre-restore"
+        : name.startsWith(`${IMPORT_PREFIX}-`)
+          ? "import"
+          : "other";
+
+/** Runs the integrity check on the open data set; it only reads. */
+export async function checkIntegrity(core: CallQueue): Promise<IntegrityCheck> {
+  try {
+    return await core.read(() => verifyInvoiceChain());
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+const hasErrors = (check: IntegrityCheck) => "error" in check || check.problems.some((p) => p.severity === "error");
+
+/** The exit code of a restore that went through: 0, or `INTEGRITY_FINDINGS_EXIT_CODE` when the check found errors or could not run. */
+export const restoreExitCode = (report: RestoreReport) => (hasErrors(report.integrity) ? INTEGRITY_FINDINGS_EXIT_CODE : 0);
+
+/** The integrity check as lines for the command line and the log. */
+export function describeIntegrity(check: IntegrityCheck): string[] {
+  if ("error" in check) return [`Integritätsprüfung nicht möglich: ${check.error}`];
+  const { sealCount, sealedInvoiceCount, problems } = check;
+  if (problems.length === 0) return [`Integritätsprüfung: ohne Befund (${sealCount} Siegel, ${sealedInvoiceCount} versiegelte Rechnungen).`];
+  const errors = problems.filter((p) => p.severity === "error").length;
+  return [
+    `Integritätsprüfung: ${errors} Fehler, ${problems.length - errors} Hinweise.`,
+    ...problems.map((p) =>
+      p.kind === "chain_truncated" ? `  ${INTEGRITY_PROBLEM_TEXT[p.kind]}` : `  ${p.invoiceNumber ?? `Rechnung ${p.invoiceId}`}: ${INTEGRITY_PROBLEM_TEXT[p.kind]}`,
+    ),
+  ];
+}
+
+/** The schema a database file has, read without changing it. */
+function schemaOf(path: string): number {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const [row] = db.prepare("PRAGMA user_version").all() as { user_version: number }[];
+    return row.user_version;
+  } finally {
+    db.close();
+  }
+}
 
 /** A bare file name, as in the listing; anything with a separator is a path. */
 const isBareName = (value: string) => !/[\\/]/.test(value);
@@ -165,28 +228,50 @@ export class BackupService {
     if (this.restoring) throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
     this.restoring = true;
     try {
-      const report = await this.deps.database.replace(() => this.replaceDataSet(zip, file, password));
+      const restored = await this.deps.database.replace(() => this.replaceDataSet(zip, file, password));
       this.deps.changes.publish(CHANGE_TOPICS);
+      // After the replacement, not inside it: the data set is restored whatever the check finds.
+      const integrity = await checkIntegrity(this.deps.database.core);
+      const report: RestoreReport = { ...restored, ...this.keep(zip, restored.warnings), integrity };
       this.deps.log(`Backup wiederhergestellt: ${file} (vorher gesichert als ${report.safetyBackup}).`);
+      for (const line of describeIntegrity(integrity)) this.deps.log(line);
       return report;
     } finally {
       this.restoring = false;
     }
   }
 
+  /**
+   * A backup given by path lands in the Backup folder too, as `import-<time>.zip`, so that the listing shows
+   * what the data set came from; a file of that name is never replaced. A failed copy is a warning: the
+   * restore is done.
+   */
+  private keep(zip: string, warnings: string[]): Pick<RestoreReport, "kept" | "warnings"> {
+    if (resolve(dirname(zip)) === resolve(this.folder)) return { kept: null, warnings };
+    const name = `${IMPORT_PREFIX}-${backupTimestamp(new Date(this.deps.now()))}.zip`;
+    try {
+      copyFileSync(zip, join(this.folder, name), constants.COPYFILE_EXCL);
+      return { kept: name, warnings };
+    } catch (e) {
+      return { kept: null, warnings: [...warnings, `Das Backup ließ sich nicht in den Backup-Ordner kopieren: ${e instanceof Error ? e.message : String(e)}`] };
+    }
+  }
+
   /** The restore itself, with every other call held off; the request marker lives exactly as long as it may finish on a restart. */
-  private async replaceDataSet(zip: string, file: string, password: string | null): Promise<RestoreReport> {
+  private async replaceDataSet(zip: string, file: string, password: string | null): Promise<Omit<RestoreReport, "kept" | "integrity">> {
     const { database, launcher, state, root, now } = this.deps;
     forgetRestoreRequest(state);
     await this.stage(zip, password);
     try {
-      await migrateDatabase(launcher, join(state, PENDING_DIR, STAGED_DATABASE));
+      const staged = join(state, PENDING_DIR, STAGED_DATABASE);
+      const backupSchema = schemaOf(staged);
+      const { latest } = await migrateDatabase(launcher, staged);
       const safetyBackup = await writeSafetyBackup("pre-restore", new Date(now()));
       writeFileSync(requestFile(state), JSON.stringify({ safetyBackup }));
       database.disconnect();
       const { applied, warnings } = await applyRestore(launcher, root);
       if (!applied) throw new Error("Die vorbereitete Wiederherstellung war nicht mehr da; der Datenbestand ist unverändert.");
-      return { restored: file, safetyBackup, warnings };
+      return { restored: file, safetyBackup, schema: { backup: backupSchema, current: latest }, warnings };
     } catch (e) {
       await this.deps.host.call("discard_pending_restore", {}).catch(() => undefined);
       if (e instanceof HttpError) throw e;

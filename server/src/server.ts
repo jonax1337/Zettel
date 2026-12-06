@@ -11,7 +11,16 @@ import { version } from "../package.json";
 import { guessNetworkAddress } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
-import { BackupService, forgetRestoreRequest, PENDING_MARKER, refusedStagedRestore, scheduleAutoBackups, type AutoBackupSchedule } from "./backups";
+import {
+  BackupService,
+  checkIntegrity,
+  describeIntegrity,
+  forgetRestoreRequest,
+  PENDING_MARKER,
+  refusedStagedRestore,
+  scheduleAutoBackups,
+  type AutoBackupSchedule,
+} from "./backups";
 import { CHANGE_HOLD_MS, ChangeFeed, publishWrites } from "./changes";
 import { useHostProcess } from "./core-host";
 import { ServerDatabase } from "./database";
@@ -100,37 +109,42 @@ function openCurrentDatabase(path: string, desktop: boolean): NodeDatabase {
   return db;
 }
 
+/** What the start did with a staged restore: none was there, it was applied, or it is to be discarded. */
+type StagedRestoreOutcome = "none" | "applied" | "discard";
+
 /**
  * A restore that was staged and not applied comes first, before the database opens: the admin's restore,
- * if the server stopped in the middle of it, is finished. Any other (`refusedStagedRestore`) is logged and
- * left for `zettel-host serve` to discard; the result says whether there is one. So is a restore that cannot
- * be applied: the server starts on the database it has, and a later start must not apply that old backup
- * over what was written in between.
+ * if the server stopped in the middle of it, is finished, and the integrity check runs once the database is
+ * open. Any other (`refusedStagedRestore`) is logged and left for `zettel-host serve` to discard. So is a
+ * restore that cannot be applied: the server starts on the database it has, and a later start must not apply
+ * that old backup over what was written in between.
  */
-async function applyStagedRestore(options: ServerOptions, { root, state }: DataDir): Promise<boolean> {
+async function applyStagedRestore(options: ServerOptions, { root, state }: DataDir): Promise<StagedRestoreOutcome> {
   if (!existsSync(join(state, PENDING_MARKER))) {
     forgetRestoreRequest(state);
-    return false;
+    return "none";
   }
   const refused = refusedStagedRestore(state);
   if (refused) {
     options.log(`Ein vorbereitetes Backup wird verworfen, nicht eingespielt: ${refused}`);
     forgetRestoreRequest(state);
-    return true;
+    return "discard";
   }
+  let applied: boolean;
   try {
-    const { applied, warnings } = await applyRestore(options.zettelHost, root);
+    const outcome = await applyRestore(options.zettelHost, root);
+    applied = outcome.applied;
     if (applied) options.log("Ein vorbereitetes Backup wurde wiederhergestellt; die bisherige Datenbank liegt als zettel.db.bak daneben.");
-    for (const warning of warnings) options.log(`Wiederherstellung: ${warning}`);
+    for (const warning of outcome.warnings) options.log(`Wiederherstellung: ${warning}`);
   } catch (e) {
     options.log(
       `Ein vorbereitetes Backup ließ sich nicht wiederherstellen; es wird verworfen, und der Server startet mit der vorhandenen Datenbank: ${e instanceof Error ? e.message : String(e)}`,
     );
     forgetRestoreRequest(state);
-    return true;
+    return "discard";
   }
   forgetRestoreRequest(state);
-  return false;
+  return applied ? "applied" : "none";
 }
 
 /** Discards a staged restore the start did not apply; one left behind is refused again at the next start. */
@@ -263,10 +277,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
 
-  let unappliedRestore = false;
+  let stagedRestore: StagedRestoreOutcome = "none";
   if (desktop) checkDesktopFiles(desktop, log);
   else {
-    unappliedRestore = await applyStagedRestore(options, dir);
+    stagedRestore = await applyStagedRestore(options, dir);
     await migrateOwnDatabase(options, dir.database);
   }
   const changes = new ChangeFeed();
@@ -282,6 +296,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const db = database.connect();
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
   setDbDriver(nodeDriver(database.connection));
+  if (stagedRestore === "applied") for (const line of describeIntegrity(await checkIntegrity(database.core))) log(line);
   const closeDatabase = () => {
     setDbDriver(null);
     database.disconnect();
@@ -310,7 +325,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     pairing.fingerprint = listener.fingerprint;
 
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
-    if (unappliedRestore) await discardStagedRestore(hostProcess, log);
+    if (stagedRestore === "discard") await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache });
     log(`Dokumente: ${documents}`);

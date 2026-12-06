@@ -57,6 +57,17 @@ export type IntegrityProblemKind =
   | "unsealed"
   | "chain_truncated";
 
+/** What each finding of the integrity check means, as the settings and the server's restore say it. */
+export const INTEGRITY_PROBLEM_TEXT: Record<IntegrityProblemKind, string> = {
+  chain_broken: "Die Hash-Kette ist an dieser Stelle unterbrochen.",
+  seal_tampered: "Ein Siegel passt nicht zu seinem gespeicherten Hash.",
+  content_changed: "Inhalt seit dem Versiegeln verändert.",
+  invoice_deleted: "Die versiegelte Rechnung wurde gelöscht.",
+  reopened_without_seal: "Die Rechnung ist wieder ein Entwurf, ohne dass die Wiedereröffnung versiegelt wurde.",
+  unsealed: "Noch nicht versiegelt.",
+  chain_truncated: "Hash-Kette: Die letzten Siegel wurden entfernt.",
+};
+
 /** `chain_truncated` concerns the chain, not an invoice: invoiceId 0, no number, no seal. */
 export type IntegrityProblem = {
   kind: IntegrityProblemKind;
