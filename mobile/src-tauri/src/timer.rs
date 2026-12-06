@@ -157,9 +157,13 @@ pub async fn discard_timer<R: Runtime>(
 ) -> Result<(), AppError> {
     let _turn = lock.0.lock().await;
     if let Some(timer) = load(&app)? {
+        // One already on its way stays: it may be on the server, and dropping it changes nothing there.
         outbox
             .change(&app, |ops| {
-                if ops.iter().any(|op| op.op_id == timer.op_id) {
+                if ops
+                    .iter()
+                    .any(|op| op.op_id == timer.op_id && op.discardable())
+                {
                     outbox::discard(&app, ops, &timer.op_id)?;
                 }
                 Ok(())

@@ -172,7 +172,7 @@ impl Op {
 
     /// Dropping never creates anything twice: an operation that did arrive shows under Heute and
     /// can be deleted there. Only one being sent right now waits for its answer.
-    fn discardable(&self) -> bool {
+    pub(crate) fn discardable(&self) -> bool {
         matches!(self.state, OpState::Waiting | OpState::Rejected)
     }
 }
@@ -320,20 +320,26 @@ pub async fn queue_entry<R: Runtime>(
     let generation = Some(outbox.generation().await);
     connection::require(&app).await?;
     outbox
-        .change_within(&app, generation, |ops| {
-            let Some(present) = ops.iter_mut().find(|present| present.op_id == op.op_id) else {
-                ops.push(op.clone());
-                return Ok(op);
-            };
-            if present.operation != op.operation {
-                if !present.changeable() {
-                    return Err(invalid(NOT_CHANGEABLE));
-                }
-                present.operation = op.operation;
-            }
-            Ok(present.clone())
-        })
+        .change_within(&app, generation, |ops| put(ops, op))
         .await
+}
+
+/// Adds the operation, or for an id the outbox holds already takes the newer content while the
+/// server surely has not recorded it; a refused one then waits again.
+fn put(ops: &mut Vec<Op>, op: Op) -> Result<Op, AppError> {
+    let Some(present) = ops.iter_mut().find(|present| present.op_id == op.op_id) else {
+        ops.push(op.clone());
+        return Ok(op);
+    };
+    if present.operation != op.operation {
+        if !present.changeable() {
+            return Err(invalid(NOT_CHANGEABLE));
+        }
+        present.operation = op.operation;
+        present.state = OpState::Waiting;
+        present.error = None;
+    }
+    Ok(present.clone())
 }
 
 /// Replaces a waiting or refused entry; it keeps its place in the order and gets a new id, since the
@@ -706,6 +712,39 @@ mod tests {
             .collect();
         assert!(aside[0].starts_with("outbox.corrupt-"), "{aside:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saving_a_form_again_adds_once_and_takes_the_newer_content_while_allowed() {
+        let mut ops = Vec::new();
+        let first = Op::new("form".into(), Operation::TimeCreate { entry: entry() }, 1).unwrap();
+        put(&mut ops, first.clone()).unwrap();
+        put(&mut ops, first.clone()).unwrap();
+        assert_eq!(ops.len(), 1);
+
+        let edited = Op::new(
+            "form".into(),
+            Operation::TimeCreate {
+                entry: NewEntry {
+                    description: "korrigiert".into(),
+                    ..entry()
+                },
+            },
+            2,
+        )
+        .unwrap();
+        ops[0].state = OpState::Rejected;
+        ops[0].error = Some("nein".into());
+        put(&mut ops, edited.clone()).unwrap();
+        assert_eq!(ops[0].operation, edited.operation);
+        assert_eq!(
+            (ops[0].state, ops[0].error.as_deref()),
+            (OpState::Waiting, None)
+        );
+
+        ops[0].attempted = true;
+        assert!(put(&mut ops, first).is_err(), "it may be on the server");
+        assert_eq!(ops[0].operation, edited.operation);
     }
 
     #[test]

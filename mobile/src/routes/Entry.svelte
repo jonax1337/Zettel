@@ -168,6 +168,8 @@
     <p class="text-sm text-muted-foreground" role="status">
       {day.loading ? "Lädt …" : day.error ? errorMessage(day.error) : "Diesen Eintrag gibt es hier nicht mehr."}
     </p>
+  {:else if params.opId && !queued}
+    <p class="text-sm text-muted-foreground" role="status">Diesen Eintrag gibt es im Ausgangskorb nicht mehr.</p>
   {:else if queued && !isChangeable(queued)}
     <div class="flex flex-col gap-4">
       <div class="rounded-xl bg-surface p-4">
@@ -180,14 +182,18 @@
         {/if}
       </div>
       <p class="text-sm text-muted-foreground">
-        Dieser Eintrag ging schon an den Server, die Antwort steht noch aus. Ändern lässt er sich erst danach, unter Heute.
+        {queued.state === "sent"
+          ? "Dieser Eintrag ist beim Server angekommen. Ändern lässt er sich unter Heute."
+          : "Dieser Eintrag ging schon an den Server, die Antwort steht noch aus. Ändern lässt er sich erst danach, unter Heute."}
       </p>
       {#if error}
         <p class="text-sm text-destructive" role="alert">{error}</p>
       {/if}
-      <Button type="button" variant="destructive" onclick={() => (confirmDelete = true)} disabled={working || !isDiscardable(queued)}>
-        Trotzdem verwerfen
-      </Button>
+      {#if isDiscardable(queued)}
+        <Button type="button" variant="destructive" onclick={() => (confirmDelete = true)} disabled={working}>
+          Trotzdem verwerfen
+        </Button>
+      {/if}
     </div>
   {:else}
     {#if queued?.state === "rejected" && queued.error}

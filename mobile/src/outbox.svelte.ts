@@ -122,9 +122,12 @@ class Outbox {
     }
     // Unpaired meanwhile: the outbox is gone, and so is the reason this run stopped.
     if (!this.active) return;
+    // Unread, the outbox may hold what waits: a failed read is tried again like a failed run.
+    let unread = false;
     try {
       await this.load();
     } catch (error) {
+      unread = true;
       report.error ??= { code: "", message: errorMessage(error) };
     }
     if (report.busy) {
@@ -132,7 +135,7 @@ class Outbox {
       this.retryTimer = setTimeout(() => void this.send(), BUSY_RETRY_MS);
       return;
     }
-    if (report.error && this.ops.some(goesOutAgain)) {
+    if (report.error && (unread || this.ops.some(goesOutAgain))) {
       this.failedRuns += 1;
       this.lastError = report.error.message;
       this.planRetry(retryDelaySeconds(this.failedRuns));
