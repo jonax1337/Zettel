@@ -23,6 +23,9 @@ STYLESHEET_FILENAME = "invoice.css"
 DEFAULT_MIME_TYPE = "image/png"
 RENDERER_WEASYPRINT = "weasyprint"
 RENDERER_TYPST = "typst"
+# What WeasyPrint may load while it renders. The templates and the stylesheet carry every image as a
+# data: URI; a logo that is an SVG can name more (http://, file://), which must stay unread.
+ALLOWED_FETCH_PROTOCOLS = frozenset({"data"})
 PDF_A_VARIANT = "pdf/a-3b"
 # Shown on every page of a preview of a document that is not issued yet.
 DRAFT_WATERMARK = "ENTWURF"
@@ -95,12 +98,17 @@ def _html_to_pdf(
     """
     # Imported here: it takes over a second, which the HTML preview path never needs.
     from weasyprint import CSS, HTML
+    from weasyprint.urls import URLFetcher
 
     css_dir = templates_dir()
+    fetcher = URLFetcher(allowed_protocols=ALLOWED_FETCH_PROTOCOLS)
     buf = io.BytesIO()
-    HTML(string=html_str, base_url=str(css_dir)).write_pdf(
+    HTML(string=html_str, base_url=str(css_dir), url_fetcher=fetcher).write_pdf(
         target=buf,
-        stylesheets=[CSS(filename=str(css_dir / STYLESHEET_FILENAME)), *(CSS(string=css) for css in extra_css)],
+        stylesheets=[
+            CSS(filename=str(css_dir / STYLESHEET_FILENAME), url_fetcher=fetcher),
+            *(CSS(string=css, url_fetcher=fetcher) for css in extra_css),
+        ],
         pdf_variant=pdf_variant,
     )
     return buf.getvalue()

@@ -107,7 +107,7 @@ Diese Libraries werden zur **Laufzeit** dynamisch geladen, sind nicht statisch g
 
 WeasyPrint nutzt diese Libraries über die Python-Bindings `cffi` / `pycairo` / `pangocairo`. Die GTK-Lizenz (LGPL) bleibt unverletzt, weil die Bibliotheken **dynamisch** gelinkt werden — Nutzer können sie ohne unsere Mitwirkung gegen kompatible Versionen austauschen.
 
-**Windows-Build:** Der Sidecar-Build-Prozess (`sidecar/build.py`) kopiert die `.dll`s aus dem GTK3-Runtime-Verzeichnis neben die PyInstaller-Exe. Diese Kopie ist eine reine Distribution unveränderter LGPL-Binaries — die Original-Lizenzen liegen unter `C:\Program Files\GTK3-Runtime Win64\share\doc\` bzw. werden ungeändert mit dem Installer ausgeliefert.
+**Windows-Build:** Der Sidecar-Build-Prozess (`sidecar/build.py`) kopiert die `.dll`s aus dem GTK3-Runtime-Verzeichnis neben die PyInstaller-Exe. Diese Kopie ist eine reine Distribution unveränderter LGPL-Binaries — die Original-Lizenzen liegen unter `C:\Program Files\GTK3-Runtime Win64\share\doc\` bzw. werden ungeändert mit dem Installer ausgeliefert. Dasselbe gilt für das Server-Archiv für Windows (`server/scripts/package.mjs`), das den Sidecar-Ordner samt dieser `.dll`s enthält, und für Linux-Archiv und Image mit den Python-Bibliotheken des Sidecars (Pango, Cairo und gdk-pixbuf kommen dort aus den Paketen des Systems, im Image aus Debian).
 
 ## Gebündelte Tools (Release-Build)
 
