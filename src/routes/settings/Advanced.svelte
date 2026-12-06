@@ -2,6 +2,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import SettingsShell from "./SettingsShell.svelte";
   import DangerSection from "./DangerSection.svelte";
+  import ServerSection from "./ServerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
   import { writeSafetyBackup } from "$lib/utils/backup";
   import { discardPdfPreviews as discardPreviewFiles } from "$lib/sidecar/pdf-preview";
@@ -179,6 +180,8 @@
       Zähler zurücksetzen…
     </Button>
   </DangerSection>
+
+  <ServerSection />
 
   <Dialog
     open={pending !== null}

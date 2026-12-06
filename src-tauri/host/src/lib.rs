@@ -21,7 +21,7 @@ use std::io::{self, BufRead, Write};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use zettel_core::Context;
+use zettel_core::{files, Context};
 
 pub use commands::{CommandSpec, COMMANDS, PENDING};
 
@@ -109,7 +109,17 @@ fn failure(id: Value, f: Failure) -> Value {
 }
 
 /// Answers every line of `input` on `output` until `input` ends. Blank lines are skipped.
-pub fn serve(ctx: &Context, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+///
+/// The PDF previews, drafts of customer documents in the cache folder, are removed when this starts
+/// and when it ends, as the desktop app does: nothing of them stays on the server.
+pub fn serve(ctx: &Context, input: impl BufRead, output: impl Write) -> io::Result<()> {
+    files::clear_pdf_previews(ctx);
+    let served = answer_lines(ctx, input, output);
+    files::clear_pdf_previews(ctx);
+    served
+}
+
+fn answer_lines(ctx: &Context, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -121,5 +131,7 @@ pub fn serve(ctx: &Context, input: impl BufRead, mut output: impl Write) -> io::
     Ok(())
 }
 
+#[cfg(test)]
+mod sidecar_tests;
 #[cfg(test)]
 mod tests;

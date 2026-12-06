@@ -6,7 +6,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 use zettel_core::backup::{self, PartialRestoreSections};
-use zettel_core::files::{self, FilingForm};
+use zettel_core::files::{self, FilingForm, PreviewKind};
+use zettel_core::sidecar::SidecarLaunch;
 use zettel_core::{exchange, inbox, Context};
 
 use crate::{code, Failure};
@@ -48,7 +49,29 @@ macro_rules! host_commands {
     };
 }
 
+/// The sidecar these commands run, looked for when one is asked for: the host starts and answers the
+/// other commands without it.
+fn sidecar(ctx: &Context) -> Result<SidecarLaunch, String> {
+    SidecarLaunch::for_host(ctx)
+}
+
 host_commands! {
+    generate_invoice(payload: Value) => |ctx, a| sidecar(ctx).and_then(|s| s.generate_invoice(a.payload));
+    generate_offer(payload: Value) => |ctx, a| sidecar(ctx).and_then(|s| s.generate_offer(a.payload));
+    generate_reminder(payload: Value) => |ctx, a| sidecar(ctx).and_then(|s| s.generate_reminder(a.payload));
+    generate_xrechnung(payload: Value) => |ctx, a| sidecar(ctx).and_then(|s| s.generate_xrechnung(a.payload));
+    generate_pdf_preview(kind: PreviewKind, id: i64, payload: Value) => |ctx, a| {
+        sidecar(ctx).and_then(|s| s.generate_pdf_preview(ctx, a.kind, a.id, a.payload))
+    };
+    render_document_html(payload: Value) => |ctx, a| sidecar(ctx).and_then(|s| s.render_document_html(a.payload));
+    extract_zugferd(pdf_path: String) => |ctx, a| sidecar(ctx).and_then(|s| s.extract_zugferd(&a.pdf_path));
+    extract_text_pdf(pdf_path: String) => |ctx, a| sidecar(ctx).and_then(|s| s.extract_text_pdf(&a.pdf_path));
+    extract_einvoice_xml(xml_path: String) => |ctx, a| sidecar(ctx).and_then(|s| s.extract_einvoice_xml(&a.xml_path));
+    extract_text_fields(text: String) => |ctx, a| sidecar(ctx).and_then(|s| s.extract_text_fields(&a.text));
+    parse_bank_statement(path: String, format: String) => |ctx, a| {
+        sidecar(ctx).and_then(|s| s.parse_bank_statement(&a.path, &a.format))
+    };
+
     get_documents_root() => |ctx, a| ctx
         .documents_root()
         .map(|root| root.to_string_lossy().into_owned());
@@ -115,18 +138,6 @@ host_commands! {
 /// Host commands that still run only inside the desktop app, with the cut of
 /// docs/server-und-mobile.md that brings them to `zettel-host`.
 pub static PENDING: &[(&str, &str)] = &[
-    // Python sidecar: PDF, ZUGFeRD, XRechnung, extraction, bank statements.
-    ("generate_invoice", "5c"),
-    ("generate_offer", "5c"),
-    ("generate_reminder", "5c"),
-    ("generate_xrechnung", "5c"),
-    ("generate_pdf_preview", "5c"),
-    ("render_document_html", "5c"),
-    ("extract_zugferd", "5c"),
-    ("extract_text_pdf", "5c"),
-    ("extract_einvoice_xml", "5c"),
-    ("extract_text_fields", "5c"),
-    ("parse_bank_statement", "5c"),
     // Year archive.
     ("write_year_archive", "5c"),
     // KoSIT validator.

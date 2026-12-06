@@ -1,5 +1,5 @@
-// Installs the database driver before anything below can query.
-import "./lib/db/use-tauri-driver";
+// Installs the data source (local database or Zettel Server) before anything below can query.
+import "./lib/db/use-data-source";
 import { mount } from "svelte";
 import { getCurrentWebviewWindow } from "./lib/device/window";
 // Must load before the router so its hashchange listener runs first and can hold back a blocked navigation.

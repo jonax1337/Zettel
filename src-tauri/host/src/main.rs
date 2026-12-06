@@ -8,7 +8,9 @@
 //! default to `<data>/documents`, the cache to `<data>/cache`, the database
 //! is `<data>/zettel.db` and what the server keeps for itself (a staged restore)
 //! lies in `<data>/state`. `--documents` points elsewhere, for instance at a
-//! desktop app's documents folder.
+//! desktop app's documents folder. `--resources` names the folder with the bundled
+//! `sidecar/` (later also the validator and the JRE); by default it is the folder
+//! `zettel-host` lies in, where the server archive and image put them.
 //!
 //! `migrate` brings a database (created if missing) to the current schema with
 //! the desktop app's migration registry and prints one JSON line,
@@ -46,7 +48,7 @@ const USAGE: &str = "usage: zettel-host serve --data <dir> [--documents <dir>] [
        zettel-host tls-cert <dir>
        zettel-host --version";
 
-fn context(args: &[String]) -> Result<Context, String> {
+fn context(args: &[String], beside_executable: Option<PathBuf>) -> Result<Context, String> {
     let mut data = None;
     let mut documents = None;
     let mut resources = None;
@@ -67,7 +69,7 @@ fn context(args: &[String]) -> Result<Context, String> {
         cache_dir: data.join(CACHE_DIR),
         snapshot_dir: data.join(CACHE_DIR),
         documents: Documents::Fixed(documents.unwrap_or_else(|| data.join("documents"))),
-        resource_dir: resources,
+        resource_dir: resources.or(beside_executable),
         config_dir: data,
     })
 }
@@ -101,6 +103,12 @@ fn print_report(command: &str, report: Result<String, String>) -> ExitCode {
     }
 }
 
+fn executable_folder() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -111,7 +119,7 @@ fn main() -> ExitCode {
         Some("migrate") if args.len() == 2 => {
             print_report("migrate", migrate_report(Path::new(&args[1])))
         }
-        Some("apply-restore") => match context(&args[1..]) {
+        Some("apply-restore") => match context(&args[1..], None) {
             Ok(ctx) => print_report("apply-restore", apply_restore_report(&ctx)),
             Err(e) => {
                 eprintln!("zettel-host: {e}\n{USAGE}");
@@ -125,7 +133,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Some("serve") => match context(&args[1..]) {
+        Some("serve") => match context(&args[1..], executable_folder()) {
             Ok(ctx) => {
                 let stdin = std::io::stdin().lock();
                 let stdout = std::io::stdout().lock();
@@ -160,12 +168,10 @@ mod tests {
     #[test]
     fn the_data_directory_holds_documents_and_cache_unless_documents_point_elsewhere() {
         // The server keeps a staged restore in state/, its database next to it.
-        let ctx = context(&args(&["--data", "/srv/zettel"])).unwrap();
+        let ctx = context(&args(&["--data", "/srv/zettel"]), None).unwrap();
         assert_eq!(ctx.data_dir, PathBuf::from("/srv/zettel/state"));
         assert_eq!(ctx.config_dir, PathBuf::from("/srv/zettel"));
         assert_eq!(ctx.snapshot_dir, PathBuf::from("/srv/zettel/cache"));
-
-        let ctx = context(&args(&["--data", "/srv/zettel"])).unwrap();
         assert_eq!(
             ctx.documents_root().unwrap(),
             PathBuf::from("/srv/zettel/documents")
@@ -173,17 +179,30 @@ mod tests {
         assert_eq!(ctx.cache_dir, PathBuf::from("/srv/zettel/cache"));
         assert_eq!(ctx.resource_dir, None);
 
-        let ctx = context(&args(&[
-            "--documents",
-            "/home/a/Zettel",
-            "--data",
-            "/srv/z",
-        ]))
+        let ctx = context(
+            &args(&["--documents", "/home/a/Zettel", "--data", "/srv/z"]),
+            None,
+        )
         .unwrap();
         assert_eq!(
             ctx.documents_root().unwrap(),
             PathBuf::from("/home/a/Zettel")
         );
+    }
+
+    #[test]
+    fn the_resources_are_the_folder_of_the_executable_unless_named() {
+        let beside = Some(PathBuf::from("/opt/zettel"));
+
+        let default = context(&args(&["--data", "/srv/z"]), beside.clone()).unwrap();
+        let named = context(
+            &args(&["--data", "/srv/z", "--resources", "/usr/share/zettel"]),
+            beside,
+        )
+        .unwrap();
+
+        assert_eq!(default.resource_dir, Some(PathBuf::from("/opt/zettel")));
+        assert_eq!(named.resource_dir, Some(PathBuf::from("/usr/share/zettel")));
     }
 
     #[test]
@@ -212,7 +231,7 @@ mod tests {
     fn apply_restore_reports_what_it_did_as_the_server_reads_it() {
         let dir = std::env::temp_dir().join(format!("zettel-host-apply-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("state")).unwrap();
-        let ctx = context(&args(&["--data", &dir.to_string_lossy()])).unwrap();
+        let ctx = context(&args(&["--data", &dir.to_string_lossy()]), None).unwrap();
 
         let nothing_staged: serde_json::Value =
             serde_json::from_str(&apply_restore_report(&ctx).unwrap()).unwrap();
@@ -234,8 +253,8 @@ mod tests {
 
     #[test]
     fn missing_or_unknown_options_are_refused() {
-        assert!(context(&args(&[])).is_err());
-        assert!(context(&args(&["--data"])).is_err());
-        assert!(context(&args(&["--data", "/x", "--db", "/y"])).is_err());
+        assert!(context(&args(&[]), None).is_err());
+        assert!(context(&args(&["--data"]), None).is_err());
+        assert!(context(&args(&["--data", "/x", "--db", "/y"]), None).is_err());
     }
 }

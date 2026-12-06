@@ -1,9 +1,29 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import hostCommands from "$lib/host-commands.json";
-import { checkedPayload, HOST_NAME_ARGS, isWin32Ambiguous, HOST_PATH_ARGS, HOST_VALUE_ARGS, refusedArgument, rootsOf } from "./core-host";
+import { buildInvoicePayload } from "$lib/sidecar/invoice";
+import { buildOfferPayload } from "$lib/sidecar/offer";
+import { buildReminderPayload } from "$lib/sidecar/reminder";
+import {
+  checkedArguments,
+  checkedDocument,
+  checkedPayload,
+  HOST_DOCUMENT_ARGS,
+  HOST_NAME_ARGS,
+  HOST_PATH_ARGS,
+  HOST_READING_DOCUMENT_COMMANDS,
+  HOST_VALUE_ARGS,
+  HOST_WRITING_DOCUMENT_COMMANDS,
+  host,
+  isPathLikeField,
+  isWin32Ambiguous,
+  refusedArgument,
+  rootsOf,
+  useHostProcess,
+} from "./core-host";
+import type { HostProcess } from "./zettel-host";
 
 let base: string;
 let documents: string;
@@ -26,7 +46,7 @@ const outside = /nicht im Datenbestand/;
 
 describe("host arguments on the server", () => {
   it("are each classified as a path, a file name or a value, and nothing else is taken", () => {
-    const classified = [...HOST_PATH_ARGS, ...HOST_NAME_ARGS, ...HOST_VALUE_ARGS];
+    const classified = [...HOST_PATH_ARGS, ...HOST_NAME_ARGS, ...HOST_VALUE_ARGS, ...HOST_DOCUMENT_ARGS];
     const all = new Set(hostCommands.commands.flatMap((command) => command.args));
 
     expect([...all].filter((name) => !classified.includes(name))).toEqual([]);
@@ -116,16 +136,188 @@ describe("host arguments on the server", () => {
     expect(checkedPayload({ path: inside, previous: inside }, roots)).toEqual({ path: inside, previous: inside });
   });
 
-  it("hold no payload paths yet: zettel-host offers none of the commands that take a payload", () => {
-    const rust = readFileSync(resolve(import.meta.dirname, "../../src-tauri/host/src/commands.rs"), "utf8");
-    const offered = rust.slice(rust.indexOf("commands! {"), rust.indexOf("pub static PENDING"));
-
-    // Once one moves out of PENDING (5.4), its payload paths need checking here.
-    expect(offered).not.toMatch(/\bpayload\b/);
-  });
-
   it("take a bare file name only", () => {
     expect(refusedArgument("filename", "Zettel-Backup.zip", roots)).toBeNull();
     for (const name of ["../x.zip", "a/b.zip", "a\\b.zip", "C:x.zip", "..", ""]) expect(refusedArgument("filename", name, roots), name).toMatch(/kein Dateiname/);
+  });
+});
+
+const SIDECAR = resolve(import.meta.dirname, "../../sidecar");
+const documentOf = (outputPath: string, logoPath: string | null = null) => ({ invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath }, outputPath });
+
+describe("the document a sidecar command renders", () => {
+  it("is offered to zettel-host only by commands this file knows, and each of them is a host command", () => {
+    const withDocument = hostCommands.commands.filter((command) => command.args.includes("payload")).map((command) => command.name);
+    const known = [...HOST_WRITING_DOCUMENT_COMMANDS, ...HOST_READING_DOCUMENT_COMMANDS];
+
+    expect(withDocument.sort()).toEqual(known.sort());
+  });
+
+  it("goes to a file inside the data set for a command that writes it", () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+
+    for (const command of HOST_WRITING_DOCUMENT_COMMANDS) {
+      expect(checkedDocument(command, documentOf(output), roots), command).toMatchObject({ outputPath: output });
+    }
+  });
+
+  it("is refused where its output file lies outside the data set, is relative, empty or missing", () => {
+    const refused = [join(base, "state", "devices.json"), join(base, "zettel.db"), "RE-1.pdf", `${documents}${sep}Rechnungen${sep}..${sep}..${sep}zettel.db`, "", undefined, 7];
+
+    for (const outputPath of refused) {
+      for (const command of HOST_WRITING_DOCUMENT_COMMANDS) {
+        expect(() => checkedDocument(command, { ...documentOf("x"), outputPath }, roots), `${command}: ${String(outputPath)}`).toThrow(outside);
+      }
+    }
+  });
+
+  it("is refused where its output file would leave the data set through a link", () => {
+    symlinkSync(join(base, "state"), join(documents, "Abkürzung"), "junction");
+
+    expect(() => checkedDocument("generate_invoice", documentOf(join(documents, "Abkürzung", "devices.json")), roots)).toThrow(outside);
+  });
+
+  it("loses the output file a command that writes nowhere of the caller's choosing was given", () => {
+    for (const command of HOST_READING_DOCUMENT_COMMANDS) {
+      for (const outputPath of ["", join(base, "zettel.db"), join(documents, "Rechnungen", "x.pdf")]) {
+        expect(checkedDocument(command, documentOf(outputPath), roots), command).not.toHaveProperty("outputPath");
+      }
+    }
+  });
+
+  it("keeps a logo inside the data set and leaves out any other, as the sidecar leaves out a logo it cannot read", () => {
+    const inside = join(documents, "logo.png");
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+    symlinkSync(join(base, "state"), join(documents, "Abkürzung"), "junction");
+
+    const logoOf = (logoPath: string | null) => (checkedDocument("generate_invoice", documentOf(output, logoPath), roots).company as { logoPath: unknown }).logoPath;
+
+    expect(logoOf(inside)).toBe(inside);
+    expect(logoOf(null)).toBeNull();
+    for (const logoPath of [join(base, "state", "devices.json"), "C:\\Users\\x\\Pictures\\logo.png", "logo.png", "~/logo.png", join(documents, "Abkürzung", "devices.json"), `${documents}${sep}..${sep}zettel.db`]) {
+      expect(logoOf(logoPath), logoPath).toBeNull();
+    }
+    expect(checkedDocument("render_document_html", documentOf("", join(base, "zettel.db")), roots).company).toEqual({ companyName: "Firma", logoPath: null });
+  });
+
+  it("is refused with a field named like a path that this file does not know", () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+    const strays = [{ invoice: { pdfPath: "/etc/passwd" } }, { customer: { logoUrl: "file:///etc/passwd" } }, { items: [{ attachment_file: "/etc/passwd" }] }, { settings: { fontDir: "/usr" } }, { xmlPath: "x" }];
+
+    for (const stray of strays) {
+      expect(() => checkedDocument("generate_invoice", { ...documentOf(output), ...stray }, roots), JSON.stringify(stray)).toThrow(/Unbekanntes Pfadfeld/);
+    }
+  });
+
+  it("is refused with a path-like field in any spelling", () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+
+    for (const name of ["logoURL", "logo_URL", "LOGO_PATH", "logo-path", "logopath", "logoPathname", "attachmentFileName", "Source-Dir"]) {
+      expect(() => checkedDocument("generate_invoice", { ...documentOf(output), customer: { [name]: "file:///etc/passwd" } }, roots), name).toThrow(/Unbekanntes Pfadfeld/);
+    }
+    expect(() => checkedDocument("generate_invoice", { ...documentOf(output), customer: { profile: "en16931", zugferdProfile: "basic" } }, roots)).not.toThrow();
+  });
+
+  it("is refused where the company is not an object, which the sidecar would copy into a dict with a logo of its own", () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+    const outsideLogo = join(base, "state", "devices.json");
+
+    for (const company of [[["logoPath", outsideLogo]], [{ logoPath: outsideLogo }], "logoPath", null, 7]) {
+      expect(() => checkedDocument("generate_invoice", { invoice: {}, company, outputPath: output }, roots), JSON.stringify(company)).toThrow(/Firmendaten.*müssen ein Objekt sein/);
+    }
+  });
+
+  it("is refused when it is no object, or when the command takes no document", () => {
+    for (const document of [null, "x", [1], undefined]) {
+      expect(() => checkedDocument("generate_invoice", document, roots)).toThrow(/müssen ein Objekt sein/);
+    }
+    expect(() => checkedDocument("list_inbox", { outputPath: join(documents, "x.pdf") }, roots)).toThrow(/kein Befehl mit Dokument-Nutzdaten/);
+  });
+
+  it("passes the payloads the app builds and the sidecar's own test payloads", () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+    const company = { companyName: "Firma", ownerName: "", email: "", pdfTheme: "classic", logoPath: join(documents, "logo.png") } as never;
+    const built = [
+      ["generate_invoice", buildInvoicePayload({ invoice: { number: "RE-1", total: 1, issueDate: 0 } as never, items: [], customer: { name: "Kunde" } as never, company, outputPath: output, correctsInvoice: null })],
+      ["generate_offer", buildOfferPayload({ offer: { number: "AN-1", total: 1, issueDate: 0 } as never, items: [], customer: { name: "Kunde" } as never, company, outputPath: output })],
+      ["generate_reminder", buildReminderPayload({ reminder: { number: "MA-1", level: "reminder" } as never, invoice: {} as never, snapshot: {} as never, company, outputPath: output })],
+    ] as const;
+    for (const [command, payload] of built) {
+      expect(checkedDocument(command, payload, roots), command).toMatchObject({ outputPath: output, company: { logoPath: join(documents, "logo.png") } });
+    }
+
+    for (const name of readdirSync(join(SIDECAR, "test-payloads")).filter((file) => file.endsWith(".json"))) {
+      const { command, payload } = JSON.parse(readFileSync(join(SIDECAR, "test-payloads", name), "utf8"));
+      expect(() => checkedDocument(command, { ...payload, outputPath: output }, roots), name).not.toThrow();
+    }
+  });
+
+  it("is checked by every path of the sidecar's sources: no field it reads as a file is unknown here", () => {
+    const sources = [join(SIDECAR, "main.py"), ...["invoice", "bank"].flatMap((folder) => readdirSync(join(SIDECAR, folder)).filter((file) => file.endsWith(".py")).map((file) => join(SIDECAR, folder, file)))];
+    const keys = new Set<string>();
+    for (const source of sources) {
+      for (const [, key] of readFileSync(source, "utf8").matchAll(/(?:_require\(payload,\s*|\.get\(|\[)\s*["']([a-z][A-Za-z_]*)["']/g)) {
+        if (isPathLikeField(key)) keys.add(key);
+      }
+    }
+
+    // pdfPath, xmlPath and path are host arguments (HOST_PATH_ARGS); outputPath and logoPath are
+    // fields of the document; logoDataUri the sidecar sets itself (a caller's is refused as unknown).
+    // A new name here needs a decision in core-host.ts first.
+    expect([...keys].sort()).toEqual(["logoDataUri", "logoPath", "outputPath", "path", "pdfPath", "xmlPath"]);
+  });
+});
+
+describe("isPathLikeField", () => {
+  it("takes a name that ends in a path word, whatever its case or separator", () => {
+    for (const name of ["path", "logoPath", "xml_file", "LOGO_PATH", "logo-path", "logopath", "logoURL", "logo_URL", "logoPathname", "pathName", "fileName", "sourceDir", "outputDirectory", "folder", "logoHref", "imgSrc", "logoDataUri"]) {
+      expect(isPathLikeField(name), name).toBe(true);
+    }
+  });
+
+  it("leaves a name alone that only ends like one", () => {
+    for (const name of ["profile", "zugferdProfile", "ZUGFERD_PROFILE", "number", "companyName", "iban"]) {
+      expect(isPathLikeField(name), name).toBe(false);
+    }
+  });
+});
+
+describe("host.call on the server", () => {
+  const forwarded = vi.fn(async (_command: string, _payload: object) => ({ success: true }));
+
+  beforeEach(() => {
+    forwarded.mockClear();
+    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache") });
+  });
+
+  afterEach(() => useHostProcess(null));
+
+  it("sends a sidecar command the document without a logo and an output file it did not check", async () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+
+    await host.call("generate_invoice", { payload: documentOf(output, join(base, "zettel.db")) });
+    await host.call("render_document_html", { payload: documentOf("", join(documents, "logo.png")) });
+
+    expect(forwarded.mock.calls).toEqual([
+      ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }],
+      ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: join(documents, "logo.png") } } }],
+    ]);
+  });
+
+  it("never lets a refused sidecar call reach zettel-host", async () => {
+    const refused = [
+      host.call("generate_invoice", { payload: documentOf(join(base, "zettel.db")) }),
+      host.call("generate_xrechnung", { payload: documentOf(join(documents, "..", "zettel.db")) }),
+      host.call("generate_offer", { payload: { ...documentOf(join(documents, "Angebote", "AN-1.pdf")), settings: { fontPath: "/usr/share/fonts" } } }),
+      host.call("extract_zugferd", { pdfPath: join(base, "zettel.db") }),
+      host.call("parse_bank_statement", { path: join(base, "state", "devices.json"), format: "auto" }),
+    ];
+
+    for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Unbekanntes Pfadfeld/);
+    expect(forwarded).not.toHaveBeenCalled();
+  });
+
+  it("refuses a document on a command it does not know as one, before anything is sent", () => {
+    expect(() => checkedArguments("list_inbox", { payload: { outputPath: join(documents, "x.pdf") } }, roots)).toThrow(/kein Befehl mit Dokument-Nutzdaten/);
   });
 });

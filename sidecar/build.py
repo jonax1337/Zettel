@@ -22,12 +22,21 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 SPEC = ROOT / "zettel-sidecar.spec"
+
+# macOS: PyInstaller imports weasyprint while it analyses, WeasyPrint loads Pango and Cairo by
+# name, and dyld does not search Homebrew's folders. Without them the import fails ("cannot load
+# library 'libgobject-2.0-0'") and the bundle is built without what the import would have shown.
+# The same folders as SidecarLaunch gives the sidecar at run time (src-tauri/core/src/sidecar.rs),
+# added after the entries the environment has (a CI tool may set the variable for its own folders).
+MACOS_LIBRARY_PATH_ENV = "DYLD_FALLBACK_LIBRARY_PATH"
+MACOS_LIBRARY_FOLDERS = ("/opt/homebrew/lib", "/usr/local/lib", "/usr/lib")
 APP_NAME = "zettel-sidecar"
 
 # Sentinel DLL: if this is present, we accept the directory as a GTK runtime.
@@ -81,10 +90,19 @@ def pyinstaller_args() -> list[str]:
     ]
 
 
+def pyinstaller_env(platform: str, environ: Mapping[str, str]) -> dict[str, str]:
+    env = dict(environ)
+    if platform == "darwin":
+        folders = [folder for folder in env.get(MACOS_LIBRARY_PATH_ENV, "").split(":") if folder]
+        folders += [folder for folder in MACOS_LIBRARY_FOLDERS if folder not in folders]
+        env[MACOS_LIBRARY_PATH_ENV] = ":".join(folders)
+    return env
+
+
 def run_pyinstaller() -> None:
     args = pyinstaller_args()
     print(">>", " ".join(args))
-    subprocess.run(args, cwd=ROOT, check=True)
+    subprocess.run(args, cwd=ROOT, check=True, env=pyinstaller_env(sys.platform, os.environ))
 
 
 STRAY_FILE_PATTERNS = ("err.log", "test-output.pdf", "*.tmp")

@@ -115,3 +115,17 @@ describe("focusFirstInvalid", () => {
     expect(focusFirstInvalid(rootOf([new FakeControl("INPUT")]))).toBe(false);
   });
 });
+
+describe("markControls on a group that asks for the field's message", () => {
+  it("links the hint to the group, which has no control of its own to mark", () => {
+    const group = new FakeControl("DIV", "group");
+    const root = {
+      querySelectorAll: (selector: string) => (selector === "[data-field-describes]" ? [group] : []),
+    } as unknown as ParentNode;
+
+    markControls(root, { invalid: false, required: false, messageId: "msg", hasMessage: true });
+
+    expect(group.getAttribute("aria-describedby")).toBe("msg");
+    expect(group.getAttribute("aria-invalid")).toBeNull();
+  });
+});

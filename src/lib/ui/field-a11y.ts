@@ -42,6 +42,11 @@ export function markControls(root: ParentNode, state: FieldState): void {
     mark(control, "aria-required", OWN_REQUIRED, state.required);
     if (state.messageId) describe(control, state.messageId, Boolean(state.hasMessage));
   }
+  if (state.messageId) {
+    for (const group of root.querySelectorAll("[data-field-describes]")) {
+      describe(group, state.messageId, Boolean(state.hasMessage));
+    }
+  }
   if (!state.labelId) return;
   for (const group of root.querySelectorAll("[role='group']")) {
     if (group.hasAttribute("aria-label")) continue;
