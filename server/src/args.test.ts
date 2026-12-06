@@ -12,6 +12,7 @@ describe("parseCommand", () => {
       transport: { kind: "tls", listen: DEFAULT_LISTEN },
       publicUrl: undefined,
       zettelHost: undefined,
+      desktop: undefined,
     });
     expect([DEFAULT_PORT, DEFAULT_ADMIN_PORT, DEFAULT_LISTEN]).toEqual([8420, 8421, "0.0.0.0"]);
   });
@@ -26,7 +27,17 @@ describe("parseCommand", () => {
       transport: { kind: "tls", listen: "192.168.1.5" },
       publicUrl: "https://zettel.lan",
       zettelHost: "/opt/zh",
+      desktop: undefined,
     });
+  });
+
+  it("takes the desktop app's database and documents together, for companion mode", () => {
+    expect(parseCommand(["serve", "--data", "d", "--db", "/app/zettel.db", "--documents", "/docs/Zettel"])).toMatchObject({
+      desktop: { database: "/app/zettel.db", documents: "/docs/Zettel" },
+    });
+    for (const one of [["--db", "/app/zettel.db"], ["--documents", "/docs/Zettel"]]) {
+      expect(() => parseCommand(["serve", "--data", "d", ...one])).toThrow("--db und --documents gehören zusammen");
+    }
   });
 
   it("behind a proxy leaves the address to the server", () => {

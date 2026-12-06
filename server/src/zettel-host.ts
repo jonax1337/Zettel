@@ -70,10 +70,11 @@ export class HostProcess {
     child.on("error", (error) => this.failPending(new Error(`zettel-host lässt sich nicht starten: ${error.message}`)));
   }
 
-  /** Starts `zettel-host serve` for the data directory; documents and cache lie inside it. */
-  static start(launcher: HostLauncher, dataDir: string): HostProcess {
+  /** Starts `zettel-host serve` for the data directory; documents lie inside it unless `documents` names another folder. */
+  static start(launcher: HostLauncher, dataDir: string, documents?: string): HostProcess {
     ensureExists(launcher);
-    const child = spawn(launcher.command, [...(launcher.args ?? []), "serve", "--data", dataDir], {
+    const documentsArgs = documents === undefined ? [] : ["--documents", documents];
+    const child = spawn(launcher.command, [...(launcher.args ?? []), "serve", "--data", dataDir, ...documentsArgs], {
       stdio: ["pipe", "pipe", "inherit"],
     });
     return new HostProcess(child);

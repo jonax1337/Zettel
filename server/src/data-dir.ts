@@ -15,7 +15,10 @@ export type DataDir = {
   cache: string;
 };
 
-function dataDirAt(root: string): DataDir {
+/** Companion mode: the desktop app's database and documents folder instead of the server's own. */
+export type DesktopFiles = { database: string; documents: string };
+
+export function dataDirAt(root: string): DataDir {
   return {
     root,
     database: join(root, "zettel.db"),
@@ -56,16 +59,18 @@ function restrictToUser(path: string): void {
  * user (mode 0700, on Windows an ACL with the user and SYSTEM): the database and the documents live
  * here. Existing folders keep their permissions, except `state/`: it holds the device tokens, the
  * admin key and the TLS key and belongs to the server alone, so it is made private on every start.
+ * In companion mode database and documents are the desktop app's, and the data directory holds only
+ * `state/` and `cache/`.
  */
-export function prepareDataDir(root: string): DataDir {
-  const dir = dataDirAt(root);
+export function prepareDataDir(root: string, desktop?: DesktopFiles): DataDir {
+  const dir = { ...dataDirAt(root), ...desktop };
   const newRoot = !existsSync(dir.root);
   if (newRoot) {
     mkdirSync(dir.root, { recursive: true, mode: 0o700 });
     restrictToUser(dir.root);
   }
   // Inside a folder restricted above they inherit its permissions; inside an existing one they need their own.
-  for (const path of [dir.documents, dir.state, dir.cache]) {
+  for (const path of desktop ? [dir.state, dir.cache] : [dir.documents, dir.state, dir.cache]) {
     if (existsSync(path)) continue;
     mkdirSync(path, { mode: 0o700 });
     if (!newRoot && path !== dir.state) restrictToUser(path);

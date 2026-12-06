@@ -1,3 +1,4 @@
+import { existsSync, statSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -5,18 +6,19 @@ import { hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { host } from "$lib/host";
 import { setDbDriver } from "$lib/db/client";
-import { createCallQueue, nodeDriver, openNodeDatabase, type NodeDatabase } from "$lib/db/driver-node";
+import { createCallQueue, nodeDriver, openNodeDatabase, YIELD_PAUSE_MS, type CallQueue, type CallRunner, type NodeDatabase } from "$lib/db/driver-node";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
 import { guessNetworkAddress } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import { useHostProcess } from "./core-host";
-import { prepareDataDir } from "./data-dir";
+import { prepareDataDir, type DesktopFiles } from "./data-dir";
 import { DeviceStore } from "./devices";
 import { createApi, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
+import { error, HttpError } from "./reply";
 import { loadCertificate } from "./tls";
 import { HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
@@ -38,6 +40,11 @@ export type ServerOptions = {
   /** The https address devices use: required behind a proxy, otherwise taken from the listen address. */
   publicUrl?: string;
   zettelHost: HostLauncher;
+  /**
+   * Companion mode (preview, plan 3.6): the database and documents of a desktop app on this machine.
+   * The server does not migrate them, and it leaves the file free between its calls.
+   */
+  desktop?: DesktopFiles;
   log: Log;
   /** The clock for code validity, failure windows and "zuletzt gesehen"; the tests move it. */
   now?: () => number;
@@ -63,18 +70,57 @@ function journalMode(db: NodeDatabase): string {
   return row.journal_mode;
 }
 
-/** Opens the migrated database and refuses one whose schema is not the one this server's core expects. */
-function openCurrentDatabase(path: string): NodeDatabase {
+/** Why a schema other than this server's is refused, and what to update. */
+function schemaMismatch(found: number, desktop: boolean): string {
+  const expected = CURRENT_DB_SCHEMA_VERSION;
+  if (!desktop) return `Die Datenbank hat Schema ${found}, dieser Server erwartet ${expected}. Server und zettel-host müssen aus demselben Release stammen.`;
+  const update = found < expected ? "Die Desktop-App aktualisieren und einmal starten" : "Den Server auf das Release der Desktop-App aktualisieren";
+  return `Die Datenbank der Desktop-App hat Schema ${found}, dieser Server erwartet ${expected}. ${update}, dann den Server neu starten.`;
+}
+
+/** Opens a database at the current schema and refuses any other. */
+function openCurrentDatabase(path: string, desktop: boolean): NodeDatabase {
   const db = openNodeDatabase(path);
   const version = schemaVersion(db);
   if (version !== CURRENT_DB_SCHEMA_VERSION) {
     db.close();
-    throw new Error(
-      `Die Datenbank hat Schema ${version}, dieser Server erwartet ${CURRENT_DB_SCHEMA_VERSION}. ` +
-        "Server und zettel-host müssen aus demselben Release stammen.",
-    );
+    throw new Error(schemaMismatch(version, desktop));
   }
   return db;
+}
+
+/** The server's own database, migrated by `zettel-host` (created if missing; a new file comes out as `wal`). */
+async function openOwnDatabase(options: ServerOptions, path: string): Promise<NodeDatabase> {
+  const { applied, latest } = await migrateDatabase(options.zettelHost, path);
+  options.log(applied.length > 0 ? `Datenbank auf Schema ${latest} gebracht (${applied.length} Migrationen).` : `Datenbank aktuell (Schema ${latest}).`);
+  return openCurrentDatabase(path, false);
+}
+
+/** The desktop app's database, never created or migrated here: that is the app's job on its own start. */
+function openDesktopDatabase({ database, documents }: DesktopFiles, log: Log): NodeDatabase {
+  if (!existsSync(database)) throw new Error(`Begleitbetrieb: Die Datenbank ${database} gibt es nicht. --db zeigt auf die zettel.db der Desktop-App.`);
+  if (!existsSync(documents) || !statSync(documents).isDirectory()) {
+    throw new Error(`Begleitbetrieb: Den Ordner ${documents} gibt es nicht. --documents zeigt auf den Dokumente-Ordner der Desktop-App.`);
+  }
+  log("Begleitbetrieb (Vorschau): Datenbank und Dokumente der Desktop-App, keine Migration.");
+  return openCurrentDatabase(database, true);
+}
+
+/**
+ * Core calls on the desktop app's file: after each a pause in which the app gets the lock, and in each
+ * the schema checked again, because the app migrates the file when a newer version of it starts.
+ */
+function desktopCallQueue(db: NodeDatabase): CallQueue {
+  const queue = createCallQueue(db, { pauseMs: YIELD_PAUSE_MS });
+  const checked =
+    (run: CallRunner): CallRunner =>
+    (call) =>
+      run(() => {
+        const version = schemaVersion(db);
+        if (version !== CURRENT_DB_SCHEMA_VERSION) throw new HttpError(error(503, "SCHEMA_CHANGED", schemaMismatch(version, true)));
+        return call();
+      });
+  return { write: checked(queue.write), read: checked(queue.read) };
 }
 
 function listen(server: Server, port: number, address: string): Promise<number> {
@@ -155,19 +201,18 @@ async function createListener(options: ServerOptions, tlsDir: string, handler: (
 }
 
 /**
- * Starts the server on its data directory: migrates the database through `zettel-host` (the journal
- * mode stays what the file has; a new file comes out as `wal`), checks the schema, connects the core
- * to it, starts `zettel-host serve` for the host commands and listens, with TLS or behind a proxy.
+ * Starts the server on its data directory: migrates the database through `zettel-host` (in companion
+ * mode only checks the desktop app's; the journal mode stays what the file has), connects the core to
+ * it, starts `zettel-host serve` for the host commands and listens, with TLS or behind a proxy.
  */
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const { log } = options;
   const now = options.now ?? Date.now;
-  const dir = prepareDataDir(options.dataDir);
+  const { desktop } = options;
+  const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
 
-  const { applied, latest } = await migrateDatabase(options.zettelHost, dir.database);
-  log(applied.length > 0 ? `Datenbank auf Schema ${latest} gebracht (${applied.length} Migrationen).` : `Datenbank aktuell (Schema ${latest}).`);
-  const db = openCurrentDatabase(dir.database);
+  const db = desktop ? openDesktopDatabase(desktop, log) : await openOwnDatabase(options, dir.database);
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
   setDbDriver(nodeDriver(db));
   const closeDatabase = () => {
@@ -179,7 +224,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     const pairing = { address: "", fingerprint: null as string | null };
     const ctx: ApiContext = {
-      core: createCallQueue(db),
+      core: desktop ? desktopCallQueue(db) : createCallQueue(db),
       uploads: { dir: dir.uploads, inFlight: new Set() },
       devices: DeviceStore.open(join(dir.state, "devices.json")),
       codes: new PairingCodes(),
@@ -194,7 +239,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { server } = listener;
     pairing.fingerprint = listener.fingerprint;
 
-    hostProcess = HostProcess.start(options.zettelHost, dir.root);
+    hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
     useHostProcess(hostProcess);
     log(`Dokumente: ${await host.call("get_documents_root")}`);
     const port = await listen(server, options.port, listener.address);

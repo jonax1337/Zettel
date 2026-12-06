@@ -65,6 +65,19 @@ export function nodeDriver(db: Pick<NodeDatabase, "prepare">): DbDriver {
 export type CallRunner = <T>(call: () => Promise<T>) => Promise<T>;
 
 /**
+ * Longer than the longest sleep of SQLite's busy handler (100 ms, the step sqlx and node:sqlite both
+ * use). A writer waiting for the lock wakes inside such a pause and gets it; without one, a queue under
+ * sustained load takes the lock back each time before the other writer looks again (spike S1: the
+ * desktop app failed in 21 of 28 rounds).
+ */
+export const YIELD_PAUSE_MS = 120;
+
+export type QueueOptions = {
+  /** Time after each call in which the queue leaves the file to another process (`YIELD_PAUSE_MS`). */
+  pauseMs?: number;
+};
+
+/**
  * Core calls on one connection, run one after another, each in its own transaction, so that no other
  * call's statements run in between (core functions await between statements) and a call that fails
  * leaves nothing behind (ROLLBACK).
@@ -81,8 +94,9 @@ type Transaction = { begin: string; end: string };
 const WRITE: Transaction = { begin: "BEGIN IMMEDIATE", end: "" };
 const READ: Transaction = { begin: "BEGIN; PRAGMA query_only = ON", end: "PRAGMA query_only = OFF" };
 
-export function createCallQueue(db: NodeDatabase): CallQueue {
+export function createCallQueue(db: NodeDatabase, { pauseMs = 0 }: QueueOptions = {}): CallQueue {
   let queue: Promise<unknown> = Promise.resolve();
+  const pause = () => (pauseMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, pauseMs)) : undefined);
   const enqueue = <T>(call: () => Promise<T>, transaction: Transaction): Promise<T> => {
     const next = queue.then(async () => {
       db.exec(transaction.begin);
@@ -97,7 +111,7 @@ export function createCallQueue(db: NodeDatabase): CallQueue {
         throw e;
       }
     });
-    queue = next.catch(() => undefined);
+    queue = next.catch(() => undefined).then(pause);
     return next;
   };
   return { write: (call) => enqueue(call, WRITE), read: (call) => enqueue(call, READ) };
