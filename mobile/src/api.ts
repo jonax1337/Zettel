@@ -106,11 +106,18 @@ export type NewEntry = {
 
 export type OpState = "waiting" | "sending" | "sent" | "rejected";
 
+/** A photo or file as it waits in the outbox; the file itself stays in the app's Rust part. */
+export type QueuedReceipt = {
+  /** As the server takes it: jpg, png, webp, heic, tif, pdf or xml. */
+  ext: string;
+  size: number;
+  /** Unix seconds; the server names the file after it. */
+  capturedAt: number;
+};
+
 /** One operation of the outbox (`outbox.rs`). */
-export type Op = {
+export type Op = ({ kind: "time.create"; entry: NewEntry } | { kind: "receipt.upload"; receipt: QueuedReceipt }) & {
   opId: string;
-  kind: "time.create";
-  entry: NewEntry;
   createdAt: number;
   state: OpState;
   /** Why the server refused it. */
@@ -119,6 +126,12 @@ export type Op = {
   /** Went to the server without a clear answer; it is sent again unchanged until one comes. */
   attempted: boolean;
 };
+
+export type TimeOp = Extract<Op, { kind: "time.create" }>;
+export type ReceiptOp = Extract<Op, { kind: "receipt.upload" }>;
+
+export const isTimeOp = (op: Op): op is TimeOp => op.kind === "time.create";
+export const isReceiptOp = (op: Op): op is ReceiptOp => op.kind === "receipt.upload";
 
 /** A timer started on the phone; it lives there until it is stopped. */
 export type PhoneTimer = { projectId: number; projectName: string; description: string; startedAt: number };

@@ -6,6 +6,7 @@ mod files;
 mod outbox;
 mod pairing_link;
 mod reads;
+mod receipts;
 mod server;
 mod timer;
 
@@ -34,6 +35,8 @@ pub fn run() {
             outbox::discard_op,
             outbox::send_outbox,
             outbox::apply_now,
+            receipts::append_receipt_part,
+            receipts::queue_receipt,
             files::damaged_files,
             files::drop_damaged_files,
             timer::phone_timer,

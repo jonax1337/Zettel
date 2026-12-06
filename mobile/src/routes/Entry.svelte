@@ -8,7 +8,7 @@
   import { formatDuration } from "$lib/time/duration";
   import { formatDate, fromIsoDate, nowUnix, toIsoDate } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
-  import type { NewEntry, Project, TimeEntry } from "../api";
+  import { isTimeOp, type NewEntry, type Project, type TimeEntry } from "../api";
   import BackLink from "../components/BackLink.svelte";
   import NativeSelect from "../components/NativeSelect.svelte";
   import PageTitle from "../components/PageTitle.svelte";
@@ -34,7 +34,7 @@
   loadWhilePaired(() => day);
 
   const serverEntry = $derived(day.data?.entries.find((entry) => String(entry.id) === params.id) ?? null);
-  const queued = $derived(outbox.ops.find((op) => op.opId === params.opId) ?? null);
+  const queued = $derived(outbox.ops.filter(isTimeOp).find((op) => op.opId === params.opId) ?? null);
   const backHref = $derived(params.opId ? "/mehr/ausgangskorb" : "/");
   const isNew = $derived(!params.id && !params.opId);
   /** Which entry the form holds; it is filled once per entry, so a later reading does not overwrite input. */

@@ -216,6 +216,15 @@ function receiveFile(req: IncomingMessage, file: string): Promise<{ head: Buffer
   });
 }
 
+/** Reads a body to its end and drops it. */
+function drain(req: IncomingMessage): Promise<void> {
+  return new Promise((resolve) => {
+    req.once("end", resolve);
+    req.once("error", () => resolve());
+    req.resume();
+  });
+}
+
 /** "Handy 2026-12-06 14-32-05": the time the photo was taken, on the server's clock and zone. */
 function receiptName(capturedAt: number, ext: string): string {
   const d = new Date(capturedAt * 1000);
@@ -237,7 +246,14 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
   const dir = join(uploads.dir, randomUUID());
   try {
     const stored = await core.read(() => findClientOp(opId));
-    if (stored) return { ...repeated(stored, op), headers: { connection: "close" } };
+    if (stored) {
+      // A body announced as too large is not read (the connection closes). Any other is read to its
+      // end first: a phone still sending would see its connection reset instead of the answer, and
+      // send the receipt again and again.
+      if (Number(req.headers["content-length"] ?? 0) > MAX_RECEIPT_BYTES) return { ...repeated(stored, op), headers: { connection: "close" } };
+      await drain(req);
+      return repeated(stored, op);
+    }
     mkdirSync(dir, { recursive: true });
     const received = join(dir, "upload");
     const { head, size } = await receiveFile(req, received);

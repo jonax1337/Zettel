@@ -30,4 +30,9 @@ impl<R: Runtime> Device<R> {
     pub fn open_uri(&self, _uri: &str) -> crate::Result<()> {
         Err(crate::Error::Unsupported)
     }
+
+    /// No camera, so nothing to remove.
+    pub fn discard_camera_photos(&self) -> crate::Result<()> {
+        Ok(())
+    }
 }

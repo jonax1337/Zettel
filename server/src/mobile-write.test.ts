@@ -166,6 +166,17 @@ describe("receipts", () => {
     expect(readdirSync(join(state.dataDir, "state", "uploads"))).toEqual([]);
   });
 
+  it("answers a repeated large receipt after reading it, so the phone sees the answer", async () => {
+    const opId = randomUUID();
+    const photo = Buffer.concat([JPEG, Buffer.alloc(8 * 1024 * 1024, 0x55)]);
+    const first = await upload(photo, `opId=${opId}&capturedAt=${NOW}`);
+
+    const again = await upload(photo, `opId=${opId}&capturedAt=${NOW}`);
+
+    expect(again).toEqual({ status: 200, body: { status: "duplicate", result: first.body.result } });
+    expect(inboxFiles()).toHaveLength(1);
+  });
+
   it("recognizes a PDF by its content, whatever the phone calls it", async () => {
     const { body } = await upload("%PDF-1.7\n1 0 obj", `opId=${randomUUID()}&capturedAt=${NOW}`);
 
