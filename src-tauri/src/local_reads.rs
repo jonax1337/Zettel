@@ -1,0 +1,170 @@
+//! Which files of this computer the webview may have Rust read while the app is paired with a Zettel
+//! Server (plan 5.12). A connected app's webview shows the server's data; were it taken over, it
+//! could name any path of the user's here. So a paired app reads only a file the user picked or
+//! dropped here (`picked_files.rs`) or one inside Zettel's own folders, and never a path that reaches
+//! beyond this computer the user did not pick: a network share (`\\server\share`), a device or a
+//! raw Win32 or NT path (`\\.\`, `\\?\`, `\??\`). Windows opens a share through SMB and answers it
+//! with the user's NTLM credentials before any check could look at the file, so such a path is
+//! refused by its text alone, before anything touches the file system. Unpaired, the app holds the
+//! data of this computer anyway and reads what it is given.
+
+use std::path::{Path, PathBuf};
+
+use tauri::AppHandle;
+use zettel_core::files;
+
+use crate::core_download::downloads_dir;
+use crate::core_server::core_server_address;
+use crate::paths::context;
+use crate::picked_files::PickedFiles;
+
+pub(crate) const NOT_PICKED: &str =
+    "Diese Datei hat Zettel nicht zum Lesen bekommen. Bitte wähle sie noch einmal aus.";
+pub(crate) const NOT_LOCAL: &str = "Eine Datei auf einer Netzwerkfreigabe oder hinter einem Gerätepfad liest Zettel nur, wenn du sie hier auswählst oder ablegst, solange die App mit einem Zettel Server gekoppelt ist.";
+
+/// Fails with the reason when the app is paired and `path` is neither a pick of the user's nor a
+/// file inside Zettel's folders (the documents, the downloads from the server, the kept ERiC sends).
+pub(crate) async fn allow_read(
+    app: &AppHandle,
+    picked: &PickedFiles,
+    path: &str,
+) -> Result<(), String> {
+    if !paired(app).await {
+        return Ok(());
+    }
+    let folders = [
+        context(app)?.documents_root()?,
+        downloads_dir(app)?,
+        crate::eric::pending_dir(app)?,
+    ];
+    readable_when_paired(Path::new(path), picked, &folders).map_err(str::to_owned)
+}
+
+/// Whether the app is paired with a server; a key store that cannot be read counts as paired, so the
+/// stricter rule applies.
+pub(crate) async fn paired(app: &AppHandle) -> bool {
+    core_server_address(app.clone())
+        .await
+        .map_or(true, |address| address.is_some())
+}
+
+/// What a paired app reads: a file picked or dropped here, or one inside `folders` (links and `..`
+/// resolved), and no path beyond this computer the user did not pick.
+pub(crate) fn readable_when_paired(
+    path: &Path,
+    picked: &PickedFiles,
+    folders: &[PathBuf],
+) -> Result<(), &'static str> {
+    if picked.holds(path) {
+        return Ok(());
+    }
+    if reaches_beyond(path) {
+        return Err(NOT_LOCAL);
+    }
+    let file = files::resolved(path);
+    if folders
+        .iter()
+        .any(|folder| file.starts_with(files::resolved(folder)))
+    {
+        Ok(())
+    } else {
+        Err(NOT_PICKED)
+    }
+}
+
+/// Whether `path`, by its text alone, names a share of another machine, a device or a raw Win32 or
+/// NT path instead of a file of this computer's drives: two leading separators of either kind, or
+/// `\??\`. Only Windows opens such paths differently; elsewhere they are ordinary local paths.
+pub(crate) fn reaches_beyond(path: &Path) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let text = path.as_os_str().to_string_lossy();
+    let mut chars = text.chars();
+    let separator = |c: Option<char>| matches!(c, Some('\\' | '/'));
+    (separator(chars.next()) && separator(chars.next())) || text.starts_with(r"\??\")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::testutil::TempDir;
+
+    #[test]
+    fn a_paired_app_reads_a_picked_file_or_one_in_its_folders_and_nothing_else() {
+        let dir = TempDir::new("reads-paired");
+        let documents = dir.path().join("Zettel");
+        let downloads = dir.path().join("cache").join("server-files");
+        let elsewhere = dir.path().join("Privat");
+        for folder in [&documents, &downloads, &elsewhere] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let picked_file = elsewhere.join("scan.png");
+        let secret = elsewhere.join("geheim.pdf");
+        fs::write(&picked_file, b"x").unwrap();
+        fs::write(&secret, b"x").unwrap();
+        let picked = PickedFiles::default();
+        picked.register(std::slice::from_ref(&picked_file));
+        let folders = [documents.clone(), downloads.clone()];
+        let readable = |path: &Path| readable_when_paired(path, &picked, &folders);
+
+        assert_eq!(readable(&picked_file), Ok(()));
+        assert_eq!(readable(&documents.join("Eingang").join("a.pdf")), Ok(()));
+        assert_eq!(readable(&downloads.join("1").join("a.png")), Ok(()));
+        assert_eq!(readable(&secret), Err(NOT_PICKED));
+        assert_eq!(
+            readable(&documents.join("..").join("Privat").join("geheim.pdf")),
+            Err(NOT_PICKED)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_beyond_this_computer_is_refused_by_its_text() {
+        let picked = PickedFiles::default();
+        // Even a share inside a folder of Zettel's by its text: the folder list is not consulted.
+        let folders = [PathBuf::from(r"\\zettel-nas\belege")];
+
+        for path in [
+            r"\\zettel-nas\belege\a.pdf",
+            "//zettel-nas/belege/a.pdf",
+            r"/\zettel-nas\belege\a.pdf",
+            r"\\?\UNC\zettel-nas\belege\a.pdf",
+            r"\\?\C:\Users\x\geheim.pdf",
+            r"\\.\PhysicalDrive0",
+            r"\??\C:\Users\x\geheim.pdf",
+        ] {
+            assert!(reaches_beyond(Path::new(path)), "{path}");
+            assert_eq!(
+                readable_when_paired(Path::new(path), &picked, &folders),
+                Err(NOT_LOCAL),
+                "{path}"
+            );
+        }
+        for path in [
+            r"C:\Users\x\a.pdf",
+            "C:/Users/x/a.pdf",
+            r"\Users\x\a.pdf",
+            "a.pdf",
+        ] {
+            assert!(!reaches_beyond(Path::new(path)), "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_picked_file_is_read_by_the_path_it_was_picked_under() {
+        let dir = TempDir::new("reads-verbatim");
+        let file = dir.path().join("scan.png");
+        fs::write(&file, b"x").unwrap();
+        let verbatim = PathBuf::from(format!(r"\\?\{}", file.display()));
+        let other = PathBuf::from(format!(r"\\?\{}", dir.path().join("geheim.pdf").display()));
+        let picked = PickedFiles::default();
+        picked.register(std::slice::from_ref(&verbatim));
+
+        assert_eq!(readable_when_paired(&verbatim, &picked, &[]), Ok(()));
+        assert_eq!(readable_when_paired(&other, &picked, &[]), Err(NOT_LOCAL));
+    }
+}

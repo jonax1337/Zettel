@@ -10,23 +10,19 @@
 //! was sent from, or downloads the server's copy into its cache and removes it once it is read.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::{AppHandle, State};
-use zettel_core::files;
 
-use crate::core_download::{discard_folder_of, downloads_dir, fetch_to_cache};
-use crate::core_server::{core_server_address, CoreServer};
-use crate::paths::context;
+use crate::core_download::{discard_folder_of, fetch_to_cache};
+use crate::core_server::CoreServer;
+use crate::local_reads::allow_read;
 use crate::picked_files::{PickedFiles, UploadedPicks};
 use crate::process::run_blocking;
 
 /// Whether the operating system offers text recognition at all.
 const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
-
-const NOT_PICKED: &str =
-    "Diese Datei hat Zettel nicht zum Lesen bekommen. Bitte wähle sie noch einmal aus.";
 
 /// Scans of long contracts carry the amounts on the first pages; recognizing
 /// every page would only cost time.
@@ -54,22 +50,10 @@ pub async fn recognize_document_text(
     // Where the system has no text recognition, nothing of the file is read (`recognize` only checks
     // that it exists), so no rule applies. A key store that cannot be read (Linux without Secret
     // Service) would otherwise count as paired and refuse every dropped scan.
-    if SUPPORTED && paired(&app).await {
-        let ctx = context(&app)?;
-        let folders = [ctx.documents_root()?, downloads_dir(&app)?];
-        if !readable_when_paired(Path::new(&path), &picked, &folders) {
-            return Err(NOT_PICKED.to_owned());
-        }
+    if SUPPORTED {
+        allow_read(&app, &picked, &path).await?;
     }
     run_blocking(move || recognize(&path)).await
-}
-
-/// Whether the app is paired with a server; a key store that cannot be read counts as paired, so the
-/// stricter rule applies.
-async fn paired(app: &AppHandle) -> bool {
-    core_server_address(app.clone())
-        .await
-        .map_or(true, |address| address.is_some())
 }
 
 /// Recognizes the text of a file of the server, named by the path the core returned for it.
@@ -86,16 +70,6 @@ pub async fn recognize_server_file(
         recognize,
     )
     .await
-}
-
-/// What a paired app reads: a file picked or dropped here, or one inside `folders` (links and
-/// `..` resolved). Unpaired, the app holds the data of this computer anyway and reads what it is given.
-fn readable_when_paired(path: &Path, picked: &PickedFiles, folders: &[PathBuf]) -> bool {
-    let file = files::resolved(path);
-    picked.holds(path)
-        || folders
-            .iter()
-            .any(|folder| file.starts_with(files::resolved(folder)))
 }
 
 /// Reads the text of `original`, the file a pick of this computer was sent from, or else of the copy
@@ -399,42 +373,6 @@ mod tests {
 
     use super::*;
     use crate::testutil::TempDir;
-
-    #[test]
-    fn a_paired_app_reads_a_picked_file_or_one_in_its_folders_and_nothing_else() {
-        let dir = TempDir::new("ocr-paired");
-        let documents = dir.path().join("Zettel");
-        let downloads = dir.path().join("cache").join("server-files");
-        let elsewhere = dir.path().join("Privat");
-        for folder in [&documents, &downloads, &elsewhere] {
-            fs::create_dir_all(folder).unwrap();
-        }
-        let picked_file = elsewhere.join("scan.png");
-        let secret = elsewhere.join("geheim.pdf");
-        fs::write(&picked_file, b"x").unwrap();
-        fs::write(&secret, b"x").unwrap();
-        let picked = PickedFiles::default();
-        picked.register(std::slice::from_ref(&picked_file));
-        let folders = [documents.clone(), downloads.clone()];
-
-        assert!(readable_when_paired(&picked_file, &picked, &folders));
-        assert!(readable_when_paired(
-            &documents.join("Eingang").join("a.pdf"),
-            &picked,
-            &folders
-        ));
-        assert!(readable_when_paired(
-            &downloads.join("1").join("a.png"),
-            &picked,
-            &folders
-        ));
-        assert!(!readable_when_paired(&secret, &picked, &folders));
-        assert!(!readable_when_paired(
-            &documents.join("..").join("Privat").join("geheim.pdf"),
-            &picked,
-            &folders
-        ));
-    }
 
     fn read_as_text(path: &str) -> Result<RecognizedText, String> {
         Ok(RecognizedText {

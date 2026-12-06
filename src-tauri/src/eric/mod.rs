@@ -149,7 +149,7 @@ fn log_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Where accepted sends wait to be recorded (`pending.rs`).
-fn pending_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn pending_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app
         .path()
         .app_data_dir()

@@ -17,6 +17,7 @@ use tauri_plugin_dialog::DialogExt;
 use zettel_core::files;
 
 use crate::core_server::{CoreServer, NOT_PAIRED};
+use crate::local_reads::reaches_beyond;
 
 /// What the webview hears when files are dropped: the files with their handles.
 pub const DROPPED_EVENT: &str = "zettel://files-dropped";
@@ -121,6 +122,13 @@ impl PickedFiles {
     }
 
     fn holds_at(&self, path: &Path, now: Instant) -> bool {
+        // A path beyond this computer counts only as it was picked: resolving it would open it.
+        if reaches_beyond(path) {
+            return self
+                .entries()
+                .iter()
+                .any(|(_, picked, picked_at)| !expired(*picked_at, now) && picked == path);
+        }
         let wanted = files::resolved(path);
         self.entries().iter().any(|(_, picked, picked_at)| {
             !expired(*picked_at, now) && files::resolved(picked) == wanted

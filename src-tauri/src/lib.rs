@@ -13,6 +13,7 @@ mod eric;
 mod exchange;
 mod fs_export;
 mod inbox;
+mod local_reads;
 mod mail;
 mod ocr;
 mod paths;
