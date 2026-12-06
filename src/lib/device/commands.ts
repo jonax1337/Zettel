@@ -1,6 +1,6 @@
 /**
  * Commands that stay on the computer the app runs on, whoever holds the data: the
- * mail program, the operating system's text recognition, ERiC (certificate and PIN
+ * mail program, the operating system's text recognition (connected: of a file the server holds, read here), ERiC (certificate and PIN
  * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
  * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle; the token stays in this computer's key store)
  * and the files it downloads from there (`download_server_*`, `open_server_file`, `save_server_file`).
@@ -33,6 +33,7 @@ type NoArgs = Record<never, never>;
 
 export type DeviceCommands = {
   recognize_document_text: [{ path: string }, RecognizedText];
+  recognize_server_file: [{ path: string }, RecognizedText];
   save_text_file: [{ path: string; content: string }, string];
   save_binary_file: [{ path: string; content: number[] }, string];
   open_pdf_preview: [{ path: string }, void];
@@ -98,6 +99,7 @@ type ArgNames<T> = { [C in keyof T]: T[C] extends [infer A, unknown] ? readonly 
 
 export const DEVICE_COMMAND_ARGS = {
   recognize_document_text: ["path"],
+  recognize_server_file: ["path"],
   save_text_file: ["path", "content"],
   save_binary_file: ["path", "content"],
   open_pdf_preview: ["path"],

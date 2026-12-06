@@ -104,6 +104,7 @@ pub fn run() {
         .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
         .manage(picked_files::PickedFiles::default())
+        .manage(picked_files::UploadedPicks::default())
         .on_webview_event(|webview, event| {
             // Files dropped on the window are registered here, in Rust, not from what the webview reports.
             if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
@@ -124,6 +125,7 @@ pub fn run() {
             sidecar::extract_einvoice_xml,
             sidecar::extract_text_fields,
             ocr::recognize_document_text,
+            ocr::recognize_server_file,
             inbox::open_inbox_folder,
             inbox::inbox_contains,
             inbox::list_inbox,

@@ -25,6 +25,7 @@ import { addToInbox, inboxContains } from "$lib/inbox";
 import { importFilingProtocol } from "$lib/documents";
 import type { PendingEricFiling } from "$lib/elster/eric";
 import { recordPendingEricFiling } from "$lib/elster/eric-pending";
+import { recognizeDocumentText } from "$lib/device/text-recognition";
 import { parseBankStatement } from "$lib/sidecar/bank";
 import { extractEinvoiceXml, extractTextPdf, extractZugferd, importExpensePdf, importTransactionDocument } from "$lib/sidecar/extract";
 import { writeYearArchive } from "$lib/reports/year-archive";
@@ -51,7 +52,14 @@ const rust = vi.hoisted(() => ({
   keptProtocols: new Map<string, string>(),
   sendFile: null as null | ((path: string, purpose: string) => Promise<unknown>),
   forgotten: [] as string[],
+  /** What `ocr::recognize_server_file` does: the original of a file sent from here, or a download it removes again. */
+  recognize: null as null | ((path: string) => Promise<unknown>),
+  originals: new Map<string, string>(),
+  downloads: [] as string[],
+  /** What the connection watch knows of the link (5.9), for the requests that are not core calls. */
+  link: { state: "connected", info: {} } as Record<string, unknown>,
 }));
+vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: { known: async () => rust.link, requestFailed: () => undefined } }));
 vi.mock("$lib/device/commands", () => ({
   device: {
     call: (command: string, args: { handle: string; purpose: string } & { id: string }) => {
@@ -59,6 +67,7 @@ vi.mock("$lib/device/commands", () => ({
       if (command === "upload_to_server") return rust.upload!(args);
       if (command === "eric_upload_protocol") return rust.sendFile!(rust.keptProtocols.get(args.id)!, "protocol");
       if (command === "eric_forget_filing") return Promise.resolve(void rust.forgotten.push(args.id));
+      if (command === "recognize_server_file") return rust.recognize!((args as unknown as { path: string }).path);
       return Promise.reject(new Error(`Kein Geräte-Befehl im Test: ${command}`));
     },
   },
@@ -102,7 +111,23 @@ beforeAll(async () => {
     const path = handles.get(handle);
     if (!path) throw new Error("Diese Auswahl gibt es nicht mehr; bitte die Datei noch einmal wählen.");
     handles.delete(handle);
-    return rust.sendFile!(path, purpose);
+    const uploaded = (await rust.sendFile!(path, purpose)) as { path: string };
+    rust.originals.set(uploaded.path, path);
+    return uploaded;
+  };
+  rust.recognize = async (path) => {
+    const original = rust.originals.get(path);
+    if (original) return { supported: true, text: readFileSync(original, "latin1") };
+    rust.downloads.push(path);
+    const file = await download(path);
+    if (file.status !== 200) throw new Error((JSON.parse(file.bytes.toString()) as { error: { message: string } }).error.message);
+    const folder = mkdtempSync(join(tempDir, "server-files-"));
+    try {
+      writeFileSync(join(folder, basename(path)), file.bytes);
+      return { supported: true, text: readFileSync(join(folder, basename(path)), "latin1") };
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   };
   rust.sendFile = async (path, purpose) => {
     const query = new URLSearchParams({ purpose, name: basename(path) });
@@ -485,6 +510,55 @@ describe("an ERiC send of a connected app that ELSTER accepted", () => {
     useUploadGate(null);
     expect(await recordPendingEricFiling(pending)).toBe(true);
     expect(rust.forgotten).toEqual([ID]);
+  });
+});
+
+describe("the text recognition of a connected app", () => {
+  const leftDownloads = () => readdirSync(tempDir).filter((name) => name.startsWith("server-files-"));
+
+  afterEach(() => {
+    rust.downloads.length = 0;
+    rust.link = { state: "connected", info: {} };
+  });
+
+  it("reads a receipt the server holds in its Eingang by its path there, from a download that is gone afterwards", async () => {
+    useCoreTransport(send);
+    const onServer = join(documents(), "Eingang", "Beleg vom Telefon.png");
+    mkdirSync(dirname(onServer), { recursive: true });
+    writeFileSync(onServer, "Gesamtbetrag 119,00 EUR");
+
+    const recognized = await recognizeDocumentText(onServer);
+
+    expect(recognized).toEqual({ supported: true, text: "Gesamtbetrag 119,00 EUR" });
+    expect(rust.downloads).toEqual([onServer]);
+    expect(leftDownloads()).toEqual([]);
+  });
+
+  it("reads a file picked here from the original, without fetching the copy it just sent", async () => {
+    useCoreTransport(send);
+    const local = fileOnThisComputer("Scan.pdf", PDF("Gesamtbetrag 42,00 EUR"));
+    const corePath = await pathForCore(await pick(local), "document");
+
+    const recognized = await recognizeDocumentText(corePath);
+
+    expect(recognized.text).toBe(PDF("Gesamtbetrag 42,00 EUR").toString("latin1"));
+    expect(rust.downloads).toEqual([]);
+  });
+
+  it("gets no file of this computer through the server's path, and the server sends nothing outside its data set", async () => {
+    useCoreTransport(send);
+    const local = fileOnThisComputer("geheim.png", Buffer.from("geheim"));
+
+    await expect(recognizeDocumentText(local)).rejects.toThrow("liegt nicht im Datenbestand des Servers");
+    expect(leftDownloads()).toEqual([]);
+  });
+
+  it("asks the server for nothing while the link is not usable", async () => {
+    useCoreTransport(send);
+    rust.link = { state: "unreachable", message: "Der Zettel Server ist nicht erreichbar." };
+
+    await expect(recognizeDocumentText(join(documents(), "Eingang", "Beleg vom Telefon.png"))).rejects.toThrow("Der Zettel Server ist nicht erreichbar.");
+    expect(rust.downloads).toEqual([]);
   });
 });
 

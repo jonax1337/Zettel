@@ -6,7 +6,7 @@
 //! of Rust, not from the webview). Each file gets a random handle; `upload_to_server` takes a handle,
 //! not a path, and uses it once.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, Runtime, State, Webview, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
+use zettel_core::files;
 
 use crate::core_server::{CoreServer, NOT_PAIRED};
 
@@ -110,6 +111,57 @@ impl PickedFiles {
     pub fn restore(&self, handle: &str, taken: Taken) {
         self.entries()
             .push((handle.to_owned(), taken.path, taken.picked_at));
+    }
+
+    /// Whether the user picked or dropped the file at `path` here and its pick is still valid; the
+    /// handle stays as it is. The text recognition of a paired app reads nothing else of this computer
+    /// that lies outside Zettel's folders.
+    pub fn holds(&self, path: &Path) -> bool {
+        self.holds_at(path, Instant::now())
+    }
+
+    fn holds_at(&self, path: &Path, now: Instant) -> bool {
+        let wanted = files::resolved(path);
+        self.entries().iter().any(|(_, picked, picked_at)| {
+            !expired(*picked_at, now) && files::resolved(picked) == wanted
+        })
+    }
+}
+
+/// The files of this computer a connected app sent to its server, by the path the server keeps the
+/// copy under (`upload_to_server`): the text recognition reads the original here instead of
+/// downloading the copy it just sent. Kept as long and as many as the picks.
+#[derive(Default)]
+pub struct UploadedPicks(Mutex<Vec<(String, PathBuf, Instant)>>);
+
+impl UploadedPicks {
+    fn entries(&self) -> std::sync::MutexGuard<'_, Vec<(String, PathBuf, Instant)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn remember(&self, on_server: &str, original: PathBuf) {
+        self.remember_at(on_server, original, Instant::now());
+    }
+
+    fn remember_at(&self, on_server: &str, original: PathBuf, now: Instant) {
+        let mut entries = self.entries();
+        entries.retain(|(_, _, sent_at)| !expired(*sent_at, now));
+        entries.push((on_server.to_owned(), original, now));
+        let surplus = entries.len().saturating_sub(MAX_PICKED);
+        entries.drain(..surplus);
+    }
+
+    /// The file on this computer the server's copy at `on_server` was sent from, while it is remembered.
+    pub fn original_of(&self, on_server: &str) -> Option<PathBuf> {
+        self.original_at(on_server, Instant::now())
+    }
+
+    fn original_at(&self, on_server: &str, now: Instant) -> Option<PathBuf> {
+        self.entries()
+            .iter()
+            .rev()
+            .find(|(path, _, sent_at)| path == on_server && !expired(*sent_at, now))
+            .map(|(_, original, _)| original.clone())
     }
 }
 
@@ -365,6 +417,64 @@ mod tests {
                 file.name
             );
         }
+    }
+
+    #[test]
+    fn a_pick_is_held_by_its_path_until_it_runs_out_or_is_taken() {
+        let dir = TempDir::new("picked-holds");
+        let registry = PickedFiles::default();
+        let start = Instant::now();
+        let paths = files(&dir, &["a.pdf", "anderer.pdf"]);
+        let picked = registry.register_at(&paths[..1], start);
+
+        assert!(registry.holds_at(&paths[0], start));
+        assert!(registry.holds_at(&dir.path().join("x").join("..").join("a.pdf"), start));
+        assert!(!registry.holds_at(&paths[1], start));
+        assert!(!registry.holds_at(&paths[0], start + PICK_TTL));
+        registry.take(&picked[0].handle);
+        assert!(!registry.holds(&paths[0]));
+    }
+
+    #[test]
+    fn an_uploaded_pick_names_its_original_until_it_runs_out() {
+        let uploads = UploadedPicks::default();
+        let start = Instant::now();
+        uploads.remember_at(
+            "/srv/cache/uploads/1/scan.png",
+            PathBuf::from("C:/Scans/scan.png"),
+            start,
+        );
+
+        assert_eq!(
+            uploads.original_at("/srv/cache/uploads/1/scan.png", start),
+            Some(PathBuf::from("C:/Scans/scan.png"))
+        );
+        assert_eq!(
+            uploads.original_at("/srv/documents/Eingang/scan.png", start),
+            None
+        );
+        assert_eq!(
+            uploads.original_at("/srv/cache/uploads/1/scan.png", start + PICK_TTL),
+            None
+        );
+    }
+
+    #[test]
+    fn the_oldest_uploads_give_way_after_the_limit() {
+        let uploads = UploadedPicks::default();
+        for n in 0..=MAX_PICKED {
+            uploads.remember(
+                &format!("/srv/{n}"),
+                PathBuf::from(format!("/lokal/{n}.pdf")),
+            );
+        }
+
+        assert_eq!(uploads.original_of("/srv/0"), None);
+        assert_eq!(
+            uploads.original_of("/srv/1"),
+            Some(PathBuf::from("/lokal/1.pdf"))
+        );
+        assert_eq!(uploads.entries().len(), MAX_PICKED);
     }
 
     #[test]

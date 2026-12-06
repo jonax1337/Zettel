@@ -110,9 +110,17 @@ pub async fn download_server_file(
     server: State<'_, CoreServer>,
     path: String,
 ) -> Result<String, String> {
-    fetch(&app, &server, &path, &cache_name(&path)?)
-        .await
-        .map(into_text)
+    fetch_to_cache(&app, &server, &path).await.map(into_text)
+}
+
+/// Downloads a file of the server into a folder of its own in the cache and returns where it is;
+/// `discard_folder_of` removes it again.
+pub(crate) async fn fetch_to_cache(
+    app: &AppHandle,
+    server: &CoreServer,
+    path: &str,
+) -> Result<PathBuf, String> {
+    fetch(app, server, path, &cache_name(path)?).await
 }
 
 /// Downloads a draft preview PDF of the server into the preview folder, where the viewer's command
@@ -252,7 +260,7 @@ fn mark_as_from_the_internet(file: &Path) {
 fn mark_as_from_the_internet(_file: &Path) {}
 
 /// Removes the folder a download was made in (it holds nothing else).
-fn discard_folder_of(file: &Path) {
+pub(crate) fn discard_folder_of(file: &Path) {
     if let Some(dir) = file.parent() {
         let _ = fs::remove_dir_all(dir);
     }

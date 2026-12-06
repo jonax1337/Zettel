@@ -14,7 +14,7 @@ use tauri::{AppHandle, Runtime, State};
 use zettel_core::inbox::RECEIPT_EXTENSIONS;
 
 use crate::core_server::{CoreClient, CoreServer};
-use crate::picked_files::{PickedFiles, Taken};
+use crate::picked_files::{PickedFiles, Taken, UploadedPicks};
 
 /// As the server takes it (`MAX_RECEIPT_BYTES`): larger files are not read.
 const MAX_UPLOAD_BYTES: u64 = 25 * 1024 * 1024;
@@ -133,12 +133,14 @@ fn uploaded(reply: &[u8]) -> Result<UploadedFile, String> {
 
 /// Sends the file the user picked (`handle`, from `picked_files`) to the paired server and returns the
 /// path the server keeps it under. The server checks the content against `purpose`. The handle is
-/// used up; it only stays valid when the file could not be sent.
+/// used up; it only stays valid when the file could not be sent. The original is remembered by the
+/// server's path, for the text recognition (`ocr::recognize_server_file`).
 #[tauri::command]
 pub async fn upload_to_server<R: Runtime>(
     app: AppHandle<R>,
     server: State<'_, CoreServer>,
     picked: State<'_, PickedFiles>,
+    uploaded: State<'_, UploadedPicks>,
     handle: String,
     purpose: UploadPurpose,
 ) -> Result<UploadedFile, String> {
@@ -148,8 +150,9 @@ pub async fn upload_to_server<R: Runtime>(
         send_file(&client, taken.path.clone(), purpose).await
     }
     .await;
-    if sent.is_err() {
-        picked.restore(&handle, taken);
+    match &sent {
+        Ok(file) => uploaded.remember(&file.path, taken.path),
+        Err(_) => picked.restore(&handle, taken),
     }
     sent
 }

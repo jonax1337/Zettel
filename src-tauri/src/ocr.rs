@@ -2,10 +2,31 @@
 //! operating system: Windows.Media.Ocr on Windows, Apple's Vision framework
 //! (called through \`osascript\`) on macOS. Zettel ships no OCR engine of its
 //! own; on Linux there is none, and the user types the values.
+//!
+//! A paired app reads the text of a file of this computer only when the user picked or dropped it
+//! here, or when it lies in Zettel's own folders (the documents of this computer, the files it
+//! downloaded): the webview never makes it read an arbitrary path. A connected app names a file of
+//! the server by the path the core gave it (`recognize_server_file`); Rust reads the original a pick
+//! was sent from, or downloads the server's copy into its cache and removes it once it is read.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use tauri::{AppHandle, State};
+use zettel_core::files;
 
+use crate::core_download::{discard_folder_of, downloads_dir, fetch_to_cache};
+use crate::core_server::{core_server_address, CoreServer};
+use crate::paths::context;
+use crate::picked_files::{PickedFiles, UploadedPicks};
 use crate::process::run_blocking;
+
+/// Whether the operating system offers text recognition at all.
+const SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
+
+const NOT_PICKED: &str =
+    "Diese Datei hat Zettel nicht zum Lesen bekommen. Bitte wähle sie noch einmal aus.";
 
 /// Scans of long contracts carry the amounts on the first pages; recognizing
 /// every page would only cost time.
@@ -23,10 +44,79 @@ pub struct RecognizedText {
     pub text: String,
 }
 
-/// Recognizes the text of an image or of the first pages of a PDF.
+/// Recognizes the text of an image or of the first pages of a PDF on this computer.
 #[tauri::command]
-pub async fn recognize_document_text(path: String) -> Result<RecognizedText, String> {
+pub async fn recognize_document_text(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    path: String,
+) -> Result<RecognizedText, String> {
+    // A key store that cannot be read counts as paired: the stricter rule then applies.
+    let paired = core_server_address(app.clone())
+        .await
+        .map_or(true, |address| address.is_some());
+    if paired {
+        let ctx = context(&app)?;
+        let folders = [ctx.documents_root()?, downloads_dir(&app)?];
+        if !readable_when_paired(Path::new(&path), &picked, &folders) {
+            return Err(NOT_PICKED.to_owned());
+        }
+    }
     run_blocking(move || recognize(&path)).await
+}
+
+/// Recognizes the text of a file of the server, named by the path the core returned for it.
+#[tauri::command]
+pub async fn recognize_server_file(
+    app: AppHandle,
+    server: State<'_, CoreServer>,
+    uploaded: State<'_, UploadedPicks>,
+    path: String,
+) -> Result<RecognizedText, String> {
+    recognize_from_server(
+        uploaded.original_of(&path),
+        || fetch_to_cache(&app, &server, &path),
+        recognize,
+    )
+    .await
+}
+
+/// What a paired app reads: a file picked or dropped here, or one inside `folders` (links and
+/// `..` resolved). Unpaired, the app holds the data of this computer anyway and reads what it is given.
+fn readable_when_paired(path: &Path, picked: &PickedFiles, folders: &[PathBuf]) -> bool {
+    let file = files::resolved(path);
+    picked.holds(path)
+        || folders
+            .iter()
+            .any(|folder| file.starts_with(files::resolved(folder)))
+}
+
+/// Reads the text of `original`, the file a pick of this computer was sent from, or else of the copy
+/// `download` fetches, whose folder goes again whether the recognition worked or not. Where the
+/// system has no text recognition nothing is fetched.
+async fn recognize_from_server<F, D>(
+    original: Option<PathBuf>,
+    download: D,
+    read: fn(&str) -> Result<RecognizedText, String>,
+) -> Result<RecognizedText, String>
+where
+    D: FnOnce() -> F,
+    F: Future<Output = Result<PathBuf, String>>,
+{
+    if !SUPPORTED {
+        return Ok(RecognizedText {
+            supported: false,
+            text: String::new(),
+        });
+    }
+    if let Some(original) = original {
+        return run_blocking(move || read(&original.to_string_lossy())).await;
+    }
+    let file = download().await?;
+    let target = file.clone();
+    let recognized = run_blocking(move || read(&target.to_string_lossy())).await;
+    discard_folder_of(&file);
+    recognized
 }
 
 #[cfg(windows)]
@@ -297,7 +387,138 @@ function run(argv) {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
+    use crate::testutil::TempDir;
+
+    #[test]
+    fn a_paired_app_reads_a_picked_file_or_one_in_its_folders_and_nothing_else() {
+        let dir = TempDir::new("ocr-paired");
+        let documents = dir.path().join("Zettel");
+        let downloads = dir.path().join("cache").join("server-files");
+        let elsewhere = dir.path().join("Privat");
+        for folder in [&documents, &downloads, &elsewhere] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let picked_file = elsewhere.join("scan.png");
+        let secret = elsewhere.join("geheim.pdf");
+        fs::write(&picked_file, b"x").unwrap();
+        fs::write(&secret, b"x").unwrap();
+        let picked = PickedFiles::default();
+        picked.register(std::slice::from_ref(&picked_file));
+        let folders = [documents.clone(), downloads.clone()];
+
+        assert!(readable_when_paired(&picked_file, &picked, &folders));
+        assert!(readable_when_paired(
+            &documents.join("Eingang").join("a.pdf"),
+            &picked,
+            &folders
+        ));
+        assert!(readable_when_paired(
+            &downloads.join("1").join("a.png"),
+            &picked,
+            &folders
+        ));
+        assert!(!readable_when_paired(&secret, &picked, &folders));
+        assert!(!readable_when_paired(
+            &documents.join("..").join("Privat").join("geheim.pdf"),
+            &picked,
+            &folders
+        ));
+    }
+
+    fn read_as_text(path: &str) -> Result<RecognizedText, String> {
+        Ok(RecognizedText {
+            supported: true,
+            text: fs::read_to_string(path).map_err(|e| e.to_string())?,
+        })
+    }
+
+    fn fail_to_read(_path: &str) -> Result<RecognizedText, String> {
+        Err("Die Texterkennung ist fehlgeschlagen.".to_owned())
+    }
+
+    /// A download as `core_download` makes it: a file in a folder of its own.
+    fn downloaded(dir: &TempDir, text: &str) -> PathBuf {
+        let folder = dir.path().join("server-files").join("1");
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Eingang-Beleg.png");
+        fs::write(&file, text).unwrap();
+        file
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_pick_that_was_sent_is_read_here_without_a_download() {
+        let dir = TempDir::new("ocr-original");
+        let original = dir.path().join("scan.png");
+        fs::write(&original, "vom Rechner").unwrap();
+        let fetched = AtomicBool::new(false);
+
+        let recognized = tauri::async_runtime::block_on(recognize_from_server(
+            Some(original),
+            || async {
+                fetched.store(true, Ordering::SeqCst);
+                Err("kein Download".to_owned())
+            },
+            read_as_text,
+        ))
+        .unwrap();
+
+        assert_eq!(recognized.text, "vom Rechner");
+        assert!(!fetched.load(Ordering::SeqCst));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_file_of_the_server_is_read_from_a_download_that_is_gone_afterwards() {
+        let dir = TempDir::new("ocr-download");
+        let file = downloaded(&dir, "vom Server");
+
+        let recognized = tauri::async_runtime::block_on(recognize_from_server(
+            None,
+            || async { Ok(file.clone()) },
+            read_as_text,
+        ))
+        .unwrap();
+
+        assert_eq!(recognized.text, "vom Server");
+        assert!(!file.parent().unwrap().exists());
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_download_whose_recognition_failed_is_gone_too() {
+        let dir = TempDir::new("ocr-download-failed");
+        let file = downloaded(&dir, "vom Server");
+
+        let err = tauri::async_runtime::block_on(recognize_from_server(
+            None,
+            || async { Ok(file.clone()) },
+            fail_to_read,
+        ))
+        .unwrap_err();
+
+        assert!(err.contains("fehlgeschlagen"), "{err}");
+        assert!(!file.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_failed_download_is_the_error() {
+        let err = tauri::async_runtime::block_on(recognize_from_server(
+            None,
+            || async { Err("Der Zettel Server ist nicht erreichbar.".to_owned()) },
+            read_as_text,
+        ));
+
+        if SUPPORTED {
+            assert_eq!(err.unwrap_err(), "Der Zettel Server ist nicht erreichbar.");
+        } else {
+            assert!(!err.unwrap().supported);
+        }
+    }
 
     #[test]
     fn a_missing_file_is_an_error_not_an_empty_result() {

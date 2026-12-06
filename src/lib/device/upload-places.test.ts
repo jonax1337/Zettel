@@ -31,7 +31,6 @@ const uploadsFiles = (source: string) => importsFrom(source, "paths?ForCore", "\
  */
 const STAYS_ON_THIS_COMPUTER: Record<string, string> = {
   "./dialog.ts": "the dialog's own module",
-  "./upload.ts": "the wrapper: the webview's dialog only while the app keeps its data itself, Rust's when connected",
   "../../routes/parts/entity/file-drop.ts": "the listener itself; its callers pick",
   "../../routes/parts/reports/EricSendDialog.svelte": "the ELSTER certificate and its PIN never leave this computer (ERiC runs here)",
   "../components/TenantSwitcher.svelte": "data sets of this computer; connected has none",
