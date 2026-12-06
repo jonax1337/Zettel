@@ -26,20 +26,29 @@ const DOWNLOAD_DIR: &str = "server-files";
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// Longest file name kept, extension included.
 const MAX_NAME_CHARS: usize = 120;
-/// What the system opens for a file from the server: documents and pictures. A name from another
-/// computer could end in anything the system would run, so any other extension is saved, not opened.
+/// What the core returns a path to, and so the only kinds of file taken from the server: PDFs, XML,
+/// the ZIPs of an export and the images of a receipt (`RECEIPT_EXTENSIONS` in `core/src/inbox.rs`).
+/// The server is not trusted: a name like `RE-1.pdf.lnk` or `a.url` is a program or a link for the
+/// file manager, which hides the last extension and runs or follows it on a double click or just by
+/// showing the folder, so any other kind is refused before a byte is fetched.
+const DOWNLOAD_EXTENSIONS: &[&str] = &[
+    "pdf", "xml", "zip", "png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "webp",
+];
+/// What the system opens for a file from the server: documents and pictures.
 const OPENABLE_EXTENSIONS: &[&str] = &[
     "pdf", "xml", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "heic", "csv", "txt",
 ];
+/// The name of a file that is saved at a path of the user's: whatever the server called it does not matter.
+const SAVED_FILE_NAME: &str = "download";
 const WINDOWS_DEVICE_NAMES: &[&str] = &[
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-const TOO_LARGE: &str = "Die Datei ist zu groß, um sie vom Zettel Server zu laden.";
-const INCOMPLETE: &str = "Die Datei kam nicht vollständig vom Zettel Server an.";
 const NOT_OPENABLE: &str =
     "Diese Dateiart wird nicht geöffnet. Sie lässt sich über „Speichern unter“ ablegen.";
+const TOO_LARGE: &str = "Die Datei ist zu groß, um sie vom Zettel Server zu laden.";
+const INCOMPLETE: &str = "Die Datei kam nicht vollständig vom Zettel Server an.";
 
 /// The folder of the downloaded files, which never lies in the documents root.
 pub(crate) fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -75,7 +84,9 @@ pub async fn download_server_file(
     server: State<'_, CoreServer>,
     path: String,
 ) -> Result<String, String> {
-    fetch(&app, &server, &path).await.map(into_text)
+    fetch(&app, &server, &path, &cache_name(&path)?)
+        .await
+        .map(into_text)
 }
 
 /// Downloads a draft preview PDF of the server into the preview folder, where the viewer's command
@@ -100,10 +111,11 @@ pub async fn open_server_file(
     server: State<'_, CoreServer>,
     path: String,
 ) -> Result<(), String> {
-    if !is_openable(&local_name(&path)?) {
+    let name = cache_name(&path)?;
+    if !is_openable(&name) {
         return Err(NOT_OPENABLE.to_owned());
     }
-    let file = fetch(&app, &server, &path).await?;
+    let file = fetch(&app, &server, &path, &name).await?;
     app.opener()
         .open_path(file.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
@@ -116,7 +128,7 @@ pub async fn reveal_server_file(
     server: State<'_, CoreServer>,
     path: String,
 ) -> Result<(), String> {
-    let file = fetch(&app, &server, &path).await?;
+    let file = fetch(&app, &server, &path, &cache_name(&path)?).await?;
     app.opener()
         .reveal_item_in_dir(&file)
         .map_err(|e| e.to_string())
@@ -131,7 +143,7 @@ pub async fn save_server_file(
     path: String,
     target: String,
 ) -> Result<String, String> {
-    let file = fetch(&app, &server, &path).await?;
+    let file = fetch(&app, &server, &path, SAVED_FILE_NAME).await?;
     let saved = place_at(&file, Path::new(&target));
     if let Some(dir) = file.parent() {
         let _ = fs::remove_dir_all(dir);
@@ -146,8 +158,12 @@ fn into_text(path: PathBuf) -> String {
 
 /// Downloads into a folder of its own below the downloads folder, so two files of the same name
 /// from different server folders do not meet.
-async fn fetch(app: &AppHandle, server: &CoreServer, reference: &str) -> Result<PathBuf, String> {
-    let name = local_name(reference)?;
+async fn fetch(
+    app: &AppHandle,
+    server: &CoreServer,
+    reference: &str,
+    name: &str,
+) -> Result<PathBuf, String> {
     let response = server.client(app).await?.file(reference).await?;
     let dir = fresh_dir(&downloads_dir(app)?)?;
     let target = dir.join(name);
@@ -218,6 +234,18 @@ fn partial_path(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
+/// The name a downloaded file gets in the cache: `local_name`, of a kind in `DOWNLOAD_EXTENSIONS`.
+fn cache_name(reference: &str) -> Result<String, String> {
+    let name = local_name(reference)?;
+    if has_extension_in(&name, DOWNLOAD_EXTENSIONS) {
+        Ok(name)
+    } else {
+        Err(format!(
+            "Diese Dateiart lädt Zettel nicht vom Server: {name}"
+        ))
+    }
+}
+
 /// The name a downloaded file gets here: the last segment of the server's path, whichever separators
 /// the server's system uses, made safe as a single name on every system (no separators, no
 /// characters that reverse the text direction, no device name of Windows, not too long).
@@ -263,10 +291,14 @@ fn shortened(name: &str) -> String {
 }
 
 fn is_openable(name: &str) -> bool {
+    has_extension_in(name, OPENABLE_EXTENSIONS)
+}
+
+fn has_extension_in(name: &str, extensions: &[&str]) -> bool {
     Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| OPENABLE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 #[cfg(test)]
@@ -410,6 +442,34 @@ mod tests {
         let name = local_name(&long).unwrap();
         assert_eq!(name.chars().count(), MAX_NAME_CHARS);
         assert!(name.ends_with(".pdf"));
+    }
+
+    #[test]
+    fn only_the_kinds_the_core_returns_are_taken_from_the_server() {
+        for reference in [
+            "/d/Rechnungen/RE-1.pdf",
+            "/d/Eingang/Beleg.JPG",
+            "/d/Eingang/Beleg.heif",
+            "/d/RE-1.xml",
+            "/d/cache/exports/Jahresarchiv_2025.zip",
+            "/d/a.pdf.",
+        ] {
+            assert!(cache_name(reference).is_ok(), "{reference}");
+        }
+        // A hidden second extension, a link, a program, and names Windows trims into one.
+        for reference in [
+            "/x/RE-2026-0001.pdf.lnk",
+            "/x/a.url",
+            "/x/a.library-ms",
+            "/x/a.searchConnector-ms",
+            "/x/a.exe .",
+            "/x/a.exe. .",
+            "/x/a.scr",
+            "/x/RE-1",
+            "/x/",
+        ] {
+            assert!(cache_name(reference).is_err(), "{reference}");
+        }
     }
 
     #[test]

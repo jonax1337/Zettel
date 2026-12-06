@@ -631,8 +631,7 @@ pub fn sanitize_segment(s: &str) -> String {
             c => c,
         })
         .collect::<String>()
-        .trim()
-        .trim_matches('.')
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
         .to_string()
 }
 
@@ -645,6 +644,21 @@ mod tests {
     fn sanitize_replaces_path_separators_and_trims_dots() {
         assert_eq!(sanitize_segment(" ../Müller: GmbH? "), "_Müller_ GmbH_");
         assert_eq!(sanitize_segment(".."), "");
+    }
+
+    #[test]
+    fn sanitize_strips_dots_and_spaces_at_the_ends_in_any_order() {
+        // Windows drops them at the end of a name, so what is left must not end in either.
+        for (name, safe) in [
+            ("a.exe .", "a.exe"),
+            ("a.exe . .", "a.exe"),
+            ("a.exe. ", "a.exe"),
+            (" . a.pdf. . ", "a.pdf"),
+            ("...", ""),
+            (" . ", ""),
+        ] {
+            assert_eq!(sanitize_segment(name), safe, "{name:?}");
+        }
     }
 
     #[test]
