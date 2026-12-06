@@ -185,7 +185,7 @@ Die Betriebsart „Verbunden“ wird erst freigegeben, wenn 5a bis 5e stehen; ei
 - Handy: PDF teilen, Zahlung vermerken, Fahrten und Pauschalen, mehrseitige Belege, Beleg fertig erfassen mit Texterkennung des Handys.
 - Server: Dienst-Installation und eigener Updater, mehrere Mandanten, Sandbox, Prüfung auf `updated_at`, CLI als API-Client.
 
-**Zuordnung zu Versionen:** 0.30 trägt Phase 0 bis 4 (Server als Vorschau, Handy-App v1), 0.31 Phase 5. Phase 1 und 2 können früher in einem eigenen Release landen, weil sie nichts Sichtbares ändern.
+**Zuordnung zu Versionen:** 0.30 trägt Phase 0 bis 5: Server, Handy-App v1 und die Desktop-App als Client (entschieden am 2026-12-06; vorher war Phase 5 für 0.31 vorgesehen). Phase 1 und 2 können früher in einem eigenen Release landen, weil sie nichts Sichtbares ändern.
 
 **Doku, die mitzieht:** `PRIVACY.md`, `SECURITY.md` (Bedrohungsmodell: Netzwerkdienst, Kopplung, Token, öffentlicher Betrieb), `README.md`, `COMPLIANCE.md`, `docs/verfahrensdokumentation.md` (Systembeschreibung, Server als Speicherort, mobiles Erfassen als Eingangsweg), `cli/README.md`, eine neue Betriebsanleitung für den Server. Mit Phase 3 für den Server, mit Phase 5 für die verbundene Desktop-App.
 
@@ -395,7 +395,7 @@ Jedes Paket prüft zu Beginn am Code, ob sein Zuschnitt noch stimmt.
 | Seiten laden verbunden spürbar langsamer | Bündeln, einzelne Sammel-Funktionen im Kern | 5a, Messung an Übersicht und Rechnungsliste |
 | Apple lehnt eine App ab, die einen eigenen Server braucht | Demo-Modus nachschärfen | 4.6, erste TestFlight-Prüfung |
 | Zwei Schreiber im Begleitbetrieb | Wartezeiten bis einige Sekunden; unter Dauerlast eines Prozesses „database is locked“ beim anderen (SQLite teilt die Sperre nicht gerecht zu). Der Server zieht in v1 keine Nummern | S1, Regel in 3.6 |
-| Umfang von Phase 5 | „Verbunden“ rutscht hinter 0.31 | Zerlegung nach Phase 3 |
+| Umfang von Phase 5 | 0.30 erscheint erst mit Phase 5 | Zerlegung in 5.1 bis 5.13; bis 5.13 ändert Phase 5 hinter dem Entwicklerschalter nichts für Nutzer |
 
 ## Spike-Ergebnisse
 
