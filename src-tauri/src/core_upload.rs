@@ -108,11 +108,7 @@ fn read_file_to_send(path: &Path, max: u64) -> Result<FileToSend, String> {
 
 /// The file the handle stands for, if the user picked it and it is of a kind `purpose` takes. Reads nothing.
 /// A handle that was refused for its kind stays valid for another purpose; an unknown one is refused.
-fn picked_for(
-    picked: &PickedFiles,
-    handle: &str,
-    purpose: UploadPurpose,
-) -> Result<Taken, String> {
+fn picked_for(picked: &PickedFiles, handle: &str, purpose: UploadPurpose) -> Result<Taken, String> {
     let taken = picked.take(handle).ok_or(UNKNOWN_PICK)?;
     let extension = taken
         .path

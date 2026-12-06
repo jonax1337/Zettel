@@ -74,11 +74,7 @@ impl PickedFiles {
         let mut entries = self.entries();
         entries.retain(|(_, _, picked_at)| !expired(*picked_at, now));
         let mut picked = Vec::new();
-        for path in paths
-            .iter()
-            .filter(|path| path.is_file())
-            .take(MAX_PICKED)
-        {
+        for path in paths.iter().filter(|path| path.is_file()).take(MAX_PICKED) {
             let handle = random_handle();
             let name = path
                 .file_name()
@@ -234,7 +230,10 @@ mod tests {
         let first = registry.take(&picked[0].handle);
         let second = registry.take(&picked[0].handle);
 
-        assert_eq!(first.map(|taken| taken.path), Some(dir.path().join("a.pdf")));
+        assert_eq!(
+            first.map(|taken| taken.path),
+            Some(dir.path().join("a.pdf"))
+        );
         assert_eq!(second, None);
     }
 
@@ -259,7 +258,10 @@ mod tests {
 
         registry.restore(&picked[0].handle, taken);
 
-        assert_eq!(registry.take(&picked[0].handle).map(|taken| taken.path), Some(path));
+        assert_eq!(
+            registry.take(&picked[0].handle).map(|taken| taken.path),
+            Some(path)
+        );
     }
 
     #[test]
@@ -268,7 +270,9 @@ mod tests {
         let registry = PickedFiles::default();
         let start = Instant::now();
         let picked = registry.register_at(&files(&dir, &["a.pdf"]), start);
-        let taken = registry.take_at(&picked[0].handle, start + PICK_TTL - Duration::from_secs(1)).unwrap();
+        let taken = registry
+            .take_at(&picked[0].handle, start + PICK_TTL - Duration::from_secs(1))
+            .unwrap();
 
         registry.restore(&picked[0].handle, taken);
 
@@ -287,7 +291,12 @@ mod tests {
         let just_before = start + PICK_TTL - Duration::from_secs(1);
         let at = start + PICK_TTL;
 
-        assert_eq!(registry.take_at(&early[0].handle, just_before).map(|taken| taken.path), Some(path[0].clone()));
+        assert_eq!(
+            registry
+                .take_at(&early[0].handle, just_before)
+                .map(|taken| taken.path),
+            Some(path[0].clone())
+        );
         assert_eq!(registry.take_at(&late[0].handle, at), None);
         assert_eq!(registry.entries().len(), 0);
     }
@@ -317,7 +326,8 @@ mod tests {
     }
 
     #[test]
-    fn every_handle_one_call_returns_is_still_valid_even_when_it_brought_more_files_than_are_kept() {
+    fn every_handle_one_call_returns_is_still_valid_even_when_it_brought_more_files_than_are_kept()
+    {
         let dir = TempDir::new("picked-many");
         let registry = PickedFiles::default();
         let names: Vec<String> = (0..MAX_PICKED + 44).map(|n| format!("{n}.pdf")).collect();
@@ -327,7 +337,11 @@ mod tests {
 
         assert_eq!(picked.len(), MAX_PICKED);
         for file in &picked {
-            assert!(registry.take(&file.handle).is_some(), "{} is dead", file.name);
+            assert!(
+                registry.take(&file.handle).is_some(),
+                "{} is dead",
+                file.name
+            );
         }
     }
 
