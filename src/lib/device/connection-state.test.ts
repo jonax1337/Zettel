@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CallResult, WireCall } from "$lib/core/codec";
-import { blockedReason, guardCoreSend, nextProbeDelay, NOTHING_SENT, type ConnectionStatus, type ConnectionView } from "./connection-state";
+import { blockedReason, guardCoreSend, nextProbeDelay, NOTHING_SENT, type ConnectionView } from "./connection-state";
 import type { ServerInfo } from "./core-server";
 
 const INFO: ServerInfo = { address: "https://zettel.example", name: "nas", version: "1.0.0", timeZone: "Europe/Berlin", deviceId: "d1" };
@@ -15,8 +15,8 @@ const PROBLEMS = [
   { state: "refused", message: "Zu viele Fehlversuche. Später erneut versuchen." },
 ] as const satisfies readonly ConnectionView[];
 
-function statusOf(view: ConnectionView): ConnectionStatus & { requestFailed: ReturnType<typeof vi.fn> } {
-  return { known: () => Promise.resolve(view), requestFailed: vi.fn() };
+function statusOf(view: ConnectionView) {
+  return { known: () => Promise.resolve(view), requestFailed: vi.fn<() => void>() };
 }
 
 describe("blockedReason", () => {

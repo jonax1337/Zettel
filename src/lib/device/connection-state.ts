@@ -5,7 +5,7 @@
  * a connected app without its server has no data to show anyway.
  */
 import type { CoreSend } from "$lib/core/transport";
-import type { ConnectionState } from "./core-server";
+import type { ConnectionState } from "./server-types";
 
 /** Before the first answer of the server. */
 export type ConnectionView = ConnectionState | { state: "checking" };
