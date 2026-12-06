@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { DEFAULT_ADMIN_PORT } from "./admin";
+import type { DesktopFiles } from "./data-dir";
 import { isRole, type Role } from "./devices";
 import type { Transport } from "./server";
 
@@ -11,6 +12,7 @@ export const USAGE = [
   "Aufruf:",
   "  zettel-server serve --data <Verzeichnis> [--port <Port>] [--listen <Adresse> | --behind-proxy --public-url <https-Adresse>]",
   "                      [--public-url <https-Adresse>] [--admin-port <Port>] [--zettel-host <Pfad>]",
+  "                      [--db <zettel.db der Desktop-App> --documents <Dokumente-Ordner der Desktop-App>]  (Begleitbetrieb, Vorschau)",
   "  zettel-server pair --data <Verzeichnis> [--role phone|desktop]",
   "  zettel-server admin --data <Verzeichnis>",
 ].join("\n");
@@ -23,6 +25,8 @@ export type ServeArgs = {
   transport: Transport;
   publicUrl: string | undefined;
   zettelHost: string | undefined;
+  /** Companion mode: the files of a desktop app on this machine. */
+  desktop: DesktopFiles | undefined;
 };
 export type PairArgs = { command: "pair"; dataDir: string; role: Role };
 export type AdminArgs = { command: "admin"; dataDir: string };
@@ -47,6 +51,8 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs {
       "public-url": { type: "string" },
       "admin-port": { type: "string" },
       "zettel-host": { type: "string" },
+      db: { type: "string" },
+      documents: { type: "string" },
       role: { type: "string" },
     },
   });
@@ -62,6 +68,9 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs {
   if (values["behind-proxy"] && values.listen !== undefined) {
     throw new Error("--listen und --behind-proxy schließen sich aus: hinter einem Proxy hört der Server nur auf 127.0.0.1.");
   }
+  if ((values.db === undefined) !== (values.documents === undefined)) {
+    throw new Error("--db und --documents gehören zusammen: Datenbank und Dokumente-Ordner derselben Desktop-App.");
+  }
   return {
     command,
     dataDir: values.data,
@@ -70,5 +79,6 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs {
     transport: values["behind-proxy"] ? { kind: "proxy" } : { kind: "tls", listen: values.listen ?? DEFAULT_LISTEN },
     publicUrl: values["public-url"],
     zettelHost: values["zettel-host"],
+    desktop: values.db === undefined ? undefined : { database: values.db, documents: values.documents! },
   };
 }

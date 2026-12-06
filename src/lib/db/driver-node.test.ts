@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setDbDriver } from "./client";
 import {
@@ -8,6 +9,7 @@ import {
   createCallQueue,
   nodeDriver,
   openNodeDatabase,
+  YIELD_PAUSE_MS,
   type NodeDatabase,
 } from "./driver-node";
 import { createInvoice, issueInvoice, type InvoiceFormInput } from "./invoices";
@@ -210,5 +212,70 @@ describe("createCallQueue", () => {
 
     await expect(writing).rejects.toThrow("Abbruch");
     expect(seen).toEqual([{ n: 1 }]);
+  });
+});
+
+/**
+ * The desktop app in a thread of its own, as a second process would be: rounds of one write
+ * transaction with a short break, each waiting for the lock up to `timeoutMs` (SQLite's busy handler,
+ * as sqlx uses it).
+ */
+const DESKTOP_WRITER = `
+const { workerData, parentPort } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync(workerData.file, { timeout: workerData.timeoutMs });
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const end = Date.now() + workerData.durationMs;
+let rounds = 0, failures = 0, longestWaitMs = 0;
+while (Date.now() < end) {
+  const started = Date.now();
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    db.exec("INSERT INTO load (writer) VALUES ('desktop')");
+    db.exec("COMMIT");
+    rounds++;
+  } catch {
+    failures++;
+    if (db.isTransaction) db.exec("ROLLBACK");
+  }
+  longestWaitMs = Math.max(longestWaitMs, Date.now() - started);
+  pause(20);
+}
+db.close();
+parentPort.postMessage({ rounds, failures, longestWaitMs });
+`;
+
+type DesktopResult = { rounds: number; failures: number; longestWaitMs: number };
+
+describe("a queue that leaves the file free between calls", () => {
+  const DURATION_MS = 3000;
+  const DESKTOP_TIMEOUT_MS = 1000;
+
+  it.each(["wal", "delete"])("lets a second writer in while it runs under sustained load (journal %s)", async (journal) => {
+    const db = connect();
+    db.exec(`PRAGMA journal_mode = ${journal}; CREATE TABLE load (writer TEXT NOT NULL)`);
+    const queue = createCallQueue(db, { pauseMs: YIELD_PAUSE_MS });
+    const desktop = new Worker(DESKTOP_WRITER, { eval: true, workerData: { file, timeoutMs: DESKTOP_TIMEOUT_MS, durationMs: DURATION_MS } });
+    const desktopDone = new Promise<DesktopResult>((resolve, reject) => desktop.once("message", resolve).once("error", reject));
+
+    // Each call holds the lock across an await, as core calls do; the next one is always waiting.
+    const end = Date.now() + DURATION_MS;
+    while (Date.now() < end) {
+      await queue.write(async () => {
+        db.prepare("INSERT INTO load (writer) VALUES ('server')").run();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        db.prepare("INSERT INTO load (writer) VALUES ('server')").run();
+      });
+    }
+    const result = await desktopDone;
+
+    expect(result.failures).toBe(0);
+    expect(result.longestWaitMs).toBeLessThan(DESKTOP_TIMEOUT_MS);
+    expect(result.rounds).toBeGreaterThan(20);
+    expect(one<{ n: number }>(db, "SELECT COUNT(*) AS n FROM load WHERE writer = 'server'").n).toBeGreaterThan(20);
+  });
+
+  it("waits longer than the longest sleep of SQLite's busy handler", () => {
+    expect(YIELD_PAUSE_MS).toBeGreaterThan(100);
   });
 });

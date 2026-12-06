@@ -27,6 +27,7 @@ async function serve(args: ServeArgs): Promise<void> {
     transport: args.transport,
     publicUrl: args.publicUrl,
     zettelHost: { command: args.zettelHost ?? defaultZettelHost() },
+    desktop: args.desktop,
     log: stdoutLog,
   });
   const stop = () => {

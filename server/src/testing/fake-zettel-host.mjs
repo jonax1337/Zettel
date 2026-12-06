@@ -1,10 +1,10 @@
 // A stand-in for zettel-host in the server's tests, which run without a Rust build:
 //   fake-zettel-host.mjs [--mode ok|stale|fail] migrate <db>
-//   fake-zettel-host.mjs serve --data <dir>
+//   fake-zettel-host.mjs serve --data <dir> [--documents <dir>]
 //   fake-zettel-host.mjs tls-cert <dir>
 // migrate applies the app's migration files (src/lib/db/migrations) and prints zettel-host's report line;
 // "stale" leaves out the newest one, "fail" fails as zettel-host does (message on stderr, exit 1).
-// serve answers get_documents_root, list_inbox (the files directly in documents/Eingang) and
+// serve answers get_documents_root, list_inbox (the files directly in <documents>/Eingang) and
 // add_to_inbox (copies under a free name; without zettel-host's check of extensions), exits on
 // "exit_now", and reports any other command as unknown.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
@@ -38,8 +38,8 @@ function migrate(path) {
   console.log(JSON.stringify({ success: true, applied, latest: wanted }));
 }
 
-function listInbox(dataDir) {
-  const dir = join(dataDir, "documents", "Eingang");
+function listInbox(documents) {
+  const dir = join(documents, "Eingang");
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile())
@@ -50,8 +50,8 @@ function listInbox(dataDir) {
     });
 }
 
-function addToInbox(dataDir, { paths }) {
-  const dir = join(dataDir, "documents", "Eingang");
+function addToInbox(documents, { paths }) {
+  const dir = join(documents, "Eingang");
   mkdirSync(dir, { recursive: true });
   return paths.map((source) => {
     const ext = extname(source);
@@ -64,18 +64,18 @@ function addToInbox(dataDir, { paths }) {
 }
 
 const ANSWERS = {
-  get_documents_root: (dataDir) => join(dataDir, "documents"),
+  get_documents_root: (documents) => documents,
   list_inbox: listInbox,
   add_to_inbox: addToInbox,
 };
 
-function serve(dataDir) {
+function serve(documents) {
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
     const response =
       command in ANSWERS
-        ? { id, success: true, result: ANSWERS[command](dataDir, payload) }
+        ? { id, success: true, result: ANSWERS[command](documents, payload) }
         : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
     process.stdout.write(`${JSON.stringify(response)}\n`);
   });
@@ -94,7 +94,9 @@ function tlsCert(dir) {
 
 if (args[0] === "migrate") migrate(args[1]);
 else if (args[0] === "tls-cert") tlsCert(args[1]);
-else if (args[0] === "serve" && args[1] === "--data") serve(args[2]);
+else if (args[0] === "serve" && args[1] === "--data" && (args.length === 3 || (args.length === 5 && args[3] === "--documents"))) {
+  serve(args[4] ?? join(args[2], "documents"));
+}
 else {
   process.stderr.write(`unexpected arguments: ${args.join(" ")}\n`);
   process.exit(2);

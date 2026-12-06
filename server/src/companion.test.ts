@@ -1,0 +1,149 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { nowUnix, toIsoDate } from "$lib/utils/date";
+import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
+import { LOOPBACK, startServer, type RunningServer } from "./server";
+import { apiClient } from "./testing/api-client";
+import { fakeZettelHost } from "./testing/fake-host";
+import { migrateDatabase } from "./zettel-host";
+
+/** Companion mode: the server on the database and documents folder of a desktop app (plan 3.6). */
+let root: string;
+let dataDir: string;
+let desktop: { database: string; documents: string };
+let server: RunningServer | null;
+let logged: string[];
+const client = apiClient(() => server!, () => join(dataDir, "state"));
+
+const setUserVersion = (version: number) => {
+  const db = new DatabaseSync(desktop.database);
+  db.exec(`PRAGMA user_version = ${version}`);
+  db.close();
+};
+
+const userVersion = () => {
+  const db = new DatabaseSync(desktop.database, { readOnly: true });
+  const [{ user_version }] = db.prepare("PRAGMA user_version").all() as { user_version: number }[];
+  db.close();
+  return user_version;
+};
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "zettel-companion-"));
+  dataDir = join(root, "server");
+  desktop = { database: join(root, "app", "zettel.db"), documents: join(root, "Dokumente", "Zettel") };
+  mkdirSync(join(root, "app"));
+  mkdirSync(desktop.documents, { recursive: true });
+  await migrateDatabase(fakeZettelHost(), desktop.database);
+  const db = new DatabaseSync(desktop.database);
+  db.exec(`
+    INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH');
+    INSERT INTO projects (id, customer_id, name, hourly_rate_cent) VALUES (1, 1, 'Website', 9000);
+  `);
+  db.close();
+  server = null;
+  logged = [];
+});
+
+afterEach(async () => {
+  await server?.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function start(mode: Parameters<typeof fakeZettelHost>[0] = "ok") {
+  return startServer({
+    dataDir,
+    port: 0,
+    adminPort: 0,
+    transport: { kind: "proxy" },
+    publicUrl: "https://zettel.example.test",
+    zettelHost: fakeZettelHost(mode),
+    desktop,
+    log: (line) => logged.push(line),
+  });
+}
+
+describe("companion mode", () => {
+  it("works on the desktop app's files and keeps only its own state in the data directory", async () => {
+    server = await start();
+    const { token } = await client.pairDevice("phone");
+
+    const op = await client.call("POST", "/api/v1/ops", {
+      token,
+      body: { opId: randomUUID(), kind: "time.create", payload: { projectId: 1, date: toIsoDate(nowUnix()), minutes: 30 } },
+    });
+    const receipt = await fetch(`http://${LOOPBACK}:${server.port}/api/v1/receipts?opId=${randomUUID()}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: "%PDF-1.7 Beleg",
+    });
+
+    expect(op.status).toBe(200);
+    expect(receipt.status).toBe(200);
+    const db = new DatabaseSync(desktop.database, { readOnly: true });
+    expect(db.prepare("SELECT duration_minutes FROM time_entries").all()).toEqual([{ duration_minutes: 30 }]);
+    db.close();
+    expect(readdirSync(join(desktop.documents, "Eingang"))).toHaveLength(1);
+    expect(readdirSync(dataDir).sort()).toEqual(["cache", "state"]);
+    expect(logged).toContain("Begleitbetrieb (Vorschau): Datenbank und Dokumente der Desktop-App, keine Migration.");
+    expect(logged).toContain(`Dokumente: ${desktop.documents}`);
+    expect(logged.some((line) => line.startsWith("Datenbank auf Schema") || line.startsWith("Datenbank aktuell"))).toBe(false);
+  });
+
+  it("does not migrate an older database, but asks to update the desktop app", async () => {
+    setUserVersion(CURRENT_DB_SCHEMA_VERSION - 1);
+
+    await expect(start()).rejects.toThrow(
+      `Die Datenbank der Desktop-App hat Schema ${CURRENT_DB_SCHEMA_VERSION - 1}, dieser Server erwartet ${CURRENT_DB_SCHEMA_VERSION}. Die Desktop-App aktualisieren und einmal starten`,
+    );
+    expect(userVersion()).toBe(CURRENT_DB_SCHEMA_VERSION - 1);
+  });
+
+  it("asks to update the server for a newer database", async () => {
+    setUserVersion(CURRENT_DB_SCHEMA_VERSION + 1);
+
+    await expect(start()).rejects.toThrow("Den Server auf das Release der Desktop-App aktualisieren");
+  });
+
+  it("creates neither a missing database nor a missing documents folder", async () => {
+    const missing = join(root, "anderswo", "zettel.db");
+    desktop = { ...desktop, database: missing };
+    await expect(start()).rejects.toThrow(`Begleitbetrieb: Die Datenbank ${missing} gibt es nicht.`);
+    expect(existsSync(missing)).toBe(false);
+
+    desktop = { database: join(root, "app", "zettel.db"), documents: join(root, "fehlt") };
+    await expect(start()).rejects.toThrow(`Begleitbetrieb: Den Ordner ${join(root, "fehlt")} gibt es nicht.`);
+  });
+
+  it("stops answering with data once the desktop app migrated the file under it", async () => {
+    server = await start();
+    const { token } = await client.pairDevice("phone");
+
+    setUserVersion(CURRENT_DB_SCHEMA_VERSION + 1);
+    const reply = await client.call("GET", "/api/v1/overview", { token });
+
+    expect(reply).toMatchObject({ status: 503, body: { error: { code: "SCHEMA_CHANGED" } } });
+    expect(reply.body.error.message).toContain("Den Server auf das Release der Desktop-App aktualisieren");
+  });
+
+  it("answers 503 with Retry-After when the desktop app holds the file longer than the server waits", async () => {
+    server = await start();
+    const { token } = await client.pairDevice("phone");
+    const app = new DatabaseSync(desktop.database);
+    app.exec("BEGIN IMMEDIATE");
+
+    const reply = await client.call("POST", "/api/v1/ops", {
+      token,
+      body: { opId: randomUUID(), kind: "time.create", payload: { projectId: 1, date: toIsoDate(nowUnix()), minutes: 5 } },
+    });
+    app.exec("ROLLBACK");
+    app.close();
+
+    expect(reply).toMatchObject({ status: 503, body: { error: { code: "BUSY" } } });
+    expect(reply.headers.get("retry-after")).toBe("2");
+  });
+});
