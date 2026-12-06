@@ -431,11 +431,28 @@ mod tests {
         events.stop();
     }
 
+    /// The task of the running loop, to see when it has ended.
+    fn running_task(events: &CoreEvents) -> tokio::task::AbortHandle {
+        match &*events.feed() {
+            Feed::Running(task) => task.inner().abort_handle(),
+            _ => panic!("no loop runs"),
+        }
+    }
+
+    fn until_ended(task: &tokio::task::AbortHandle) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !task.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(task.is_finished());
+    }
+
     #[test]
     fn a_refused_loop_starts_again_only_once_the_server_takes_the_device_again() {
         let events = CoreEvents::default();
         let started = AtomicUsize::new(0);
-        events.start(|| counting(&started, future::pending()));
+        events.start(|| counting(&started, async {}));
+        until_ended(&running_task(&events));
         events.halt();
 
         events.start(|| counting(&started, future::pending()));
@@ -451,20 +468,13 @@ mod tests {
         let events = CoreEvents::default();
         let started = AtomicUsize::new(0);
         events.start(|| counting(&started, future::pending()));
-        let task = match &*events.feed() {
-            Feed::Running(task) => task.inner().abort_handle(),
-            _ => panic!("the loop runs"),
-        };
+        let task = running_task(&events);
 
         events.stop();
+        until_ended(&task);
         events.start(|| counting(&started, future::pending()));
-
         assert_eq!(started.load(Ordering::SeqCst), 1);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !task.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(task.is_finished());
+
         events.resume(|| counting(&started, future::pending()));
         assert_eq!(started.load(Ordering::SeqCst), 2);
         events.stop();
@@ -486,11 +496,7 @@ mod tests {
         let events = CoreEvents::default();
         let started = AtomicUsize::new(0);
         events.start(|| counting(&started, async {}));
-        let ended = || matches!(&*events.feed(), Feed::Running(task) if task.inner().is_finished());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !ended() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        until_ended(&running_task(&events));
 
         events.start(|| counting(&started, async {}));
 
