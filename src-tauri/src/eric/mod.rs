@@ -12,7 +12,7 @@ mod pending;
 
 use std::ffi::CStr;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -23,7 +23,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
-use crate::core_server::CoreServer;
+use crate::core_server::{CoreClient, CoreServer};
 use crate::core_upload::{send_file, UploadPurpose, UploadedFile};
 use document::{accepted, elster_document, is_digits, transfer_ticket, Submission, TEST_MARKER};
 use pending::{Claim, Kept, PendingFiling, Receipt, Sent};
@@ -319,12 +319,33 @@ pub async fn eric_upload_protocol<R: Runtime>(
     server: State<'_, CoreServer>,
     id: String,
 ) -> Result<UploadedFile, String> {
-    let protocol = pending::protocol_of(&pending_dir(&app)?, &id)?.ok_or(NO_PROTOCOL)?;
     let client = server.client(&app).await?;
-    send_file(&client, protocol, UploadPurpose::Protocol).await
+    upload_protocol(&pending_dir(&app)?, &id, &client).await
 }
 
 const NO_PROTOCOL: &str = "Zu dieser Abgabe gibt es kein Übermittlungsprotokoll.";
+const OTHER_DATA_SET: &str =
+    "Diese Abgabe stammt aus einem anderen Datenbestand; ihr Protokoll geht nicht an diesen Zettel Server.";
+
+/// Sends the protocol of the send `id` to `client`'s server, only when the send was made from that
+/// server's data (`server:<address>`, as `dataSetKey` names it): the protocol of a send of another
+/// data set (a local one, a server paired before) must not end up in this one.
+async fn upload_protocol(
+    dir: &Path,
+    id: &str,
+    client: &CoreClient,
+) -> Result<UploadedFile, String> {
+    let kept = pending::protocol_of(dir, id)?;
+    if kept.data_set != format!("server:{}", client.address()) {
+        return Err(OTHER_DATA_SET.to_owned());
+    }
+    send_file(
+        client,
+        kept.path.ok_or(NO_PROTOCOL)?,
+        UploadPurpose::Protocol,
+    )
+    .await
+}
 
 /// Saves the protocol kept for the send `id` where the user chooses in a dialog Rust opens, so the
 /// webview names no file; the path, or `None` when the dialog was closed. For a send of another data
@@ -334,8 +355,9 @@ pub async fn eric_save_protocol<R: Runtime>(
     window: WebviewWindow<R>,
     id: String,
 ) -> Result<Option<String>, String> {
-    let protocol =
-        pending::protocol_of(&pending_dir(window.app_handle())?, &id)?.ok_or(NO_PROTOCOL)?;
+    let protocol = pending::protocol_of(&pending_dir(window.app_handle())?, &id)?
+        .path
+        .ok_or(NO_PROTOCOL)?;
     let name = protocol
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -525,6 +547,68 @@ fn result(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core_server::tests::{client_answering, json_response};
+    use crate::testutil::TempDir;
+
+    const UPLOADED: &str =
+        r#"{"path":"/srv/cache/uploads/a1/UStVA_Protokoll.pdf","name":"UStVA_Protokoll.pdf"}"#;
+
+    fn kept_for(dir: &Path, data_set: String) -> String {
+        let sent = Sent {
+            data_set,
+            record: serde_json::json!({ "table": "vat" }),
+            protocol_stem: "UStVA_Protokoll".to_owned(),
+        };
+        let receipt = Receipt {
+            transfer_ticket: "et9z8y7x".to_owned(),
+            accepted_at: 1_796_000_000,
+            protocol: Some(b"%PDF-1.7"),
+        };
+        let kept = serde_json::to_value(pending::keep(dir, &sent, &receipt).unwrap()).unwrap();
+        kept["id"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn the_protocol_of_a_send_goes_to_the_server_whose_data_it_was_made_from() {
+        let dir = TempDir::new("eric-upload-own");
+        let (client, received) = client_answering(json_response("201 Created", UPLOADED));
+        let id = kept_for(dir.path(), format!("server:{}", client.address()));
+
+        let uploaded =
+            tauri::async_runtime::block_on(upload_protocol(dir.path(), &id, &client)).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(uploaded).unwrap()["path"],
+            "/srv/cache/uploads/a1/UStVA_Protokoll.pdf"
+        );
+        let request = received.recv().unwrap();
+        assert!(
+            request.head.starts_with(
+                "POST /api/desktop/uploads?purpose=protocol&name=UStVA_Protokoll.pdf HTTP/1.1\r\n"
+            ),
+            "{}",
+            request.head
+        );
+        assert_eq!(request.raw, b"%PDF-1.7");
+    }
+
+    #[test]
+    fn the_protocol_of_a_send_of_another_data_set_goes_nowhere() {
+        let dir = TempDir::new("eric-upload-other");
+        let (client, received) = client_answering(json_response("201 Created", UPLOADED));
+
+        for data_set in [
+            "tenant:default".to_owned(),
+            "server:https://other.example:8420/".to_owned(),
+        ] {
+            let id = kept_for(dir.path(), data_set);
+            let sent = tauri::async_runtime::block_on(upload_protocol(dir.path(), &id, &client));
+            assert_eq!(sent.err().as_deref(), Some(OTHER_DATA_SET));
+        }
+        assert!(received
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .is_err());
+    }
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]

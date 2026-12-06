@@ -717,6 +717,11 @@ impl CoreClient {
         })
     }
 
+    /// The server's address as `core_server_address` gives it.
+    pub(crate) fn address(&self) -> String {
+        self.server.to_string()
+    }
+
     async fn calls(&self, calls: Vec<Value>) -> Result<Vec<Value>, String> {
         let response = self
             .client

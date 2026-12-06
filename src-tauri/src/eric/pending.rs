@@ -252,13 +252,23 @@ fn pending(dir: &Path, id: String, stored: Stored) -> PendingFiling {
     }
 }
 
-/// The protocol kept for the send `id`, or `None` when ERiC printed none.
-pub fn protocol_of(dir: &Path, id: &str) -> Result<Option<PathBuf>, String> {
+/// The protocol kept for a send, with the data set the send was made from.
+pub struct KeptProtocol {
+    pub data_set: String,
+    /// `None` when ERiC printed none.
+    pub path: Option<PathBuf>,
+}
+
+/// The protocol kept for the send `id`.
+pub fn protocol_of(dir: &Path, id: &str) -> Result<KeptProtocol, String> {
     if !is_id(id) || !dir.join(id).is_dir() {
         return Err(UNKNOWN_ID.to_owned());
     }
     let stored = read_entry(dir, id)?.ok_or(UNKNOWN_ID)?;
-    Ok(stored.protocol.map(|name| dir.join(id).join(name)))
+    Ok(KeptProtocol {
+        data_set: stored.data_set,
+        path: stored.protocol.map(|name| dir.join(id).join(name)),
+    })
 }
 
 /// Whether a round may record the send now.
@@ -429,7 +439,7 @@ mod tests {
             Some(&*protocol.to_string_lossy())
         );
         assert_eq!(fs::read(&protocol).unwrap(), b"%PDF-1.7");
-        assert_eq!(protocol_of(dir.path(), id).unwrap(), Some(protocol));
+        assert_eq!(protocol_of(dir.path(), id).unwrap().path, Some(protocol));
     }
 
     #[test]
@@ -440,7 +450,9 @@ mod tests {
 
         assert_eq!(kept.protocol_path, None);
         assert_eq!(
-            protocol_of(dir.path(), kept.id.as_deref().unwrap()).unwrap(),
+            protocol_of(dir.path(), kept.id.as_deref().unwrap())
+                .unwrap()
+                .path,
             None
         );
     }
@@ -478,7 +490,10 @@ mod tests {
         forget(dir.path(), &id).unwrap();
 
         assert_eq!(list(dir.path()).unwrap().filings, vec![]);
-        assert_eq!(protocol_of(dir.path(), &id).unwrap_err(), UNKNOWN_ID);
+        assert_eq!(
+            protocol_of(dir.path(), &id).err().as_deref(),
+            Some(UNKNOWN_ID)
+        );
     }
 
     #[test]
@@ -506,7 +521,11 @@ mod tests {
 
         for id in ["../elsewhere", "elsewhere", "", upper.as_str()] {
             assert_eq!(forget(&inside, id).unwrap_err(), UNKNOWN_ID, "{id}");
-            assert_eq!(protocol_of(&inside, id).unwrap_err(), UNKNOWN_ID, "{id}");
+            assert_eq!(
+                protocol_of(&inside, id).err().as_deref(),
+                Some(UNKNOWN_ID),
+                "{id}"
+            );
         }
         assert!(elsewhere.join(FILING_FILE).is_file());
         assert_eq!(list(&inside).unwrap().filings.len(), 1);
@@ -611,7 +630,7 @@ mod tests {
         assert_eq!(listed.filings[0].transfer_ticket, TICKET);
         assert!(!unfinished.exists());
         assert_eq!(
-            protocol_of(dir.path(), &id).unwrap(),
+            protocol_of(dir.path(), &id).unwrap().path,
             Some(dir.path().join(&id).join("x.pdf"))
         );
         // `keep` finishing the same folder after `list` adopted it is done, not failed.
