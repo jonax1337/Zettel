@@ -7,12 +7,18 @@ import { errorMessage } from "$lib/utils/error-message";
 export function createInboxReceipts() {
   let files = $state<InboxFile[]>([]);
   let unreadable = false;
+  let latestRequest = 0;
 
+  /** Only the newest listing is shown: a report and a focus can read the folder at the same time. */
   async function reload() {
+    const request = ++latestRequest;
     try {
-      files = await listInbox();
+      const listed = await listInbox();
+      if (request !== latestRequest) return;
+      files = listed;
       unreadable = false;
     } catch (e) {
+      if (request !== latestRequest) return;
       // Read again on every focus: one message per outage, not one per window switch.
       if (!unreadable) toast.error("Eingangsordner konnte nicht gelesen werden", errorMessage(e));
       unreadable = true;

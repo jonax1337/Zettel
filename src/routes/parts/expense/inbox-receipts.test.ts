@@ -46,6 +46,20 @@ describe("the receipts to record", () => {
     expect(listInbox).toHaveBeenCalledTimes(2);
   });
 
+  it("show the newest listing when an older one answers last", async () => {
+    let answerOld!: (files: unknown[]) => void;
+    listInbox.mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)));
+    listInbox.mockResolvedValueOnce([receipt("neu.pdf")]);
+    const inbox = createInboxReceipts();
+
+    const old = inbox.reload();
+    await inbox.reload();
+    answerOld([]);
+    await old;
+
+    expect(inbox.files.map((f) => f.name)).toEqual(["neu.pdf"]);
+  });
+
   it("report an unreadable folder once per outage", async () => {
     listInbox.mockRejectedValue(new Error("Ordner fehlt"));
     const inbox = createInboxReceipts();
