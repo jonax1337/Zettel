@@ -3,8 +3,10 @@
   import EmptyState from "$lib/ui/EmptyState.svelte";
   import { formatDate, formatDateTime, fromIsoDate } from "$lib/utils/date";
   import BackLink from "../components/BackLink.svelte";
+  import { isTimeOp } from "../api";
   import EntryRow from "../components/EntryRow.svelte";
   import PageTitle from "../components/PageTitle.svelte";
+  import ReceiptRow from "../components/ReceiptRow.svelte";
   import RequiresPairing from "../components/RequiresPairing.svelte";
   import { minutesOf } from "../entry-form";
   import { OP_STATES } from "../op-state";
@@ -44,14 +46,18 @@
     {/if}
     <ul class="divide-y rounded-xl bg-surface">
       {#each outbox.ops as op (op.opId)}
-        <EntryRow
-          project={op.entry.projectName}
-          description={`${formatDate(fromIsoDate(op.entry.date))}${op.entry.description ? ` · ${op.entry.description}` : ""}`}
-          minutes={minutesOf(op.entry)}
-          href={isDiscardable(op) ? `/mehr/ausgangskorb/${op.opId}` : undefined}
-          badge={OP_STATES[op.state]}
-          note={op.error}
-        />
+        {#if isTimeOp(op)}
+          <EntryRow
+            project={op.entry.projectName}
+            description={`${formatDate(fromIsoDate(op.entry.date))}${op.entry.description ? ` · ${op.entry.description}` : ""}`}
+            minutes={minutesOf(op.entry)}
+            href={isDiscardable(op) ? `/mehr/ausgangskorb/${op.opId}` : undefined}
+            badge={OP_STATES[op.state]}
+            note={op.error}
+          />
+        {:else}
+          <ReceiptRow {op} href={isDiscardable(op) ? "/belege" : undefined} />
+        {/if}
       {/each}
     </ul>
   {/if}

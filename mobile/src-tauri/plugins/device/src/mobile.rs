@@ -69,4 +69,12 @@ impl<R: Runtime> Device<R> {
             .run_mobile_plugin::<serde_json::Value>("openUri", Uri { uri })?;
         Ok(())
     }
+
+    /// Removes the copies the camera left for the webview's file chooser (Android); the app keeps
+    /// receipts in its own folder.
+    pub fn discard_camera_photos(&self) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>("discardCameraPhotos", ())?;
+        Ok(())
+    }
 }

@@ -21,6 +21,7 @@ const PHOSPHOR_BY_EXPORT = {
   Building2: "buildings",
   Calendar: "calendar-dots",
   CalendarRange: "calendar-blank",
+  Camera: "camera",
   Check: "check",
   CheckCircle2: "check-circle",
   ChevronDown: "caret-down",

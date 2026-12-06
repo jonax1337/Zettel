@@ -15,6 +15,7 @@ export { default as Bell } from "./Bell.svelte";
 export { default as Building2 } from "./Building2.svelte";
 export { default as Calendar } from "./Calendar.svelte";
 export { default as CalendarRange } from "./CalendarRange.svelte";
+export { default as Camera } from "./Camera.svelte";
 export { default as Check } from "./Check.svelte";
 export { default as CheckCircle2 } from "./CheckCircle2.svelte";
 export { default as ChevronDown } from "./ChevronDown.svelte";

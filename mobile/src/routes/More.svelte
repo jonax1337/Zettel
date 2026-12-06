@@ -8,6 +8,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import NavRow from "../components/NavRow.svelte";
   import PageTitle from "../components/PageTitle.svelte";
+  import { isTimeOp } from "../api";
   import { connection } from "../connection.svelte";
   import { outbox } from "../outbox.svelte";
   import { phoneTimer } from "../phone-timer.svelte";
@@ -34,15 +35,18 @@
   });
 
   const unpairLoss = $derived.by(() => {
-    const unsent = outbox.unfinished.length;
+    const unsent = outbox.unfinished;
+    const entries = unsent.filter(isTimeOp).length;
+    const receipts = unsent.length - entries;
+    const things = [
+      entries > 0 && (entries === 1 ? "ein Eintrag" : `${entries} Einträge`),
+      receipts > 0 && (receipts === 1 ? "ein Beleg" : `${receipts} Belege`),
+    ].filter(Boolean);
     const parts = [
-      unsent > 0 &&
-        (unsent === 1
-          ? "ein Eintrag, den der Server noch nicht bestätigt hat"
-          : `${unsent} Einträge, die der Server noch nicht bestätigt hat`),
+      things.length > 0 && `${things.join(" und ")}, ${unsent.length === 1 ? "den" : "die"} der Server noch nicht bestätigt hat`,
       phoneTimer.timer && "der laufende Timer",
     ].filter(Boolean);
-    return parts.length > 0 ? ` Verloren gehen dabei ${parts.join(" und ")}.` : "";
+    return parts.length > 0 ? ` Verloren gehen dabei ${parts.join(", sowie ")}.` : "";
   });
   let unpairError = $state<string | null>(null);
 

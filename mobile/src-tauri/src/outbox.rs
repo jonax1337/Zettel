@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,6 +16,7 @@ use crate::connection;
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
 use crate::files::{self, storage_error, write_atomically};
+use crate::receipts::{self, Receipt};
 use crate::server::{OpFailure, Server};
 use crate::timer::{self, TimerLock};
 
@@ -67,6 +69,10 @@ impl NewEntry {
         check_description(&self.description)
     }
 
+    fn request(&self, op_id: &str) -> Value {
+        json!({ "opId": op_id, "kind": "time.create", "payload": self.payload() })
+    }
+
     fn payload(&self) -> Value {
         let mut payload = json!({
             "projectId": self.project_id,
@@ -112,21 +118,20 @@ fn invalid(message: &str) -> AppError {
 pub enum Operation {
     #[serde(rename = "time.create")]
     TimeCreate { entry: NewEntry },
+    #[serde(rename = "receipt.upload")]
+    ReceiptUpload { receipt: Receipt },
 }
 
 impl Operation {
     fn check(&self) -> Result<(), AppError> {
         match self {
             Self::TimeCreate { entry } => entry.check(),
+            Self::ReceiptUpload { receipt } => receipt.check(),
         }
     }
 
-    fn request(&self, op_id: &str) -> Value {
-        match self {
-            Self::TimeCreate { entry } => {
-                json!({ "opId": op_id, "kind": "time.create", "payload": entry.payload() })
-            }
-        }
+    fn is_receipt(&self) -> bool {
+        matches!(self, Self::ReceiptUpload { .. })
     }
 }
 
@@ -147,7 +152,7 @@ pub struct Op {
 }
 
 impl Op {
-    fn new(op_id: String, operation: Operation, now: u64) -> Result<Self, AppError> {
+    pub(crate) fn new(op_id: String, operation: Operation, now: u64) -> Result<Self, AppError> {
         operation.check()?;
         Ok(Self {
             op_id,
@@ -200,7 +205,7 @@ impl Outbox {
     }
 
     /// As `change`, but only while the outbox was not emptied since `generation`.
-    async fn change_within<R: Runtime, T>(
+    pub(crate) async fn change_within<R: Runtime, T>(
         &self,
         app: &AppHandle<R>,
         generation: Option<u64>,
@@ -249,7 +254,7 @@ impl Outbox {
         .await
     }
 
-    async fn generation(&self) -> u64 {
+    pub(crate) async fn generation(&self) -> u64 {
         *self.file.lock().await
     }
 
@@ -257,7 +262,8 @@ impl Outbox {
     pub async fn clear<R: Runtime>(&self, app: &AppHandle<R>) -> Result<(), AppError> {
         let mut generation = self.file.lock().await;
         *generation += 1;
-        files::remove_family(&files::data_dir(app)?, STEM).map_err(storage_error)
+        files::remove_family(&files::data_dir(app)?, STEM).map_err(storage_error)?;
+        receipts::remove_all(app)
     }
 }
 
@@ -332,6 +338,9 @@ fn put(ops: &mut Vec<Op>, op: Op) -> Result<Op, AppError> {
         return Ok(op);
     };
     if present.operation != op.operation {
+        if present.operation.is_receipt() != op.operation.is_receipt() {
+            return Err(invalid(NOT_AN_ENTRY));
+        }
         if !present.changeable() {
             return Err(invalid(NOT_CHANGEABLE));
         }
@@ -359,6 +368,9 @@ pub async fn requeue_entry<R: Runtime>(
     outbox
         .change(&app, |ops| {
             let op = find(ops, &op_id)?;
+            if op.operation.is_receipt() {
+                return Err(invalid(NOT_AN_ENTRY));
+            }
             if !op.changeable() {
                 return Err(invalid(NOT_CHANGEABLE));
             }
@@ -382,7 +394,14 @@ pub async fn discard_op<R: Runtime>(
     op_id: String,
 ) -> Result<(), AppError> {
     let _timer = timer_lock.0.lock().await;
-    outbox.change(&app, |ops| discard(&app, ops, &op_id)).await
+    let dropped = outbox
+        .change(&app, |ops| discard(&app, ops, &op_id))
+        .await?;
+    if let Operation::ReceiptUpload { receipt } = &dropped.operation {
+        // Should removing fail, the next run's sweep takes the file.
+        let _ = receipts::remove(&receipts::dir(&app)?, &op_id, receipt);
+    }
+    Ok(())
 }
 
 /// Drops the operation, and first a phone timer still holding its id. The caller holds the
@@ -391,17 +410,31 @@ pub(crate) fn discard<R: Runtime>(
     app: &AppHandle<R>,
     ops: &mut Vec<Op>,
     op_id: &str,
-) -> Result<(), AppError> {
+) -> Result<Op, AppError> {
     if !find(ops, op_id)?.discardable() {
-        return Err(invalid("Dieser Eintrag wird gerade gesendet."));
+        return Err(invalid("Dieser Vorgang wird gerade gesendet."));
     }
     timer::drop_if_entry(app, op_id)?;
-    ops.retain(|op| op.op_id != op_id);
-    Ok(())
+    let index = ops
+        .iter()
+        .position(|op| op.op_id == op_id)
+        .expect("found above");
+    Ok(ops.remove(index))
+}
+
+/// Time entries before receipts: a large photo on a weak connection does not hold them up.
+fn next_to_send(ops: &[Op]) -> Option<usize> {
+    ops.iter()
+        .position(|op| goes_out(op) && !op.operation.is_receipt())
+        .or_else(|| ops.iter().position(goes_out))
+}
+
+fn goes_out(op: &Op) -> bool {
+    matches!(op.state, OpState::Waiting | OpState::Sending)
 }
 
 /// The server's form of an id: at most 64 letters, digits, `-` and `_`.
-fn check_op_id(op_id: &str) -> Result<(), AppError> {
+pub(crate) fn check_op_id(op_id: &str) -> Result<(), AppError> {
     let valid = (1..=64).contains(&op_id.len())
         && op_id
             .chars()
@@ -414,6 +447,7 @@ fn check_op_id(op_id: &str) -> Result<(), AppError> {
 }
 
 const NOT_CHANGEABLE: &str = "Dieser Eintrag ging schon an den Server und wird erst zu Ende gesendet. Danach lässt er sich unter Heute ändern.";
+const NOT_AN_ENTRY: &str = "Dieser Vorgang ist kein Zeiteintrag.";
 
 fn find<'a>(ops: &'a mut [Op], op_id: &str) -> Result<&'a mut Op, AppError> {
     ops.iter_mut()
@@ -438,6 +472,14 @@ pub async fn send_outbox<R: Runtime>(
     let generation = Some(outbox.generation().await);
     let connection = connection::require(&app).await?;
     let server = Server::new(&connection.server, connection.fingerprint.as_deref())?;
+    let receipts_dir = receipts::dir(&app)?;
+    outbox
+        .change_within(&app, generation, |ops| {
+            // Tidying only: should it fail, the next run tries again, and nothing waits for it.
+            let _ = receipts::sweep(&receipts_dir, ops, SystemTime::now());
+            Ok(())
+        })
+        .await?;
     let mut report = SendReport::default();
     loop {
         // An operation left "sending" by a run that ended with the app goes out again; the server
@@ -446,23 +488,39 @@ pub async fn send_outbox<R: Runtime>(
             .change_within(&app, generation, |ops| {
                 // Marked attempted before it goes: should the app end during the send, it may have
                 // arrived. A send that surely did not arrive gives the mark back.
-                Ok(ops
-                    .iter_mut()
-                    .find(|op| matches!(op.state, OpState::Waiting | OpState::Sending))
-                    .map(|op| {
-                        let before = op.attempted;
-                        op.state = OpState::Sending;
-                        op.attempted = true;
-                        (op.clone(), before)
-                    }))
+                let index = next_to_send(ops);
+                Ok(index.map(|index| {
+                    let op = &mut ops[index];
+                    let before = op.attempted;
+                    op.state = OpState::Sending;
+                    op.attempted = true;
+                    (op.clone(), before)
+                }))
             })
             .await?;
         let Some((op, attempted_before)) = next else {
             break;
         };
-        let sent = server
-            .post_op(&op.operation.request(&op.op_id), &connection.token)
-            .await;
+        let sent = match &op.operation {
+            Operation::TimeCreate { entry } => {
+                server
+                    .post_op(&entry.request(&op.op_id), &connection.token)
+                    .await
+            }
+            Operation::ReceiptUpload { receipt } => {
+                match receipts::read(&receipts_dir, &op.op_id, receipt) {
+                    Ok(bytes) => {
+                        server
+                            .post_receipt(&op.op_id, receipt.captured_at, bytes, &connection.token)
+                            .await
+                    }
+                    Err(error) => Err(OpFailure {
+                        error,
+                        may_have_arrived: false,
+                    }),
+                }
+            }
+        };
         outbox
             .change_within(&app, generation, |ops| {
                 if let Some(stored) = ops.iter_mut().find(|stored| stored.op_id == op.op_id) {
@@ -471,6 +529,10 @@ pub async fn send_outbox<R: Runtime>(
                 Ok(())
             })
             .await?;
+        if let (Ok(_), Operation::ReceiptUpload { receipt }) = (&sent, &op.operation) {
+            // Should removing fail, the next run's sweep takes the file.
+            let _ = receipts::remove(&receipts_dir, &op.op_id, receipt);
+        }
         match sent {
             Ok(_) => report.sent += 1,
             Err(failure) if failure.error.code == ErrorCode::Rejected => report.rejected += 1,
@@ -583,10 +645,60 @@ mod tests {
     }
 
     #[test]
+    fn a_receipt_does_not_turn_into_an_entry() {
+        let receipt = Op::new(
+            "same".into(),
+            Operation::ReceiptUpload {
+                receipt: Receipt {
+                    ext: "jpg".into(),
+                    size: 1,
+                    captured_at: 1,
+                },
+            },
+            1,
+        )
+        .unwrap();
+        let mut ops = vec![receipt.clone()];
+
+        let entry = Op::new("same".into(), Operation::TimeCreate { entry: entry() }, 1).unwrap();
+
+        assert!(put(&mut ops, entry).is_err());
+        assert_eq!(ops, vec![receipt]);
+    }
+
+    #[test]
+    fn time_entries_go_out_before_receipts() {
+        let receipt = |op_id: &str| {
+            Op::new(
+                op_id.into(),
+                Operation::ReceiptUpload {
+                    receipt: Receipt {
+                        ext: "jpg".into(),
+                        size: 1,
+                        captured_at: 1,
+                    },
+                },
+                1,
+            )
+            .unwrap()
+        };
+        let entry = |op_id: &str| {
+            Op::new(op_id.into(), Operation::TimeCreate { entry: entry() }, 1).unwrap()
+        };
+        let mut ops = vec![receipt("photo"), entry("sent"), entry("waiting")];
+        ops[1].state = OpState::Sent;
+
+        assert_eq!(next_to_send(&ops), Some(2));
+        ops[2].state = OpState::Rejected;
+        assert_eq!(next_to_send(&ops), Some(0));
+        ops[0].state = OpState::Sent;
+        assert_eq!(next_to_send(&ops), None);
+    }
+
+    #[test]
     fn an_entry_goes_out_without_its_project_name() {
-        let operation = Operation::TimeCreate { entry: entry() };
         assert_eq!(
-            operation.request("op-1"),
+            entry().request("op-1"),
             json!({
                 "opId": "op-1",
                 "kind": "time.create",
@@ -599,7 +711,7 @@ mod tests {
             ended_at: Some(4000),
             ..entry()
         };
-        let payload = Operation::TimeCreate { entry: timed }.request("op-2")["payload"].clone();
+        let payload = timed.request("op-2")["payload"].clone();
         assert_eq!(payload["startedAt"], 100);
         assert_eq!(payload["endedAt"], 4000);
         assert!(payload.get("minutes").is_none());

@@ -63,11 +63,18 @@ class Outbox {
   /** Unix seconds of the next automatic try, while one is planned. */
   retryAt = $state<number | null>(null);
   readonly unfinished = $derived(this.ops.filter(isUnfinished));
-  /** Runs after each run that sent something, so pages can read again. */
-  onSent: (() => void) | null = null;
+  private sentListeners = new Set<() => void>();
   private failedRuns = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private active = false;
+
+  /** Runs `listener` after each run that sent something, so a page can read again; returns what stops it. */
+  onSent(listener: () => void): () => void {
+    this.sentListeners.add(listener);
+    return () => {
+      this.sentListeners.delete(listener);
+    };
+  }
 
   /** Starts sending for a paired phone; returns what stops it again. */
   start(): () => void {
@@ -143,7 +150,7 @@ class Outbox {
       this.failedRuns = 0;
       this.lastError = null;
     }
-    if (report.sent > 0) this.onSent?.();
+    if (report.sent > 0) for (const listener of this.sentListeners) listener();
   }
 
   /** After a new or changed operation: shows it and sends at once. */

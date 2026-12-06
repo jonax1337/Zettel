@@ -6,9 +6,9 @@ use std::error::Error as StdError;
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::header::RETRY_AFTER;
+use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use reqwest::redirect::Policy;
-use reqwest::{Response, StatusCode};
+use reqwest::{RequestBuilder, Response, StatusCode};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -28,6 +28,8 @@ pub const API_VERSION: u32 = 1;
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// A server out of reach (another network) is reported before the whole timeout has passed.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// A receipt of 25 MB at about 1 Mbit/s takes some 200 seconds.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// More than any reply of the Mobile API; a larger one is not read, so a hostile server cannot fill
 /// the phone's memory.
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -144,27 +146,30 @@ impl Server {
             .post(self.url("api/v1/ops"))
             .bearer_auth(token)
             .json(op);
-        let response = request.send().await.map_err(|error| OpFailure {
-            // Without a connection nothing went out; a timeout after it may have cost the answer only.
-            may_have_arrived: !error.is_connect(),
-            error: request_error(error),
-        })?;
-        if !response.status().is_success() {
-            // Zettel rolls an operation back before it answers with its own error body. A status
-            // without one comes from something in between (a proxy's 502 while the server
-            // restarted), which may have passed the operation on.
-            let (error, from_zettel) = refusal(response).await;
-            return Err(OpFailure {
-                error,
-                may_have_arrived: !from_zettel,
-            });
-        }
-        // A success whose body is lost did record.
-        let reply: OpReply = read(response).await.map_err(|error| OpFailure {
-            error,
-            may_have_arrived: true,
-        })?;
-        Ok(reply.result)
+        send_op(request, |_| false).await
+    }
+
+    /// Uploads a receipt of the outbox, with time for a large file on a slow connection.
+    pub async fn post_receipt(
+        &self,
+        op_id: &str,
+        captured_at: u64,
+        bytes: Vec<u8>,
+        token: &str,
+    ) -> Result<Value, OpFailure> {
+        let mut url = self.url("api/v1/receipts");
+        url.query_pairs_mut()
+            .append_pair("opId", op_id)
+            .append_pair("capturedAt", &captured_at.to_string());
+        let request = self
+            .client
+            .post(url)
+            .bearer_auth(token)
+            .timeout(UPLOAD_TIMEOUT)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .body(bytes);
+        // Another upload of the same receipt still running may yet apply it.
+        send_op(request, |code| code == "IN_PROGRESS").await
     }
 
     fn url(&self, path: &str) -> Url {
@@ -172,6 +177,35 @@ impl Server {
             .join(path)
             .expect("API paths are relative and valid")
     }
+}
+
+/// Sends an operation and tells, should it fail, whether the server may have applied it all the
+/// same; `still_open` names Zettel's error codes that leave this open.
+async fn send_op(
+    request: RequestBuilder,
+    still_open: impl Fn(&str) -> bool,
+) -> Result<Value, OpFailure> {
+    let response = request.send().await.map_err(|error| OpFailure {
+        // Without a connection nothing went out; a timeout after it may have cost the answer only.
+        may_have_arrived: !error.is_connect(),
+        error: request_error(error),
+    })?;
+    if !response.status().is_success() {
+        // Zettel rolls an operation back before it answers with its own error body. A status
+        // without one comes from something in between (a proxy's 502 while the server
+        // restarted), which may have passed the operation on.
+        let (error, code) = refusal(response).await;
+        return Err(OpFailure {
+            error,
+            may_have_arrived: code.is_none_or(|code| still_open(&code)),
+        });
+    }
+    // A success whose body is lost did record.
+    let reply: OpReply = read(response).await.map_err(|error| OpFailure {
+        error,
+        may_have_arrived: true,
+    })?;
+    Ok(reply.result)
 }
 
 /// Refuses a server that does not speak this app's API version, saying which side to update.
@@ -287,8 +321,9 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
     Err(refusal(response).await.0)
 }
 
-/// The error of a response with an error status, and whether it came with Zettel's own error body.
-async fn refusal(response: Response) -> (AppError, bool) {
+/// The error of a response with an error status, and the code of Zettel's own error body if it came
+/// with one.
+async fn refusal(response: Response) -> (AppError, Option<String>) {
     let status = response.status();
     let retry_after = response
         .headers()
@@ -300,8 +335,8 @@ async fn refusal(response: Response) -> (AppError, bool) {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<ErrorBody>(&bytes).ok())
         .map(|body| body.error);
-    let from_zettel = detail.is_some();
-    (server_error(status, detail, retry_after), from_zettel)
+    let code = detail.as_ref().map(|detail| detail.code.clone());
+    (server_error(status, detail, retry_after), code)
 }
 
 /// The body, at most MAX_RESPONSE_BYTES.

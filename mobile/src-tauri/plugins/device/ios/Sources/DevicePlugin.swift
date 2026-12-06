@@ -117,6 +117,11 @@ class DevicePlugin: Plugin {
     }
   }
 
+  /// The webview's camera on iOS leaves no copy in the app's folders.
+  @objc public func discardCameraPhotos(_ invoke: Invoke) throws {
+    invoke.resolve()
+  }
+
   @objc public func deleteSecret(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(KeyArgs.self)
     let status = SecItemDelete(item(args.key) as CFDictionary)

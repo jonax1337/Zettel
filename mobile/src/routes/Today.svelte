@@ -9,7 +9,7 @@
   import { formatDuration, formatElapsed } from "$lib/time/duration";
   import { formatDateTime, nowUnix, toIsoDate } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
-  import type { Project, ServerTimer, TimeEntry } from "../api";
+  import { isTimeOp, type Project, type ServerTimer, type TimeEntry } from "../api";
   import EntryRow from "../components/EntryRow.svelte";
   import Freshness from "../components/Freshness.svelte";
   import NativeSelect from "../components/NativeSelect.svelte";
@@ -35,10 +35,7 @@
   loadWhilePaired(() => projects);
 
   // What the outbox sent shows up in the day's list from the server.
-  $effect(() => {
-    outbox.onSent = () => void day.load();
-    return () => (outbox.onSent = null);
-  });
+  $effect(() => outbox.onSent(() => void day.load()));
 
   let now = $state(nowUnix());
   $effect(() => {
@@ -64,7 +61,7 @@
   });
 
   const damaged = $derived(damagedNotice(outbox.damaged));
-  const waitingToday = $derived(outbox.unfinished.filter((op) => op.entry.date === today));
+  const waitingToday = $derived(outbox.unfinished.filter(isTimeOp).filter((op) => op.entry.date === today));
   // A running entry is the timer at the computer, shown above.
   const entries = $derived((day.data?.entries ?? []).filter((entry) => entry.status !== "running"));
   const totalMinutes = $derived(

@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -112,6 +113,16 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: ActivityNotFoundException) {
             invoke.reject("Auf diesem Telefon ist keine App dafür eingerichtet.")
         }
+    }
+
+    /**
+     * The webview's file chooser has the camera write into the app's own Pictures folder (wry's
+     * RustWebChromeClient) and leaves the file there; the app keeps receipts in its own data folder.
+     */
+    @Command
+    fun discardCameraPhotos(invoke: Invoke) {
+        activity.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.listFiles()?.forEach { it.delete() }
+        invoke.resolve()
     }
 
     /** A value the key can no longer open (the Keystore key was lost, say after a restore) counts as missing. */
