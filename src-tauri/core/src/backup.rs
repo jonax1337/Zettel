@@ -2684,6 +2684,24 @@ mod tests {
     }
 
     #[test]
+    fn the_weekday_slots_are_the_names_the_app_gives_its_automatic_backups() {
+        let source = include_str!("../../../src/lib/utils/auto-backup.ts");
+        let slugs = source
+            .lines()
+            .find_map(|line| line.strip_prefix("const WEEKDAY_SLUGS = ["))
+            .and_then(|rest| rest.split_once(']'))
+            .map(|(list, _)| list)
+            .expect("WEEKDAY_SLUGS in auto-backup.ts");
+        let names: Vec<String> = slugs
+            .split(',')
+            .map(|slug| format!("auto-{}.zip", slug.trim().trim_matches('"')))
+            .collect();
+
+        assert_eq!(names, WEEKDAY_BACKUPS);
+        assert!(source.contains("`auto-${WEEKDAY_SLUGS[date.getDay()]}.zip`"));
+    }
+
+    #[test]
     fn copying_a_backup_into_place_never_replaces_a_file() {
         let dir = TempDir::new("copy-new");
         let source = dir.path().join("backup.zip.partial");
