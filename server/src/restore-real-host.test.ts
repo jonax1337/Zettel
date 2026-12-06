@@ -9,7 +9,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decode, encode } from "$lib/core/codec";
@@ -153,6 +153,28 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
     const { name } = (await client.admin("POST", "/api/backups")).body.backup;
 
     expect(readFileSync(join(serverBackups(), name)).includes("geheim.txt")).toBe(false);
+  });
+
+  it("takes a connected app's safety backup in documents/Backups, or none at all", async () => {
+    // The Gefahrenbereich of the app takes it before it deletes anything (src/routes/settings/danger-run.ts).
+    const { token } = await client.pairDevice("desktop");
+    const safetyBackup = async () => {
+      const call = { module: "utils/backup", name: "writeSafetyBackup", args: encode(["pre-wipe"]) };
+      return (await client.call("POST", "/api/core/calls", { token, body: { version, calls: [call] } })).body.results[0];
+    };
+
+    const taken = await safetyBackup();
+    const path = resolve(decode<string>(taken.value));
+    expect([dirname(path), basename(path)]).toEqual([resolve(serverBackups()), expect.stringMatching(/^pre-wipe-.+\.zip$/)]);
+    expect(readFileSync(path).subarray(0, 2).toString()).toBe("PK");
+
+    // A file where the folder belongs: the server cannot create it.
+    rmSync(serverBackups(), { recursive: true });
+    writeFileSync(serverBackups(), "kein Ordner");
+    const refused = await safetyBackup();
+
+    expect(refused).toMatchObject({ ok: false, message: expect.stringContaining("Backup-Ordner") });
+    expect(existsSync(join(serverData(), "state", "Backups"))).toBe(false);
   });
 
   it("restores a backup of another machine, encrypted: its rows point at the files restored here", async () => {

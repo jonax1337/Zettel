@@ -238,10 +238,18 @@ pub fn auto_backup_target(ctx: &Context, filename: &str) -> Result<String, Strin
     // erreichbar ist (OneDrive offline, Known-Folder leer, OS error 2 …),
     // fallback in den App-Data-Dir — der existiert immer (App läuft ja daraus).
     let preferred = ctx.documents_root().map(|d| d.join(BACKUPS_DIR));
-    if let Ok(dir) = preferred {
-        if fs::create_dir_all(&dir).is_ok() {
-            return Ok(path_string(&dir.join(filename)));
-        }
+    let unavailable = match preferred {
+        Ok(dir) => match fs::create_dir_all(&dir) {
+            Ok(()) => return Ok(path_string(&dir.join(filename))),
+            Err(e) => format!("{}: {e}", dir.display()),
+        },
+        Err(e) => e,
+    };
+    // The server keeps and lists its backups in its documents folder only; its data dir is state/.
+    if let Documents::Fixed(_) = ctx.documents {
+        return Err(format!(
+            "Der Backup-Ordner lässt sich nicht anlegen ({unavailable})."
+        ));
     }
     let fallback = ctx.data_dir.join(BACKUPS_DIR);
     fs::create_dir_all(&fallback).map_err(|e| e.to_string())?;

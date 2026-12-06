@@ -499,3 +499,30 @@ fn a_backup_of_the_desktop_app_carries_a_pdf_it_references_outside_its_documents
         ]
     );
 }
+
+#[test]
+fn the_server_puts_its_backups_into_its_documents_folder_or_nowhere() {
+    let dir = TempDir::new("portable-server-backups-folder");
+    let server = Machine::server(dir.path());
+    // A file where the folder belongs: the server cannot create it.
+    write_file(&server.document(&[BACKUPS_DIR]), b"kein Ordner");
+
+    let err = auto_backup_target(&server.ctx, "pre-wipe.zip").unwrap_err();
+
+    assert!(err.contains("Backup-Ordner"), "{err}");
+    assert!(!server.ctx.data_dir.join(BACKUPS_DIR).exists());
+}
+
+#[test]
+fn the_desktop_app_falls_back_to_its_data_folder_when_its_backups_folder_cannot_be_made() {
+    let dir = TempDir::new("portable-desktop-backups-folder");
+    let desktop = Machine::desktop(dir.path());
+    write_file(&desktop.document(&[BACKUPS_DIR]), b"kein Ordner");
+
+    let target = auto_backup_target(&desktop.ctx, "pre-wipe.zip").unwrap();
+
+    assert_eq!(
+        PathBuf::from(target),
+        desktop.ctx.data_dir.join(BACKUPS_DIR).join("pre-wipe.zip")
+    );
+}
