@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { request } from "node:http";
+import { IncomingMessage, request } from "node:http";
+import { Socket } from "node:net";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { addDaysUnix, nowUnix, startOfDayUnix, toIsoDate } from "$lib/utils/date";
-import { MAX_DESCRIPTION_LENGTH, MAX_RECEIPT_BYTES } from "./mobile-write";
+import { drain, MAX_DESCRIPTION_LENGTH, MAX_RECEIPT_BYTES, receiveFile } from "./mobile-write";
 import { LOOPBACK } from "./server";
 import { useServerWithPhone } from "./testing/server-fixture";
 
@@ -232,6 +234,22 @@ describe("receipts", () => {
   it("refuses an opId that is not one", async () => {
     expect((await upload(JPEG, "opId=..%2F..%2Fx")).status).toBe(400);
     expect((await upload(JPEG, "capturedAt=1")).status).toBe(400);
+  });
+});
+
+describe("a receipt body", () => {
+  it("ends reading when the phone broke off before the server got to it, so the opId is freed", async () => {
+    const req = new IncomingMessage(new Socket());
+    req.destroy();
+
+    await expect(receiveFile(req, join(state.dataDir, "never"))).rejects.toThrow("aborted");
+    expect(await drain(req)).toBe(false);
+  });
+
+  it("is drained only up to the limit", async () => {
+    const body = Readable.from([Buffer.alloc(MAX_RECEIPT_BYTES), Buffer.alloc(1)]) as unknown as IncomingMessage;
+
+    expect(await drain(body)).toBe(false);
   });
 });
 

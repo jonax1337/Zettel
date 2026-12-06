@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  // Outlives the page: leaving it while a receipt is handed over must not free the camera, whose
+  // next photo the handover's tidying would remove.
+  let preparing = $state(false);
+</script>
+
 <script lang="ts">
   import Camera from "$lib/brand-icons/Camera.svelte";
   import FileUp from "$lib/brand-icons/FileUp.svelte";
@@ -21,7 +27,6 @@
 
   let camera: HTMLInputElement;
   let picker: HTMLInputElement;
-  let preparing = $state(false);
   let error = $state<string | null>(null);
   let cameraClosed = $state(false);
   let confirmOpen = $state(false);

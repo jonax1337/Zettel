@@ -2,6 +2,7 @@
 //! sent them. The webview hands a photo or file over in pieces, Base64 in JSON (Android passes every
 //! IPC argument as JSON, where raw bytes would become a number per byte), and then queues it.
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_zettel_device::DeviceExt;
 
@@ -24,6 +26,8 @@ const PART: &str = "part";
 pub const MAX_RECEIPT_BYTES: u64 = 25 * 1024 * 1024;
 /// What the server recognises as a receipt, by the extension the webview names.
 const EXTENSIONS: [&str; 7] = ["jpg", "png", "webp", "heic", "tif", "pdf", "xml"];
+/// One piece as Base64; the webview sends 3 MB pieces, 4 MB as Base64.
+const MAX_PIECE_CHARS: usize = 8 * 1024 * 1024;
 /// A part this old belongs to a capture the app did not finish.
 const STALE_PART: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -73,6 +77,11 @@ fn file_of(dir: &Path, op_id: &str, receipt: &Receipt) -> PathBuf {
     dir.join(format!("{op_id}.{}", receipt.ext))
 }
 
+/// The pairing generation (`Outbox::generation`) each handed-over part began under: a part begun
+/// before an unpairing is not queued for the server paired since.
+#[derive(Default)]
+pub struct ReceiptParts(Mutex<HashMap<String, u64>>);
+
 fn part_of(dir: &Path, op_id: &str) -> PathBuf {
     dir.join(format!("{op_id}.{PART}"))
 }
@@ -80,13 +89,24 @@ fn part_of(dir: &Path, op_id: &str) -> PathBuf {
 /// Writes one piece at `offset`. A piece sent again after an error replaces itself and what came
 /// after it; a gap is refused.
 #[tauri::command]
-pub fn append_receipt_part<R: Runtime>(
+pub async fn append_receipt_part<R: Runtime>(
     app: AppHandle<R>,
+    outbox: State<'_, Outbox>,
+    parts: State<'_, ReceiptParts>,
     op_id: String,
     offset: u64,
     data: String,
 ) -> Result<(), AppError> {
     outbox::check_op_id(&op_id)?;
+    if data.len() > MAX_PIECE_CHARS {
+        return Err(too_large());
+    }
+    if offset == 0 {
+        let generation = outbox.generation().await;
+        parts.0.lock().await.insert(op_id.clone(), generation);
+    } else if !parts.0.lock().await.contains_key(&op_id) {
+        return Err(incomplete());
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|_| incomplete())?;
@@ -119,6 +139,7 @@ fn write_part(path: &Path, offset: u64, bytes: &[u8]) -> Result<(), AppError> {
 pub async fn queue_receipt<R: Runtime>(
     app: AppHandle<R>,
     outbox: State<'_, Outbox>,
+    parts: State<'_, ReceiptParts>,
     op_id: String,
     receipt: Receipt,
 ) -> Result<Op, AppError> {
@@ -130,7 +151,12 @@ pub async fn queue_receipt<R: Runtime>(
         },
         files::now(),
     )?;
-    let generation = outbox.generation().await;
+    let generation = parts
+        .0
+        .lock()
+        .await
+        .remove(&op.op_id)
+        .ok_or_else(incomplete)?;
     connection::require(&app).await?;
     let dir = dir(&app)?;
     let queued = outbox

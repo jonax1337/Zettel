@@ -181,11 +181,13 @@ const tooLarge = (headers?: Record<string, string>) =>
  * while streaming is read to its end and dropped, so that the client, still sending, gets the 413
  * instead of a reset connection.
  */
-function receiveFile(req: IncomingMessage, file: string): Promise<{ head: Buffer; size: number }> {
+export function receiveFile(req: IncomingMessage, file: string): Promise<{ head: Buffer; size: number }> {
   if (Number(req.headers["content-length"] ?? 0) > MAX_RECEIPT_BYTES) {
     req.pause();
     return Promise.reject(tooLarge({ connection: "close" }));
   }
+  // Broken off while the server looked the opId up: no further event would come.
+  if (req.destroyed) return Promise.reject(new Error("aborted"));
   return new Promise((resolve, reject) => {
     const out = createWriteStream(file);
     let size = 0;
@@ -212,16 +214,28 @@ function receiveFile(req: IncomingMessage, file: string): Promise<{ head: Buffer
     req.once("end", () => (size > MAX_RECEIPT_BYTES ? reject(tooLarge()) : out.end(() => resolve({ head, size }))));
     // Also a phone that loses its connection mid-upload (Node reports "aborted"); the opId is freed.
     req.once("error", fail);
+    req.once("close", () => {
+      if (!req.complete) fail(new Error("aborted"));
+    });
     out.once("error", fail);
   });
 }
 
-/** Reads a body to its end and drops it. */
-function drain(req: IncomingMessage): Promise<void> {
+/** Reads a body to its end and drops it; false when the client broke off or it exceeds MAX_RECEIPT_BYTES. */
+export function drain(req: IncomingMessage): Promise<boolean> {
+  if (req.destroyed) return Promise.resolve(false);
   return new Promise((resolve) => {
-    req.once("end", resolve);
-    req.once("error", () => resolve());
-    req.resume();
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_RECEIPT_BYTES) {
+        req.pause();
+        resolve(false);
+      }
+    });
+    req.once("end", () => resolve(true));
+    req.once("close", () => resolve(req.complete));
+    req.once("error", () => resolve(false));
   });
 }
 
@@ -247,12 +261,10 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
   try {
     const stored = await core.read(() => findClientOp(opId));
     if (stored) {
-      // A body announced as too large is not read (the connection closes). Any other is read to its
-      // end first: a phone still sending would see its connection reset instead of the answer, and
-      // send the receipt again and again.
-      if (Number(req.headers["content-length"] ?? 0) > MAX_RECEIPT_BYTES) return { ...repeated(stored, op), headers: { connection: "close" } };
-      await drain(req);
-      return repeated(stored, op);
+      // Read to its end first: a phone still sending would see its connection reset instead of the
+      // answer, and send the receipt again and again. A body too large is not read (the connection closes).
+      const read = Number(req.headers["content-length"] ?? 0) <= MAX_RECEIPT_BYTES && (await drain(req));
+      return read ? repeated(stored, op) : { ...repeated(stored, op), headers: { connection: "close" } };
     }
     mkdirSync(dir, { recursive: true });
     const received = join(dir, "upload");

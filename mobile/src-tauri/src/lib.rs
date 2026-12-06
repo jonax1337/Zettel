@@ -16,6 +16,7 @@ pub fn run() {
         .plugin(tauri_plugin_zettel_device::init())
         .manage(reads::Readings::default())
         .manage(outbox::Outbox::default())
+        .manage(receipts::ReceiptParts::default())
         .manage(timer::TimerLock::default());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());

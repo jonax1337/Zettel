@@ -338,6 +338,9 @@ fn put(ops: &mut Vec<Op>, op: Op) -> Result<Op, AppError> {
         return Ok(op);
     };
     if present.operation != op.operation {
+        if present.operation.is_receipt() != op.operation.is_receipt() {
+            return Err(invalid(NOT_AN_ENTRY));
+        }
         if !present.changeable() {
             return Err(invalid(NOT_CHANGEABLE));
         }
@@ -365,6 +368,9 @@ pub async fn requeue_entry<R: Runtime>(
     outbox
         .change(&app, |ops| {
             let op = find(ops, &op_id)?;
+            if op.operation.is_receipt() {
+                return Err(invalid(NOT_AN_ENTRY));
+            }
             if !op.changeable() {
                 return Err(invalid(NOT_CHANGEABLE));
             }
@@ -441,6 +447,7 @@ pub(crate) fn check_op_id(op_id: &str) -> Result<(), AppError> {
 }
 
 const NOT_CHANGEABLE: &str = "Dieser Eintrag ging schon an den Server und wird erst zu Ende gesendet. Danach lässt er sich unter Heute ändern.";
+const NOT_AN_ENTRY: &str = "Dieser Vorgang ist kein Zeiteintrag.";
 
 fn find<'a>(ops: &'a mut [Op], op_id: &str) -> Result<&'a mut Op, AppError> {
     ops.iter_mut()
@@ -468,7 +475,9 @@ pub async fn send_outbox<R: Runtime>(
     let receipts_dir = receipts::dir(&app)?;
     outbox
         .change_within(&app, generation, |ops| {
-            receipts::sweep(&receipts_dir, ops, SystemTime::now()).map_err(storage_error)
+            // Tidying only: should it fail, the next run tries again, and nothing waits for it.
+            let _ = receipts::sweep(&receipts_dir, ops, SystemTime::now());
+            Ok(())
         })
         .await?;
     let mut report = SendReport::default();
@@ -633,6 +642,28 @@ mod tests {
             ended_at: None,
             description: "Startseite".into(),
         }
+    }
+
+    #[test]
+    fn a_receipt_does_not_turn_into_an_entry() {
+        let receipt = Op::new(
+            "same".into(),
+            Operation::ReceiptUpload {
+                receipt: Receipt {
+                    ext: "jpg".into(),
+                    size: 1,
+                    captured_at: 1,
+                },
+            },
+            1,
+        )
+        .unwrap();
+        let mut ops = vec![receipt.clone()];
+
+        let entry = Op::new("same".into(), Operation::TimeCreate { entry: entry() }, 1).unwrap();
+
+        assert!(put(&mut ops, entry).is_err());
+        assert_eq!(ops, vec![receipt]);
     }
 
     #[test]
