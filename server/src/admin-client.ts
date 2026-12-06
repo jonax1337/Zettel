@@ -26,7 +26,7 @@ function connectionError(e: NodeJS.ErrnoException, port: number): Error {
  * default): a restore or backup of a large data set can take longer, and an admin told the server does
  * not answer would restart one that is still at work.
  */
-function adminRequest<T>(stateDir: string, method: string, path: string, body?: object): Promise<T> {
+async function adminRequest<T>(stateDir: string, method: string, path: string, body?: object): Promise<T> {
   const access = readAdminAccess(stateDir);
   return new Promise((resolveReply, reject) => {
     const req = request(
