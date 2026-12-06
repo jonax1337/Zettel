@@ -57,7 +57,7 @@ export const isPathLikeField = (name: string): boolean => {
 export type HostFolders = { documents: string; uploads: string; cache: string };
 type Root = { given: string; real: string };
 
-let connected: { process: HostProcess; own: Root[]; remote: Root[]; backups: Root[] } | null = null;
+let connected: { process: HostProcess; own: Root[]; remote: Root[]; backups: string } | null = null;
 const remoteCall = new AsyncLocalStorage<true>();
 
 /** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
@@ -93,7 +93,7 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     return;
   }
   const [documents, uploads, cache] = [folders.documents, folders.uploads, folders.cache].map(root);
-  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], backups: [root(join(folders.documents, BACKUPS_DIR))] };
+  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], backups: join(folders.documents, BACKUPS_DIR) };
 }
 
 const below = (parent: string, path: string) => {
@@ -206,6 +206,24 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
   return rest;
 }
 
+const isAtOrBelowOne = (parent: string, path: string) => relative(parent, path) === "" || below(parent, path);
+
+/**
+ * Whether `path` is one of `roots` or lies below one, decided on the resolved text and on the real
+ * path: a link or junction from elsewhere into a root, another spelling (case, a trailing separator,
+ * `..`) and a file not yet there (through its nearest existing ancestor) all count. What cannot be
+ * resolved counts as inside: this check lets nothing through that it cannot place.
+ */
+export function isAtOrBelow(path: string, roots: Root[]): boolean {
+  const resolved = resolve(path);
+  try {
+    const real = realPath(resolved);
+    return roots.some((r) => isAtOrBelowOne(r.given, resolved) || isAtOrBelowOne(r.real, resolved) || isAtOrBelowOne(r.real, real));
+  } catch {
+    return true;
+  }
+}
+
 /**
  * The arguments of a host command as `zettel-host` may get them: optional paths left out when they
  * lie outside, every argument classified and checked, the document of a sidecar command cleaned.
@@ -230,7 +248,7 @@ export function checkedArguments(command: string, args: Record<string, unknown>,
  * left out, as one outside the data set is; any other path there is refused. Throws the refusal's message.
  */
 export function keptOutOfBackups(command: string, args: Record<string, unknown>, backups: Root[]): Record<string, unknown> {
-  const inBackups = (value: unknown): value is string => typeof value === "string" && isInside(value, backups);
+  const inBackups = (value: unknown): value is string => typeof value === "string" && isAtOrBelow(value, backups);
   const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command] === name && (name === "sourceZip" || !existsSync(path));
   const refusal = (path: string) => `Im Backup-Ordner des Servers darf ein Gerät nur neue Backups anlegen: ${path}`;
   const kept = { ...args };
@@ -262,7 +280,8 @@ export const host: typeof desktopHost = {
     const remote = remoteCall.getStore() === true;
     try {
       const checked = checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, remote ? connected.remote : connected.own);
-      return connected.process.call(command, remote ? keptOutOfBackups(command, checked, connected.backups) : checked) as never;
+      // Resolved per call: the folder may appear (or be replaced) after the server started.
+      return connected.process.call(command, remote ? keptOutOfBackups(command, checked, rootsOf(connected.backups)) : checked) as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

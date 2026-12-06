@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,7 @@ import {
   HOST_WRITING_DOCUMENT_COMMANDS,
   asRemoteCall,
   host,
+  isAtOrBelow,
   isPathLikeField,
   isWin32Ambiguous,
   refusedArgument,
@@ -283,6 +284,29 @@ describe("isPathLikeField", () => {
   });
 });
 
+describe("isAtOrBelow, for checks that refuse", () => {
+  it("counts the root itself, what lies below it and what is still to be written there", () => {
+    const backups = rootsOf(join(documents, "Backups"));
+
+    expect([join(documents, "Backups"), join(documents, "Backups", "a.zip"), join(documents, "Backups", "neu", "b.zip")].map((path) => isAtOrBelow(path, backups))).toEqual([true, true, true]);
+    expect([documents, join(documents, "Backups-alt", "a.zip"), join(documents, "Rechnungen", "RE-1.pdf")].map((path) => isAtOrBelow(path, backups))).toEqual([false, false, false]);
+  });
+
+  it("follows a link into the root, also for a file not yet there", () => {
+    mkdirSync(join(documents, "Backups"));
+    symlinkSync(join(documents, "Backups"), join(documents, "Alias"), "junction");
+
+    expect(isAtOrBelow(join(documents, "Alias", "neu.zip"), rootsOf(join(documents, "Backups")))).toBe(true);
+  });
+
+  it("counts a link whose target is not there yet as inside: a write would follow it", () => {
+    mkdirSync(join(documents, "Backups"));
+    symlinkSync(join(documents, "Backups", "neu"), join(documents, "Rechnungen", "Link"), "junction");
+
+    expect(isAtOrBelow(join(documents, "Rechnungen", "Link"), rootsOf(join(documents, "Backups")))).toBe(true);
+  });
+});
+
 describe("host.call on the server", () => {
   const forwarded = vi.fn(async (_command: string, _payload: object) => ({ success: true }));
 
@@ -356,6 +380,32 @@ describe("host.call on the server", () => {
         ["archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: null }],
         ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }],
       ]);
+    });
+
+    const bundleTo = (targetZip: string) => () =>
+      host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip, invoiceCount: null, dbSchemaVersion: 1, password: null });
+
+    it("is not reached through a link into it either", async () => {
+      const alias = join(documents, "Alias");
+      symlinkSync(backups(), alias, "junction");
+      const throughAlias = join(alias, "pre-restore-2026-12-07_12-00-00.zip");
+
+      await expect(asRemoteCall(bundleTo(throughAlias))).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: throughAlias, previous: null }))).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("is not reached in another spelling where the file system ignores case", async (context) => {
+      if (!existsSync(join(documents, "BACKUPS"))) context.skip();
+
+      await expect(asRemoteCall(bundleTo(join(documents, "backups", "pre-restore-2026-12-07_12-00-00.zip")))).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("is itself no target of a device", async () => {
+      await expect(asRemoteCall(bundleTo(backups()))).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: backups(), previous: null }))).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
     });
 
     it("stays the server's own for its own calls", async () => {
