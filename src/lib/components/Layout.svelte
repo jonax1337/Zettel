@@ -86,11 +86,14 @@
   /** Sends ELSTER accepted whose filing a lost link or a closed app left unrecorded. */
   async function recordAcceptedSends() {
     try {
-      const { recorded, failed } = await recordPendingEricFilings();
+      const { recorded, failed, unreadable } = await recordPendingEricFilings();
       if (recorded > 0) {
         toast.success(recorded === 1 ? "Abgabe an ELSTER nachträglich vermerkt" : `${recorded} Abgaben an ELSTER nachträglich vermerkt`);
       }
       if (failed.length > 0) toast.error("Abgabe an ELSTER nicht vermerkt", errorMessage(failed[0].error));
+      if (unreadable.length > 0) {
+        toast.warning("Festgehaltene Abgabe an ELSTER nicht lesbar", `${unreadable[0].folder}: ${unreadable[0].error}`);
+      }
     } catch (e) {
       console.error("Recording accepted ELSTER sends failed", e);
       toast.error("Abgabe an ELSTER nicht vermerkt", errorMessage(e));

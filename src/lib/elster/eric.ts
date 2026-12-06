@@ -68,6 +68,12 @@ export type PendingEricFiling = {
   protocolPath: string | null;
 };
 
+/** A send Rust kept but cannot read: its folder and why, so the user can check it in Mein ELSTER. */
+export type UnreadableEricFiling = { folder: string; error: string };
+
+/** The sends Rust keeps: those it can read, and the folders of those it cannot. */
+export type KeptEricFilings = { filings: PendingEricFiling[]; unreadable: UnreadableEricFiling[] };
+
 /**
  * Whether a round may record a kept send now (`pending::claim`): `held` while another round records it (another window
  * or another Zettel on this computer), `gone` once it was forgotten because its filing is recorded.

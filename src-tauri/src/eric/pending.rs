@@ -140,26 +140,58 @@ fn write_synced(path: &Path, content: &[u8]) -> Result<(), String> {
     file.sync_all().map_err(|e| e.to_string())
 }
 
-/// The sends kept in `dir`, in no particular order.
-pub fn list(dir: &Path) -> Result<Vec<PendingFiling>, String> {
+/// What `list` found: the sends it could read, and the folders it could not.
+#[derive(Serialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Kept {
+    pub filings: Vec<PendingFiling>,
+    pub unreadable: Vec<Unreadable>,
+}
+
+/// A send whose `filing.json` cannot be read: named, so the user can check it in Mein ELSTER, while
+/// every other send is recorded as usual.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Unreadable {
+    folder: String,
+    error: String,
+}
+
+/// The sends kept in `dir`, in no particular order. One that cannot be read is named and does not
+/// keep the others from being recorded.
+pub fn list(dir: &Path) -> Result<Kept, String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Kept::default()),
         Err(e) => return Err(e.to_string()),
     };
-    let mut kept = Vec::new();
+    let mut kept = Kept::default();
     for entry in entries {
-        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let name = match entry {
+            Ok(entry) => entry.file_name(),
+            Err(e) => {
+                kept.unreadable.push(unreadable(dir, e.to_string()));
+                continue;
+            }
+        };
         let Some(id) = name.to_str().filter(|name| is_id(name)) else {
             continue;
         };
-        match read_entry(dir, id)? {
-            Some(stored) => kept.push(pending(dir, id.to_owned(), stored)),
+        match read_entry(dir, id) {
+            Ok(Some(stored)) => kept.filings.push(pending(dir, id.to_owned(), stored)),
             // Forgotten, but its folder could not go (a viewer holds the protocol open): try again.
-            None => remove_folder(&dir.join(id)),
+            Ok(None) => remove_folder(&dir.join(id)),
+            Err(e) => kept.unreadable.push(unreadable(&dir.join(id), e)),
         }
     }
     Ok(kept)
+}
+
+fn unreadable(folder: &Path, error: String) -> Unreadable {
+    Unreadable {
+        folder: folder.to_string_lossy().into_owned(),
+        error,
+    }
 }
 
 /// The send in the folder `id`; `None` once it was forgotten.
@@ -347,8 +379,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(list(dir.path()).unwrap(), vec![kept]);
-        let [listed] = &list(dir.path()).unwrap()[..] else {
+        assert_eq!(list(dir.path()).unwrap().filings, vec![kept]);
+        let [listed] = &list(dir.path()).unwrap().filings[..] else {
             panic!("one send")
         };
         let id = listed.id.as_deref().unwrap();
@@ -414,7 +446,7 @@ mod tests {
         forget(dir.path(), &id).unwrap();
         forget(dir.path(), &id).unwrap();
 
-        assert_eq!(list(dir.path()).unwrap(), vec![]);
+        assert_eq!(list(dir.path()).unwrap().filings, vec![]);
         assert_eq!(protocol_of(dir.path(), &id).unwrap_err(), UNKNOWN_ID);
     }
 
@@ -426,7 +458,7 @@ mod tests {
         // What a removal that stopped after `filing.json` leaves.
         fs::remove_file(folder.join(FILING_FILE)).unwrap();
 
-        assert_eq!(list(dir.path()).unwrap(), vec![]);
+        assert_eq!(list(dir.path()).unwrap().filings, vec![]);
         assert!(!folder.exists());
         forget(dir.path(), kept.id.as_deref().unwrap()).unwrap();
     }
@@ -446,7 +478,7 @@ mod tests {
             assert_eq!(protocol_of(&inside, id).unwrap_err(), UNKNOWN_ID, "{id}");
         }
         assert!(elsewhere.join(FILING_FILE).is_file());
-        assert_eq!(list(&inside).unwrap().len(), 1);
+        assert_eq!(list(&inside).unwrap().filings.len(), 1);
     }
 
     #[test]
@@ -457,7 +489,7 @@ mod tests {
         fs::create_dir_all(&unfinished).unwrap();
         fs::write(dir.path().join("notiz.txt"), "x").unwrap();
 
-        assert_eq!(list(dir.path()).unwrap(), vec![kept]);
+        assert_eq!(list(dir.path()).unwrap().filings, vec![kept]);
     }
 
     #[test]
@@ -472,7 +504,7 @@ mod tests {
         assert_eq!(claim(dir.path(), id), Ok(Claim::Claimed));
 
         // A claimed send is listed as before, and forgetting it removes the claim with it.
-        assert_eq!(list(dir.path()).unwrap(), vec![kept]);
+        assert_eq!(list(dir.path()).unwrap().filings, vec![kept]);
         forget(dir.path(), id).unwrap();
         assert_eq!(claim(dir.path(), id), Ok(Claim::Gone));
         assert!(!dir.path().join(id).exists());
@@ -507,10 +539,39 @@ mod tests {
     }
 
     #[test]
+    fn a_send_that_cannot_be_read_is_named_and_the_others_are_listed() {
+        let dir = TempDir::new("eric-pending-corrupt");
+        let kept = keep(dir.path(), &sent("x"), &receipt(None)).unwrap();
+        let corrupt = dir.path().join(new_id());
+        fs::create_dir_all(&corrupt).unwrap();
+        fs::write(corrupt.join(FILING_FILE), "{ abgeschnitten").unwrap();
+
+        let listed = list(dir.path()).unwrap();
+
+        assert_eq!(listed.filings, vec![kept]);
+        let [unreadable] = &listed.unreadable[..] else {
+            panic!("one unreadable send: {listed:?}")
+        };
+        assert_eq!(unreadable.folder, corrupt.to_string_lossy());
+        assert!(
+            unreadable.error.contains(FILING_FILE),
+            "{}",
+            unreadable.error
+        );
+        assert!(
+            corrupt.join(FILING_FILE).is_file(),
+            "an unreadable send stays"
+        );
+    }
+
+    #[test]
     fn nothing_kept_yet_is_an_empty_list() {
         let dir = TempDir::new("eric-pending-none");
 
-        assert_eq!(list(&dir.path().join("eric-pending")).unwrap(), vec![]);
+        assert_eq!(
+            list(&dir.path().join("eric-pending")).unwrap().filings,
+            vec![]
+        );
     }
 
     #[test]

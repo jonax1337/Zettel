@@ -14,7 +14,7 @@ import { recordEricFiling } from "$lib/db/eric-filings";
 import { device } from "$lib/device/commands";
 import { dataSetKey } from "$lib/device/data-set";
 import { linkUsable } from "$lib/device/upload";
-import type { PendingEricFiling } from "./eric";
+import type { PendingEricFiling, UnreadableEricFiling } from "./eric";
 
 /**
  * Connected, a send waits for a usable link and fails with the reason without one (plan 5.9): what ELSTER
@@ -25,14 +25,20 @@ export async function requireLinkForSending(): Promise<void> {
 }
 
 /**
- * The accepted sends whose filing is not recorded yet: those of the open data set, and those of another one (a
- * tenant, the sandbox, a server this app was paired with before), which are recorded only where they belong.
+ * The accepted sends whose filing is not recorded yet: those of the open data set, those of another one (a tenant,
+ * the sandbox, a server this app was paired with before), which are recorded only where they belong, and those Rust
+ * cannot read.
  */
-export async function pendingEricFilings(): Promise<{ mine: PendingEricFiling[]; elsewhere: PendingEricFiling[] }> {
-  const [dataSet, pending] = await Promise.all([dataSetKey(), device.call("eric_pending_filings")]);
+export async function pendingEricFilings(): Promise<{
+  mine: PendingEricFiling[];
+  elsewhere: PendingEricFiling[];
+  unreadable: UnreadableEricFiling[];
+}> {
+  const [dataSet, { filings, unreadable }] = await Promise.all([dataSetKey(), device.call("eric_pending_filings")]);
   return {
-    mine: pending.filter((filing) => filing.dataSet === dataSet),
-    elsewhere: pending.filter((filing) => filing.dataSet !== dataSet),
+    mine: filings.filter((filing) => filing.dataSet === dataSet),
+    elsewhere: filings.filter((filing) => filing.dataSet !== dataSet),
+    unreadable,
   };
 }
 
@@ -77,13 +83,14 @@ async function protocolSource(pending: PendingEricFiling): Promise<string | null
 }
 
 /**
- * How a round of recording ended: how many filings it recorded, the sends it could not record with the reason, and
- * the sends of another data set, which it left alone.
+ * How a round of recording ended: how many filings it recorded, the sends it could not record with the reason, the
+ * sends of another data set, which it left alone, and the sends Rust could not read.
  */
 export type PendingOutcome = {
   recorded: number;
   failed: { pending: PendingEricFiling; error: unknown }[];
   elsewhere: PendingEricFiling[];
+  unreadable: UnreadableEricFiling[];
 };
 
 let running: Promise<PendingOutcome> | null = null;
@@ -98,8 +105,8 @@ export function recordPendingEricFilings(): Promise<PendingOutcome> {
 }
 
 async function recordAll(): Promise<PendingOutcome> {
-  const { mine, elsewhere } = await pendingEricFilings();
-  const outcome: PendingOutcome = { recorded: 0, failed: [], elsewhere };
+  const { mine, elsewhere, unreadable } = await pendingEricFilings();
+  const outcome: PendingOutcome = { recorded: 0, failed: [], elsewhere, unreadable };
   for (const pending of mine) {
     try {
       if (await recordPendingEricFiling(pending)) outcome.recorded++;

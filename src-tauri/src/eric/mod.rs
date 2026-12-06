@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 use crate::core_server::CoreServer;
 use crate::core_upload::{send_file, UploadPurpose, UploadedFile};
 use document::{accepted, elster_document, is_digits, transfer_ticket, Submission, TEST_MARKER};
-use pending::{Claim, PendingFiling, Receipt, Sent};
+use pending::{Claim, Kept, PendingFiling, Receipt, Sent};
 
 /// The Hersteller-ID of the official builds, from the build environment.
 const MANUFACTURER_ID: Option<&str> = option_env!("ERIC_HERSTELLER_ID");
@@ -305,7 +305,7 @@ pub async fn eric_send(
 
 /// The sends ELSTER accepted whose filing is not recorded yet, of every data set.
 #[tauri::command]
-pub fn eric_pending_filings(app: AppHandle) -> Result<Vec<PendingFiling>, String> {
+pub fn eric_pending_filings(app: AppHandle) -> Result<Kept, String> {
     pending::list(&pending_dir(&app)?)
 }
 
@@ -627,7 +627,7 @@ mod tests {
             no_text,
         );
 
-        let kept = pending::list(dir.path()).unwrap();
+        let kept = pending::list(dir.path()).unwrap().filings;
         assert_eq!(filed.pending.as_ref(), kept.first());
         let json = serde_json::to_value(&kept[0]).unwrap();
         assert_eq!(json["transferTicket"], "t1");
@@ -653,7 +653,7 @@ mod tests {
             || "Druck fehlgeschlagen".to_owned(),
         );
 
-        assert_eq!(pending::list(dir.path()).unwrap().len(), 1);
+        assert_eq!(pending::list(dir.path()).unwrap().filings.len(), 1);
         assert_eq!(
             filed.protocol_error.as_deref(),
             Some("ERiC hat kein Übermittlungsprotokoll erzeugt: Druck fehlgeschlagen")
@@ -695,7 +695,7 @@ mod tests {
                     && filed.keep_error.is_none()
             );
         }
-        assert_eq!(pending::list(dir.path()).unwrap(), vec![]);
+        assert_eq!(pending::list(dir.path()).unwrap().filings, vec![]);
     }
 
     #[test]

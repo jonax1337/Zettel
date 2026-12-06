@@ -15,7 +15,7 @@ import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { CallResult, WireCall } from "$lib/core/codec";
 import type { ConnectionState, ServerDevice, ServerInfo } from "./core-server";
 import type { EricFilingRecord } from "$lib/db/eric-filings";
-import type { EricClaim, EricResult, EricStatus, EricSubmission, PendingEricFiling } from "$lib/elster/eric";
+import type { EricClaim, EricResult, EricStatus, EricSubmission, KeptEricFilings } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
 import type { UpdateChannel, UpdateMetadata } from "./updater";
@@ -61,7 +61,7 @@ export type DeviceCommands = {
     },
     EricResult,
   ];
-  eric_pending_filings: [NoArgs, PendingEricFiling[]];
+  eric_pending_filings: [NoArgs, KeptEricFilings];
   eric_upload_protocol: [{ id: string }, UploadedFile];
   eric_claim_filing: [{ id: string }, EricClaim];
   eric_release_filing: [{ id: string }, void];

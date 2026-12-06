@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EricFilingRecord, EricReceipt } from "$lib/db/eric-filings";
-import type { EricClaim, PendingEricFiling } from "./eric";
+import type { EricClaim, PendingEricFiling, UnreadableEricFiling } from "./eric";
 
 const device = vi.hoisted(() => ({
   pending: [] as PendingEricFiling[],
+  unreadable: [] as UnreadableEricFiling[],
   calls: [] as [string, unknown][],
   upload: null as null | ((id: string) => Promise<{ path: string; name: string }>),
   claim: "claimed" as EricClaim,
@@ -20,7 +21,7 @@ vi.mock("$lib/device/commands", () => ({
   device: {
     call: async (command: string, args?: { id: string }) => {
       device.calls.push([command, args]);
-      if (command === "eric_pending_filings") return device.pending;
+      if (command === "eric_pending_filings") return { filings: device.pending, unreadable: device.unreadable };
       if (command === "eric_upload_protocol") return device.upload!(args!.id);
       if (command === "eric_claim_filing") return device.claim;
       if (command === "eric_release_filing" || command === "eric_forget_filing") return undefined;
@@ -68,6 +69,7 @@ const uploaded = () => device.calls.filter(([command]) => command === "eric_uplo
 
 beforeEach(() => {
   device.pending = [];
+  device.unreadable = [];
   device.calls = [];
   device.upload = null;
   device.claim = "claimed";
@@ -83,7 +85,15 @@ describe("pending ERiC filings", () => {
     device.pending = [pending("a"), pending("b", { dataSet: "sqlite:zettel-sandbox.db" })];
 
     expect((await pendingEricFilings()).mine.map((p) => p.id)).toEqual(["a"]);
-    expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [], elsewhere: [device.pending[1]] });
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [], elsewhere: [device.pending[1]], unreadable: [] });
+    expect(forgotten()).toEqual(["a"]);
+  });
+
+  it("names a send Rust cannot read and records the others", async () => {
+    device.pending = [pending("a")];
+    device.unreadable = [{ folder: "C:/Users/x/AppData/eric-pending/b", error: "filing.json: EOF while parsing" }];
+
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [], elsewhere: [], unreadable: device.unreadable });
     expect(forgotten()).toEqual(["a"]);
   });
 
@@ -158,7 +168,7 @@ describe("pending ERiC filings", () => {
     core.alreadyRecorded.add("ticket-a");
     device.pending = [pending("a")];
 
-    expect(await recordPendingEricFilings()).toEqual({ recorded: 0, failed: [], elsewhere: [] });
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 0, failed: [], elsewhere: [], unreadable: [] });
     expect(forgotten()).toEqual(["a"]);
   });
 

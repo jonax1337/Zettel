@@ -14,6 +14,7 @@
     type EricResult,
     type EricStatus,
     type PendingEricFiling,
+    type UnreadableEricFiling,
   } from "$lib/elster/eric";
   import { recordPendingEricFiling, recordPendingEricFilings, requireLinkForSending } from "$lib/elster/eric-pending";
   import { errorMessage } from "$lib/utils/error-message";
@@ -66,6 +67,8 @@
   let earlier = $state<string | null>(null);
   /** Accepted sends of another data set: recorded only there, named here so they can be recorded by hand. */
   let elsewhere = $state<PendingEricFiling[]>([]);
+  /** Sends Rust kept but cannot read: named so the user can check them in Mein ELSTER. */
+  let unreadable = $state<UnreadableEricFiling[]>([]);
 
   $effect(() => {
     if (!open) {
@@ -86,6 +89,7 @@
       const outcome = await recordPendingEricFilings();
       const { recorded, failed } = outcome;
       elsewhere = outcome.elsewhere;
+      unreadable = outcome.unreadable;
       earlier = failed.length === 0 ? null : earlierNotice(failed[0].pending, failed[0].error);
       if (recorded > 0) onSent();
     } catch (e) {
@@ -215,6 +219,13 @@
         ELSTER hat {elsewhere.length === 1 ? "eine Abgabe" : `${elsewhere.length} Abgaben`} aus einem anderen Datenbestand angenommen, die
         Zettel erst vermerkt, wenn dieser wieder geöffnet ist ({elsewhere.map((p) => `Transferticket ${p.transferTicket}, Datenbestand ${p.dataSet}`).join("; ")}).
         Gibt es ihn nicht mehr, vermerke die Abgabe von Hand.
+      </Notice>
+    {/if}
+    {#if unreadable.length > 0}
+      <Notice tone="warn">
+        Zettel kann {unreadable.length === 1 ? "eine festgehaltene Abgabe" : `${unreadable.length} festgehaltene Abgaben`} nicht lesen
+        ({unreadable.map((u) => `${u.folder}: ${u.error}`).join("; ")}). Sieh in Mein ELSTER nach, ob sie angenommen wurde, und
+        vermerke sie dann von Hand.
       </Notice>
     {/if}
     <Field label="Zertifikatsdatei" hint="Die .pfx-Datei deines ELSTER-Kontos.">
