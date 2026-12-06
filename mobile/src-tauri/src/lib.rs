@@ -1,15 +1,20 @@
 mod connection;
 mod contact;
+mod day;
 mod error;
+mod files;
+mod outbox;
 mod pairing_link;
 mod reads;
 mod server;
+mod timer;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_zettel_device::init())
-        .manage(reads::Readings::default());
+        .manage(reads::Readings::default())
+        .manage(outbox::Outbox::default());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     builder
@@ -22,6 +27,16 @@ pub fn run() {
             reads::cached_reading,
             reads::read,
             contact::open_contact,
+            outbox::outbox,
+            outbox::queue_entry,
+            outbox::requeue_entry,
+            outbox::discard_op,
+            outbox::send_outbox,
+            outbox::apply_now,
+            timer::phone_timer,
+            timer::start_timer,
+            timer::stop_timer,
+            timer::discard_timer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Zettel");

@@ -2,14 +2,16 @@
 //! webview: the commands return what the app shows and keep the rest here.
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_zettel_device::DeviceExt;
 use url::Url;
 
 use crate::error::{AppError, ErrorCode};
+use crate::outbox::Outbox;
 use crate::pairing_link::{self, PairingTarget};
 use crate::reads;
 use crate::server::{self, Server};
+use crate::timer;
 
 const STORE_KEY: &str = "connection";
 const PHONE_ROLE: &str = "phone";
@@ -94,9 +96,15 @@ pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerSta
 }
 
 /// Forgets the pairing on this phone. The server keeps the device; it can be locked there.
+/// What waited for this server goes with the pairing: readings, the outbox and a phone timer.
 #[tauri::command]
-pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
+pub async fn unpair<R: Runtime>(
+    app: AppHandle<R>,
+    outbox: State<'_, Outbox>,
+) -> Result<(), AppError> {
     reads::forget(&app).await?;
+    outbox.clear(&app).await?;
+    timer::forget(&app)?;
     blocking(move || app.device().delete_secret(STORE_KEY)).await
 }
 
@@ -115,6 +123,13 @@ async fn pair<R: Runtime>(
     target: PairingTarget,
     device_name: &str,
 ) -> Result<ConnectionInfo, AppError> {
+    // The outbox and readings belong to the server paired now.
+    if load(app).await?.is_some() {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Dieses Telefon ist schon gekoppelt. Bitte zuerst entkoppeln.",
+        ));
+    }
     let server = Server::new(&target.server, target.fingerprint.as_deref())?;
     server::check_api_version(&server.meta(None).await?)?;
     let paired = server

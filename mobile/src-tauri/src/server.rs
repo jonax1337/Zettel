@@ -56,6 +56,12 @@ struct PairRequest<'a> {
     platform: &'a str,
 }
 
+/// `applied` or `duplicate`; either way the result is what the server holds.
+#[derive(Deserialize)]
+struct OpReply {
+    result: Value,
+}
+
 #[derive(Deserialize)]
 struct ErrorBody {
     error: ErrorDetail,
@@ -122,6 +128,17 @@ impl Server {
     pub async fn get(&self, path: &str, token: &str) -> Result<Value, AppError> {
         let request = self.client.get(self.url(path)).bearer_auth(token);
         read(request.send().await.map_err(request_error)?).await
+    }
+
+    /// Sends one operation of the outbox; the result the server applied, or applied before.
+    pub async fn post_op(&self, op: &impl Serialize, token: &str) -> Result<Value, AppError> {
+        let request = self
+            .client
+            .post(self.url("api/v1/ops"))
+            .bearer_auth(token)
+            .json(op);
+        let reply: OpReply = read(request.send().await.map_err(request_error)?).await?;
+        Ok(reply.result)
     }
 
     fn url(&self, path: &str) -> Url {
@@ -291,6 +308,15 @@ fn server_error(
         }
         (StatusCode::TOO_MANY_REQUESTS, _) => (ErrorCode::TooManyAttempts, too_many_attempts(retry_after)),
         (StatusCode::NOT_FOUND, Some(_)) => (ErrorCode::NotFound, detail.map(|d| d.message).unwrap_or_default()),
+        // Another upload of the same receipt is still running: try again later, not a refusal.
+        (StatusCode::CONFLICT, Some("IN_PROGRESS")) => (ErrorCode::Server, detail.map(|d| d.message).unwrap_or_default()),
+        (
+            StatusCode::BAD_REQUEST
+            | StatusCode::CONFLICT
+            | StatusCode::PAYLOAD_TOO_LARGE
+            | StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Some(_),
+        ) => (ErrorCode::Rejected, detail.map(|d| d.message).unwrap_or_default()),
         (_, _) => (
             ErrorCode::Server,
             detail.map_or_else(|| format!("Der Server hat mit Fehler {} geantwortet.", status.as_u16()), |d| d.message),
@@ -529,6 +555,22 @@ mod tests {
             ),
             // A 404 without the API's error body is a wrong address, not a missing record.
             (StatusCode::NOT_FOUND, None, ErrorCode::Server),
+            (
+                StatusCode::CONFLICT,
+                detail("REJECTED", "Das Projekt ist archiviert."),
+                ErrorCode::Rejected,
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                detail("BAD_REQUEST", "date muss ein Kalendertag sein."),
+                ErrorCode::Rejected,
+            ),
+            (
+                StatusCode::CONFLICT,
+                detail("IN_PROGRESS", "Wird gerade hochgeladen."),
+                ErrorCode::Server,
+            ),
+            (StatusCode::CONFLICT, None, ErrorCode::Server),
         ];
         for (status, detail, expected) in cases {
             assert_eq!(

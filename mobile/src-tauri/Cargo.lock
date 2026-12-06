@@ -5197,6 +5197,7 @@ dependencies = [
  "tauri-plugin-zettel-device",
  "tokio",
  "url",
+ "uuid",
  "webpki-roots",
 ]
 
