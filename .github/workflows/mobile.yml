@@ -9,6 +9,7 @@ on:
     branches: ['release/**', main]
     paths:
       - 'mobile/**'
+      - 'src-tauri/client/**'
       - 'src/lib/ui/**'
       - 'src/lib/brand-icons/**'
       - 'src/lib/theme.svelte.ts'

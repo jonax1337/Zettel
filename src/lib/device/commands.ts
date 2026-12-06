@@ -1,7 +1,8 @@
 /**
  * Commands that stay on the computer the app runs on, whoever holds the data: the
  * mail program, the operating system's text recognition, ERiC (certificate and PIN
- * never leave the computer), the updater, "Speichern unter", the PDF viewer.
+ * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
+ * connection to a Zettel Server (`core_calls`, its token stays in this computer's key store).
  * Local-only commands (sandbox, tenants, the CLI) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
  *
@@ -10,6 +11,7 @@
  * every registered command is either a host, a device or a local-only command.
  */
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
+import type { CallResult, WireCall } from "$lib/core/codec";
 import type { EricResult, EricStatus, EricSubmission } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
@@ -40,6 +42,7 @@ export type DeviceCommands = {
     { submission: EricSubmission; certificatePath: string; pin: string; protocolStem: string },
     EricResult,
   ];
+  core_calls: [{ calls: WireCall[] }, CallResult[]];
 };
 
 export type LocalOnlyCommands = {
@@ -74,6 +77,7 @@ export const DEVICE_COMMAND_ARGS = {
   eric_open_privacy_notice: [],
   eric_validate: ["submission"],
   eric_send: ["submission", "certificatePath", "pin", "protocolStem"],
+  core_calls: ["calls"],
 } as const satisfies ArgNames<DeviceCommands>;
 
 export const LOCAL_ONLY_COMMAND_ARGS = {

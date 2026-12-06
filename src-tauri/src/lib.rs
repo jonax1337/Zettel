@@ -5,6 +5,7 @@ use tauri_plugin_sql::{Migration, MigrationKind, PluginConfig};
 use tauri_plugin_window_state::StateFlags;
 
 mod backup;
+mod core_server;
 mod crypto;
 mod eric;
 mod exchange;
@@ -92,6 +93,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(sql_plugin())
+        .manage(core_server::CoreServer::default())
         .setup(|app| {
             reveal_main_window_after_timeout(app.handle().clone());
             fs_export::clear_pdf_previews(app.handle());
@@ -154,6 +156,7 @@ pub fn run() {
             eric::eric_open_privacy_notice,
             eric::eric_validate,
             eric::eric_send,
+            core_server::core_calls,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -2,24 +2,18 @@
 //! pairing; without a fingerprint (a server behind a reverse proxy) the certificate is checked against
 //! the public root certificates.
 
-use std::error::Error as StdError;
 use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use reqwest::{RequestBuilder, Response, StatusCode};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
-};
+use rustls::ClientConfig;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use url::Url;
+use zettel_client::tls::{self, CertificateProblem};
 
 use crate::error::{AppError, ErrorCode};
 
@@ -227,88 +221,12 @@ pub fn check_api_version(meta: &Meta) -> Result<(), AppError> {
 
 fn tls_config(fingerprint: Option<&str>) -> Result<ClientConfig, AppError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| {
-            AppError::new(
-                ErrorCode::Certificate,
-                format!("TLS ließ sich nicht einrichten: {e}"),
-            )
-        })?;
-    let config = match fingerprint {
-        Some(fingerprint) => builder
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(PinnedCertificate {
-                fingerprint: fingerprint.to_owned(),
-                provider,
-            })),
-        None => builder.with_root_certificates(RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        }),
-    };
-    Ok(config.with_no_client_auth())
-}
-
-/// Trusts exactly the certificate whose SHA-256 over the DER is the pairing's fingerprint. Name and
-/// validity period are not checked: the server's certificate is self-signed and the pin says more
-/// than either. The handshake signature still proves the server holds the certificate's key.
-#[derive(Debug)]
-struct PinnedCertificate {
-    fingerprint: String,
-    provider: Arc<CryptoProvider>,
-}
-
-impl ServerCertVerifier for PinnedCertificate {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        if hex::encode(Sha256::digest(end_entity.as_ref())) == self.fingerprint {
-            Ok(ServerCertVerified::assertion())
-        } else {
-            Err(rustls::Error::InvalidCertificate(
-                CertificateError::ApplicationVerificationFailure,
-            ))
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
+    tls::client_config(fingerprint, provider).map_err(|e| {
+        AppError::new(
+            ErrorCode::Certificate,
+            format!("TLS ließ sich nicht einrichten: {e}"),
         )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
+    })
 }
 
 async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
@@ -404,37 +322,18 @@ fn too_many_attempts(retry_after: Option<u64>) -> String {
 }
 
 fn request_error(error: reqwest::Error) -> AppError {
-    match tls_error(&error) {
-        Some(rustls::Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure)) => AppError::new(
+    match tls::certificate_problem(&error) {
+        Some(CertificateProblem::NotPinned) => AppError::new(
             ErrorCode::FingerprintMismatch,
             "Das Zertifikat des Servers passt nicht zum Fingerabdruck. Ist das die richtige Adresse? Hat der Server ein neues Zertifikat, bitte neu koppeln.",
         ),
-        Some(rustls::Error::InvalidCertificate(_)) => AppError::new(
+        Some(CertificateProblem::Untrusted) => AppError::new(
             ErrorCode::Certificate,
             "Das Zertifikat des Servers ist nicht vertrauenswürdig. Ohne Reverse-Proxy braucht die Kopplung den Fingerabdruck.",
         ),
         _ if error.is_timeout() => AppError::new(ErrorCode::Unreachable, "Der Server antwortet nicht."),
         _ => AppError::new(ErrorCode::Unreachable, "Der Server ist nicht erreichbar. Sind Telefon und Server im selben Netz?"),
     }
-}
-
-/// The TLS error behind a failed request. An `io::Error` hides the error it wraps from `source()`,
-/// so the walk looks inside it explicitly.
-fn tls_error<'a>(error: &'a (dyn StdError + 'static)) -> Option<&'a rustls::Error> {
-    let mut current = Some(error);
-    while let Some(error) = current {
-        if let Some(tls) = error.downcast_ref::<rustls::Error>() {
-            return Some(tls);
-        }
-        current = match error
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::get_ref)
-        {
-            Some(inner) => Some(inner),
-            None => error.source(),
-        };
-    }
-    None
 }
 
 #[cfg(test)]
@@ -457,7 +356,7 @@ mod tests {
     fn serve_reply(status: &'static str, headers: &'static str, body: String) -> (Url, String) {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
         let cert = certified.cert.der().clone();
-        let fingerprint = hex::encode(Sha256::digest(cert.as_ref()));
+        let fingerprint = zettel_client::tls::fingerprint(cert.as_ref());
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
             certified.signing_key.serialize_der(),
         ));

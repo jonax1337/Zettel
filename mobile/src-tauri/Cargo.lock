@@ -5181,17 +5181,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "zettel-client"
+version = "0.29.0-rc.3"
+dependencies = [
+ "hex",
+ "rustls",
+ "sha2 0.10.9",
+ "url",
+ "webpki-roots",
+]
+
+[[package]]
 name = "zettel-mobile"
 version = "0.29.0-rc.3"
 dependencies = [
  "base64 0.23.1",
- "hex",
  "rcgen",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-barcode-scanner",
@@ -5199,7 +5208,7 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
- "webpki-roots",
+ "zettel-client",
 ]
 
 [[package]]

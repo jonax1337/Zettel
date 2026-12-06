@@ -1,10 +1,11 @@
 //! What pairing needs: the server's address, the one-time code and, unless the server sits behind a
-//! reverse proxy, the SHA-256 fingerprint of its certificate. From the QR code
-//! (`zettel://pair?u=<address>&c=<code>&f=<fingerprint>`) or typed in.
+//! reverse proxy, the SHA-256 fingerprint of its certificate. From the pairing link
+//! (`zettel://pair?u=<address>&c=<code>&f=<fingerprint>`, also as QR code) or typed in. A stored
+//! pairing is checked with the same rules.
+
+use std::fmt;
 
 use url::Url;
-
-use crate::error::{AppError, ErrorCode};
 
 const CODE_ALPHABET: &str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH: usize = 8;
@@ -17,12 +18,24 @@ pub struct PairingTarget {
     pub fingerprint: Option<String>,
 }
 
-fn invalid(message: &str) -> AppError {
-    AppError::new(ErrorCode::InvalidInput, message)
+/// Why a pairing's address, code or fingerprint was refused, as German text to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidPairing(pub &'static str);
+
+impl fmt::Display for InvalidPairing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
 }
 
-pub fn parse_link(link: &str) -> Result<PairingTarget, AppError> {
-    let not_a_link = || invalid("Der QR-Code ist kein Kopplungslink von Zettel.");
+impl std::error::Error for InvalidPairing {}
+
+fn invalid(message: &'static str) -> InvalidPairing {
+    InvalidPairing(message)
+}
+
+pub fn parse_link(link: &str) -> Result<PairingTarget, InvalidPairing> {
+    let not_a_link = || invalid("Das ist kein Kopplungslink von Zettel.");
     let url = Url::parse(link.trim()).map_err(|_| not_a_link())?;
     if url.scheme() != "zettel" || url.host_str() != Some("pair") {
         return Err(not_a_link());
@@ -44,7 +57,7 @@ pub fn pairing_target(
     server: &str,
     code: &str,
     fingerprint: Option<&str>,
-) -> Result<PairingTarget, AppError> {
+) -> Result<PairingTarget, InvalidPairing> {
     Ok(PairingTarget {
         server: server_address(server)?,
         code: normalize_code(code)?,
@@ -57,7 +70,7 @@ pub fn pairing_target(
 }
 
 /// `https://host[:port]` without a path; a typed address without scheme gets `https://`.
-fn server_address(input: &str) -> Result<Url, AppError> {
+pub fn server_address(input: &str) -> Result<Url, InvalidPairing> {
     let input = input.trim();
     let with_scheme = if input.contains("://") {
         input.to_owned()
@@ -84,7 +97,7 @@ fn server_address(input: &str) -> Result<Url, AppError> {
 }
 
 /// Upper case, without spaces and dashes, as the server compares it.
-fn normalize_code(input: &str) -> Result<String, AppError> {
+fn normalize_code(input: &str) -> Result<String, InvalidPairing> {
     let code: String = input
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
@@ -97,7 +110,7 @@ fn normalize_code(input: &str) -> Result<String, AppError> {
 }
 
 /// 64 lower-case hex digits; colons and spaces as some tools show them are dropped.
-pub fn normalize_fingerprint(input: &str) -> Result<String, AppError> {
+pub fn normalize_fingerprint(input: &str) -> Result<String, InvalidPairing> {
     let hex: String = input
         .chars()
         .filter(|c| !c.is_whitespace() && *c != ':')
@@ -140,11 +153,7 @@ mod tests {
             "zettel://pair?c=ABCD2345",
             "Hallo",
         ] {
-            assert_eq!(
-                parse_link(link).unwrap_err().code,
-                ErrorCode::InvalidInput,
-                "{link}"
-            );
+            assert!(parse_link(link).is_err(), "{link}");
         }
     }
 

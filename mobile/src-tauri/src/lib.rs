@@ -6,7 +6,6 @@ mod demo;
 mod error;
 mod files;
 mod outbox;
-mod pairing_link;
 mod reads;
 mod receipts;
 mod server;
