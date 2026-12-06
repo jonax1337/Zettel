@@ -4,6 +4,7 @@
   import { Button, CheckField, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
   import PairingForm from "$lib/components/PairingForm.svelte";
   import ServerDevices from "./ServerDevices.svelte";
+  import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { isConnected } from "$lib/core/transport";
   import {
@@ -22,6 +23,7 @@
     canPair,
     canRestart,
     cancelRestart,
+    infoFromWatch,
     openingState,
     restartTarget,
     switchDeveloper,
@@ -33,7 +35,8 @@
     { value: "connected", label: "Verbunden" },
   ];
 
-  let section = $state(openingState(isConnected() ? "connected" : "local"));
+  const connected = isConnected();
+  let section = $state(openingState(connected ? "connected" : "local"));
   let address = $state<string | null>(null);
   let info = $state<ServerInfo | null>(null);
   let infoError = $state<string | null>(null);
@@ -65,7 +68,14 @@
     }
   }
 
+  // Connected, the watch knows the server: a visit to this page must not ask it, which a locked device pays for.
+  $effect(() => {
+    if (!connected) return;
+    ({ info, error: infoError } = infoFromWatch(connectionWatch.view));
+  });
+
   async function loadInfo() {
+    if (connected) return;
     info = null;
     infoError = null;
     try {
@@ -74,6 +84,9 @@
       infoError = errorMessage(e);
     }
   }
+
+  /** The user's own check: asks the server now. */
+  const checkServer = () => (connected ? connectionWatch.refresh() : loadInfo());
 
   function toggleDeveloper(on: boolean) {
     section = switchDeveloper(section, on);
@@ -144,7 +157,7 @@
         {#if notice}<p class="text-muted-foreground">{notice}</p>{/if}
       </div>
       <div class="mt-3 flex gap-2">
-        <Button type="button" variant="outline" disabled={busy} onclick={loadInfo}>Server prüfen</Button>
+        <Button type="button" variant="outline" disabled={busy} onclick={checkServer}>Server prüfen</Button>
         <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
       </div>
     {:else if canPair(section)}

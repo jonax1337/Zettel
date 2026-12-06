@@ -13,6 +13,7 @@ import {
   canPair,
   canRestart,
   cancelRestart,
+  infoFromWatch,
   openingState,
   restartTarget,
   switchDeveloper,
@@ -172,5 +173,21 @@ describe("canChooseConnected", () => {
 
     expect(canChooseConnected(state)).toBe(true);
     expect(canChooseConnected(unpaired(state, store))).toBe(false);
+  });
+});
+
+describe("infoFromWatch", () => {
+  const INFO = { address: "https://zettel.example", name: "nas", version: "1.0.0", timeZone: "Europe/Berlin", deviceId: "d1" };
+
+  it("shows the server the watch knows, without asking it", () => {
+    expect(infoFromWatch({ state: "connected", info: INFO })).toEqual({ info: INFO, error: null });
+  });
+
+  it.each(["locked", "unreachable", "unpaired", "refused"] as const)("shows no server and the reason while the link is %s, so the device lists stay unloaded", (state) => {
+    expect(infoFromWatch({ state, message: "Grund" })).toEqual({ info: null, error: "Grund" });
+  });
+
+  it("shows neither before the first answer", () => {
+    expect(infoFromWatch({ state: "checking" })).toEqual({ info: null, error: null });
   });
 });
