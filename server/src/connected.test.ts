@@ -23,16 +23,21 @@ import { pathForCore, pickFiles, useUploadGate, type PickedFile, type UploadPurp
 import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import { addToInbox, inboxContains } from "$lib/inbox";
 import { importFilingProtocol } from "$lib/documents";
-import type { PendingEricFiling } from "$lib/elster/eric";
 import { recordPendingEricFiling } from "$lib/elster/eric-pending";
 import { recognizeDocumentText } from "$lib/device/text-recognition";
+import { euerSubmission, ustSubmission, ustvaSubmission, zmSubmission, type EricSubmission, type PendingEricFiling } from "$lib/elster/eric";
+import { euerXmlProblems } from "$lib/elster/euer-xml";
+import { buildEuerReport } from "$lib/reports/euer-load";
+import { loadUstvaPeriod } from "$lib/reports/ustva";
+import { loadVatAnnualReturn } from "$lib/reports/vat-annual";
+import { buildZmReport, loadIntraEuInvoicesForYears } from "$lib/reports/zm";
 import { parseBankStatement } from "$lib/sidecar/bank";
 import { extractEinvoiceXml, extractTextPdf, extractZugferd, importExpensePdf, importTransactionDocument } from "$lib/sidecar/extract";
 import { writeYearArchive } from "$lib/reports/year-archive";
 import { previewInvoicePdf } from "$lib/sidecar/invoice";
 import { validatePdf, validateXml } from "$lib/validator";
 import { loadProjectTimeFigures } from "$lib/db/project-overview";
-import { createCustomer, listCustomers } from "$lib/db/queries";
+import { createCustomer, listCustomers, loadSettings } from "$lib/db/queries";
 import { exportPath } from "$lib/documents";
 import { runDangerAction } from "../../src/routes/settings/danger-run";
 import { version } from "../package.json";
@@ -559,6 +564,82 @@ describe("the text recognition of a connected app", () => {
 
     await expect(recognizeDocumentText(join(documents(), "Eingang", "Beleg vom Telefon.png"))).rejects.toThrow("Der Zettel Server ist nicht erreichbar.");
     expect(rust.downloads).toEqual([]);
+  });
+});
+
+/**
+ * The ERiC acceptance test with returns built from what a connected app gets from the server: the data lies in the
+ * server's database, the reports come through the core calls of this app, and the submissions are written as cases
+ * for `cargo test eric_accepts -- --ignored` (docs/elster-eric.md). Runs only with ZETTEL_ERIC_CASES set.
+ */
+const ERIC_ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+describe.skipIf(!ERIC_ENV.ZETTEL_ERIC_CASES)("ERiC acceptance cases from the server's data", () => {
+  const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime() / 1000;
+  const write = (name: string, submission: EricSubmission, expectValid = true) =>
+    writeFileSync(join(ERIC_ENV.ZETTEL_ERIC_CASES!, `connected-${name}.json`), JSON.stringify({ expectValid, submission }));
+
+  it("writes the Voranmeldung, the Umsatzsteuererklärung, the Anlage EÜR and the ZM of a year the server holds", async () => {
+    const seed = new DatabaseSync(join(tempDir, "daten", "zettel.db"));
+    seed.exec(`
+      INSERT OR IGNORE INTO settings (id) VALUES (1);
+      UPDATE settings SET company_name = 'Müller IT-Services', owner_name = 'Jana Müller', street = 'Testgasse 13', postal_code = '10115',
+        city = 'Berlin', phone = '030 1234567', email = 'jana@example.de', tax_number = '97/815/08154', tax_office_state = 'BE',
+        vat_accounting = 'accrual', vat_filing_period = 'quarter', economic_id = 'DE123456788-00001', business_activity = 'Softwareentwicklung',
+        legal_form = 'freelancer', is_kleinunternehmer = 0, country = 'DE', vat_id = 'DE123456788' WHERE id = 1;
+      UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 0;
+    `);
+    seed.close();
+    useCoreTransport(send);
+    const issue = async (customerId: number, issueDate: number, reverseChargeType: "none" | "intra_eu", supplyKind: "services" | "goods", unitPrice: number) => {
+      const id = await createInvoice({
+        customerId,
+        issueDate,
+        deliveryDate: issueDate,
+        dueDate: issueDate,
+        notes: null,
+        paymentTerms: null,
+        reverseChargeType,
+        supplyKind,
+        items: [{ description: "Leistung", quantity: 1, unit: "Stk", unitPrice, vatRate: reverseChargeType === "none" ? 19 : 0 }],
+      });
+      // Issuing writes the PDF through the sidecar, which the stand-in host does not render: the server's database says it is sent.
+      const db = new DatabaseSync(join(tempDir, "daten", "zettel.db"));
+      db.prepare("UPDATE invoices SET status = 'sent', number = ? WHERE id = ?").run(`RE-2025-${String(id).padStart(4, "0")}`, id);
+      db.close();
+    };
+    const domestic = await createCustomer(customer("Inland GmbH"));
+    const polish = await createCustomer({ ...customer("Polska Sp. z o.o."), country: "PL", vatId: "PL5630292567", city: "Warszawa", postalCode: "00-001" });
+    await issue(domestic, day(2025, 2, 10), "none", "services", 1_000_000);
+    await issue(polish, day(2025, 2, 20), "intra_eu", "goods", 1_234_500);
+    requests.length = 0;
+
+    const quarter = { year: 2025, kind: "quarter", index: 1 } as const;
+    const [settings, ustva, vatReturn, euer, zm] = await Promise.all([
+      loadSettings(),
+      loadUstvaPeriod(quarter),
+      loadVatAnnualReturn(2025),
+      buildEuerReport(2025),
+      loadIntraEuInvoicesForYears(2025, 2026),
+    ]).then(([settings, ustva, vatReturn, euer, invoices]) => [settings, ustva, vatReturn, euer, buildZmReport({ year: 2025, firstMonth: 1, lastMonth: 3 }, invoices)] as const);
+
+    // Everything came from the server: this process has no database.
+    expect(new Set(requests.flat().map((call) => call.module))).toEqual(
+      new Set(["db/queries", "reports/ustva", "reports/vat-annual", "reports/euer-load", "reports/zm"]),
+    );
+    expect(ustva.report.rows.find((row) => row.kz === "81")?.amount).toBe(1_000_000);
+    expect(zm.lines).toEqual([{ countryCode: "PL", vatNumber: "5630292567", kind: "L", amountCent: 1_234_500 }]);
+    expect(vatReturn.kind).toBe("return");
+    if (vatReturn.kind !== "return") return;
+    expect(euerXmlProblems({ report: euer, settings })).toEqual([]);
+
+    const ustvaCase = ustvaSubmission({ ...ustva, settings, isCorrection: false, createdOn: new Date(2025, 3, 5) }, ERIC_ENV.ERIC_HERSTELLER_ID ?? "00000");
+    write("ustva-2025-q1", ustvaCase);
+    write("ust-2025", ustSubmission({ vatReturn, settings, isCorrection: false }));
+    write("euer-2025", euerSubmission({ report: euer, settings }));
+    write("zm-2025-q1", zmSubmission({ report: zm, filedLines: null, settings }));
+    const broken = { ...ustvaCase, payload: ustvaCase.payload.replace(/ *<Kz81>[^<]*<\/Kz81>\n/, " <Kz81>abc</Kz81>\n") };
+    expect(broken.payload).not.toBe(ustvaCase.payload);
+    write("negative-ustva-kz81-not-a-number", broken, false);
   });
 });
 
