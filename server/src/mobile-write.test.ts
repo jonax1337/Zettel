@@ -181,6 +181,24 @@ describe("receipts", () => {
     expect(inboxFiles()).toEqual([]);
   });
 
+  it("frees the opId of an upload the phone broke off, so that it can send it again", async () => {
+    const opId = randomUUID();
+    await new Promise<void>((resolve) => {
+      const req = request({
+        host: LOOPBACK,
+        port: state.server.port,
+        path: `/api/v1/receipts?opId=${opId}`,
+        method: "POST",
+        headers: { authorization: `Bearer ${state.token}`, "content-length": "1000" },
+      }).on("error", () => resolve());
+      req.write(JPEG, () => setTimeout(() => req.destroy(), 200));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(await upload(JPEG, `opId=${opId}`)).toMatchObject({ status: 200, body: { status: "applied" } });
+    expect(readdirSync(join(state.dataDir, "state", "uploads"))).toEqual([]);
+  });
+
   it("refuses an opId that is not one", async () => {
     expect((await upload(JPEG, "opId=..%2F..%2Fx")).status).toBe(400);
     expect((await upload(JPEG, "capturedAt=1")).status).toBe(400);

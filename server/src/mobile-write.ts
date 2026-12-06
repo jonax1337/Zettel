@@ -208,6 +208,7 @@ function receiveFile(req: IncomingMessage, file: string): Promise<{ head: Buffer
     };
     req.on("data", onData);
     req.once("end", () => (size > MAX_RECEIPT_BYTES ? reject(tooLarge()) : out.end(() => resolve({ head, size }))));
+    // Also a phone that loses its connection mid-upload (Node reports "aborted"); the opId is freed.
     req.once("error", fail);
     out.once("error", fail);
   });
@@ -228,13 +229,13 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
   const opId = opIdOf(query.get("opId"));
   const capturedAt = query.has("capturedAt") ? unixSeconds(Number(query.get("capturedAt")), "capturedAt") : nowUnix();
   const op = { opId, kind: RECEIPT_KIND, deviceId: device.id };
-  const stored = await core.read(() => findClientOp(opId));
-  if (stored) return { ...repeated(stored, op), headers: { connection: "close" } };
+  // Claimed before the lookup: an upload of the same opId that ends in between has recorded it by then.
   if (uploads.inFlight.has(opId)) return error(409, "IN_PROGRESS", "Dieser Beleg wird gerade schon hochgeladen.", { connection: "close" });
-
   uploads.inFlight.add(opId);
   const dir = join(uploads.dir, randomUUID());
   try {
+    const stored = await core.read(() => findClientOp(opId));
+    if (stored) return { ...repeated(stored, op), headers: { connection: "close" } };
     mkdirSync(dir, { recursive: true });
     const received = join(dir, "upload");
     const { head, size } = await receiveFile(req, received);
