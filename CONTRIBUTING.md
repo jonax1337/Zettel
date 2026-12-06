@@ -121,12 +121,12 @@ Bitte vor Feature-Requests checken, dass dein Vorschlag kein explizites Non-Goal
 
 - Vollständige Buchhaltung / Konten-Plan / Jahresabschluss
 - Online-Banking-Anbindung (der lokale Import von CAMT.053-/MT940-Dateien existiert bereits)
-- Cloud-Sync, Mobile-App
+- Cloud-Dienst oder Sync des Herstellers (der Zettel Server läuft beim Nutzer, siehe [`docs/server-betrieb.md`](./docs/server-betrieb.md))
 - SMTP-Versand der Rechnungen (Zettel übergibt PDF und Empfänger an das lokale Mail-Programm, siehe `mail.rs`; ein eigener Mailversand ist ein Non-Goal)
 - Mitgeliefertes OCR (Tesseract); Belege als Bild mit der Texterkennung des Betriebssystems stehen in der Roadmap
 - Telemetrie
 
-Kein Non-Goal mehr: die Abgabe an ELSTER. Sie ist das Ziel für 1.0, Stand und Reihenfolge stehen in [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md).
+Kein Non-Goal mehr: die Abgabe an ELSTER, das Ziel für 1.0 (Stand und Reihenfolge in [`docs/roadmap-1.0.md`](./docs/roadmap-1.0.md)), und die Handy-App mit dem selbst betriebenen Zettel Server ([`docs/server-und-mobile.md`](./docs/server-und-mobile.md)).
 
 ## Code of Conduct
 

@@ -60,7 +60,7 @@ ZUGFeRD- / Factur-X-konforme PDF/A-3 mit eingebettetem EN-16931-XML und XRechnun
 
 Ich bin Solo-Selbstständig und hatte keine Lust auf weitere 20–30 € pro Monat für SaaS-Buchhaltung, nur um ein paar Rechnungen pro Quartal zu schreiben. Erst recht nicht, wenn meine Buchhaltungs-Daten dann irgendwo in einem AWS-Bucket eines deutschen GmbH-mit-niederländischer-Holding-Konstrukts liegen.
 
-Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **lokal** läuft, die **deutsche E-Rechnungs-Norm EN 16931** korrekt umsetzt, den **Kleinunternehmer-Modus (§ 19 UStG)** als First-Class-Feature behandelt — und keine Telemetrie sendet, weil es keinen Server gibt, an den es senden könnte.
+Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **lokal** läuft, die **deutsche E-Rechnungs-Norm EN 16931** korrekt umsetzt, den **Kleinunternehmer-Modus (§ 19 UStG)** als First-Class-Feature behandelt — und keine Telemetrie sendet, weil es keinen Dienst des Herstellers gibt, an den es senden könnte. Wer Belege und Zeiten vom Handy will, startet den Zettel Server auf eigener Hardware; ohne ihn bleibt alles auf dem Rechner.
 
 |  | SaaS-Tools | Zettel |
 |---|---|---|
@@ -165,6 +165,17 @@ brew install pango cairo gdk-pixbuf
 
 Auto-Update ist ab v0.4.3 aktiv. Ältere Installationen einmal manuell auf die aktuelle Version ziehen. Die Prüfung läuft automatisch kurz nach dem Start; unter Einstellungen → Updates wählst du zwischen stabilem Kanal und Beta-Kanal (Release Candidates). Details: [`PRIVACY.md`](./PRIVACY.md).
 
+### Zettel Server
+
+Optional und ab 0.30: Der Zettel Server hält Datenbank und Belege auf einem Rechner, den du selbst betreibst (PC, NAS, Server zu Hause oder gemietet). Mit ihm spricht die Handy-App für Belege und Zeiterfassung. Jedes Release hat ihn als Archiv für Windows, macOS und Linux (`zettel-server-<version>-…`, ohne installiertes Node) und als Container-Image `ghcr.io/jonax1337/zettel-server`.
+
+```
+zettel-server serve --data <Datenverzeichnis>
+zettel-server pair --data <Datenverzeichnis>     # QR-Code für das Handy
+```
+
+Start, Autostart, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md). Die Handy-App und die Desktop-App als Client des Servers folgen; Plan und Stand: [`docs/server-und-mobile.md`](./docs/server-und-mobile.md).
+
 ## Quickstart
 
 Beim ersten Start führt der **Onboarding-Wizard** durch Firma, Steuer, Bank. Schließt du ihn einfach, erscheint er beim nächsten Start wieder, solange kein Firmenname gespeichert ist; „Nicht mehr anzeigen“ blendet ihn dauerhaft aus. Wer manuell loslegen will:
@@ -183,10 +194,10 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 
 - **Keine vollständige Buchhaltung** (kein doppelter Eintrag, kein Konten-Plan, kein Jahresabschluss)
 - **Keine Online-Banking-Anbindung** — der Bank-Import liest CAMT.053-/MT940-Dateien lokal ein, keine Live-Verbindung zur Bank
-- **Keine Cloud, kein Sync, keine Mobile-App** — bewusst nicht in Scope
+- **Keine Cloud des Herstellers** — der Zettel Server läuft, wenn du ihn willst, bei dir (siehe [Zettel Server](#zettel-server)); die Desktop-App braucht ihn nicht
 - **Kein SMTP** — Zettel übergibt die Rechnung samt PDF an dein Mail-Programm, versendet wird dort
 - **Kein mitgeliefertes OCR** — Fotos und Scans liest die Texterkennung des Betriebssystems (Windows, macOS); unter Linux trägst du die Werte von Hand ein
-- **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
+- **Keine Telemetrie** — es gibt buchstäblich keinen Dienst des Herstellers, der was empfangen könnte
 
 Umsatzsteuer-Voranmeldung, Umsatzsteuererklärung, Anlage EÜR mit AVEÜR und Zusammenfassende Meldung sendet Zettel direkt an ELSTER (die Anlage EÜR für 2025). Was bis 1.0 noch fehlt, steht in der [Roadmap bis 1.0](./docs/roadmap-1.0.md).
 

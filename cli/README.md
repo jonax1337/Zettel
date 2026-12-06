@@ -23,7 +23,8 @@ sonst aktiver Tenant aus `tenants.json`, sonst Standard-`zettel.db`.
 Unter Linux liegen die eingebauten DBs in `~/.config/digital.laux.zettel/`, `sandbox.flag` und `tenants.json` in `~/.local/share/digital.laux.zettel/`.
 
 **Nicht parallel zur laufenden App schreiben** (SQLite single-writer).
-Lesende Befehle sind unproblematisch.
+Lesende Befehle sind unproblematisch. Ein Zettel Server im Begleitbetrieb auf derselben Datei
+(`docs/server-betrieb.md`) gibt sie nach jedem Aufruf frei; die CLI wartet dann höchstens kurz.
 
 ## Befehle
 

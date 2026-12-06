@@ -43,13 +43,15 @@ Bitte enthalten:
 - E-Rechnungs-Validierung (`src-tauri/src/validator.rs`): der Java-Subprozess (KoSIT-Validator) und das Parsen seines XML-Reports
 - PDF-Vorschau (`src-tauri/core/src/files.rs`, Hüllen in `src-tauri/src/fs_export.rs`): Dateien im Cache-Ordner der App, Löschen beim Start und Beenden, `open_pdf_preview` darf nur Vorschaudateien öffnen, und die Vorschau darf nichts in die Datenbank oder in den Dokumente-Root schreiben
 - Änderungsprotokoll und Rechnungssiegel (`audit_log`, `invoice_seals`, Migration 0029 und `src/lib/db/seals.ts`): ein Weg, sie über die App zu ändern oder zu löschen, oder die Integritätsprüfung zu umgehen, ist ein Security-Bug
+- **Zettel Server** (`server/`, `src-tauri/host/`): jeder Zugriff auf Daten oder Belege ohne gültiges Token eines nicht gesperrten Geräts, eine Rolle, die mehr darf als ihre Routen (Handy nur die Handy-Schnittstelle), Umgehen der Kopplung (Einmal-Code, zehn Minuten) oder der Begrenzung von Fehlversuchen, Erreichen der Verwaltung (`127.0.0.1`, Schlüssel aus `state/admin.json`) von außen, Tokens im Klartext auf der Platte oder im Protokoll, Uploads außerhalb von `state/uploads/` und des Eingangsordners, Pfade aus Anfragen, die das Datenverzeichnis verlassen, ein doppelt ausgeführter Vorgang trotz gleicher `opId`, TLS ohne Prüfung des gepinnten Zertifikats in den Clients
 
 ## Out of Scope
 
 - Angriffe, die voraussetzen, dass der Angreifer bereits **Schreibrechte auf das User-AppData-Verzeichnis** hat — wer das hat, hat ohnehin alles
 - Social-Engineering gegen den User (z.B. „User installiert manipulierte Sidecar-Binary")
 - Denial-of-Service durch absichtlich riesige Eingangs-PDFs (das ist ein Bug, kein CVE)
-- Fehlende Sicherheitsheader in `dev`-Mode (`pnpm tauri:dev`)
+- Fehlende Sicherheitsheader in `dev`-Mode (`pnpm tauri:dev`, `pnpm server:dev`)
+- Beim Zettel Server: Angriffe, die Schreibrechte auf sein Datenverzeichnis oder Rechte des Benutzers voraussetzen, unter dem er läuft; ein Reverse Proxy, der `X-Forwarded-For` nicht anhängt (dokumentierte Voraussetzung); Denial-of-Service durch viele gültige Anfragen eines gekoppelten Geräts
 - Vulnerabilities in End-of-Life-Versionen (< 0.13)
 - Kosmetische Probleme ohne Sicherheits-Relevanz
 
@@ -59,7 +61,16 @@ Wir folgen **Coordinated Disclosure**. Reporter werden — sofern gewünscht —
 
 ## Sicherheits-relevante Architektur-Entscheidungen
 
-- **Keine Telemetrie, kein Server.** Zettel sendet keine Daten nach außen. Einzige ausgehende Verbindungen: ECB-Wechselkurs-Feed (`exchange.rs`, opt-in bei Multi-Currency), GitHub-Updater-Endpoint (Prüfung automatisch kurz nach dem Start, stabil oder Beta-Kanal) und der Versand der Umsatzsteuer-Voranmeldung an ELSTER über ERiC (`src-tauri/src/eric/`, nur auf Klick). ERiC verschlüsselt mit dem ELSTER-Zertifikat des Nutzers; Zettel liest die Zertifikatsdatei nur zum Senden und speichert die PIN nie. Auf der Rust-Seite liegen PIN und Zertifikat nur für den Aufruf in Puffern, die danach überschrieben werden (`Zeroizing`); die Kopien, die WebView und IPC beim Übergeben anlegen, kann Zettel nicht löschen. ERiC wird zur Laufzeit aus dem Installationsordner geladen (unter Windows nur aus seinem eigenen Ordner und System32), Release-Builds lassen sich dafür keinen anderen Ordner unterschieben. Die Mail-Übergabe öffnet das lokale Mail-Programm und baut selbst keine Verbindung auf.
+- **Keine Telemetrie, kein Dienst des Herstellers.** Zettel sendet keine Daten an den Hersteller. Einzige ausgehende Verbindungen: ECB-Wechselkurs-Feed (`exchange.rs`, opt-in bei Multi-Currency), GitHub-Updater-Endpoint (Prüfung automatisch kurz nach dem Start, stabil oder Beta-Kanal) und der Versand der Umsatzsteuer-Voranmeldung an ELSTER über ERiC (`src-tauri/src/eric/`, nur auf Klick). ERiC verschlüsselt mit dem ELSTER-Zertifikat des Nutzers; Zettel liest die Zertifikatsdatei nur zum Senden und speichert die PIN nie. Auf der Rust-Seite liegen PIN und Zertifikat nur für den Aufruf in Puffern, die danach überschrieben werden (`Zeroizing`); die Kopien, die WebView und IPC beim Übergeben anlegen, kann Zettel nicht löschen. ERiC wird zur Laufzeit aus dem Installationsordner geladen (unter Windows nur aus seinem eigenen Ordner und System32), Release-Builds lassen sich dafür keinen anderen Ordner unterschieben. Die Mail-Übergabe öffnet das lokale Mail-Programm und baut selbst keine Verbindung auf.
+- **Zettel Server nur selbst betrieben.** Den Server startet, wer ihn will, auf eigener Hardware ([`docs/server-betrieb.md`](./docs/server-betrieb.md)); ohne ihn läuft die Desktop-App wie bisher allein. Er ist gebaut, als stünde er im öffentlichen Netz:
+  - **Verbindung:** nur TLS mit eigenem Zertifikat, dessen SHA-256-Fingerabdruck die Clients beim Koppeln pinnen. Hinter einem Reverse Proxy hört er per HTTP nur auf `127.0.0.1`.
+  - **Geräte:** Jedes Gerät hat ein eigenes, sperrbares Token (256 Bit, auf der Platte nur als SHA-256-Hash in `state/devices.json`, nicht in der Datenbank und so nicht in Backups). Gekoppelt wird nur mit einem Einmal-Code, der zehn Minuten gilt.
+  - **Fehlversuche:** zehn je Adresse in 15 Minuten, danach 429. Gültige Tokens kommen immer durch.
+  - **Rollen:** Jede Route nennt die Rollen, die sie aufrufen dürfen; ohne Eintrag darf es niemand.
+  - **Eingaben:** JSON-Rümpfe höchstens 4 KB, Belege höchstens 25 MB und nur mit der Signatur eines erlaubten Formats; Uploads landen in `state/uploads/` und erst danach im Eingangsordner.
+  - **Verwaltung:** eigener Listener auf `127.0.0.1`, prüft den `Host`-Kopf und verlangt einen Schlüssel, der bei jedem Start neu entsteht.
+  - **Dateirechte:** Das Datenverzeichnis gehört nur dem Benutzer des Servers (`0700`, unter Windows eine ACL mit diesem Benutzer und SYSTEM).
+  - **Release:** Das Container-Image geht erst mit dem veröffentlichten Release nach GHCR (`server-image.yml`), nicht mit dem Draft.
 - **Keine eingebetteten Credentials.** Backup-Passwörter werden nicht gespeichert.
 - **Migration-Inhalte sind nach Shipping unveränderlich** (siehe [`CLAUDE.md`](./CLAUDE.md#migrationen-vier-sync-punkte)) — verhindert stille Schema-Manipulation.
 - **`capabilities/default.json:windows` ist auf `["main"]` beschränkt** — kein Pop-up-Webview kann frei navigieren.
