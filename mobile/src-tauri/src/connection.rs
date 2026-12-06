@@ -96,9 +96,8 @@ pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerSta
 /// Forgets the pairing on this phone. The server keeps the device; it can be locked there.
 #[tauri::command]
 pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
-    let handle = app.clone();
-    blocking(move || handle.device().delete_secret(STORE_KEY)).await?;
-    reads::forget(&app)
+    reads::forget(&app).await?;
+    blocking(move || app.device().delete_secret(STORE_KEY)).await
 }
 
 /// The pairing, or the error that says there is none.
@@ -141,9 +140,10 @@ async fn pair<R: Runtime>(
     };
     let info = ConnectionInfo::from(&connection);
     let stored = serde_json::to_string(&connection).expect("a connection serialises");
+    // Dropped first: should that fail, the old pairing and its copies stay together.
+    reads::forget(app).await?;
     let handle = app.clone();
     blocking(move || handle.device().set_secret(STORE_KEY, &stored)).await?;
-    reads::forget(app)?;
     Ok(info)
 }
 

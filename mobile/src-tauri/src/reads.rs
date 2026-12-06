@@ -8,13 +8,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::async_runtime::Mutex;
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::connection;
 use crate::error::{AppError, ErrorCode};
 use crate::server::Server;
 
-/// Under the app's data folder, which Android leaves out of backups like the rest of the app.
+/// In the app's cache folder: left out of backups on Android and iOS; the system may empty it when
+/// space runs out, which costs only the offline view.
 const CACHE_DIR: &str = "readings";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -119,6 +121,41 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
     }
 }
 
+/// Counts how often the copies were dropped. A reading that began before a drop writes nothing, so
+/// an answer of the server paired before cannot outlive unpairing.
+#[derive(Default)]
+pub struct Readings {
+    generation: Mutex<u64>,
+}
+
+impl Readings {
+    async fn generation(&self) -> u64 {
+        *self.generation.lock().await
+    }
+
+    /// Runs `write` only if nothing was dropped since `generation`; a drop waits until it is done.
+    async fn if_current<T>(
+        &self,
+        generation: u64,
+        write: impl FnOnce() -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let current = self.generation.lock().await;
+        if *current != generation {
+            return Err(AppError::new(
+                ErrorCode::NotPaired,
+                "Die Kopplung hat sich geändert.",
+            ));
+        }
+        write()
+    }
+
+    async fn drop_all(&self, cache: &Cache) -> Result<(), AppError> {
+        let mut generation = self.generation.lock().await;
+        *generation += 1;
+        cache.clear().map_err(storage_error)
+    }
+}
+
 /// The last copy, at once and without the network, for the app to show while it asks the server.
 #[tauri::command]
 pub fn cached_reading<R: Runtime>(
@@ -129,9 +166,15 @@ pub fn cached_reading<R: Runtime>(
 }
 
 /// Asks the server and keeps the answer. When the server cannot answer, the last copy comes with the
-/// reason; a record the server no longer has is forgotten.
+/// reason. A record the server no longer has is forgotten; a phone the server locked or no longer
+/// knows forgets everything it read.
 #[tauri::command]
-pub async fn read<R: Runtime>(app: AppHandle<R>, resource: Resource) -> Result<Reading, AppError> {
+pub async fn read<R: Runtime>(
+    app: AppHandle<R>,
+    readings: State<'_, Readings>,
+    resource: Resource,
+) -> Result<Reading, AppError> {
+    let generation = readings.generation().await;
     let connection = connection::require(&app).await?;
     let cache = cache(&app)?;
     let fetched = Server::new(&connection.server, connection.fingerprint.as_deref())?
@@ -143,14 +186,29 @@ pub async fn read<R: Runtime>(app: AppHandle<R>, resource: Resource) -> Result<R
                 data,
                 fetched_at: now(),
             };
-            cache.store(resource, &snapshot).map_err(storage_error)?;
+            readings
+                .if_current(generation, || {
+                    cache.store(resource, &snapshot).map_err(storage_error)
+                })
+                .await?;
             Ok(Reading {
                 snapshot,
                 error: None,
             })
         }
         Err(error) if error.code == ErrorCode::NotFound => {
-            cache.remove(resource).map_err(storage_error)?;
+            readings
+                .if_current(generation, || cache.remove(resource).map_err(storage_error))
+                .await?;
+            Err(error)
+        }
+        Err(error)
+            if matches!(
+                error.code,
+                ErrorCode::DeviceLocked | ErrorCode::Unauthorized
+            ) =>
+        {
+            readings.drop_all(&cache).await?;
             Err(error)
         }
         Err(error) => match cache.load(resource) {
@@ -164,15 +222,15 @@ pub async fn read<R: Runtime>(app: AppHandle<R>, resource: Resource) -> Result<R
 }
 
 /// Drops every copy; on pairing and unpairing, so no reading of one server outlives its pairing.
-pub fn forget<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
-    cache(app)?.clear().map_err(storage_error)
+pub async fn forget<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    app.state::<Readings>().drop_all(&cache(app)?).await
 }
 
 fn cache<R: Runtime>(app: &AppHandle<R>) -> Result<Cache, AppError> {
-    let dir = app.path().app_data_dir().map_err(|e| {
+    let dir = app.path().app_cache_dir().map_err(|e| {
         AppError::new(
             ErrorCode::Storage,
-            format!("Den Datenordner der App gibt es nicht: {e}"),
+            format!("Den Cache-Ordner der App gibt es nicht: {e}"),
         )
     })?;
     Ok(Cache {
@@ -286,6 +344,32 @@ mod tests {
         cache.clear().unwrap();
         cache.clear().unwrap();
         assert_eq!(cache.load(Resource::Projects), None);
+    }
+
+    #[tokio::test]
+    async fn a_reading_begun_before_a_drop_writes_nothing() {
+        let readings = Readings::default();
+        let cache = temp_cache();
+        let begun = readings.generation().await;
+        readings.drop_all(&cache).await.unwrap();
+        let late = readings
+            .if_current(begun, || {
+                cache
+                    .store(
+                        Resource::Overview,
+                        &Snapshot {
+                            data: json!({}),
+                            fetched_at: 1,
+                        },
+                    )
+                    .map_err(storage_error)
+            })
+            .await;
+        assert_eq!(late.unwrap_err().code, ErrorCode::NotPaired);
+        assert_eq!(cache.load(Resource::Overview), None);
+
+        let now = readings.generation().await;
+        assert!(readings.if_current(now, || Ok(())).await.is_ok());
     }
 
     #[test]

@@ -37,11 +37,7 @@ impl Contact {
             }
             Self::Mail { address } => {
                 let address = address.trim();
-                let plain = address
-                    .split_once('@')
-                    .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty())
-                    && !address.contains(|c: char| c.is_whitespace() || "?&#,;:/".contains(c));
-                if !plain {
+                if !is_plain_address(address) {
                     return Err(invalid("Die E-Mail-Adresse ist ungültig."));
                 }
                 Ok(format!("mailto:{address}"))
@@ -56,6 +52,25 @@ impl Contact {
             }
         }
     }
+}
+
+/// One address and nothing a mail app could read as more recipients or headers: no percent escapes,
+/// separators or query. Letters of any script pass, so umlaut domains do too.
+fn is_plain_address(address: &str) -> bool {
+    let Some((local, domain)) = address.split_once('@') else {
+        return false;
+    };
+    let local_ok = !local.is_empty()
+        && local
+            .chars()
+            .all(|c| c.is_alphanumeric() || "._+-'".contains(c));
+    let domain_ok = domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && domain
+            .chars()
+            .all(|c| c.is_alphanumeric() || ".-".contains(c));
+    local_ok && domain_ok
 }
 
 fn invalid(message: &str) -> AppError {
@@ -109,11 +124,21 @@ mod tests {
             .unwrap(),
             "mailto:info@acme.test"
         );
+        assert!(uri(Contact::Mail {
+            address: "o'brien+zettel@müller-bau.de".into()
+        })
+        .is_ok());
         for address in [
             "info@acme.test?bcc=x@evil.test",
             "a@b.test,c@d.test",
+            "a@b.test%2Cx@evil.test",
+            "info@acme.test%3Fbcc=x@evil.test",
+            "a@b.test%0Abcc:x@evil.test",
+            "a@b@c.test",
+            "a<b>@c.test",
             "kein-at",
             "@acme.test",
+            "a@localhost",
             "",
         ] {
             assert!(

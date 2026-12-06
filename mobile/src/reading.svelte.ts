@@ -3,6 +3,9 @@ import type { Resource } from "./api";
 import { call, CommandError, connection } from "./connection.svelte";
 
 type Snapshot<T> = { data: T; fetchedAt: number };
+
+/** Errors after which the app's Rust part has dropped the copy (`read` in `reads.rs`). */
+const FORGETTING_ERRORS = ["not_found", "device_locked", "unauthorized"];
 type Answer<T> = Snapshot<T> & { error: { code: string; message: string } | null };
 
 /**
@@ -31,8 +34,9 @@ export class Reading<T> {
       this.error = answer.error && new CommandError(answer.error.code, answer.error.message);
     } catch (error) {
       this.error = error;
-      // The server no longer has it (a deleted customer): the copy is gone as well.
-      if (error instanceof CommandError && error.code === "not_found") {
+      // Gone on the phone as well: a record the server no longer has, or everything the phone read
+      // once the server locked it or no longer knows it.
+      if (error instanceof CommandError && FORGETTING_ERRORS.includes(error.code)) {
         this.data = null;
         this.fetchedAt = null;
       }
