@@ -1,6 +1,7 @@
 //! The device part of Zettel's phone app: secrets in the system's key store (Android Keystore,
-//! iOS Keychain), which the webview cannot reach; only the app's Rust code calls it. On iOS it also
-//! lets the page draw under the system bars.
+//! iOS Keychain), which the webview cannot reach, and links handed to the phone's own apps (phone,
+//! mail, maps); only the app's Rust code calls it. On iOS it also lets the page draw under the
+//! system bars.
 
 use tauri::{
     plugin::{Builder, TauriPlugin},

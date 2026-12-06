@@ -17,7 +17,8 @@ export class CommandError extends Error {
 const isCommandError = (value: unknown): value is { code: string; message: string } =>
   typeof value === "object" && value !== null && "code" in value && "message" in value;
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+/** Invokes a command of the app's Rust part; its failures arrive as CommandError. */
+export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error) {

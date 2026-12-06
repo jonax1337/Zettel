@@ -9,7 +9,7 @@ pub enum Error {
     PluginInvoke(#[from] tauri::plugin::mobile::PluginInvokeError),
     /// The phone app is built for the desktop only to check and test its Rust code.
     #[cfg(desktop)]
-    #[error("Den Schlüsselspeicher gibt es nur unter Android und iOS.")]
+    #[error("Das gibt es nur unter Android und iOS.")]
     Unsupported,
 }
 

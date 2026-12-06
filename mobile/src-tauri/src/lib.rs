@@ -1,6 +1,8 @@
 mod connection;
+mod contact;
 mod error;
 mod pairing_link;
+mod reads;
 mod server;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -15,6 +17,9 @@ pub fn run() {
             connection::connection,
             connection::check_connection,
             connection::unpair,
+            reads::cached_reading,
+            reads::read,
+            contact::open_contact,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Zettel");

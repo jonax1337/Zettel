@@ -8,6 +8,7 @@ use url::Url;
 
 use crate::error::{AppError, ErrorCode};
 use crate::pairing_link::{self, PairingTarget};
+use crate::reads;
 use crate::server::{self, Server};
 
 const STORE_KEY: &str = "connection";
@@ -15,10 +16,10 @@ const PHONE_ROLE: &str = "phone";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Connection {
-    server: Url,
-    fingerprint: Option<String>,
-    token: String,
+pub struct Connection {
+    pub server: Url,
+    pub fingerprint: Option<String>,
+    pub token: String,
     device_id: String,
     server_name: Option<String>,
 }
@@ -81,12 +82,7 @@ pub async fn connection<R: Runtime>(app: AppHandle<R>) -> Result<Option<Connecti
 /// Asks the server who it is, with the device's token: proves address, certificate and token.
 #[tauri::command]
 pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerStatus, AppError> {
-    let connection = load(&app).await?.ok_or_else(|| {
-        AppError::new(
-            ErrorCode::NotPaired,
-            "Dieses Telefon ist mit keinem Server gekoppelt.",
-        )
-    })?;
+    let connection = require(&app).await?;
     let meta = Server::new(&connection.server, connection.fingerprint.as_deref())?
         .meta(Some(&connection.token))
         .await?;
@@ -100,7 +96,19 @@ pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerSta
 /// Forgets the pairing on this phone. The server keeps the device; it can be locked there.
 #[tauri::command]
 pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
-    blocking(move || app.device().delete_secret(STORE_KEY)).await
+    let handle = app.clone();
+    blocking(move || handle.device().delete_secret(STORE_KEY)).await?;
+    reads::forget(&app)
+}
+
+/// The pairing, or the error that says there is none.
+pub async fn require<R: Runtime>(app: &AppHandle<R>) -> Result<Connection, AppError> {
+    load(app).await?.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::NotPaired,
+            "Dieses Telefon ist mit keinem Server gekoppelt.",
+        )
+    })
 }
 
 async fn pair<R: Runtime>(
@@ -135,6 +143,7 @@ async fn pair<R: Runtime>(
     let stored = serde_json::to_string(&connection).expect("a connection serialises");
     let handle = app.clone();
     blocking(move || handle.device().set_secret(STORE_KEY, &stored)).await?;
+    reads::forget(app)?;
     Ok(info)
 }
 

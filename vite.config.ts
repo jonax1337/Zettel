@@ -14,7 +14,7 @@ const host = process.env.TAURI_DEV_HOST;
 async function testProjects() {
   const { coreTransportWrappers, transportTestFiles } = await import("./src/lib/testing/transport.ts");
   return [
-    { extends: true, test: { name: "unit", include: ["src/**/*.{test,spec}.ts"] } },
+    { extends: true, test: { name: "unit", include: ["src/**/*.{test,spec}.ts", "mobile/src/**/*.{test,spec}.ts"] } },
     {
       extends: true,
       plugins: [coreTransportWrappers(import.meta.dirname)],

@@ -17,6 +17,7 @@ use rustls::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -25,6 +26,8 @@ use crate::error::{AppError, ErrorCode};
 /// The Mobile API version this app speaks.
 pub const API_VERSION: u32 = 1;
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// A server out of reach (another network) is reported before the whole timeout has passed.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// More than any reply of the Mobile API; a larger one is not read, so a hostile server cannot fill
 /// the phone's memory.
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -76,6 +79,7 @@ impl Server {
             // A redirect could lead the pairing code to plain HTTP or another host.
             .redirect(Policy::none())
             .https_only(true)
+            .connect_timeout(CONNECT_TIMEOUT)
             .timeout(TIMEOUT)
             .build()
             .map_err(|e| {
@@ -111,6 +115,12 @@ impl Server {
             platform,
         };
         let request = self.client.post(self.url("api/v1/pair")).json(&body);
+        read(request.send().await.map_err(request_error)?).await
+    }
+
+    /// A reading endpoint of the Mobile API; `path` is relative to the server and may carry a query.
+    pub async fn get(&self, path: &str, token: &str) -> Result<Value, AppError> {
+        let request = self.client.get(self.url(path)).bearer_auth(token);
         read(request.send().await.map_err(request_error)?).await
     }
 
@@ -280,6 +290,7 @@ fn server_error(
             (ErrorCode::Unauthorized, "Der Server kennt dieses Telefon nicht mehr. Bitte neu koppeln.".to_owned())
         }
         (StatusCode::TOO_MANY_REQUESTS, _) => (ErrorCode::TooManyAttempts, too_many_attempts(retry_after)),
+        (StatusCode::NOT_FOUND, Some(_)) => (ErrorCode::NotFound, detail.map(|d| d.message).unwrap_or_default()),
         (_, _) => (
             ErrorCode::Server,
             detail.map_or_else(|| format!("Der Server hat mit Fehler {} geantwortet.", status.as_u16()), |d| d.message),
@@ -511,6 +522,13 @@ mod tests {
                 detail("BUSY", "Der Server ist beschäftigt."),
                 ErrorCode::Server,
             ),
+            (
+                StatusCode::NOT_FOUND,
+                detail("CUSTOMER_NOT_FOUND", "Diesen Kunden gibt es nicht."),
+                ErrorCode::NotFound,
+            ),
+            // A 404 without the API's error body is a wrong address, not a missing record.
+            (StatusCode::NOT_FOUND, None, ErrorCode::Server),
         ];
         for (status, detail, expected) in cases {
             assert_eq!(
