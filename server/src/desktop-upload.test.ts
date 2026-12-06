@@ -183,22 +183,44 @@ describe("the logo", () => {
     db.close();
   };
   const logos = () => readdirSync(join(state.dataDir, "documents", "Logo")).sort();
+  /** Makes the logos made so far older than the time a young one is spared. */
+  const ageLogos = () => {
+    const folder = join(state.dataDir, "documents", "Logo");
+    if (!existsSync(folder)) return;
+    for (const name of readdirSync(folder)) utimesSync(join(folder, name), 1, 1);
+  };
 
   it("is only the current one: the one before goes, unless the settings use it", async () => {
     const token = await desktopToken();
     const first = (await upload(token, "logo", "a.svg", SVG)).body.path!;
+    ageLogos();
 
     const second = (await upload(token, "logo", "b.svg", SVG_OTHER)).body.path!;
     expect(logos()).toEqual([basename(second)]);
 
     settingsLogo(second);
+    ageLogos();
     const third = (await upload(token, "logo", "c.svg", SVG_THIRD)).body.path!;
     expect(logos().sort()).toEqual([basename(second), basename(third)].sort());
 
     settingsLogo(third);
+    ageLogos();
     await upload(token, "logo", "a.svg", SVG);
     expect(logos().sort()).toEqual([basename(first), basename(third)].sort());
     settingsLogo(null);
+  });
+
+  it("spares a logo younger than an hour: another device may be about to save its settings with it", async () => {
+    const token = await desktopToken();
+    ageLogos();
+    const first = (await upload(token, "logo", "a.svg", SVG)).body.path!;
+
+    const second = (await upload(token, "logo", "b.svg", SVG_OTHER)).body.path!;
+    expect(logos().sort()).toEqual([basename(first), basename(second)].sort());
+
+    ageLogos();
+    await upload(token, "logo", "c.svg", SVG_THIRD);
+    expect(logos()).toHaveLength(1);
   });
 
   it("leaves what is not a logo of this route in its folder alone", async () => {

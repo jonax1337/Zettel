@@ -29,6 +29,7 @@ import { error, HttpError, type Reply } from "./reply";
 export type DesktopUploads = {
   dir: string;
   budget: UploadBudget;
+  now: () => number;
   logoDir: string;
   logosInUse: () => string[];
 };
@@ -107,6 +108,8 @@ const MAX_REQUEST_NAME_LENGTH = 255;
 const LOGO_HASH_LENGTH = 16;
 const DEFAULT_STEM = "datei";
 const LOGO_STEM = "Logo";
+/** A logo this young may belong to a device that is about to save its settings with it. */
+const LOGO_GRACE_MS = 60 * 60 * 1000;
 
 const byExtension = (...extensions: string[]) => RECEIPT_SIGNATURES.filter(({ ext }) => extensions.includes(ext));
 /** Markup that starts with `<`, with or without declaration (an XRechnung or a CAMT file may omit it). */
@@ -206,12 +209,17 @@ function entryBytes(path: string): number {
 
 const GENERATED_LOGO = new RegExp(`^${LOGO_STEM}-[0-9a-f]+\\.`);
 
-/** Deletes the logos this route made before, except `keep` and the ones the settings use: only the current logo stays. */
-function removeOldLogos(logoDir: string, keep: string, inUse: string[]): void {
+/**
+ * Deletes the logos this route made before, except `keep`, the ones the settings use and those
+ * younger than `LOGO_GRACE_MS`: apart from those only the current logo stays.
+ */
+function removeOldLogos(logoDir: string, keep: string, inUse: string[], nowMs: number): void {
   const used = new Set([keep, ...inUse].map((path) => resolve(path)));
   for (const entry of readdirSync(logoDir)) {
     const path = join(logoDir, entry);
-    if (GENERATED_LOGO.test(entry) && !used.has(resolve(path))) rmSync(path, { force: true });
+    if (!GENERATED_LOGO.test(entry) || used.has(resolve(path))) continue;
+    const modified = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+    if (modified !== undefined && nowMs - modified >= LOGO_GRACE_MS) rmSync(path, { force: true });
   }
 }
 
@@ -229,7 +237,7 @@ function store(purpose: Purpose, uploads: DesktopUploads, dir: string, received:
     const logo = join(uploads.logoDir, `${LOGO_STEM}-${hash}.${ext}`);
     const inUse = uploads.logosInUse();
     copyFileSync(received, logo);
-    removeOldLogos(uploads.logoDir, logo, inUse);
+    removeOldLogos(uploads.logoDir, logo, inUse, uploads.now());
     return stored(logo);
   }
   const file = join(dir, `${storedStem(name)}.${ext}`);
