@@ -1,0 +1,208 @@
+<script lang="ts">
+  import { push } from "svelte-spa-router";
+  import Button from "$lib/ui/Button.svelte";
+  import ConfirmDialog from "$lib/ui/ConfirmDialog.svelte";
+  import Field from "$lib/ui/Field.svelte";
+  import Input from "$lib/ui/Input.svelte";
+  import Textarea from "$lib/ui/Textarea.svelte";
+  import { formatDuration } from "$lib/time/duration";
+  import { nowUnix, toIsoDate } from "$lib/utils/date";
+  import { errorMessage } from "$lib/utils/error-message";
+  import type { NewEntry, Project, TimeEntry } from "../api";
+  import BackLink from "../components/BackLink.svelte";
+  import NativeSelect from "../components/NativeSelect.svelte";
+  import PageTitle from "../components/PageTitle.svelte";
+  import RequiresPairing from "../components/RequiresPairing.svelte";
+  import { call } from "../connection.svelte";
+  import { checkEntry, minutesOf, type EntryErrors, type EntryFields, type Timing } from "../entry-form";
+  import { outbox } from "../outbox.svelte";
+  import { loadWhilePaired, Reading } from "../reading.svelte";
+
+  /**
+   * Three uses: a new entry (no params), an entry of today on the server (`id`, changed online),
+   * an entry waiting in the outbox (`opId`, changed on the phone).
+   */
+  type Props = { params?: { id?: string; opId?: string } };
+
+  let { params = {} }: Props = $props();
+
+  const today = toIsoDate(nowUnix());
+  const projects = new Reading<{ projects: Project[] }>({ kind: "projects" });
+  const day = new Reading<{ entries: TimeEntry[] }>({ kind: "day", date: today });
+  loadWhilePaired(() => projects);
+  loadWhilePaired(() => day);
+
+  const serverEntry = $derived(day.data?.entries.find((entry) => String(entry.id) === params.id) ?? null);
+  const queued = $derived(outbox.ops.find((op) => op.opId === params.opId) ?? null);
+  const backHref = $derived(params.opId ? "/mehr/ausgangskorb" : "/");
+  const isNew = $derived(!params.id && !params.opId);
+  /** Which entry the form holds; it is filled once per entry, so a later reading does not overwrite input. */
+  const key = $derived(params.id ? `id:${params.id}` : params.opId ? `op:${params.opId}` : "new");
+
+  let fields = $state<EntryFields>({ projectId: null, date: today, duration: "", description: "" });
+  let projectValue = $state("");
+  let kept = $state.raw<{ date: string; timing: Timing } | undefined>(undefined);
+  let filledFor = $state<string | null>(null);
+  const filled = $derived(filledFor === key);
+  let errors = $state<EntryErrors>({});
+  let error = $state<string | null>(null);
+  let working = $state(false);
+  let confirmDelete = $state(false);
+
+  function fill(entry: { projectId: number; date: string; description: string }, timing: Timing) {
+    fields = { projectId: entry.projectId, date: entry.date, duration: formatDuration(minutesOf(timing)), description: entry.description };
+    projectValue = String(entry.projectId);
+    kept = { date: entry.date, timing };
+  }
+
+  $effect(() => {
+    if (filled) return;
+    if (isNew) {
+      fields = { projectId: null, date: today, duration: "", description: "" };
+      projectValue = "";
+      kept = undefined;
+    } else if (serverEntry && serverEntry.durationMinutes !== null) {
+      fill(serverEntry, { minutes: serverEntry.durationMinutes, startedAt: serverEntry.startedAt, endedAt: serverEntry.endedAt });
+    } else if (queued) {
+      fill(queued.entry, queued.entry);
+    } else {
+      return;
+    }
+    filledFor = key;
+  });
+
+  const projectItems = $derived(
+    (projects.data?.projects ?? []).map((project) => ({
+      value: String(project.id),
+      label: project.customerName ? `${project.name} · ${project.customerName}` : project.name,
+    })),
+  );
+  // An archived project is gone from the list; the entry still names it.
+  const projectName = (id: number) =>
+    projects.data?.projects.find((project) => project.id === id)?.name ??
+    queued?.entry.projectName ??
+    serverEntry?.projectName ??
+    "";
+
+  async function run(action: () => Promise<unknown>) {
+    working = true;
+    error = null;
+    try {
+      await action();
+      await push(backHref);
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      working = false;
+    }
+  }
+
+  function save(event: SubmitEvent) {
+    event.preventDefault();
+    const result = checkEntry({ ...fields, projectId: projectValue ? Number(projectValue) : null }, kept);
+    if ("errors" in result) {
+      errors = result.errors;
+      const first = Object.keys(result.errors)[0];
+      document.querySelector<HTMLElement>(`[data-field="${first}"] :is(select, input, textarea)`)?.focus();
+      return;
+    }
+    errors = {};
+    const { entry: checked } = result;
+    if (params.id) {
+      // Unchanged timing stays as stored (`minutes: null`), so a timer's clock range survives.
+      const minutes = checked.timing === kept?.timing ? null : checked.timing.minutes;
+      void run(() =>
+        call("apply_now", {
+          op: {
+            kind: "time.update",
+            id: Number(params.id),
+            change: { projectId: checked.projectId, date: checked.date, minutes, description: checked.description },
+          },
+        }),
+      );
+      return;
+    }
+    const entry: NewEntry = {
+      projectId: checked.projectId,
+      projectName: projectName(checked.projectId),
+      date: checked.date,
+      description: checked.description,
+      ...checked.timing,
+    };
+    void run(async () => {
+      await (params.opId ? call("requeue_entry", { opId: params.opId, entry }) : call("queue_entry", { entry }));
+      await outbox.changed();
+    });
+  }
+
+  function remove() {
+    void run(() =>
+      params.opId
+        ? outbox.discard(params.opId)
+        : call("apply_now", { op: { kind: "time.delete", id: Number(params.id) } }),
+    );
+  }
+</script>
+
+<BackLink href={backHref} label={params.opId ? "Ausgangskorb" : "Heute"} />
+<PageTitle title={isNew ? "Neuer Eintrag" : "Eintrag ändern"} />
+<RequiresPairing message="Zeiten lassen sich erfassen, sobald die App mit einem Zettel Server gekoppelt ist.">
+  {#if !filled}
+    <p class="text-sm text-muted-foreground" role="status">
+      {day.loading ? "Lädt …" : day.error ? errorMessage(day.error) : "Diesen Eintrag gibt es hier nicht mehr."}
+    </p>
+  {:else}
+    {#if queued?.state === "rejected" && queued.error}
+      <p class="mb-4 rounded-xl bg-status-bad-bg p-3 text-sm text-status-bad" role="alert">
+        Der Server hat den Eintrag abgelehnt: {queued.error}
+      </p>
+    {/if}
+    <form class="flex flex-col gap-4" onsubmit={save} novalidate>
+      <div data-field="projectId">
+        <Field label="Projekt" required error={errors.projectId}>
+          <NativeSelect items={projectItems} bind:value={projectValue} placeholder={projects.data ? "Projekt wählen" : "Projekte laden …"} />
+        </Field>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div data-field="date">
+          <Field label="Datum" required error={errors.date}>
+            <Input type="date" bind:value={fields.date} required />
+          </Field>
+        </div>
+        <div data-field="duration">
+          <Field label="Dauer" required hint="1:30 oder 1,5" error={errors.duration}>
+            <Input bind:value={fields.duration} inputmode="decimal" placeholder="1:30" autocomplete="off" required />
+          </Field>
+        </div>
+      </div>
+      <div data-field="description">
+        <Field label="Beschreibung" error={errors.description}>
+          <Textarea bind:value={fields.description} maxlength={2000} rows={3} />
+        </Field>
+      </div>
+      {#if params.id}
+        <p class="text-sm text-muted-foreground">Änderungen gehen sofort an den Server und brauchen eine Verbindung.</p>
+      {/if}
+      {#if error}
+        <p class="text-sm text-destructive" role="alert">{error}</p>
+      {/if}
+      <Button type="submit" size="lg" disabled={working}>{working ? "Speichert …" : "Speichern"}</Button>
+      {#if params.id || params.opId}
+        <Button type="button" variant="destructive" onclick={() => (confirmDelete = true)} disabled={working}>
+          {params.opId ? "Verwerfen" : "Löschen"}
+        </Button>
+      {/if}
+    </form>
+  {/if}
+</RequiresPairing>
+
+<ConfirmDialog
+  bind:open={confirmDelete}
+  title={params.opId ? "Eintrag verwerfen?" : "Eintrag löschen?"}
+  description={params.opId
+    ? "Der Eintrag ist noch nicht beim Server und geht verloren."
+    : "Der Eintrag wird auf dem Server gelöscht."}
+  confirmLabel={params.opId ? "Verwerfen" : "Löschen"}
+  destructive
+  onConfirm={remove}
+/>

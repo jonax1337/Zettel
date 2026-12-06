@@ -14,6 +14,7 @@
 >
   {#each TABS as tab (tab.path)}
     {@const current = isCurrent(tab.path)}
+    {@const count = tab.count?.() ?? 0}
     <a
       href={tab.path}
       use:link
@@ -23,7 +24,17 @@
         current ? "text-primary" : "text-muted-foreground",
       )}
     >
-      <tab.icon size={24} filled={current} />
+      <span class="relative">
+        <tab.icon size={24} filled={current} />
+        {#if count > 0}
+          <span
+            class="absolute -top-1 -right-2.5 min-w-4 rounded-full bg-primary px-1 text-center text-[10.5px] leading-4 text-primary-foreground tabular-nums"
+            aria-label={`${count} im Ausgangskorb`}
+          >
+            {count}
+          </span>
+        {/if}
+      </span>
       {tab.label}
     </a>
   {/each}

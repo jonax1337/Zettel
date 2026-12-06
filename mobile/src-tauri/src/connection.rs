@@ -2,7 +2,7 @@
 //! webview: the commands return what the app shows and keep the rest here.
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_zettel_device::DeviceExt;
 use url::Url;
 
@@ -98,14 +98,16 @@ pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerSta
 /// Forgets the pairing on this phone. The server keeps the device; it can be locked there.
 /// What waited for this server goes with the pairing: readings, the outbox and a phone timer.
 #[tauri::command]
-pub async fn unpair<R: Runtime>(
-    app: AppHandle<R>,
-    outbox: State<'_, Outbox>,
-) -> Result<(), AppError> {
-    reads::forget(&app).await?;
-    outbox.clear(&app).await?;
-    timer::forget(&app)?;
+pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
+    forget_pairing_data(&app).await?;
     blocking(move || app.device().delete_secret(STORE_KEY)).await
+}
+
+/// Readings, the outbox and a phone timer belong to one pairing.
+async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    reads::forget(app).await?;
+    app.state::<Outbox>().clear(app).await?;
+    timer::forget(app)
 }
 
 /// The pairing, or the error that says there is none.
@@ -155,8 +157,9 @@ async fn pair<R: Runtime>(
     };
     let info = ConnectionInfo::from(&connection);
     let stored = serde_json::to_string(&connection).expect("a connection serialises");
-    // Dropped first: should that fail, the old pairing and its copies stay together.
-    reads::forget(app).await?;
+    // Unpairing empties these; what is left came through a restore or reinstall and belongs to an
+    // earlier pairing. Dropped first: should that fail, nothing is paired.
+    forget_pairing_data(app).await?;
     let handle = app.clone();
     blocking(move || handle.device().set_secret(STORE_KEY, &stored)).await?;
     Ok(info)
