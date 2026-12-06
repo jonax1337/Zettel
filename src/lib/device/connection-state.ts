@@ -36,6 +36,14 @@ export function nextProbeDelay(view: ConnectionView): number | null {
   return view.state === "connected" || view.state === "unreachable" ? PROBE_DELAY_MS[view.state] : null;
 }
 
+/**
+ * Pages whose loads were turned away while calls stayed home do not recover by themselves, so they
+ * start over once the link is usable again, unless a form holds input that would be lost.
+ */
+export function reloadsPagesAfter(wasBlocked: boolean, blocked: boolean, formsDirty: boolean): boolean {
+  return wasBlocked && !blocked && !formsDirty;
+}
+
 /** The transport of a connected app, kept from sending while the link is not usable. */
 export function guardCoreSend(send: CoreSend, status: ConnectionStatus): CoreSend {
   return async (calls) => {

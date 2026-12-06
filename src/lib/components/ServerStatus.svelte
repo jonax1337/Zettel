@@ -3,12 +3,15 @@
   import { Database } from "$lib/brand-icons";
   import { StatusBadge } from "$lib/ui";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
+  import { version as appVersion } from "../../../package.json";
   import { CONNECTION_STATUS } from "./connection-status";
 
   const view = $derived(connectionWatch.view);
   const info = $derived(view.state === "connected" ? view.info : null);
   const name = $derived(info?.name ?? "Zettel Server");
-  const title = $derived(info ? `${info.address}, Version ${info.version ?? "unbekannt"}. Öffnet die Einstellungen dazu.` : "Öffnet die Einstellungen zum Zettel Server.");
+  const title = $derived(
+    `${info ? `${info.address}, Server ${info.version ?? "unbekannt"}, ` : ""}Zettel v${appVersion}. Öffnet die Einstellungen zum Zettel Server.`,
+  );
 </script>
 
 <!-- Stands where the tenant switcher does: a connected app has one data set, the server's. -->

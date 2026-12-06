@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CallResult, WireCall } from "$lib/core/codec";
-import { blockedReason, guardCoreSend, nextProbeDelay, NOTHING_SENT, type ConnectionView } from "./connection-state";
+import { blockedReason, guardCoreSend, nextProbeDelay, NOTHING_SENT, reloadsPagesAfter, type ConnectionView } from "./connection-state";
 import type { ServerInfo } from "./core-server";
 
 const INFO: ServerInfo = { address: "https://zettel.example", name: "nas", version: "1.0.0", timeZone: "Europe/Berlin", deviceId: "d1" };
@@ -39,6 +39,22 @@ describe("nextProbeDelay", () => {
   it.each(["locked", "unpaired", "refused", "checking"] as const)("leaves %s to the user: asking again would only be turned away", (state) => {
     const view = state === "checking" ? { state } : { state, message: "" };
     expect(nextProbeDelay(view)).toBeNull();
+  });
+});
+
+describe("reloadsPagesAfter", () => {
+  it("starts the pages over once the link is back, so loads that were turned away run again", () => {
+    expect(reloadsPagesAfter(true, false, false)).toBe(true);
+  });
+
+  it("keeps the pages while a form holds unsaved input", () => {
+    expect(reloadsPagesAfter(true, false, true)).toBe(false);
+  });
+
+  it("leaves the pages alone while the link stays blocked or was never blocked", () => {
+    expect(reloadsPagesAfter(true, true, false)).toBe(false);
+    expect(reloadsPagesAfter(false, false, false)).toBe(false);
+    expect(reloadsPagesAfter(false, true, false)).toBe(false);
   });
 });
 
