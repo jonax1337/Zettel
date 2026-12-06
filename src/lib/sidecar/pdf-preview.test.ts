@@ -16,16 +16,12 @@ const invoke = vi.hoisted(() =>
     }
     if (command === "get_documents_root") return "C:/documents";
     if (command === "render_document_html") return { success: true, html: "<html>sheet</html>" };
+    if (command === "validate_einvoice_pdf") throw new Error("no validator in this test");
     return null;
   }),
 );
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/path", () => ({ join: async (...parts: string[]) => parts.join("/") }));
-vi.mock("$lib/validator", () => ({
-  validatePdf: vi.fn(async () => {
-    throw new Error("no validator in this test");
-  }),
-}));
 
 import { createInvoice, createCreditNoteFromInvoice, cancelInvoice, issueInvoice, reopenDraft } from "$lib/db/invoices";
 import type { InvoiceFormInput } from "$lib/db/invoices";

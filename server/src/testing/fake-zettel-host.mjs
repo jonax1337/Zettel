@@ -6,12 +6,13 @@
 // "stale" leaves out the newest one, "fail" fails as zettel-host does (message on stderr, exit 1).
 // serve answers get_documents_root, list_inbox (the files directly in <documents>/Eingang) and
 // add_to_inbox (copies under a free name; without zettel-host's check of extensions) and
-// remove_inbox_file (without zettel-host's check that the file lies in the folder), exits on
+// remove_inbox_file (without zettel-host's check that the file lies in the folder),
+// generate_pdf_preview (writes a stand-in PDF to <data>/cache/pdf-preview/Vorschau-<Art>-<id>.pdf), exits on
 // "exit_now", and reports any other command as unknown.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -64,20 +65,32 @@ function addToInbox(documents, { paths }) {
   });
 }
 
+// What a preview file holds; the tests of the download compare against it.
+const PREVIEW_PDF = "%PDF-1.7\n\u0000\u00ff Vorschau\n";
+
+function generatePdfPreview(cache, { kind, id }) {
+  const dir = join(cache, "pdf-preview");
+  mkdirSync(dir, { recursive: true });
+  const pdfPath = join(dir, `Vorschau-${kind === "offer" ? "Angebot" : "Rechnung"}-${id}.pdf`);
+  writeFileSync(pdfPath, PREVIEW_PDF, "latin1");
+  return { success: true, pdfPath };
+}
+
 const ANSWERS = {
   get_documents_root: (documents) => documents,
   list_inbox: listInbox,
   add_to_inbox: addToInbox,
   remove_inbox_file: (_documents, { path }) => rmSync(path) ?? null,
+  generate_pdf_preview: (_documents, payload, cache) => generatePdfPreview(cache, payload),
 };
 
-function serve(documents) {
+function serve(documents, cache) {
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
     const response =
       command in ANSWERS
-        ? { id, success: true, result: ANSWERS[command](documents, payload) }
+        ? { id, success: true, result: ANSWERS[command](documents, payload, cache) }
         : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
     process.stdout.write(`${JSON.stringify(response)}\n`);
   });
@@ -97,7 +110,7 @@ function tlsCert(dir) {
 if (args[0] === "migrate") migrate(args[1]);
 else if (args[0] === "tls-cert") tlsCert(args[1]);
 else if (args[0] === "serve" && args[1] === "--data" && (args.length === 3 || (args.length === 5 && args[3] === "--documents"))) {
-  serve(args[4] ?? join(args[2], "documents"));
+  serve(args[4] ?? join(args[2], "documents"), join(args[2], "cache"));
 }
 else {
   process.stderr.write(`unexpected arguments: ${args.join(" ")}\n`);

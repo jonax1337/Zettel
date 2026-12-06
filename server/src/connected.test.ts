@@ -5,7 +5,7 @@
  * has no database: whatever the wrappers do not send fails instead of reaching one.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,10 +14,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { CallResult, WireCall } from "$lib/core/codec";
 import { LOCAL_ONLY_MESSAGE, useCoreTransport, type CoreSend } from "$lib/core/transport";
 import { writeDatabaseCopy } from "$lib/db/database-copy";
+import { DatabaseSync } from "node:sqlite";
 import { listYears } from "$lib/db/doc-queries";
-import { cancelInvoice, getInvoiceYears } from "$lib/db/invoices";
+import { cancelInvoice, createInvoice, getInvoiceYears } from "$lib/db/invoices";
 import { loadProjectTimeFigures } from "$lib/db/project-overview";
 import { createCustomer, listCustomers } from "$lib/db/queries";
+import { previewInvoicePdf } from "$lib/sidecar/invoice";
 import { version } from "../package.json";
 import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
 
@@ -25,6 +27,8 @@ const here = import.meta.dirname;
 let tempDir: string;
 let server: ChildProcess;
 let send: CoreSend;
+let serverPort: number;
+let serverToken: string;
 const requests: WireCall[][] = [];
 
 /** Builds `testing/connected-server.ts` like the server bundle and starts it; resolves its port and a desktop token. */
@@ -44,6 +48,7 @@ async function startServerProcess(): Promise<{ port: number; token: string }> {
 beforeAll(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "zettel-connected-"));
   const { port, token } = await startServerProcess();
+  [serverPort, serverToken] = [port, token];
   send = async (calls) => {
     requests.push(calls);
     const res = await fetch(`http://127.0.0.1:${port}/api/core/calls`, {
@@ -126,5 +131,74 @@ describe("a connected desktop app", () => {
   it("calls locally again without the transport, where this process has no database", async () => {
     await expect(listCustomers()).rejects.toThrow("Keine Datenbank verbunden.");
     expect(requests).toEqual([]);
+  });
+});
+
+/** What the server holds: every row of every table of its database, and the files below its data directory. */
+function serverContent(): string {
+  const db = new DatabaseSync(join(tempDir, "daten", "zettel.db"), { readOnly: true });
+  try {
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[];
+    const rows = tables.map(({ name }) => [name, db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all()]);
+    const files = (readdirSync(join(tempDir, "daten", "documents"), { recursive: true }) as string[]).sort();
+    return JSON.stringify([rows, files], (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+  } finally {
+    db.close();
+  }
+}
+
+/** What the app's Rust command does: asks for the file by the path the core returned. */
+async function download(path: string): Promise<{ status: number; bytes: Buffer }> {
+  const res = await fetch(`http://127.0.0.1:${serverPort}/api/core/files`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${serverToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+}
+
+describe("the PDF preview of a connected app", () => {
+  const ISSUE_DATE = 1_750_000_000;
+
+  it("comes down from the server by the path the core returned, and the preview changes nothing there", async () => {
+    const seed = new DatabaseSync(join(tempDir, "daten", "zettel.db"));
+    seed.exec(`
+      INSERT OR IGNORE INTO settings (id) VALUES (1);
+      UPDATE settings SET company_name = 'Muster GmbH', street = 'Hauptstr. 1', postal_code = '10115', city = 'Berlin', tax_number = '12/345/67890', is_kleinunternehmer = 0 WHERE id = 1;
+    `);
+    seed.close();
+    useCoreTransport(send);
+    const customerId = await createCustomer(customer("Vorschau GmbH"));
+    const id = await createInvoice({
+      customerId,
+      issueDate: ISSUE_DATE,
+      deliveryDate: null,
+      dueDate: ISSUE_DATE,
+      notes: null,
+      paymentTerms: null,
+      reverseChargeType: "none",
+      supplyKind: "services",
+      items: [{ description: "Beratung", quantity: 1, unit: "h", unitPrice: 10_000, vatRate: 19 }],
+    });
+    const before = serverContent();
+
+    const response = await previewInvoicePdf(id);
+
+    expect(response).toMatchObject({ success: true, pdfPath: expect.stringMatching(/Vorschau-Rechnung-\d+\.pdf$/) });
+    const { pdfPath } = response as { pdfPath: string };
+    const file = await download(pdfPath);
+    expect(file.status).toBe(200);
+    expect(file.bytes.toString("latin1")).toBe("%PDF-1.7\n\u0000\u00ff Vorschau\n");
+    expect(serverContent()).toBe(before);
+
+    // Not a check that cannot fail: discarding the same draft does change what the server holds.
+    await cancelInvoice(id);
+    expect(serverContent()).not.toBe(before);
+  });
+
+  it("is the only kind of file the app gets by a path: the server's database stays where it is", async () => {
+    const refused = await download(join(tempDir, "daten", "zettel.db"));
+
+    expect(refused.status).toBe(403);
   });
 });

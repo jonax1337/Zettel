@@ -5,6 +5,7 @@ use tauri_plugin_sql::{Migration, MigrationKind, PluginConfig};
 use tauri_plugin_window_state::StateFlags;
 
 mod backup;
+mod core_download;
 mod core_server;
 mod crypto;
 mod eric;
@@ -81,6 +82,12 @@ fn reveal_main_window_after_timeout(app: AppHandle) {
     });
 }
 
+/// What the app keeps in its cache for a while: the PDF previews and what a connected app downloaded.
+pub(crate) fn clear_cache_files(app: &tauri::AppHandle) {
+    fs_export::clear_pdf_previews(app);
+    core_download::clear_downloads(app);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Apply any pending restore BEFORE the SQL plugin opens the DB.
@@ -96,7 +103,7 @@ pub fn run() {
         .manage(core_server::CoreServer::default())
         .setup(|app| {
             reveal_main_window_after_timeout(app.handle().clone());
-            fs_export::clear_pdf_previews(app.handle());
+            clear_cache_files(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -130,6 +137,7 @@ pub fn run() {
             fs_export::list_pdf_versions,
             fs_export::open_pdf_preview,
             fs_export::discard_pdf_previews,
+            fs_export::export_target,
             backup::snapshot_db_path,
             backup::auto_backup_target,
             backup::bundle_backup,
@@ -157,6 +165,12 @@ pub fn run() {
             eric::eric_validate,
             eric::eric_send,
             core_server::core_calls,
+            core_download::download_server_file,
+            core_download::download_server_preview,
+            core_download::open_server_file,
+            core_download::reveal_server_file,
+            core_download::save_server_file,
+            core_download::discard_server_files,
             core_server::pair_core_server,
             core_server::core_server_address,
             core_server::core_server_info,
@@ -166,7 +180,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                fs_export::clear_pdf_previews(app);
+                clear_cache_files(app);
                 eric::shutdown();
             }
         });

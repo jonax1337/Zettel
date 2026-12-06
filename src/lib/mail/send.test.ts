@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(command: string, args: { request: { body: string } }) => Promise<unknown>>(),
@@ -24,6 +24,7 @@ vi.mock("$lib/ui/toast.svelte", () => ({
   PERSISTENT_TOAST: 0,
 }));
 
+import { useCoreTransport } from "$lib/core/transport";
 import { resolveCustomerEmail, sendDocumentByMail } from "./send";
 
 const FACTS = {
@@ -48,6 +49,46 @@ const NO_CUSTOM_TEMPLATES = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.loadSettings.mockResolvedValue(NO_CUSTOM_TEMPLATES);
+});
+
+afterEach(() => useCoreTransport(null));
+
+describe("sendDocumentByMail connected to a server", () => {
+  const SERVER_PDF = "/srv/zettel/documents/Rechnungen/RE-2026-0001.pdf";
+  const COPY = "C:\\cache\\server-files\\1\\RE-2026-0001.pdf";
+
+  function answer(composed: unknown) {
+    mocks.invoke.mockImplementation(async (command: string) => (command === "download_server_file" ? COPY : composed));
+  }
+
+  it("attaches the copy it downloaded, not the path on the server", async () => {
+    useCoreTransport(async () => []);
+    answer({ status: "handedOff" });
+
+    const result = await sendDocumentByMail("invoice", FACTS, { ...TARGET, attachmentPath: SERVER_PDF });
+
+    expect(result).toBe("handed-off");
+    expect(mocks.invoke.mock.calls.map(([command]) => command)).toEqual(["download_server_file", "compose_mail"]);
+    expect(mocks.invoke).toHaveBeenCalledWith("download_server_file", { path: SERVER_PDF });
+    expect(mocks.invoke).toHaveBeenCalledWith("compose_mail", { request: expect.objectContaining({ attachmentPath: COPY }) });
+  });
+
+  it("shows the folder of the downloaded copy when no mail client works", async () => {
+    useCoreTransport(async () => []);
+    answer({ status: "unavailable", message: "kein MAPI-Client" });
+
+    await sendDocumentByMail("invoice", FACTS, { ...TARGET, attachmentPath: SERVER_PDF });
+
+    expect(mocks.revealItemInDir).toHaveBeenCalledWith(COPY);
+  });
+
+  it("opens no mail where the PDF could not be downloaded", async () => {
+    useCoreTransport(async () => []);
+    mocks.invoke.mockRejectedValue("Der Zettel Server ist nicht erreichbar.");
+
+    await expect(sendDocumentByMail("invoice", FACTS, { ...TARGET, attachmentPath: SERVER_PDF })).rejects.toBe("Der Zettel Server ist nicht erreichbar.");
+    expect(mocks.invoke.mock.calls.map(([command]) => command)).toEqual(["download_server_file"]);
+  });
 });
 
 describe("sendDocumentByMail", () => {

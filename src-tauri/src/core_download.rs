@@ -1,0 +1,465 @@
+//! Files of the Zettel Server's data set for a connected desktop app (plan 5.8). The core hands the
+//! app the path of a file on the server (a PDF, an attachment, a ZIP it wrote for an export); that
+//! path means nothing on this computer, so the app asks the server for the content and puts it in
+//! its own cache folder, below `server-files/`, never into the documents root of this computer. From
+//! there the file is opened, revealed, attached to a mail or saved where the user chose. The folder is
+//! emptied when the app starts and exits, like the PDF previews.
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use reqwest::Response;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+use zettel_core::files::{self, sanitize_segment};
+
+use crate::core_server::CoreServer;
+use crate::paths::context;
+
+/// Below the cache folder of the app.
+const DOWNLOAD_DIR: &str = "server-files";
+/// The largest file taken; the server refuses a larger one as well (`MAX_DOWNLOAD_BYTES` in
+/// `server/src/core-files.ts`).
+const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+/// Longest file name kept, extension included.
+const MAX_NAME_CHARS: usize = 120;
+/// What the system opens for a file from the server: documents and pictures. A name from another
+/// computer could end in anything the system would run, so any other extension is saved, not opened.
+const OPENABLE_EXTENSIONS: &[&str] = &[
+    "pdf", "xml", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "heic", "csv", "txt",
+];
+const WINDOWS_DEVICE_NAMES: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+const TOO_LARGE: &str = "Die Datei ist zu groß, um sie vom Zettel Server zu laden.";
+const INCOMPLETE: &str = "Die Datei kam nicht vollständig vom Zettel Server an.";
+const NOT_OPENABLE: &str =
+    "Diese Dateiart wird nicht geöffnet. Sie lässt sich über „Speichern unter“ ablegen.";
+
+/// The folder of the downloaded files, which never lies in the documents root.
+pub(crate) fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let ctx = context(app)?;
+    files::cache_subdir(
+        &ctx.cache_dir,
+        &ctx.documents_root()?,
+        DOWNLOAD_DIR,
+        "Der Download",
+    )
+}
+
+/// Removes every downloaded file. Runs when the app starts and exits; a file a viewer still holds
+/// open stays until the next start.
+pub(crate) fn clear_downloads(app: &AppHandle) {
+    if let Ok(dir) = downloads_dir(app) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// Removes the downloaded files and the previews of this computer on request, once the business data
+/// they come from is wiped on the server (the server's own previews go with its `discard_pdf_previews`).
+#[tauri::command]
+pub async fn discard_server_files(app: AppHandle) -> Result<(), String> {
+    crate::clear_cache_files(&app);
+    Ok(())
+}
+
+/// Downloads a file of the server (by the path the core returned for it) and returns where it is now.
+#[tauri::command]
+pub async fn download_server_file(
+    app: AppHandle,
+    server: State<'_, CoreServer>,
+    path: String,
+) -> Result<String, String> {
+    fetch(&app, &server, &path).await.map(into_text)
+}
+
+/// Downloads a draft preview PDF of the server into the preview folder, where the viewer's command
+/// (`open_pdf_preview`) takes it from.
+#[tauri::command]
+pub async fn download_server_preview(
+    app: AppHandle,
+    server: State<'_, CoreServer>,
+    path: String,
+) -> Result<String, String> {
+    let name = local_name(&path)?;
+    let target = files::downloaded_preview_path(&context(&app)?, &name)?;
+    let response = server.client(&app).await?.file(&path).await?;
+    save_body(response, &target, MAX_FILE_BYTES).await?;
+    Ok(into_text(target))
+}
+
+/// Downloads a file and opens it with the system's program for it.
+#[tauri::command]
+pub async fn open_server_file(
+    app: AppHandle,
+    server: State<'_, CoreServer>,
+    path: String,
+) -> Result<(), String> {
+    if !is_openable(&local_name(&path)?) {
+        return Err(NOT_OPENABLE.to_owned());
+    }
+    let file = fetch(&app, &server, &path).await?;
+    app.opener()
+        .open_path(file.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Downloads a file and shows it in the file manager.
+#[tauri::command]
+pub async fn reveal_server_file(
+    app: AppHandle,
+    server: State<'_, CoreServer>,
+    path: String,
+) -> Result<(), String> {
+    let file = fetch(&app, &server, &path).await?;
+    app.opener()
+        .reveal_item_in_dir(&file)
+        .map_err(|e| e.to_string())
+}
+
+/// Downloads a file straight to `target`, the path the user chose in the save dialog, and keeps no
+/// copy in the cache.
+#[tauri::command]
+pub async fn save_server_file(
+    app: AppHandle,
+    server: State<'_, CoreServer>,
+    path: String,
+    target: String,
+) -> Result<String, String> {
+    let file = fetch(&app, &server, &path).await?;
+    let saved = place_at(&file, Path::new(&target));
+    if let Some(dir) = file.parent() {
+        let _ = fs::remove_dir_all(dir);
+    }
+    saved?;
+    Ok(target)
+}
+
+fn into_text(path: PathBuf) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// Downloads into a folder of its own below the downloads folder, so two files of the same name
+/// from different server folders do not meet.
+async fn fetch(app: &AppHandle, server: &CoreServer, reference: &str) -> Result<PathBuf, String> {
+    let name = local_name(reference)?;
+    let response = server.client(app).await?.file(reference).await?;
+    let dir = fresh_dir(&downloads_dir(app)?)?;
+    let target = dir.join(name);
+    if let Err(e) = save_body(response, &target, MAX_FILE_BYTES).await {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    Ok(target)
+}
+
+/// A new, empty folder in `base`.
+fn fresh_dir(base: &Path) -> Result<PathBuf, String> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = base.join(format!(
+        "{stamp:x}-{:x}",
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn place_at(file: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::copy(file, target)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Writes the body of `response` to `target`: at most `limit` bytes, to a partial file first, so a
+/// file that stops half way never looks like a whole one.
+async fn save_body(mut response: Response, target: &Path, limit: u64) -> Result<(), String> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit)
+    {
+        return Err(TOO_LARGE.to_owned());
+    }
+    let partial = partial_path(target);
+    let written = write_chunks(&mut response, &partial, limit).await;
+    let moved = written.and_then(|()| fs::rename(&partial, target).map_err(|e| e.to_string()));
+    if moved.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    moved
+}
+
+async fn write_chunks(response: &mut Response, partial: &Path, limit: u64) -> Result<(), String> {
+    let mut file = File::create(partial).map_err(|e| e.to_string())?;
+    let mut size = 0u64;
+    while let Some(chunk) = response.chunk().await.map_err(|_| INCOMPLETE.to_owned())? {
+        size += chunk.len() as u64;
+        if size > limit {
+            return Err(TOO_LARGE.to_owned());
+        }
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+    }
+    file.flush().map_err(|e| e.to_string())
+}
+
+fn partial_path(target: &Path) -> PathBuf {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    target.with_file_name(name)
+}
+
+/// The name a downloaded file gets here: the last segment of the server's path, whichever separators
+/// the server's system uses, made safe as a single name on every system (no separators, no
+/// characters that reverse the text direction, no device name of Windows, not too long).
+fn local_name(reference: &str) -> Result<String, String> {
+    let last = reference.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = sanitize_segment(last)
+        .chars()
+        .map(|c| match c {
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '_',
+            c => c,
+        })
+        .collect();
+    if name.is_empty() {
+        return Err(format!("Der Pfad nennt keine Datei: {reference}"));
+    }
+    Ok(shortened(&avoiding_device_name(name)))
+}
+
+fn avoiding_device_name(name: String) -> String {
+    let stem = name.split('.').next().unwrap_or_default().to_lowercase();
+    if WINDOWS_DEVICE_NAMES.contains(&stem.as_str()) {
+        format!("_{name}")
+    } else {
+        name
+    }
+}
+
+/// `name` cut to `MAX_NAME_CHARS`, the extension kept.
+fn shortened(name: &str) -> String {
+    if name.chars().count() <= MAX_NAME_CHARS {
+        return name.to_owned();
+    }
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| e.chars().count() <= 10);
+    let keep = MAX_NAME_CHARS - extension.map_or(0, |e| e.chars().count() + 1);
+    let stem: String = name.chars().take(keep).collect();
+    match extension {
+        Some(e) => format!("{stem}.{e}"),
+        None => stem,
+    }
+}
+
+fn is_openable(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| OPENABLE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::thread;
+
+    use tauri::async_runtime;
+
+    use super::*;
+    use crate::testutil::TempDir;
+
+    /// The response of a one-shot HTTP server that sends `raw` as it is and closes the connection.
+    fn response_with(raw: Vec<u8>) -> Response {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request);
+            let _ = socket.write_all(&raw);
+        });
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = zettel_client::tls::client_config(None, provider).unwrap();
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(config)
+            .build()
+            .unwrap();
+        async_runtime::block_on(client.get(format!("http://127.0.0.1:{port}/")).send()).unwrap()
+    }
+
+    fn http(headers: &str, body: &[u8]) -> Response {
+        let mut raw = format!("HTTP/1.1 200 OK\r\n{headers}connection: close\r\n\r\n").into_bytes();
+        raw.extend_from_slice(body);
+        response_with(raw)
+    }
+
+    fn left_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_is_written_whole_and_its_partial_file_is_gone() {
+        let dir = TempDir::new("download-whole");
+        let target = dir.path().join("RE-1.pdf");
+
+        let response = http("content-length: 9\r\n", b"%PDF-1.7\n");
+        async_runtime::block_on(save_body(response, &target, 100)).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"%PDF-1.7\n");
+        assert_eq!(left_in(dir.path()), ["RE-1.pdf"]);
+    }
+
+    #[test]
+    fn a_file_that_says_it_is_too_large_is_not_read() {
+        let dir = TempDir::new("download-length");
+        let target = dir.path().join("gross.zip");
+
+        let response = http("content-length: 11\r\n", b"0123456789A");
+        let error = async_runtime::block_on(save_body(response, &target, 10)).unwrap_err();
+
+        assert_eq!(error, TOO_LARGE);
+        assert!(left_in(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_file_that_grows_past_the_limit_without_saying_so_is_stopped_and_removed() {
+        let dir = TempDir::new("download-counted");
+        let target = dir.path().join("gross.zip");
+
+        // No Content-Length: the body runs until the connection closes.
+        let response = http("", b"0123456789A");
+        let error = async_runtime::block_on(save_body(response, &target, 10)).unwrap_err();
+
+        assert_eq!(error, TOO_LARGE);
+        assert!(left_in(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_file_the_server_stops_sending_half_way_leaves_nothing() {
+        let dir = TempDir::new("download-cut");
+        let target = dir.path().join("halb.pdf");
+
+        let response = http("content-length: 20\r\n", b"%PDF");
+        let error = async_runtime::block_on(save_body(response, &target, 100)).unwrap_err();
+
+        assert_eq!(error, INCOMPLETE);
+        assert!(left_in(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_file_of_exactly_the_limit_is_taken() {
+        let dir = TempDir::new("download-limit");
+        let target = dir.path().join("genau.zip");
+
+        let response = http("", b"0123456789");
+        async_runtime::block_on(save_body(response, &target, 10)).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap().len(), 10);
+    }
+
+    #[test]
+    fn the_name_is_the_last_segment_of_the_server_path_on_any_system() {
+        for (reference, name) in [
+            (
+                "/daten/documents/Rechnungen/RE-2026-0001.pdf",
+                "RE-2026-0001.pdf",
+            ),
+            ("C:\\Dokumente\\Zettel\\Rechnungen\\RE-1.pdf", "RE-1.pdf"),
+            (
+                "C:\\Dokumente/Zettel\\x/Mahnung MA-3.pdf",
+                "Mahnung MA-3.pdf",
+            ),
+            ("Steuer/UStVA/2026/protokoll.pdf", "protokoll.pdf"),
+        ] {
+            assert_eq!(local_name(reference).unwrap(), name, "{reference}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_safe_here_whatever_the_server_sends() {
+        assert!(local_name("/daten/").is_err());
+        assert!(local_name("").is_err());
+        assert!(local_name("/daten/..").is_err());
+        assert_eq!(local_name("/d/a:b*c?.pdf").unwrap(), "a_b_c_.pdf");
+        assert_eq!(local_name("/d/nul.pdf").unwrap(), "_nul.pdf");
+        assert_eq!(local_name("/d/COM1").unwrap(), "_COM1");
+        assert_eq!(
+            local_name("/d/Rechnung\u{202e}fdp.exe").unwrap(),
+            "Rechnung_fdp.exe"
+        );
+        let long = format!("/d/{}.pdf", "x".repeat(300));
+        let name = local_name(&long).unwrap();
+        assert_eq!(name.chars().count(), MAX_NAME_CHARS);
+        assert!(name.ends_with(".pdf"));
+    }
+
+    #[test]
+    fn only_documents_and_pictures_are_opened() {
+        for name in [
+            "a.pdf",
+            "A.PDF",
+            "x.xml",
+            "foto.JPG",
+            "beleg.png",
+            "liste.csv",
+        ] {
+            assert!(is_openable(name), "{name}");
+        }
+        for name in [
+            "a.exe",
+            "a.bat",
+            "a.lnk",
+            "a.zip",
+            "a.pdf.exe",
+            "pdf",
+            "",
+            "a.html",
+            "a.svg",
+        ] {
+            assert!(!is_openable(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn each_download_gets_a_folder_of_its_own() {
+        let dir = TempDir::new("download-dirs");
+
+        let first = fresh_dir(dir.path()).unwrap();
+        let second = fresh_dir(dir.path()).unwrap();
+
+        assert_ne!(first, second);
+        assert!(first.is_dir() && second.is_dir());
+        assert_eq!(first.parent(), Some(dir.path()));
+    }
+
+    #[test]
+    fn saving_copies_to_the_chosen_path_and_creates_its_folders() {
+        let dir = TempDir::new("download-save");
+        let source = dir.path().join("quelle.zip");
+        fs::write(&source, b"PK").unwrap();
+        let target = dir.path().join("Ablage/2025/archiv.zip");
+
+        place_at(&source, &target).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"PK");
+    }
+}

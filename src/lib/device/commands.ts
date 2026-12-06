@@ -2,7 +2,8 @@
  * Commands that stay on the computer the app runs on, whoever holds the data: the
  * mail program, the operating system's text recognition, ERiC (certificate and PIN
  * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
- * connection to a Zettel Server (`core_calls` and the pairing; its token stays in this computer's key store).
+ * connection to a Zettel Server (`core_calls` and the pairing; its token stays in this computer's key store)
+ * and the files it downloads from there (`download_server_*`, `open_server_file`, `save_server_file`).
  * Local-only commands (sandbox, tenants, the CLI) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
  *
@@ -33,6 +34,12 @@ export type DeviceCommands = {
   save_text_file: [{ path: string; content: string }, string];
   save_binary_file: [{ path: string; content: number[] }, string];
   open_pdf_preview: [{ path: string }, void];
+  download_server_file: [{ path: string }, string];
+  download_server_preview: [{ path: string }, string];
+  open_server_file: [{ path: string }, void];
+  reveal_server_file: [{ path: string }, void];
+  save_server_file: [{ path: string; target: string }, string];
+  discard_server_files: [NoArgs, void];
   compose_mail: [{ request: MailMessage }, MailOutcome];
   check_for_update: [{ channel: UpdateChannel }, UpdateMetadata | null];
   eric_status: [NoArgs, EricStatus];
@@ -75,6 +82,12 @@ export const DEVICE_COMMAND_ARGS = {
   save_text_file: ["path", "content"],
   save_binary_file: ["path", "content"],
   open_pdf_preview: ["path"],
+  download_server_file: ["path"],
+  download_server_preview: ["path"],
+  open_server_file: ["path"],
+  reveal_server_file: ["path"],
+  save_server_file: ["path", "target"],
+  discard_server_files: [],
   compose_mail: ["request"],
   check_for_update: ["channel"],
   eric_status: [],

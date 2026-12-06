@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, WebviewWindow};
 
+use crate::core_download;
 use crate::process::run_blocking;
 use crate::tenants;
 
@@ -49,7 +50,12 @@ pub async fn compose_mail(
     request: MailRequest,
 ) -> Result<MailOutcome, String> {
     let documents_root = tenants::active_documents_root_for(&app)?;
-    let attachment = validate(&request, &documents_root)?;
+    // A connected app attaches the copy it downloaded, which lies in its cache, not in the documents.
+    let downloads = core_download::downloads_dir(&app).ok();
+    let roots: Vec<&Path> = std::iter::once(documents_root.as_path())
+        .chain(downloads.as_deref())
+        .collect();
+    let attachment = validate(&request, &roots)?;
     let owner = owner_window(&window);
     run_blocking(move || Ok(platform::compose(&request, &attachment, owner))).await
 }
@@ -70,9 +76,9 @@ fn owner_window(window: &WebviewWindow) -> usize {
 
 /// Returns the attachment as a normalized path. Rejects input the platform
 /// tools could misread: a relative or missing attachment, a non-PDF file, one
-/// outside the documents root (this command is not covered by the opener
-/// scope), a recipient that smuggles in a line break or an option flag.
-fn validate(request: &MailRequest, documents_root: &Path) -> Result<PathBuf, String> {
+/// outside the documents root and the folder of downloaded files (this command
+/// is not covered by the opener scope), a recipient that smuggles in a line break or an option flag.
+fn validate(request: &MailRequest, allowed_roots: &[&Path]) -> Result<PathBuf, String> {
     let recipient = request.to.trim();
     if recipient.chars().any(char::is_control) || recipient.starts_with('-') {
         return Err("Ungültige Empfängeradresse.".to_string());
@@ -94,10 +100,11 @@ fn validate(request: &MailRequest, documents_root: &Path) -> Result<PathBuf, Str
     if !path.is_file() {
         return Err(format!("Anhang nicht gefunden: {}", path.display()));
     }
-    let inside_root = match (path.canonicalize(), documents_root.canonicalize()) {
-        (Ok(file), Ok(root)) => file.starts_with(root),
-        _ => false,
-    };
+    let inside_root = path.canonicalize().is_ok_and(|file| {
+        allowed_roots
+            .iter()
+            .any(|root| root.canonicalize().is_ok_and(|root| file.starts_with(root)))
+    });
     if !inside_root {
         return Err("Der Anhang liegt nicht im Dokumente-Ordner von Zettel.".to_string());
     }
@@ -566,7 +573,7 @@ mod tests {
 
         let attachment = validate(
             &request("kunde@example.com", pdf.to_str().unwrap()),
-            dir.path(),
+            &[dir.path()],
         )
         .unwrap();
 
@@ -581,7 +588,23 @@ mod tests {
         let pdf = folder.join("RE-1.pdf");
         std::fs::write(&pdf, b"%PDF-1.4").unwrap();
 
-        assert!(validate(&request("", pdf.to_str().unwrap()), dir.path()).is_ok());
+        assert!(validate(&request("", pdf.to_str().unwrap()), &[dir.path()]).is_ok());
+    }
+
+    #[test]
+    fn a_file_in_any_allowed_folder_is_accepted_and_one_in_none_is_not() {
+        let documents = TempDir::new("mail-documents");
+        let downloads = TempDir::new("mail-downloads");
+        let elsewhere = TempDir::new("mail-other");
+        let roots = [documents.path(), downloads.path()];
+
+        let downloaded = temp_pdf(&downloads);
+        assert_eq!(
+            validate(&request("", downloaded.to_str().unwrap()), &roots).unwrap(),
+            downloaded
+        );
+        let stray = temp_pdf(&elsewhere);
+        assert!(validate(&request("", stray.to_str().unwrap()), &roots).is_err());
     }
 
     #[test]
@@ -590,7 +613,7 @@ mod tests {
         let elsewhere = TempDir::new("mail-elsewhere");
         let pdf = temp_pdf(&elsewhere);
 
-        let error = validate(&request("", pdf.to_str().unwrap()), root.path()).unwrap_err();
+        let error = validate(&request("", pdf.to_str().unwrap()), &[root.path()]).unwrap_err();
 
         assert!(error.contains("Dokumente-Ordner"));
     }
@@ -606,7 +629,7 @@ mod tests {
             .join(elsewhere.path().file_name().unwrap())
             .join("Rechnung.pdf");
 
-        assert!(validate(&request("", traversal.to_str().unwrap()), root.path()).is_err());
+        assert!(validate(&request("", traversal.to_str().unwrap()), &[root.path()]).is_err());
         assert!(pdf.is_file());
     }
 
@@ -616,7 +639,7 @@ mod tests {
         let pdf = temp_pdf(&dir);
         let missing_root = dir.path().join("fehlt");
 
-        assert!(validate(&request("", pdf.to_str().unwrap()), &missing_root).is_err());
+        assert!(validate(&request("", pdf.to_str().unwrap()), &[&missing_root]).is_err());
     }
 
     #[test]
@@ -625,7 +648,7 @@ mod tests {
         let pdf = temp_pdf(&dir);
         let mixed = format!("{}/Rechnung.pdf", dir.path().display());
 
-        let attachment = validate(&request("", &mixed), dir.path()).unwrap();
+        let attachment = validate(&request("", &mixed), &[dir.path()]).unwrap();
 
         assert_eq!(attachment, pdf);
     }
@@ -634,7 +657,7 @@ mod tests {
     fn a_relative_attachment_is_rejected() {
         let dir = TempDir::new("mail-relative");
 
-        assert!(validate(&request("", "Rechnung.pdf"), dir.path()).is_err());
+        assert!(validate(&request("", "Rechnung.pdf"), &[dir.path()]).is_err());
     }
 
     #[test]
@@ -642,7 +665,7 @@ mod tests {
         let dir = TempDir::new("mail-missing");
         let missing = dir.path().join("fehlt.pdf");
 
-        let error = validate(&request("", missing.to_str().unwrap()), dir.path()).unwrap_err();
+        let error = validate(&request("", missing.to_str().unwrap()), &[dir.path()]).unwrap_err();
 
         assert!(error.contains("nicht gefunden"));
     }
@@ -653,7 +676,7 @@ mod tests {
         let text = dir.path().join("geheim.txt");
         std::fs::write(&text, b"x").unwrap();
 
-        assert!(validate(&request("", text.to_str().unwrap()), dir.path()).is_err());
+        assert!(validate(&request("", text.to_str().unwrap()), &[dir.path()]).is_err());
     }
 
     #[test]
@@ -662,8 +685,8 @@ mod tests {
         let pdf = temp_pdf(&dir);
         let path = pdf.to_str().unwrap();
 
-        assert!(validate(&request("--attach", path), dir.path()).is_err());
-        assert!(validate(&request("a@b.de\r\nBcc: x@y.de", path), dir.path()).is_err());
+        assert!(validate(&request("--attach", path), &[dir.path()]).is_err());
+        assert!(validate(&request("a@b.de\r\nBcc: x@y.de", path), &[dir.path()]).is_err());
     }
 
     #[test]

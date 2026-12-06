@@ -1,5 +1,6 @@
 import { errorMessage } from "$lib/utils/error-message";
 import { device } from "$lib/device/commands";
+import { pathOnThisComputer } from "$lib/device/download";
 import { openUrl, revealItemInDir } from "$lib/device/opener";
 import { getCustomer, loadSettings } from "$lib/db/queries";
 import { toast, PERSISTENT_TOAST } from "$lib/ui/toast.svelte";
@@ -49,7 +50,9 @@ export async function sendDocumentByMail(
   return sendByMail({ ...text, ...target });
 }
 
-async function sendByMail(message: MailMessage): Promise<MailHandoff> {
+/** The mail program attaches a file of this computer: with the data on a server, a copy of the PDF is fetched first. */
+async function sendByMail(stored: MailMessage): Promise<MailHandoff> {
+  const message = { ...stored, attachmentPath: await pathOnThisComputer(stored.attachmentPath) };
   const outcome = await device.call("compose_mail", { request: message });
   switch (outcome.status) {
     case "handedOff":

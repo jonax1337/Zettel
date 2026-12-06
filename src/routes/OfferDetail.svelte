@@ -7,7 +7,7 @@
   import DocumentFactsCard from "./parts/entity/DocumentFactsCard.svelte";
   import DocumentLoadMessage from "./parts/entity/DocumentLoadMessage.svelte";
   import MailSendButton from "./parts/entity/MailSendButton.svelte";
-  import { openPath, revealItemInDir } from "$lib/device/opener";
+  import { openStoredFile, revealStoredFile } from "$lib/device/download";
   import {
     convertToInvoice,
     deleteOffer,
@@ -220,7 +220,7 @@
         sheet.invalidate();
         await load();
         if (!thenMail) {
-          toast.action("PDF erstellt", { label: "Öffnen", onClick: () => openPath(pdfPath) });
+          toast.action("PDF erstellt", { label: "Öffnen", onClick: () => actions.usePdfFile(pdfPath, openStoredFile) });
           return;
         }
         // Not awaited: the mail program holds the call open and must not keep the page busy.
@@ -344,8 +344,8 @@
             busy={actions.busy}
             generating={actions.generating}
             onGenerate={() => createPdf(false)}
-            onOpen={() => actions.usePdfFile(lastPdfPath, openPath)}
-            onReveal={() => actions.usePdfFile(lastPdfPath, revealItemInDir)}
+            onOpen={() => actions.usePdfFile(lastPdfPath, openStoredFile)}
+            onReveal={() => actions.usePdfFile(lastPdfPath, revealStoredFile)}
           />
         {:else if id === "edit"}
           <Button variant="outline" disabled={actions.busy} onclick={() => push(`/offers/${offer!.id}/edit`)}>

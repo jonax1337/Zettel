@@ -62,6 +62,10 @@ const PAIRING: Wording = Wording {
     no_answer: "Der Zettel Server hat auf die Kopplung nicht geantwortet. Der Code kann schon verbraucht sein: Dann am Server das neue Gerät in der Geräteverwaltung sperren und einen neuen Code erzeugen.",
     too_large: "Die Antwort des Zettel Servers auf die Kopplung ist zu groß. Der Code kann schon verbraucht sein: Dann am Server das neue Gerät in der Geräteverwaltung sperren und einen neuen Code erzeugen.",
 };
+const FILES: Wording = Wording {
+    no_answer: "Der Zettel Server hat nicht geantwortet.",
+    too_large: "Die Antwort des Zettel Servers ist zu groß.",
+};
 const INFO: Wording = Wording {
     no_answer: "Der Zettel Server hat nicht geantwortet.",
     too_large: "Die Beschreibung des Zettel Servers ist zu groß.",
@@ -257,7 +261,10 @@ async fn unpair(server: &CoreServer, store: impl PairingStore) -> Result<(), Str
 }
 
 impl CoreServer {
-    async fn client<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Arc<CoreClient>, String> {
+    pub(crate) async fn client<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+    ) -> Result<Arc<CoreClient>, String> {
         let version = app.package_info().version.to_string();
         self.client_from(KeyStore::of(app), version).await
     }
@@ -496,6 +503,31 @@ impl CoreClient {
         serde_json::from_slice::<Reply>(&body)
             .map(|reply| reply.results)
             .map_err(|_| UNEXPECTED.to_owned())
+    }
+
+    /// Asks for a file of the server's data set by the path the core returned for it. The response
+    /// comes back with its body unread: a file can be larger than any reply to the calls.
+    pub(crate) async fn file(&self, path: &str) -> Result<Response, String> {
+        let url = self
+            .server
+            .join("api/core/files")
+            .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
+        let response = self
+            .client
+            .post(url)
+            .bearer_auth(&self.token)
+            .json(&json!({ "path": path }))
+            .send()
+            .await
+            .map_err(|e| request_error(e, &FILES))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let body = body(response, SHORT_BODY_BYTES, &FILES)
+            .await
+            .unwrap_or_default();
+        Err(refusal(status, &body))
     }
 
     async fn info(&self) -> Result<ServerInfo, String> {
@@ -1390,6 +1422,62 @@ mod tests {
             async_runtime::block_on(client.info()).err().unwrap(),
             LOCKED
         );
+    }
+
+    #[test]
+    fn a_file_is_asked_for_by_its_path_in_the_body_with_the_token() {
+        let (pairing, received) = serve(response("200 OK", "content-length: 4\r\n", "%PDF"));
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+
+        let mut reply = async_runtime::block_on(client.file("/daten/documents/RE-1.pdf")).unwrap();
+
+        let request = received.recv().unwrap();
+        assert!(
+            request
+                .head
+                .starts_with("POST /api/core/files HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+        assert!(
+            request
+                .head
+                .contains(&format!("authorization: Bearer {TOKEN}\r\n")),
+            "{}",
+            request.head
+        );
+        assert_eq!(request.body, json!({ "path": "/daten/documents/RE-1.pdf" }));
+        let chunk = async_runtime::block_on(reply.chunk()).unwrap().unwrap();
+        assert_eq!(&chunk[..], b"%PDF");
+    }
+
+    #[test]
+    fn a_file_the_server_refuses_gives_its_message() {
+        let reply = r#"{"error":{"code":"FORBIDDEN","message":"Der Pfad liegt nicht im Datenbestand des Servers."}}"#;
+        let (pairing, _) = serve(json_response("403 Forbidden", reply));
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+
+        assert_eq!(
+            async_runtime::block_on(client.file("/etc/passwd"))
+                .err()
+                .unwrap(),
+            "Der Pfad liegt nicht im Datenbestand des Servers."
+        );
+    }
+
+    #[test]
+    fn a_file_from_another_certificate_is_not_asked_for() {
+        let (mut pairing, received) = serve(json_response("200 OK", "{}"));
+        pairing.fingerprint = Some("0".repeat(64));
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+
+        assert_eq!(
+            async_runtime::block_on(client.file("/a.pdf"))
+                .err()
+                .unwrap(),
+            NOT_PINNED
+        );
+        assert_eq!(received.recv().unwrap().head, "");
     }
 
     /// Calls a running Zettel Server of this version. `ZETTEL_LIVE_URL`, `ZETTEL_LIVE_FINGERPRINT`
