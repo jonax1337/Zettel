@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { decode, encode, MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import { version } from "../package.json";
 import type { CallQueue, CallRunner } from "$lib/db/driver-node";
+import { ChangeFeed } from "./changes";
 import { coreCalls, READ_CALLS } from "./core-calls";
 import { CORE_TABLE } from "./core-table";
 import { LOOPBACK } from "./server";
@@ -218,7 +219,7 @@ describe("the queue a core call runs in", () => {
   ])("is read for %s, so the long run holds no write lock", async (_, call) => {
     const { queue, used } = spyQueue();
 
-    await coreCalls(queue, requestOf([call]), version);
+    await coreCalls(queue, requestOf([call]), version, new ChangeFeed());
 
     expect(used).toEqual(["read"]);
   });
@@ -226,7 +227,7 @@ describe("the queue a core call runs in", () => {
   it("is write for every other call", async () => {
     const { queue, used } = spyQueue();
 
-    await coreCalls(queue, requestOf([["db/queries", "createCustomer", [customer("Beta KG")]]]), version);
+    await coreCalls(queue, requestOf([["db/queries", "createCustomer", [customer("Beta KG")]]]), version, new ChangeFeed());
 
     expect(used).toEqual(["write"]);
   });
