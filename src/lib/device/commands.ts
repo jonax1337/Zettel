@@ -38,6 +38,7 @@ export type DeviceCommands = {
   download_server_preview: [{ path: string }, string];
   open_server_file: [{ path: string }, void];
   reveal_server_file: [{ path: string }, void];
+  reveal_download: [{ path: string }, void];
   save_server_file: [{ path: string; target: string }, string];
   discard_server_files: [NoArgs, void];
   compose_mail: [{ request: MailMessage }, MailOutcome];
@@ -86,6 +87,7 @@ export const DEVICE_COMMAND_ARGS = {
   download_server_preview: ["path"],
   open_server_file: ["path"],
   reveal_server_file: ["path"],
+  reveal_download: ["path"],
   save_server_file: ["path", "target"],
   discard_server_files: [],
   compose_mail: ["request"],

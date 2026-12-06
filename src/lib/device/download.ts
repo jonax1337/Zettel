@@ -26,6 +26,11 @@ export function pathOnThisComputer(path: string): Promise<string> {
   return isConnected() ? device.call("download_server_file", { path }) : Promise.resolve(path);
 }
 
+/** Shows in the file manager a file at the path `pathOnThisComputer` returned; connected, only a download of this app. */
+export function revealFileOnThisComputer(path: string): Promise<void> {
+  return isConnected() ? device.call("reveal_download", { path }) : revealItemInDir(path);
+}
+
 /**
  * Opens a draft preview PDF in the system's PDF viewer. Connected, the preview is first fetched into
  * this app's preview folder, where the viewer's command takes it from: Rust opens nothing else.

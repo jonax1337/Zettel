@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openPath: mocks.openPath, revealItemInDir: mocks.revealItemInDir, openUrl: vi.fn() }));
 
 import { useCoreTransport } from "$lib/core/transport";
-import { discardServerFiles, openPreviewPdf, openStoredFile, pathOnThisComputer, revealStoredFile, writeExport } from "./download";
+import { discardServerFiles, openPreviewPdf, openStoredFile, pathOnThisComputer, revealFileOnThisComputer, revealStoredFile, writeExport } from "./download";
 
 const SOURCES = import.meta.glob<string>(["../../**/*.ts", "../../**/*.svelte", "!../../**/*.test.ts"], {
   query: "?raw",
@@ -17,8 +17,8 @@ const SOURCES = import.meta.glob<string>(["../../**/*.ts", "../../**/*.svelte", 
   eager: true,
 });
 
-/** Modules (glob keys, relative to this file) that may call the system's opener on a path: this one, the opener itself, and the mail fallback, which shows the copy it got from here. */
-const MAY_OPEN_PATHS = ["./download.ts", "./opener.ts", "../mail/send.ts"];
+/** Modules (glob keys, relative to this file) that may call the system's opener on a path: this one and the opener itself. */
+const MAY_OPEN_PATHS = ["./download.ts", "./opener.ts"];
 
 const SERVER_PDF = "/srv/zettel/documents/Rechnungen/RE-2026-0001.pdf";
 const COPY = "C:\\cache\\server-files\\1\\RE-2026-0001.pdf";
@@ -46,6 +46,13 @@ describe("with the data on this computer", () => {
     await revealStoredFile("C:\\Zettel\\RE-1.pdf");
 
     expect(mocks.openPath).toHaveBeenCalledWith("C:\\Zettel\\RE-1.pdf");
+    expect(mocks.revealItemInDir).toHaveBeenCalledWith("C:\\Zettel\\RE-1.pdf");
+    expect(commandsInvoked()).toEqual([]);
+  });
+
+  it("shows a file at the path it was given", async () => {
+    await revealFileOnThisComputer("C:\\Zettel\\RE-1.pdf");
+
     expect(mocks.revealItemInDir).toHaveBeenCalledWith("C:\\Zettel\\RE-1.pdf");
     expect(commandsInvoked()).toEqual([]);
   });
@@ -88,6 +95,15 @@ describe("connected to a server", () => {
     await revealStoredFile(SERVER_PDF);
 
     expect(mocks.invoke.mock.calls).toEqual([["reveal_server_file", { path: SERVER_PDF }]]);
+    expect(mocks.revealItemInDir).not.toHaveBeenCalled();
+  });
+
+  it("shows a downloaded copy by the app's own command, which the opener plugin's scope does not replace", async () => {
+    connect();
+
+    await revealFileOnThisComputer(COPY);
+
+    expect(mocks.invoke.mock.calls).toEqual([["reveal_download", { path: COPY }]]);
     expect(mocks.revealItemInDir).not.toHaveBeenCalled();
   });
 

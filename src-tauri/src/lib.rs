@@ -169,6 +169,7 @@ pub fn run() {
             core_download::download_server_preview,
             core_download::open_server_file,
             core_download::reveal_server_file,
+            core_download::reveal_download,
             core_download::save_server_file,
             core_download::discard_server_files,
             core_server::pair_core_server,

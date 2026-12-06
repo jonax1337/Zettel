@@ -79,7 +79,9 @@ describe("sendDocumentByMail connected to a server", () => {
 
     await sendDocumentByMail("invoice", FACTS, { ...TARGET, attachmentPath: SERVER_PDF });
 
-    expect(mocks.revealItemInDir).toHaveBeenCalledWith(COPY);
+    // The opener plugin's scope does not cover the cache: the folder is shown by the app's own command.
+    expect(mocks.invoke).toHaveBeenCalledWith("reveal_download", { path: COPY });
+    expect(mocks.revealItemInDir).not.toHaveBeenCalled();
   });
 
   it("opens no mail where the PDF could not be downloaded", async () => {

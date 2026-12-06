@@ -138,6 +138,16 @@ pub async fn reveal_server_file(
         .map_err(|e| e.to_string())
 }
 
+/// Shows a file this app downloaded in the file manager. Only inside the downloads folder: the
+/// opener plugin's scope does not cover the cache, and the webview must not name any other file.
+#[tauri::command]
+pub async fn reveal_download(app: AppHandle, path: String) -> Result<(), String> {
+    let file = downloaded_file(&downloads_dir(&app)?, Path::new(&path))?;
+    app.opener()
+        .reveal_item_in_dir(&file)
+        .map_err(|e| e.to_string())
+}
+
 /// Downloads a file straight to `target`, the path the user chose in the save dialog, and keeps no
 /// copy in the cache.
 #[tauri::command]
@@ -154,6 +164,16 @@ pub async fn save_server_file(
     }
     saved?;
     Ok(target)
+}
+
+/// The file at `path`, when it is a file in `dir` (links and `..` resolved).
+fn downloaded_file(dir: &Path, path: &Path) -> Result<PathBuf, String> {
+    let file = files::resolved(path);
+    if file.starts_with(files::resolved(dir)) && file.is_file() {
+        Ok(file)
+    } else {
+        Err(format!("Das ist keine geladene Datei: {}", path.display()))
+    }
 }
 
 fn into_text(path: PathBuf) -> String {
@@ -503,6 +523,31 @@ mod tests {
             "a.svg",
         ] {
             assert!(!is_openable(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_file_in_the_downloads_folder_is_shown_as_a_download() {
+        let dir = TempDir::new("download-reveal");
+        let downloads = dir.path().join("server-files");
+        let inside = downloads.join("1").join("RE-1.pdf");
+        fs::create_dir_all(inside.parent().unwrap()).unwrap();
+        fs::write(&inside, b"%PDF").unwrap();
+        let sibling = dir.path().join("server-files-other").join("x.pdf");
+        fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+        fs::write(&sibling, b"x").unwrap();
+
+        assert_eq!(
+            downloaded_file(&downloads, &inside).unwrap(),
+            files::resolved(&inside)
+        );
+        for outside in [
+            sibling,
+            downloads.join("1").join("..").join("..").join("x.pdf"),
+            downloads.join("1"),
+            downloads.join("fehlt.pdf"),
+        ] {
+            assert!(downloaded_file(&downloads, &outside).is_err(), "{outside:?}");
         }
     }
 

@@ -1,7 +1,7 @@
 import { errorMessage } from "$lib/utils/error-message";
 import { device } from "$lib/device/commands";
-import { pathOnThisComputer } from "$lib/device/download";
-import { openUrl, revealItemInDir } from "$lib/device/opener";
+import { pathOnThisComputer, revealFileOnThisComputer } from "$lib/device/download";
+import { openUrl } from "$lib/device/opener";
 import { getCustomer, loadSettings } from "$lib/db/queries";
 import { toast, PERSISTENT_TOAST } from "$lib/ui/toast.svelte";
 import { buildMailtoUrl, type MailDraft } from "./mailto";
@@ -81,7 +81,7 @@ async function failureOf(action: () => Promise<void>): Promise<string | null> {
  */
 async function openMailtoFallback(message: MailMessage, reason: string): Promise<void> {
   const mailError = await failureOf(() => openUrl(buildMailtoUrl(message)));
-  const folderError = await failureOf(() => revealItemInDir(message.attachmentPath));
+  const folderError = await failureOf(() => revealFileOnThisComputer(message.attachmentPath));
 
   const mailPart = mailError
     ? `Die E-Mail konnte nicht geöffnet werden (${mailError}). Bitte selbst eine E-Mail an ${message.to} erstellen.`
