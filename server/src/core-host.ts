@@ -203,17 +203,19 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
   return rest;
 }
 
+const isAtOrBelowOne = (parent: string, path: string) => relative(parent, path) === "" || below(parent, path);
+
 /**
- * Whether `path` is the uploads folder or lies in it, decided on the real path: a link or junction
- * from elsewhere into the folder, another spelling (case, a trailing separator, `..`) and a file not
- * yet there (through its nearest existing parent) all count. What cannot be resolved counts as inside:
- * this check lets nothing through that it cannot place.
+ * Whether `path` is one of `roots` or lies below one, decided on the resolved text and on the real
+ * path: a link or junction from elsewhere into a root, another spelling (case, a trailing separator,
+ * `..`) and a file not yet there (through its nearest existing ancestor) all count. What cannot be
+ * resolved counts as inside: this check lets nothing through that it cannot place.
  */
-export function isAtOrInUploads(path: unknown, uploads: Root): boolean {
-  if (typeof path !== "string" || !isAbsolute(path)) return true;
+export function isAtOrBelow(path: string, roots: Root[]): boolean {
+  const resolved = resolve(path);
   try {
-    const real = realPath(resolve(path));
-    return relative(uploads.real, real) === "" || below(uploads.real, real);
+    const real = realPath(resolved);
+    return roots.some((r) => isAtOrBelowOne(r.given, resolved) || isAtOrBelowOne(r.real, resolved) || isAtOrBelowOne(r.real, real));
   } catch {
     return true;
   }
@@ -229,7 +231,7 @@ function refusedUploadedFile(command: string, name: string, value: unknown, uplo
   const origin = (HOST_PATH_ORIGINS as Record<string, Record<string, string> | undefined>)[command]?.[name];
   if (!HOST_PATH_ARGS.has(name) || origin === "upload") return null;
   const paths = Array.isArray(value) ? value : [value];
-  const uploaded = paths.find((path) => isAtOrInUploads(path, uploads));
+  const uploaded = paths.find((path) => typeof path !== "string" || isAtOrBelow(path, [uploads]));
   return uploaded === undefined ? null : `Der Pfad ${String(uploaded)} ist eine hochgeladene Datei; ${command} nimmt sie nicht als ${name}.`;
 }
 

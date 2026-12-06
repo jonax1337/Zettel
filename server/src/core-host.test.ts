@@ -17,7 +17,7 @@ import {
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
   host,
-  isAtOrInUploads,
+  isAtOrBelow,
   isPathLikeField,
   isWin32Ambiguous,
   refusedArgument,
@@ -380,9 +380,10 @@ describe("host.call on the server", () => {
           throw e;
         }
 
-        expect(isAtOrInUploads(join(dangling, "a.zip"), rootsOf(uploadsFolder())[0])).toBe(true);
-        expect(isAtOrInUploads(join(documents, "Rechnungen", "a.zip"), rootsOf(uploadsFolder())[0])).toBe(false);
-        expect(isAtOrInUploads("relativ/a.zip", rootsOf(uploadsFolder())[0])).toBe(true);
+        expect(isAtOrBelow(join(dangling, "a.zip"), rootsOf(uploadsFolder()))).toBe(true);
+        expect(isAtOrBelow(join(documents, "Rechnungen", "a.zip"), rootsOf(uploadsFolder()))).toBe(false);
+        expect(isAtOrBelow(uploadsFolder(), rootsOf(uploadsFolder()))).toBe(true);
+        expect(isAtOrBelow(join(uploadsFolder(), "..", "pdf-preview", "a.pdf"), rootsOf(uploadsFolder()))).toBe(false);
       });
 
       it("counts the folder itself, with a trailing separator, and a file spelled with ..", async () => {
