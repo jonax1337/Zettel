@@ -10,7 +10,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { host as desktopHost } from "$lib/host";
 import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import type { HostProcess } from "./zettel-host";
@@ -39,9 +39,15 @@ export const VALIDATOR_WORK_FOLDER = "zettel-validator";
 /** Path arguments that may be left out: one outside the data set is dropped, not refused. */
 export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
 /** The server's backups folder, below the documents: devices may add to it, never change it (`keptOutOfBackups`). */
-const BACKUPS_DIR = "Backups";
-/** The path argument of a command that a device may point into the backups folder: the backup a restore reads, a new backup. */
-const DEVICE_BACKUP_ARGS: Readonly<Record<string, string>> = { stage_restore: "sourceZip", bundle_backup: "targetZip" };
+export const BACKUPS_DIR = "Backups";
+/**
+ * The path argument of a command that a device may point into the backups folder, and what for: the
+ * backup a restore reads, a new backup under a name no file has yet.
+ */
+export const DEVICE_BACKUP_ARGS: Readonly<Record<string, { arg: string; use: "read" | "new" }>> = {
+  stage_restore: { arg: "sourceZip", use: "read" },
+  bundle_backup: { arg: "targetZip", use: "new" },
+};
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
 export const HOST_NAME_ARGS: ReadonlySet<string> = new Set(["filename"]);
 /** Arguments without a path or file name. */
@@ -57,11 +63,11 @@ export const HOST_WRITING_DOCUMENT_COMMANDS: ReadonlySet<string> = new Set(["gen
  */
 export const HOST_READING_DOCUMENT_COMMANDS: ReadonlySet<string> = new Set(["generate_pdf_preview", "render_document_html"]);
 /** The fields of a document that name a file; any other field whose name ends in a path-like word is refused. */
-const DOCUMENT_OUTPUT_PATH = "outputPath";
-const DOCUMENT_LOGO_PATH = "company.logoPath";
-const PATH_LIKE_ENDINGS = ["path", "pathname", "file", "filename", "dir", "directory", "folder", "uri", "url", "href", "src"];
+export const DOCUMENT_OUTPUT_PATH = "outputPath";
+export const DOCUMENT_LOGO_PATH = "company.logoPath";
+export const PATH_LIKE_ENDINGS = ["path", "pathname", "file", "filename", "dir", "directory", "folder", "uri", "url", "href", "src"];
 /** Words that end like a path word and are none: a field named after them is no path. */
-const NOT_PATH_LIKE_ENDINGS = ["profile"];
+export const NOT_PATH_LIKE_ENDINGS = ["profile"];
 
 /**
  * Whether a field name ends in a word that says path, file, folder or address, in any spelling a
@@ -139,7 +145,7 @@ const below = (parent: string, path: string) => {
 };
 
 /** A `.` or `..` segment: the text could name one folder and the file system, after a link, another. */
-const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
+export const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
 /** Device names of Win32, also with an extension (`nul.pdf`). */
 export const WIN32_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
 
@@ -179,9 +185,12 @@ const isInside = (path: string, roots: Root[]): boolean => realPathInside(path, 
  */
 function isStoredPath(path: string): boolean {
   if (path === "" || DOT_SEGMENT.test(path)) return false;
-  if (process.platform !== "win32") return true;
-  return isAbsolute(path) ? !isWin32Ambiguous(path) : !path.includes(":") && !hasWin32Segment(path);
+  return process.platform !== "win32" || isPlainStoredWin32(path);
 }
+
+/** A stored path that Win32 opens as it reads: an absolute one with drive letter and plain names, a relative one without drive, stream or such a name. */
+export const isPlainStoredWin32 = (path: string): boolean =>
+  win32.isAbsolute(path) ? !isWin32Ambiguous(path) : !path.includes(":") && !hasWin32Segment(path);
 
 /** Whether nothing lies at `path` yet; anything but "not found" (no access, an I/O error) counts as taken. */
 function isFree(path: string): boolean {
@@ -339,7 +348,7 @@ export function checkedArguments(
  */
 export function keptOutOfBackups(command: string, args: Record<string, unknown>, backups: Root[]): Record<string, unknown> {
   const inBackups = (value: unknown): value is string => typeof value === "string" && isAtOrBelow(value, backups);
-  const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command] === name && (name === "sourceZip" || isFree(path));
+  const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command]?.arg === name && (DEVICE_BACKUP_ARGS[command].use === "read" || isFree(path));
   const refusal = (path: string) => `Im Backup-Ordner des Servers darf ein Gerät nur neue Backups anlegen: ${path}`;
   const kept = { ...args };
   for (const [name, value] of Object.entries(args)) {
@@ -377,7 +386,8 @@ export const host: typeof desktopHost = {
         connected.archives,
       );
       // Resolved per call: the folder may appear (or be replaced) after the server started.
-      return connected.process.call(command, remote ? keptOutOfBackups(command, checked, rootsOf(connected.backups)) : checked) as never;
+      const payload = remote ? keptOutOfBackups(command, checked, rootsOf(connected.backups)) : checked;
+      return connected.process.call(command, payload, remote ? "device" : "server") as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

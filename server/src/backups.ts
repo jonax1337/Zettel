@@ -10,7 +10,7 @@
  */
 import { constants, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { copyFile, realpath } from "node:fs/promises";
+import { copyFile, mkdir, realpath } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { CHANGE_TOPICS } from "$lib/core/change-topics";
 import type { CallQueue } from "$lib/db/driver-node";
@@ -214,7 +214,7 @@ export class BackupService {
   /** The app's check of the backup and its password, which stages it; what it refuses comes back as 422. */
   private async stage(zip: string, password: string | null): Promise<void> {
     try {
-      await this.deps.host.call("stage_restore", { sourceZip: zip, sections: null, password });
+      await this.deps.host.call("stage_restore", { sourceZip: zip, sections: null, password }, "server");
     } catch (e) {
       throw new HttpError(error(422, "BACKUP_REJECTED", e instanceof Error ? e.message : String(e)));
     }
@@ -228,15 +228,23 @@ export class BackupService {
    * as `zettel.db.bak`) and opened again.
    */
   async restore(file: string, password: string | null): Promise<RestoreReport> {
-    const zip = this.resolve(file);
+    const given = this.resolve(file);
     if (this.restoring) throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
     this.restoring = true;
     try {
-      const restored = await this.deps.database.replace(() => this.replaceDataSet(zip, file, password));
+      const { zip, kept } = await this.inBackupFolder(given);
+      let restored: Omit<RestoreReport, "kept" | "integrity">;
+      try {
+        restored = await this.deps.database.replace(() => this.replaceDataSet(zip, file, password));
+      } catch (e) {
+        // The data set did not come from it: the listing does not show it.
+        if (kept !== null) rmSync(join(this.folder, kept), { force: true });
+        throw e;
+      }
       this.deps.changes.publish(CHANGE_TOPICS);
       // After the replacement, not inside it: the data set is restored whatever the check finds.
       const integrity = await checkIntegrity(this.deps.database.core);
-      const report: RestoreReport = { ...restored, ...(await this.keep(zip, restored.warnings)), integrity };
+      const report: RestoreReport = { ...restored, kept, integrity };
       this.deps.log(`Backup wiederhergestellt: ${file} (vorher gesichert als ${report.safetyBackup}).`);
       for (const line of describeIntegrity(integrity)) this.deps.log(line);
       return report;
@@ -246,19 +254,21 @@ export class BackupService {
   }
 
   /**
-   * A backup given by path lands in the Backup folder too, as `import-<time>.zip`, so that the listing shows
-   * what the data set came from; a file of that name is never replaced. A failed copy is a warning: the
-   * restore is done.
+   * The backup to restore as a file of the Backup folder. One given by path is copied there first, as
+   * `import-<time>.zip`, so that the listing shows what the data set came from (a file of that name is never
+   * replaced), and because `zettel-host` reads a backup only from the data set (`path_rules.rs`): a failed
+   * copy refuses the restore. One that lies there already, under whatever path, is named by its place there.
    */
-  private async keep(zip: string, warnings: string[]): Promise<Pick<RestoreReport, "kept" | "warnings">> {
-    if ((await canonical(dirname(zip))) === (await canonical(this.folder))) return { kept: null, warnings };
+  private async inBackupFolder(given: string): Promise<{ zip: string; kept: string | null }> {
+    if ((await canonical(dirname(given))) === (await canonical(this.folder))) return { zip: join(this.folder, basename(given)), kept: null };
     const name = `${IMPORT_PREFIX}-${backupTimestamp(new Date(this.deps.now()))}.zip`;
     try {
-      await copyFile(zip, join(this.folder, name), constants.COPYFILE_EXCL);
-      return { kept: name, warnings };
+      await mkdir(this.folder, { recursive: true });
+      await copyFile(given, join(this.folder, name), constants.COPYFILE_EXCL);
     } catch (e) {
-      return { kept: null, warnings: [...warnings, `Das Backup ließ sich nicht in den Backup-Ordner kopieren: ${e instanceof Error ? e.message : String(e)}`] };
+      throw new HttpError(error(500, "RESTORE_FAILED", `Das Backup ließ sich nicht in den Backup-Ordner kopieren: ${e instanceof Error ? e.message : String(e)}`));
     }
+    return { zip: join(this.folder, name), kept: name };
   }
 
   /** The restore itself, with every other call held off; the request marker lives exactly as long as it may finish on a restart. */

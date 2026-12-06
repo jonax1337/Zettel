@@ -182,6 +182,16 @@ describe("restore over the admin API", () => {
     expect(listed.find((b) => b.name === kept)?.kind).toBe("import");
   });
 
+  it("keeps no copy of a backup given by path that it refuses", async () => {
+    const elsewhere = dataFile("state", "kaputt.zip");
+    writeFileSync(elsewhere, "kein Backup");
+
+    const refused = await restore(elsewhere);
+
+    expect([refused.status, refused.body.error.code]).toEqual([422, "BACKUP_REJECTED"]);
+    expect(readdirSync(backups()).filter((file) => file.startsWith("import-"))).toEqual([]);
+  });
+
   it("keeps no second copy of a backup that lies in the Backup folder, whatever path names it", async () => {
     const { name } = (await api.admin("POST", "/api/backups")).body.backup;
     const alias = dataFile("state", "ablage");

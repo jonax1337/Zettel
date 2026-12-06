@@ -266,6 +266,25 @@ mod tests {
     }
 
     #[test]
+    fn the_folders_paths_are_checked_against_are_the_servers() {
+        const RULES: &str = include_str!("../../../server/src/host-path-rules.json");
+        let rules: serde_json::Value = serde_json::from_str(RULES).unwrap();
+        let data = PathBuf::from("/srv/zettel");
+        let named = |key: &str| data.join(rules["folders"][key].as_str().unwrap());
+
+        let ctx = context(&args(&["--data", "/srv/zettel"]), None).unwrap();
+        let folders = zettel_host::Folders::of(&ctx).unwrap();
+
+        assert_eq!(folders.documents, named("documents"));
+        assert_eq!(folders.cache, named("cache"));
+        assert_eq!(folders.uploads, named("uploads"));
+        assert_eq!(folders.desktop_uploads, named("desktopUploads"));
+        assert_eq!(folders.archives, named("archives"));
+        assert_eq!(folders.validator_work, named("validatorWork"));
+        assert_eq!(folders.backups, named("backups"));
+    }
+
+    #[test]
     fn missing_or_unknown_options_are_refused() {
         assert!(context(&args(&[]), None).is_err());
         assert!(context(&args(&["--data"]), None).is_err());

@@ -1,0 +1,335 @@
+{
+  "note": "Generated from the path rules of server/src/core-host.ts by host-path-rules.test.ts; zettel-host checks its own (src-tauri/host/src/path_rules.rs) against them.",
+  "folders": {
+    "documents": "documents",
+    "cache": "cache",
+    "uploads": "state/uploads",
+    "desktopUploads": "cache/uploads",
+    "archives": "cache/archives",
+    "validatorWork": "cache/zettel-validator",
+    "backups": "documents/Backups"
+  },
+  "documents": {
+    "outputPath": "outputPath",
+    "logoPath": "company.logoPath",
+    "writing": [
+      "generate_invoice",
+      "generate_offer",
+      "generate_reminder",
+      "generate_xrechnung"
+    ],
+    "reading": [
+      "generate_pdf_preview",
+      "render_document_html"
+    ],
+    "pathLikeEndings": [
+      "path",
+      "pathname",
+      "file",
+      "filename",
+      "dir",
+      "directory",
+      "folder",
+      "uri",
+      "url",
+      "href",
+      "src"
+    ],
+    "notPathLikeEndings": [
+      "profile"
+    ]
+  },
+  "commands": {
+    "generate_invoice": {
+      "payload": {
+        "kind": "document"
+      }
+    },
+    "generate_offer": {
+      "payload": {
+        "kind": "document"
+      }
+    },
+    "generate_reminder": {
+      "payload": {
+        "kind": "document"
+      }
+    },
+    "generate_xrechnung": {
+      "payload": {
+        "kind": "document"
+      }
+    },
+    "generate_pdf_preview": {
+      "kind": {
+        "kind": "value"
+      },
+      "id": {
+        "kind": "value"
+      },
+      "payload": {
+        "kind": "document"
+      }
+    },
+    "render_document_html": {
+      "payload": {
+        "kind": "document"
+      }
+    },
+    "extract_zugferd": {
+      "pdfPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "extract_text_pdf": {
+      "pdfPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "extract_einvoice_xml": {
+      "xmlPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "extract_text_fields": {
+      "text": {
+        "kind": "value"
+      }
+    },
+    "parse_bank_statement": {
+      "path": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      },
+      "format": {
+        "kind": "value"
+      }
+    },
+    "list_inbox": {},
+    "inbox_contains": {
+      "path": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "add_to_inbox": {
+      "paths": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "remove_inbox_file": {
+      "path": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "set_aside_inbox_file": {
+      "path": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "import_expense_pdf": {
+      "srcPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      },
+      "vendorSlug": {
+        "kind": "value"
+      }
+    },
+    "import_transaction_document": {
+      "srcPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      },
+      "year": {
+        "kind": "value"
+      }
+    },
+    "import_filing_protocol": {
+      "srcPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      },
+      "form": {
+        "kind": "value"
+      },
+      "year": {
+        "kind": "value"
+      }
+    },
+    "archive_pdf_version": {
+      "path": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      },
+      "previous": {
+        "kind": "path",
+        "origin": "server",
+        "optional": true,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "restore_pdf_version": {
+      "archived": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      },
+      "path": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "list_pdf_versions": {
+      "path": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "discard_pdf_previews": {},
+    "export_target": {
+      "filename": {
+        "kind": "name"
+      }
+    },
+    "write_year_archive": {
+      "target": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": true,
+        "deviceBackup": null
+      },
+      "texts": {
+        "kind": "value"
+      },
+      "files": {
+        "kind": "stored"
+      }
+    },
+    "snapshot_db_path": {},
+    "auto_backup_target": {
+      "filename": {
+        "kind": "name"
+      }
+    },
+    "bundle_backup": {
+      "snapshotPath": {
+        "kind": "path",
+        "origin": "server",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      },
+      "targetZip": {
+        "kind": "path",
+        "origin": "pending",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": "new"
+      },
+      "invoiceCount": {
+        "kind": "value"
+      },
+      "dbSchemaVersion": {
+        "kind": "value"
+      },
+      "password": {
+        "kind": "value"
+      }
+    },
+    "stage_restore": {
+      "sourceZip": {
+        "kind": "path",
+        "origin": "pending",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": "read"
+      },
+      "sections": {
+        "kind": "value"
+      },
+      "password": {
+        "kind": "value"
+      }
+    },
+    "apply_pending_partial_restore": {},
+    "discard_pending_restore": {},
+    "validator_status": {},
+    "validate_einvoice_xml": {
+      "xmlPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "validate_einvoice_pdf": {
+      "pdfPath": {
+        "kind": "path",
+        "origin": "upload",
+        "optional": false,
+        "archive": false,
+        "deviceBackup": null
+      }
+    },
+    "fetch_ecb_exchange_rate": {
+      "currency": {
+        "kind": "value"
+      }
+    },
+    "get_documents_root": {}
+  }
+}

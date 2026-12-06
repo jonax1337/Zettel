@@ -30,7 +30,7 @@ fn fixture() -> Vec<(String, Vec<String>)> {
 }
 
 /// Tauri's (and serde's `rename_all = "camelCase"`) name of an argument.
-fn camel_case(name: &str) -> String {
+pub(crate) fn camel_case(name: &str) -> String {
     let mut out = String::new();
     let mut upper = false;
     for c in name.chars() {
@@ -111,8 +111,15 @@ impl Data {
         }
     }
 
+    /// A file where a connected desktop app's upload lands, which the commands that read what the user
+    /// picked take from a device.
     fn file(&self, name: &str, content: &[u8]) -> String {
-        let path = self.root.join("upload").join(name);
+        let path = self
+            .root
+            .join("cache")
+            .join("uploads")
+            .join("id")
+            .join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
         path.to_string_lossy().into_owned()
@@ -314,16 +321,24 @@ fn a_section_selection_arrives_as_the_app_sends_it() {
 #[test]
 fn failures_carry_a_code_and_the_commands_own_message() {
     let data = Data::new("failures");
-    let outside = data.file("RE-1.pdf", b"%PDF");
+    let not_in_inbox = data.root.join("documents").join("RE-1.pdf");
+    fs::create_dir_all(not_in_inbox.parent().unwrap()).unwrap();
+    fs::write(&not_in_inbox, b"%PDF").unwrap();
     let responses = session(
         &data.ctx(),
         &[
             "{ not json".to_string(),
             r#"{"id": 7, "payload": {}}"#.to_string(),
             request(8, "bogus", json!({})),
-            request(10, "remove_inbox_file", json!({ "path": 3 })),
+            request(10, "fetch_ecb_exchange_rate", json!({ "currency": 3 })),
             request(11, "remove_inbox_file", json!({})),
-            request(12, "remove_inbox_file", json!({ "path": outside })),
+            request(12, "remove_inbox_file", json!({ "path": not_in_inbox })),
+            request(
+                13,
+                "remove_inbox_file",
+                json!({ "path": data.root.join("zettel.db") }),
+            ),
+            r#"{"id": 14, "command": "list_inbox", "caller": "admin"}"#.to_string(),
         ],
     );
 
@@ -343,12 +358,66 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             (&json!(10), code::INVALID_ARGS),
             (&json!(11), code::INVALID_ARGS),
             (&json!(12), code::FAILED),
+            (&json!(13), code::PATH_REFUSED),
+            (&json!(14), code::INVALID_JSON),
         ]
     );
     assert!(responses[5]["error"]["message"]
         .as_str()
         .unwrap()
         .starts_with("Kein Beleg im Eingangsordner"));
+}
+
+#[test]
+fn a_path_outside_the_callers_folders_is_refused_before_the_command_runs() {
+    let data = Data::new("serve-paths");
+    let secret = data.root.join("geheim.pdf");
+    fs::write(&secret, b"%PDF").unwrap();
+    let phone_upload = data.root.join("uploads").join("id").join("foto.jpg");
+    fs::create_dir_all(phone_upload.parent().unwrap()).unwrap();
+    fs::write(&phone_upload, b"\xFF\xD8\xFF").unwrap();
+    let add = |caller: Option<&str>| {
+        let mut line =
+            json!({ "id": 2, "command": "add_to_inbox", "payload": { "paths": [phone_upload] } });
+        if let Some(caller) = caller {
+            line["caller"] = json!(caller);
+        }
+        line.to_string()
+    };
+
+    let responses = session(
+        &data.ctx(),
+        &[
+            request(1, "import_expense_pdf", json!({ "srcPath": secret })),
+            add(None),
+            add(Some("device")),
+            add(Some("server")),
+        ],
+    );
+
+    let codes: Vec<&Value> = responses.iter().map(|r| &r["error"]["code"]).collect();
+    assert_eq!(
+        codes,
+        [
+            &json!(code::PATH_REFUSED),
+            &json!(code::PATH_REFUSED),
+            &json!(code::PATH_REFUSED),
+            &Value::Null
+        ]
+    );
+    assert_eq!(
+        responses[0]["error"]["message"],
+        format!(
+            "Der Pfad {} liegt nicht im Datenbestand des Servers.",
+            secret.display()
+        )
+    );
+    assert!(!data
+        .root
+        .join("documents")
+        .join("Eingangsrechnungen")
+        .exists());
+    assert_eq!(responses[3]["success"], true, "{}", responses[3]);
 }
 
 #[test]

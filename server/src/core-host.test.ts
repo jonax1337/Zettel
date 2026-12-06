@@ -357,7 +357,7 @@ describe("isAtOrBelow, for checks that refuse", () => {
 });
 
 describe("host.call on the server", () => {
-  const forwarded = vi.fn(async (_command: string, _payload: object) => ({ success: true }));
+  const forwarded = vi.fn(async (_command: string, _payload: object, _caller: string) => ({ success: true }));
 
   beforeEach(() => {
     forwarded.mockClear();
@@ -379,8 +379,8 @@ describe("host.call on the server", () => {
     await host.call("render_document_html", { payload: documentOf("", join(documents, "logo.png")) });
 
     expect(forwarded.mock.calls).toEqual([
-      ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }],
-      ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: join(documents, "logo.png") } } }],
+      ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }, "server"],
+      ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: join(documents, "logo.png") } } }, "server"],
     ]);
   });
 
@@ -414,7 +414,7 @@ describe("host.call on the server", () => {
     expect(forwarded).not.toHaveBeenCalled();
 
     await host.call("validate_einvoice_xml", { xmlPath: inside });
-    expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside });
+    expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside }, "server");
   });
 
   it("keeps the work folder of the validator and everything below it out of reach of a device, but not the rest of the cache", async () => {
@@ -433,7 +433,7 @@ describe("host.call on the server", () => {
 
     const preview = join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf");
     await host.call("extract_zugferd", { pdfPath: preview });
-    expect(forwarded).toHaveBeenCalledWith("extract_zugferd", { pdfPath: preview });
+    expect(forwarded).toHaveBeenCalledWith("extract_zugferd", { pdfPath: preview }, "server");
   });
 
   it("names the work folder of the validator as the core does", () => {
@@ -447,7 +447,7 @@ describe("host.call on the server", () => {
 
     await host.call("write_year_archive", archive);
 
-    expect(forwarded.mock.calls).toEqual([["write_year_archive", archive]]);
+    expect(forwarded.mock.calls).toEqual([["write_year_archive", archive, "server"]]);
   });
 
   describe("a file a desktop app uploaded", () => {
@@ -537,8 +537,8 @@ describe("host.call on the server", () => {
       await host.call("archive_pdf_version", { path, previous: join(base, "anderer-rechner", "RE-1.pdf") });
 
       expect(forwarded.mock.calls).toEqual([
-        ["archive_pdf_version", { path, previous: null }],
-        ["archive_pdf_version", { path, previous: null }],
+        ["archive_pdf_version", { path, previous: null }, "server"],
+        ["archive_pdf_version", { path, previous: null }, "server"],
       ]);
     });
 
@@ -550,8 +550,8 @@ describe("host.call on the server", () => {
       await host.call("render_document_html", { payload: documentOf("", uploaded("logo.png")) });
 
       expect(forwarded.mock.calls).toEqual([
-        ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }],
-        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }],
+        ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }, "server"],
+        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }, "server"],
       ]);
     });
 
@@ -576,7 +576,11 @@ describe("host.call on the server", () => {
       await asRemoteCall(() => host.call("bundle_backup", added));
       await asRemoteCall(() => host.call("stage_restore", { sourceZip: existing(), sections: null, password: null }));
 
-      expect(forwarded.mock.calls.map(([command]) => command)).toEqual(["bundle_backup", "stage_restore"]);
+      // zettel-host applies the device's rules again (path_rules.rs).
+      expect(forwarded.mock.calls.map(([command, , caller]) => [command, caller])).toEqual([
+        ["bundle_backup", "device"],
+        ["stage_restore", "device"],
+      ]);
     });
 
     it("is never written over, moved or renamed into by a device", async () => {
@@ -597,8 +601,8 @@ describe("host.call on the server", () => {
       await asRemoteCall(() => host.call("render_document_html", { payload: documentOf("", existing()) }));
 
       expect(forwarded.mock.calls).toEqual([
-        ["archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: null }],
-        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }],
+        ["archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: null }, "device"],
+        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }, "device"],
       ]);
     });
 
@@ -641,7 +645,7 @@ describe("host.call on the server", () => {
     it("stays the server's own for its own calls", async () => {
       await host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip: existing(), invoiceCount: null, dbSchemaVersion: 1, password: null });
 
-      expect(forwarded).toHaveBeenCalledTimes(1);
+      expect(forwarded.mock.calls.map(([, , caller]) => caller)).toEqual(["server"]);
     });
   });
 
