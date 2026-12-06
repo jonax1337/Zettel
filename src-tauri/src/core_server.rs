@@ -658,9 +658,19 @@ impl CoreClient {
         })
     }
 
+    /// The server runs core calls only for the version of this app, so another version is no
+    /// working link, however well it answers.
     async fn state(&self) -> ConnectionState {
         match self.info().await {
-            Ok(info) => ConnectionState::Connected { info },
+            Ok(info) => match info.version.as_deref() {
+                Some(server) if server != self.version => ConnectionState::Refused {
+                    message: format!(
+                        "Der Zettel Server hat Version {server}, diese Desktop-App Version {}. Beide müssen aus demselben Release stammen.",
+                        self.version
+                    ),
+                },
+                _ => ConnectionState::Connected { info },
+            },
             Err(message) => ConnectionState::failed(message),
         }
     }
@@ -1585,6 +1595,18 @@ mod tests {
         };
         assert_eq!(info.name.as_deref(), Some("nas"));
         assert_eq!(info.device_id.as_deref(), Some("d1"));
+    }
+
+    #[test]
+    fn a_server_of_another_version_is_no_working_link() {
+        let reply = r#"{"apiVersions":[1],"name":"nas","version":"1.0.0","role":"desktop","timeZone":"Europe/Berlin","deviceId":"d1"}"#;
+
+        assert_eq!(
+            state_after("200 OK", reply),
+            ConnectionState::Refused {
+                message: "Der Zettel Server hat Version 1.0.0, diese Desktop-App Version 9.9.9. Beide müssen aus demselben Release stammen.".to_owned()
+            }
+        );
     }
 
     #[test]
