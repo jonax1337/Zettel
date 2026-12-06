@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { renderSVG } from "uqr";
 import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE } from "./admin-page";
+import type { BackupService } from "./backups";
 import { isRole } from "./devices";
 import { issueCode, readJson, replyForError, requestPath, send, setDeviceLocked, type ApiContext } from "./http";
 import { error, type Reply } from "./reply";
@@ -44,7 +45,26 @@ const PAGE_HEADERS = {
   "cache-control": "no-store",
 };
 
-async function adminCall(ctx: ApiContext, req: IncomingMessage, method: string, path: string): Promise<Reply> {
+const COMPANION_BACKUPS = "Im Begleitbetrieb gehören Datenbank und Dokumente der Desktop-App; Backups macht und stellt die App wieder her.";
+
+/** Backups and restore (plan 5.6): the list, a backup now, and a full restore from one. */
+async function backupCall(backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
+  if (path !== "/api/backups" && path !== "/api/restore") return null;
+  if (backups === null) return error(409, "COMPANION", COMPANION_BACKUPS);
+  if (method === "GET" && path === "/api/backups") return { status: 200, body: { backups: backups.list() } };
+  if (method === "POST" && path === "/api/backups") return { status: 201, body: { backup: await backups.create() } };
+  if (method === "POST" && path === "/api/restore") {
+    const { file, password } = await readJson(req);
+    if (typeof file !== "string" || file === "") return error(400, "BAD_REQUEST", "file fehlt: der Name eines Backups aus dem Backup-Ordner oder ein absoluter Pfad.");
+    if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
+    return { status: 200, body: await backups.restore(file, password ?? null) };
+  }
+  return null;
+}
+
+async function adminCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply> {
+  const backupReply = await backupCall(backups, req, method, path);
+  if (backupReply) return backupReply;
   if (method === "GET" && path === "/api/devices") return { status: 200, body: { devices: ctx.devices.list() } };
   const lock = /^\/api\/devices\/([\w-]+)\/(lock|unlock)$/.exec(path);
   if (method === "POST" && lock) {
@@ -64,11 +84,11 @@ export type RunningAdmin = { port: number; close(): Promise<void> };
 
 /**
  * The admin page and its API on `127.0.0.1`: devices, locking and pairing codes, the same as
- * `zettel-server pair`. Loopback alone is no login (another local user, a web page doing DNS
+ * `zettel-server pair`, and the backups of the data set (`zettel-server backups`, `backup`, `restore`). Loopback alone is no login (another local user, a web page doing DNS
  * rebinding): the Host header must name this listener and the API wants the key from
  * `state/admin.json`, new on every start, in its own header.
  */
-export async function startAdmin(ctx: ApiContext, port: number, stateDir: string): Promise<RunningAdmin> {
+export async function startAdmin(ctx: ApiContext, backups: BackupService | null, port: number, stateDir: string): Promise<RunningAdmin> {
   const key = randomBytes(32).toString("base64url");
   const expected = digest(key);
   let hosts: string[] = [];
@@ -93,7 +113,7 @@ export async function startAdmin(ctx: ApiContext, port: number, stateDir: string
     }
     let reply: Reply;
     try {
-      reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await adminCall(ctx, req, method, path);
+      reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await adminCall(ctx, backups, req, method, path);
     } catch (e) {
       reply = replyForError(e, ctx.log, `Verwaltung ${method} ${path}`);
     }

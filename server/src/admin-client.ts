@@ -3,8 +3,10 @@
  * with the key from `state/admin.json`: `pair` and `devices`. They work wherever the server's
  * own machine is, also through `docker exec` into its container, whose admin page the host cannot reach.
  */
+import { isAbsolute, resolve } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
+import type { BackupInfo, RestoreReport } from "./backups";
 import type { DeviceInfo, Role } from "./devices";
 import type { issueCode } from "./http";
 
@@ -43,6 +45,22 @@ export async function changeDeviceLock(stateDir: string, id: string, locked: boo
   return (await adminRequest<{ device: DeviceInfo }>(stateDir, "POST", path, {})).device;
 }
 
+export async function listBackups(stateDir: string): Promise<BackupInfo[]> {
+  return (await adminRequest<{ backups: BackupInfo[] }>(stateDir, "GET", "/api/backups")).backups;
+}
+
+export async function createBackup(stateDir: string): Promise<BackupInfo> {
+  return (await adminRequest<{ backup: BackupInfo }>(stateDir, "POST", "/api/backups", {})).backup;
+}
+
+/** A bare name stays the name of a backup in the server's folder; a relative path is made absolute from here, which the server cannot know. */
+export const backupFile = (file: string) => (/[\\/]/.test(file) && !isAbsolute(file) ? resolve(file) : file);
+
+/** Replaces the data set with a backup of the Backup folder (a bare name) or at a path; the server answers when it is done. */
+export function restoreBackup(stateDir: string, file: string, password: string | null): Promise<RestoreReport> {
+  return adminRequest<RestoreReport>(stateDir, "POST", "/api/restore", { file, password });
+}
+
 /** What `zettel-server pair` prints: the QR code to scan and the same as text to type. */
 export function formatPairing(issued: IssuedCode): string {
   const until = new Date(issued.expiresAt).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -59,6 +77,21 @@ export function formatPairing(issued: IssuedCode): string {
 
 const dateTime = (iso: string | null) =>
   iso === null ? "–" : new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+
+const KIND_LABEL: Record<BackupInfo["kind"], string> = { auto: "automatisch", manual: "von Hand", "pre-restore": "vor einer Wiederherstellung", other: "andere" };
+
+/** What `zettel-server backups` prints: one line per backup, the newest first. */
+export function formatBackups(backups: BackupInfo[]): string {
+  if (backups.length === 0) return "Noch kein Backup.";
+  const rows = [["Datei", "Art", "Größe", "Stand"], ...backups.map((b) => [b.name, KIND_LABEL[b.kind], `${(b.size / 1_048_576).toFixed(1)} MB`, dateTime(b.modified)])];
+  const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)));
+  return rows.map((row) => row.map((cell, column) => cell.padEnd(widths[column])).join("  ").trimEnd()).join("\n");
+}
+
+/** What `zettel-server restore` prints when it is done. */
+export function formatRestore({ restored, safetyBackup, warnings }: RestoreReport): string {
+  return [`Wiederhergestellt: ${restored}`, `Der Stand davor liegt als Backup bereit: ${safetyBackup}`, ...warnings.map((w) => `Hinweis: ${w}`)].join("\n");
+}
 
 /** What `zettel-server devices` prints: one line per device with the id `--lock` takes. */
 export function formatDevices(devices: DeviceInfo[]): string {

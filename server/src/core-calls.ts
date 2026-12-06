@@ -53,10 +53,36 @@ function parsedCalls(body: Record<string, unknown>, serverVersion: string): Core
   return body.calls.map(parsedCall);
 }
 
+/**
+ * Calls that SQLite does not allow inside a transaction: the backup's copy of the database (`VACUUM INTO`),
+ * and a partial restore, which writes to the file on a connection of its own. They run in the same line as
+ * the others but without a transaction (`exclusive`), so what they write is not taken back if they fail.
+ */
+const OUTSIDE_TRANSACTION: ReadonlySet<string> = new Set([
+  "utils/backup.writeBackupZip",
+  "utils/backup.writeSafetyBackup",
+  "utils/backup.applyPendingPartialRestore",
+  "utils/auto-backup.maybeRunAutoBackup",
+]);
+
+/**
+ * What a remote call may not do although the core allows it. A full restore replaces the database, and
+ * the server does that only on the admin's word (`zettel-server restore`): staged here, it would be applied
+ * by the next start without anyone having asked for it.
+ */
+const REFUSED: Record<string, (args: never[]) => string | null> = {
+  "utils/backup.stageRestore": ([, sections]) =>
+    sections ? null : "Ein vollständiges Backup stellt der Server nur auf Anweisung seiner Verwaltung wieder her (zettel-server restore). Einzeln lassen sich die Kunden wiederherstellen.",
+};
+
 /** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */
-async function run(core: CallQueue, { fn, args }: CoreCall): Promise<CallResult> {
+async function run(core: CallQueue, { module, name, fn, args }: CoreCall): Promise<CallResult> {
+  const label = `${module}.${name}`;
+  const refused = REFUSED[label]?.(args);
+  if (refused) return { ok: false, message: refused };
+  const lane = OUTSIDE_TRANSACTION.has(label) ? core.exclusive : core.write;
   try {
-    return { ok: true, value: await core.write(async () => encode(await fn(...args))) };
+    return { ok: true, value: await lane(async () => encode(await fn(...args))) };
   } catch (e) {
     return { ok: false, message: isDatabaseBusy(e) ? BUSY_MESSAGE : e instanceof Error ? e.message : String(e) };
   }
