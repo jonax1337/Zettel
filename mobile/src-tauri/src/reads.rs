@@ -10,11 +10,10 @@ use serde_json::Value;
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::connection;
+use crate::backend::Backend;
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
 use crate::files::{self, ignore_missing, write_atomically};
-use crate::server::Server;
 
 /// In the app's cache folder: left out of backups on Android and iOS; the system may empty it when
 /// space runs out, which costs only the offline view.
@@ -60,7 +59,7 @@ impl InvoiceFilter {
 }
 
 impl Resource {
-    fn path(self) -> String {
+    pub fn path(self) -> String {
         match self {
             Self::Overview => "api/v1/overview".to_owned(),
             Self::Customers => "api/v1/customers".to_owned(),
@@ -197,11 +196,9 @@ pub async fn read<R: Runtime>(
     resource: Resource,
 ) -> Result<Reading, AppError> {
     let generation = readings.generation().await;
-    let connection = connection::require(&app).await?;
+    let backend = Backend::open(&app).await?;
     let cache = cache(&app)?;
-    let fetched = Server::new(&connection.server, connection.fingerprint.as_deref())?
-        .get(&resource.path(), &connection.token)
-        .await;
+    let fetched = backend.get(resource).await;
     match fetched {
         Ok(data) => {
             let snapshot = Snapshot {

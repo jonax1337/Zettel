@@ -1,7 +1,14 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 /** The pairing as the app's Rust part shows it; the token stays there. */
-export type ConnectionInfo = { server: string; fingerprint: string | null; deviceId: string; serverName: string | null };
+export type ConnectionInfo = {
+  server: string;
+  fingerprint: string | null;
+  deviceId: string;
+  serverName: string | null;
+  /** Sample data on the phone in place of a server (`demo.rs`); unpairing ends it. */
+  demo: boolean;
+};
 export type ServerStatus = { name: string | null; version: string | null };
 
 /** A failed command of the app's Rust part: `code` for the app's decisions, the message to show. */
@@ -60,6 +67,11 @@ class Connection {
 
   async pairByHand(entry: { server: string; code: string; fingerprint: string; deviceName: string }) {
     this.paired(await call<ConnectionInfo>("pair_by_hand", { ...entry, fingerprint: entry.fingerprint || null }));
+  }
+
+  async startDemo() {
+    // The demo tells its today by the phone's offset from UTC.
+    this.paired(await call<ConnectionInfo>("start_demo", { utcOffsetMinutes: -new Date().getTimezoneOffset() }));
   }
 
   async unpair() {

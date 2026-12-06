@@ -1,6 +1,8 @@
+mod backend;
 mod connection;
 mod contact;
 mod day;
+mod demo;
 mod error;
 mod files;
 mod outbox;
@@ -17,7 +19,8 @@ pub fn run() {
         .manage(reads::Readings::default())
         .manage(outbox::Outbox::default())
         .manage(receipts::ReceiptParts::default())
-        .manage(timer::TimerLock::default());
+        .manage(timer::TimerLock::default())
+        .manage(demo::DemoLock::default());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     builder
@@ -27,6 +30,7 @@ pub fn run() {
             connection::connection,
             connection::check_connection,
             connection::unpair,
+            connection::start_demo,
             reads::cached_reading,
             reads::read,
             contact::open_contact,

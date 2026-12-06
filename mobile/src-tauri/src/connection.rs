@@ -6,6 +6,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_zettel_device::DeviceExt;
 use url::Url;
 
+use crate::demo;
 use crate::error::{AppError, ErrorCode};
 use crate::outbox::Outbox;
 use crate::pairing_link::{self, PairingTarget};
@@ -26,6 +27,12 @@ pub struct Connection {
     server_name: Option<String>,
 }
 
+/// What the phone is connected to: a Zettel Server, or the demo in its place.
+pub enum Pairing {
+    Server(Connection),
+    Demo,
+}
+
 /// What the app shows about the pairing.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +41,7 @@ pub struct ConnectionInfo {
     fingerprint: Option<String>,
     device_id: String,
     server_name: Option<String>,
+    demo: bool,
 }
 
 impl From<&Connection> for ConnectionInfo {
@@ -43,6 +51,19 @@ impl From<&Connection> for ConnectionInfo {
             fingerprint: connection.fingerprint.clone(),
             device_id: connection.device_id.clone(),
             server_name: connection.server_name.clone(),
+            demo: false,
+        }
+    }
+}
+
+impl ConnectionInfo {
+    fn demo() -> Self {
+        Self {
+            server: String::new(),
+            fingerprint: None,
+            device_id: String::new(),
+            server_name: None,
+            demo: true,
         }
     }
 }
@@ -78,13 +99,36 @@ pub async fn pair_by_hand<R: Runtime>(
 
 #[tauri::command]
 pub async fn connection<R: Runtime>(app: AppHandle<R>) -> Result<Option<ConnectionInfo>, AppError> {
-    Ok(load(&app).await?.as_ref().map(ConnectionInfo::from))
+    Ok(pairing(&app).await?.map(|pairing| match pairing {
+        Pairing::Server(connection) => ConnectionInfo::from(&connection),
+        Pairing::Demo => ConnectionInfo::demo(),
+    }))
+}
+
+/// Starts the demo on a phone without a pairing: sample data in place of a server. Unpairing ends it.
+#[tauri::command]
+pub async fn start_demo<R: Runtime>(
+    app: AppHandle<R>,
+    utc_offset_minutes: i32,
+) -> Result<ConnectionInfo, AppError> {
+    if load(&app).await?.is_some() {
+        return Err(already_paired());
+    }
+    // As when pairing: what is left belongs to an earlier pairing or demo.
+    forget_pairing_data(&app).await?;
+    demo::start(&app, utc_offset_minutes).await?;
+    Ok(ConnectionInfo::demo())
 }
 
 /// Asks the server who it is, with the device's token: proves address, certificate and token.
 #[tauri::command]
 pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerStatus, AppError> {
-    let connection = require(&app).await?;
+    let Pairing::Server(connection) = require(&app).await? else {
+        return Ok(ServerStatus {
+            name: None,
+            version: None,
+        });
+    };
     let meta = Server::new(&connection.server, connection.fingerprint.as_deref())?
         .meta(Some(&connection.token))
         .await?;
@@ -111,14 +155,15 @@ async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppEr
     reads::forget(app).await?;
     app.state::<Outbox>().clear(app).await?;
     timer::remove_with_copies(app)?;
+    demo::remove(app).await?;
     // A camera copy left behind goes with the next receipt; it does not hold up the pairing.
     let _ = app.device().discard_camera_photos();
     Ok(())
 }
 
 /// The pairing, or the error that says there is none.
-pub async fn require<R: Runtime>(app: &AppHandle<R>) -> Result<Connection, AppError> {
-    load(app).await?.ok_or_else(|| {
+pub async fn require<R: Runtime>(app: &AppHandle<R>) -> Result<Pairing, AppError> {
+    pairing(app).await?.ok_or_else(|| {
         AppError::new(
             ErrorCode::NotPaired,
             "Dieses Telefon ist mit keinem Server gekoppelt.",
@@ -126,17 +171,29 @@ pub async fn require<R: Runtime>(app: &AppHandle<R>) -> Result<Connection, AppEr
     })
 }
 
+/// A pairing with a server first: pairing removes the demo, so both exist only after a failed step.
+async fn pairing<R: Runtime>(app: &AppHandle<R>) -> Result<Option<Pairing>, AppError> {
+    if let Some(connection) = load(app).await? {
+        return Ok(Some(Pairing::Server(connection)));
+    }
+    Ok(demo::is_active(app)?.then_some(Pairing::Demo))
+}
+
+fn already_paired() -> AppError {
+    AppError::new(
+        ErrorCode::InvalidInput,
+        "Dieses Telefon ist schon gekoppelt. Bitte zuerst entkoppeln.",
+    )
+}
+
 async fn pair<R: Runtime>(
     app: &AppHandle<R>,
     target: PairingTarget,
     device_name: &str,
 ) -> Result<ConnectionInfo, AppError> {
-    // The outbox and readings belong to the server paired now.
+    // The outbox and readings belong to the server paired now. A demo may run: it goes below.
     if load(app).await?.is_some() {
-        return Err(AppError::new(
-            ErrorCode::InvalidInput,
-            "Dieses Telefon ist schon gekoppelt. Bitte zuerst entkoppeln.",
-        ));
+        return Err(already_paired());
     }
     let server = Server::new(&target.server, target.fingerprint.as_deref())?;
     server::check_api_version(&server.meta(None).await?)?;

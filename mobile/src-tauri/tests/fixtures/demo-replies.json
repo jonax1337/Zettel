@@ -1,0 +1,191 @@
+{
+  "customer": {
+    "customer": {
+      "address": {
+        "city": "Berlin",
+        "country": "DE",
+        "postalCode": "10969",
+        "street": "Lindenstraße 12"
+      },
+      "contactPerson": "Lena Sommer",
+      "email": "lena.sommer@example.com",
+      "id": 1,
+      "name": "Bäckerei Sommer GmbH",
+      "number": "K-0001",
+      "phone": "030 23125 101"
+    },
+    "openInvoices": [
+      {
+        "currency": "EUR",
+        "customerId": 1,
+        "customerName": "Bäckerei Sommer GmbH",
+        "dueDate": "2026-12-11",
+        "id": 2,
+        "number": "RE-2026-0014",
+        "openCent": 138000,
+        "openEurCent": 138000,
+        "overdue": false,
+        "status": "partial",
+        "totalCent": 238000
+      }
+    ]
+  },
+  "customers": {
+    "customers": [
+      {
+        "city": "Berlin",
+        "email": "lena.sommer@example.com",
+        "id": 1,
+        "name": "Bäckerei Sommer GmbH",
+        "number": "K-0001",
+        "phone": "030 23125 101"
+      },
+      {
+        "city": "Hamburg",
+        "email": "hallo@example.org",
+        "id": 2,
+        "name": "Atelier Nordlicht",
+        "number": "K-0002",
+        "phone": "040 66969 102"
+      },
+      {
+        "city": "Frankfurt am Main",
+        "email": "kanzlei@example.net",
+        "id": 3,
+        "name": "Weber & Kraus Steuerberatung",
+        "number": "K-0003",
+        "phone": "069 90009 103"
+      },
+      {
+        "city": "Leipzig",
+        "email": null,
+        "id": 4,
+        "name": "Fahrradladen Speiche",
+        "number": "K-0004",
+        "phone": null
+      }
+    ]
+  },
+  "invoices": {
+    "invoices": [
+      {
+        "currency": "EUR",
+        "customerId": 3,
+        "customerName": "Weber & Kraus Steuerberatung",
+        "dueDate": "2026-11-27",
+        "id": 1,
+        "number": "RE-2026-0012",
+        "openCent": 107100,
+        "openEurCent": 107100,
+        "overdue": true,
+        "status": "sent",
+        "totalCent": 107100
+      },
+      {
+        "currency": "EUR",
+        "customerId": 1,
+        "customerName": "Bäckerei Sommer GmbH",
+        "dueDate": "2026-12-11",
+        "id": 2,
+        "number": "RE-2026-0014",
+        "openCent": 138000,
+        "openEurCent": 138000,
+        "overdue": false,
+        "status": "partial",
+        "totalCent": 238000
+      },
+      {
+        "currency": "EUR",
+        "customerId": 2,
+        "customerName": "Atelier Nordlicht",
+        "dueDate": "2026-12-18",
+        "id": 3,
+        "number": "RE-2026-0015",
+        "openCent": 89250,
+        "openEurCent": 89250,
+        "overdue": false,
+        "status": "sent",
+        "totalCent": 89250
+      }
+    ]
+  },
+  "overview": {
+    "invoices": {
+      "open": {
+        "count": 3,
+        "openEurCent": 334350
+      },
+      "overdue": {
+        "count": 1,
+        "openEurCent": 107100
+      }
+    },
+    "receipts": {
+      "toRecord": 2
+    },
+    "time": {
+      "todayMinutes": 45,
+      "weekMinutes": 345
+    }
+  },
+  "projects": {
+    "projects": [
+      {
+        "customerId": 1,
+        "customerName": "Bäckerei Sommer GmbH",
+        "hourlyRateCent": 9500,
+        "id": 1,
+        "name": "Website-Relaunch"
+      },
+      {
+        "customerId": 2,
+        "customerName": "Atelier Nordlicht",
+        "hourlyRateCent": 8500,
+        "id": 2,
+        "name": "Logo und Geschäftspapiere"
+      },
+      {
+        "customerId": 3,
+        "customerName": "Weber & Kraus Steuerberatung",
+        "hourlyRateCent": 9000,
+        "id": 3,
+        "name": "Server-Wartung"
+      },
+      {
+        "customerId": null,
+        "customerName": null,
+        "hourlyRateCent": null,
+        "id": 4,
+        "name": "Verwaltung"
+      }
+    ]
+  },
+  "timeEntries": {
+    "entries": [
+      {
+        "customerName": "Bäckerei Sommer GmbH",
+        "date": "2026-12-05",
+        "description": "Kontaktformular gebaut",
+        "durationMinutes": 120,
+        "endedAt": null,
+        "id": 3,
+        "projectId": 1,
+        "projectName": "Website-Relaunch",
+        "startedAt": null,
+        "status": "open"
+      },
+      {
+        "customerName": "Atelier Nordlicht",
+        "date": "2026-12-05",
+        "description": "Logo-Varianten besprochen",
+        "durationMinutes": 90,
+        "endedAt": 1796481000,
+        "id": 4,
+        "projectId": 2,
+        "projectName": "Logo und Geschäftspapiere",
+        "startedAt": 1796475600,
+        "status": "open"
+      }
+    ]
+  }
+}

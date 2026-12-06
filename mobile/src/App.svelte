@@ -1,6 +1,7 @@
 <script lang="ts">
   import Router from "svelte-spa-router";
   import { theme } from "$lib/theme.svelte";
+  import DemoBanner from "./components/DemoBanner.svelte";
   import ScanOverlay from "./components/ScanOverlay.svelte";
   import TabBar from "./components/TabBar.svelte";
   import { connection } from "./connection.svelte";
@@ -49,6 +50,9 @@
 
 <div class="flex h-full flex-col">
   <main class="min-h-0 flex-1 overflow-y-auto px-4 pt-[calc(var(--inset-top)+16px)] pb-6">
+    {#if connection.info?.demo}
+      <DemoBanner />
+    {/if}
     <Router {routes} />
   </main>
   <TabBar />
