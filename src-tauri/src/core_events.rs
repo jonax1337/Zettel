@@ -1,0 +1,274 @@
+//! The change feed of a connected desktop app (plan 5.10). The webview cannot reach the server itself
+//! (the certificate is pinned here, the token stays in the key store), so this polls the server's
+//! `GET /api/core/events` and hands each answer's topics to the webview as the event
+//! `core-server-changes`; the pages reload what they show of them. A failed poll is tried again
+//! after a pause that grows up to a minute; a refusal (unknown or locked device) and unpairing end
+//! the loop. One loop runs at a time.
+
+use std::future::Future;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::async_runtime::{self, JoinHandle};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+use crate::core_server::{Changes, CoreServer, PollFailure};
+
+/// The event the webview listens to (`src/lib/device/server-changes.ts`).
+const CHANGES_EVENT: &str = "core-server-changes";
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LAST_RETRY: Duration = Duration::from_secs(60);
+
+/// What the webview gets: topics, never a record or the token.
+#[derive(Clone, Serialize)]
+struct ChangesPayload {
+    topics: Vec<String>,
+}
+
+/// The loop that follows the paired server's changes, while it runs.
+#[derive(Default)]
+pub struct CoreEvents(Mutex<Option<JoinHandle<()>>>);
+
+impl CoreEvents {
+    /// Starts the loop `spawn` gives unless one runs already: a reloaded webview asks again.
+    fn start(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
+        let mut task = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if task
+            .as_ref()
+            .is_some_and(|task| !task.inner().is_finished())
+        {
+            return;
+        }
+        *task = Some(spawn());
+    }
+
+    pub(crate) fn stop(&self) {
+        let task = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(task) = task {
+            task.abort();
+        }
+    }
+}
+
+/// Follows the paired server's changes until it refuses or the app is unpaired. Each poll takes the
+/// pairing as it is then, so after pairing anew it follows the new server.
+#[tauri::command]
+pub fn watch_core_server<R: Runtime>(app: AppHandle<R>, events: State<'_, CoreEvents>) {
+    events.start(|| {
+        async_runtime::spawn(async move {
+            let poll = |after: Option<String>| {
+                let app = app.clone();
+                async move {
+                    let server = app.state::<CoreServer>();
+                    // Not paired (any more), or no key store: nothing to follow.
+                    let client = server
+                        .client(&app)
+                        .await
+                        .map_err(|_| PollFailure::Refused)?;
+                    client.changes(after.as_deref()).await
+                }
+            };
+            let emit = |topics: Vec<String>| {
+                if let Err(e) = app.emit(CHANGES_EVENT, ChangesPayload { topics }) {
+                    eprintln!("[core-events] could not hand changes to the webview: {e}");
+                }
+            };
+            follow(poll, emit, tokio::time::sleep).await;
+        })
+    });
+}
+
+/// Polls until the server refuses. Hands on the topics of each answer that has any and carries its
+/// cursor to the next poll. After a failure it waits (`retry_delay`, or as long as a busy server
+/// asks) and tries again with the same cursor, so changes made meanwhile still arrive.
+async fn follow<P, PF, S, SF>(mut poll: P, emit: impl Fn(Vec<String>), sleep: S)
+where
+    P: FnMut(Option<String>) -> PF,
+    PF: Future<Output = Result<Changes, PollFailure>>,
+    S: Fn(Duration) -> SF,
+    SF: Future<Output = ()>,
+{
+    let mut after = None;
+    let mut failures = 0;
+    loop {
+        match poll(after.clone()).await {
+            Ok(changes) => {
+                failures = 0;
+                if !changes.topics.is_empty() {
+                    emit(changes.topics);
+                }
+                after = Some(changes.cursor);
+            }
+            Err(PollFailure::Refused) => return,
+            Err(PollFailure::RetryAfter(wait)) => sleep(wait).await,
+            Err(PollFailure::Failed) => {
+                sleep(retry_delay(failures)).await;
+                failures += 1;
+            }
+        }
+    }
+}
+
+/// One second after the first failure, twice as long after each further one, at most a minute.
+fn retry_delay(failures: u32) -> Duration {
+    FIRST_RETRY
+        .saturating_mul(2u32.saturating_pow(failures))
+        .min(LAST_RETRY)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::future;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn changes(cursor: &str, topics: &[&str]) -> Result<Changes, PollFailure> {
+        Ok(Changes {
+            cursor: cursor.to_owned(),
+            topics: topics.iter().map(|topic| (*topic).to_owned()).collect(),
+        })
+    }
+
+    /// What the loop did with the answers: the cursors it polled with, what it emitted, how long it waited.
+    #[derive(Default)]
+    struct Run {
+        afters: Vec<Option<String>>,
+        emitted: Vec<Vec<String>>,
+        waits: Vec<Duration>,
+    }
+
+    fn run(answers: Vec<Result<Changes, PollFailure>>) -> Run {
+        let answers = RefCell::new(VecDeque::from(answers));
+        let afters = RefCell::new(Vec::new());
+        let emitted = RefCell::new(Vec::new());
+        let waits = RefCell::new(Vec::new());
+        async_runtime::block_on(follow(
+            |after| {
+                afters.borrow_mut().push(after);
+                let answer = answers
+                    .borrow_mut()
+                    .pop_front()
+                    .expect("one answer per poll");
+                future::ready(answer)
+            },
+            |topics| emitted.borrow_mut().push(topics),
+            |wait| {
+                waits.borrow_mut().push(wait);
+                future::ready(())
+            },
+        ));
+        Run {
+            afters: afters.into_inner(),
+            emitted: emitted.into_inner(),
+            waits: waits.into_inner(),
+        }
+    }
+
+    #[test]
+    fn hands_on_the_topics_of_each_answer_and_polls_from_its_cursor() {
+        let run = run(vec![
+            changes("s.0", &[]),
+            changes("s.1", &["invoices"]),
+            changes("s.3", &["inbox", "time"]),
+            Err(PollFailure::Refused),
+        ]);
+
+        assert_eq!(
+            run.afters,
+            vec![
+                None,
+                Some("s.0".into()),
+                Some("s.1".into()),
+                Some("s.3".into())
+            ]
+        );
+        assert_eq!(
+            run.emitted,
+            vec![
+                vec!["invoices".to_owned()],
+                vec!["inbox".to_owned(), "time".to_owned()]
+            ]
+        );
+        assert!(run.waits.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_ends_the_loop_at_once() {
+        let run = run(vec![Err(PollFailure::Refused)]);
+
+        assert_eq!(run.afters, vec![None]);
+        assert!(run.emitted.is_empty() && run.waits.is_empty());
+    }
+
+    #[test]
+    fn after_a_failure_it_waits_longer_each_time_and_keeps_its_cursor() {
+        let run = run(vec![
+            changes("s.0", &[]),
+            Err(PollFailure::Failed),
+            Err(PollFailure::Failed),
+            Err(PollFailure::Failed),
+            changes("s.2", &["customers"]),
+            Err(PollFailure::Failed),
+            Err(PollFailure::RetryAfter(Duration::from_secs(7))),
+            Err(PollFailure::Refused),
+        ]);
+
+        let secs = |s| Duration::from_secs(s);
+        assert_eq!(run.waits, vec![secs(1), secs(2), secs(4), secs(1), secs(7)]);
+        assert_eq!(run.afters[1..5], vec![Some("s.0".to_owned()); 4]);
+        assert_eq!(run.emitted, vec![vec!["customers".to_owned()]]);
+    }
+
+    #[test]
+    fn the_pause_after_failures_stops_growing_at_a_minute() {
+        assert_eq!(retry_delay(5), Duration::from_secs(32));
+        assert_eq!(retry_delay(6), LAST_RETRY);
+        assert_eq!(retry_delay(u32::MAX), LAST_RETRY);
+    }
+
+    #[test]
+    fn one_loop_runs_at_a_time() {
+        let events = CoreEvents::default();
+        let started = AtomicUsize::new(0);
+        let pending = || {
+            started.fetch_add(1, Ordering::SeqCst);
+            async_runtime::spawn(future::pending())
+        };
+
+        events.start(pending);
+        events.start(pending);
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+
+        events.stop();
+        events.start(pending);
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+        events.stop();
+    }
+
+    #[test]
+    fn a_loop_that_ended_is_started_again() {
+        let events = CoreEvents::default();
+        let started = AtomicUsize::new(0);
+        let ends_at_once = || {
+            started.fetch_add(1, Ordering::SeqCst);
+            async_runtime::spawn(async {})
+        };
+        events.start(ends_at_once);
+        let ended = || {
+            let task = events.0.lock().unwrap();
+            task.as_ref().is_some_and(|task| task.inner().is_finished())
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !ended() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        events.start(ends_at_once);
+
+        assert_eq!(started.load(Ordering::SeqCst), 2);
+    }
+}
