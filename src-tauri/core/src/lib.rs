@@ -12,6 +12,8 @@ pub mod files;
 pub mod inbox;
 pub mod migrations;
 pub mod paths;
+pub mod process;
+pub mod sidecar;
 pub mod tenants;
 #[cfg(test)]
 mod testutil;

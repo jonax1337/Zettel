@@ -6,10 +6,13 @@ The host (Tauri/Rust) spawns this process per command and closes stdin to signal
 end-of-input. We read all of stdin, parse it as a single JSON object, and write
 exactly one JSON object to stdout, then exit.
 
-All log/diagnostic output goes to stderr — stdout is reserved for the response.
+All log/diagnostic output goes to stderr — stdout is reserved for the response. Libraries
+that print (WeasyPrint warnings) are kept off it too: the handler runs with sys.stdout pointing at
+stderr, and only main() writes to the real stdout.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -267,11 +270,14 @@ def respond(raw_bytes: bytes) -> dict:
 def main() -> int:
     # Read/write raw UTF-8 bytes — Windows defaults to cp1252 which mangles
     # German characters in the JSON payload (and in any string we emit back).
-    out = respond(sys.stdin.buffer.read())
+    response_stream = sys.stdout.buffer
+    request = sys.stdin.buffer.read()
+    with contextlib.redirect_stdout(sys.stderr):
+        out = respond(request)
 
     payload = json.dumps(out, ensure_ascii=False) + "\n"
-    sys.stdout.buffer.write(payload.encode("utf-8"))
-    sys.stdout.buffer.flush()
+    response_stream.write(payload.encode("utf-8"))
+    response_stream.flush()
     return 0 if out.get("success") else 1
 
 
