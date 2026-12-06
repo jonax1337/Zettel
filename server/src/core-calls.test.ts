@@ -166,13 +166,15 @@ describe("the long calls that write nothing", () => {
 
   it("run against the database as reads and change nothing in it", async () => {
     const xml = invoiceXml();
+    const pdf = xml.replace(/\.xml$/, ".pdf");
+    writeFileSync(pdf, "%PDF-1.7");
     const archive = join(api.state.dataDir, "cache", "archives", "Jahresarchiv-2025.zip");
     const before = { version: dataVersion(), customers: customerCount() };
 
     const { body: reply } = await send([
       ["validator", "getValidatorStatus", []],
       ["validator", "validateXml", [xml]],
-      ["validator", "validatePdf", [xml.replace(/\.xml$/, ".pdf")]],
+      ["validator", "validatePdf", [pdf]],
       ["reports/year-archive", "writeYearArchive", [archive, 2025, new Date(Date.UTC(2026, 0, 2)), false]],
     ]);
 
@@ -184,6 +186,7 @@ describe("the long calls that write nothing", () => {
 
   it("leave the write lock to another process while a validation runs", async () => {
     const xml = invoiceXml();
+    writeFileSync(`${xml}.slow`, "");
     const running = send([["validator", "validateXml", [xml]]]);
     while (!existsSync(`${xml}.received`)) await sleep(20);
 
@@ -205,7 +208,7 @@ describe("the queue a core call runs in", () => {
         used.push(kind);
         return encodedNothing as never;
       };
-    const queue: CallQueue = { write: runner("write"), read: runner("read") };
+    const queue: CallQueue = { write: runner("write"), read: runner("read"), exclusive: runner("exclusive") };
     return { queue, used };
   };
   const encodedNothing = encode(null);

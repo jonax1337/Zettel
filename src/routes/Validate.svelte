@@ -17,17 +17,15 @@
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ValidationResult from "./parts/reports/ValidationResult.svelte";
   import { listenForFileDrop } from "./parts/entity/file-drop";
-  import { firstValidatableFile, VALIDATOR_UNAVAILABLE_MESSAGE, validatorIntro } from "./parts/reports/validate-files";
+  import { firstValidatableFile, VALIDATOR_UNAVAILABLE_MESSAGE } from "./parts/reports/validate-files";
 
   let status = $state<ValidatorStatus | null>(null);
   let report = $state<ValidationReport | null>(null);
   let loading = $state(false);
   let activeFile = $state<string | null>(null);
   let dropHover = $state(false);
-  let statusKnown = $state(false);
 
   const canValidate = $derived(!!status?.installed && !!status?.hasJava);
-  const intro = $derived(validatorIntro(isConnected(), statusKnown, canValidate));
 
   onMount(() => {
     loadStatus();
@@ -40,8 +38,6 @@
       status = await getValidatorStatus();
     } catch (e) {
       toast.error("Status konnte nicht geladen werden", errorMessage(e));
-    } finally {
-      statusKnown = true;
     }
   }
 
@@ -112,9 +108,7 @@
       <FileUp class="size-6 shrink-0" />
       <div class="min-w-0 flex-1">
         <b class="text-foreground">PDF oder XML hierher ziehen.</b>
-        {#if intro === "server-unavailable"}
-          Verbunden ist die Prüfung noch nicht verfügbar: Der Zettel Server kann sie erst mit einem späteren Release.
-        {:else if intro === "server"}
+        {#if isConnected()}
           Die Prüfung läuft gegen die offiziellen KoSIT- und XRechnung-Regeln auf deinem Zettel Server; die Datei geht dorthin.
         {:else}
           Die Prüfung läuft lokal gegen die offiziellen KoSIT- und XRechnung-Regeln, nichts verlässt deinen Rechner.
