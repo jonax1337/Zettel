@@ -162,7 +162,7 @@ describe("the upload route of the desktop app", () => {
     const first = await upload(token, "logo", "Mein Firmenlogo.svg", SVG);
     const again = await upload(token, "logo", "anders.svg", SVG);
 
-    expect(first.body.path).toMatch(/Logo-[0-9a-f]{8}\.svg$/);
+    expect(first.body.path).toMatch(/Logo-[0-9a-f]{16}\.svg$/);
     expect(first.body.path!.startsWith(join(state.dataDir, "documents", "Logo"))).toBe(true);
     expect(again.body.path).toBe(first.body.path);
     expect(readFileSync(first.body.path!)).toEqual(SVG);

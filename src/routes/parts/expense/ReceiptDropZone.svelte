@@ -10,8 +10,7 @@
 
   type Props = {
     importing: boolean;
-    /** The readable receipts among the dropped or picked files, at least one. */
-    /** Paths the core can use: connected, those of the copies the server keeps. */
+    /** The readable receipts among the dropped or picked files, at least one, as paths the core can use: connected, those of the copies the server keeps. */
     onFiles: (paths: string[]) => void;
     multiple?: boolean;
     title?: string;

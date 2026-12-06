@@ -44,7 +44,7 @@ const MAX_STEM_CHARACTERS = 100;
 /** A file name is limited in bytes (255 on Linux), and a name of CJK text is three bytes a character. */
 const MAX_STEM_BYTES = 200;
 const MAX_REQUEST_NAME_LENGTH = 255;
-const LOGO_HASH_LENGTH = 8;
+const LOGO_HASH_LENGTH = 16;
 const DEFAULT_STEM = "datei";
 const LOGO_STEM = "Logo";
 

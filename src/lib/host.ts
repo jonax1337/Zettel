@@ -120,7 +120,6 @@ export const HOST_COMMAND_ARGS = {
 
 export const HOST_COMMANDS = Object.keys(HOST_COMMAND_ARGS) as HostCommand[];
 
-
 type CallArgs<C extends HostCommand> = keyof ArgsOf<C> extends never ? [] : [args: ArgsOf<C>];
 
 export const host = {
