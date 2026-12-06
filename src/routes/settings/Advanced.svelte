@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
+  import { isConnected } from "$lib/core/transport";
   import SettingsShell from "./SettingsShell.svelte";
   import DangerSection from "./DangerSection.svelte";
   import ServerSection from "./ServerSection.svelte";
@@ -20,6 +21,7 @@
     type DangerAction,
   } from "./danger-actions";
 
+  const connected = isConnected();
   const tableLabels = displayTableLabels(WIPEABLE_TABLE_LABELS);
   const wipeableTables = Object.entries(tableLabels) as [WipeableTable, string][];
 
@@ -105,8 +107,14 @@
   description="Diese Aktionen lassen sich nicht rückgängig machen. Zettel legt vorher automatisch ein Backup an."
 >
   <p class="mb-5 text-[13px] text-muted-foreground">
-    Das unverschlüsselte Backup <code>pre-wipe-…zip</code> landet im Backup-Ordner der aktiven Datenbank
-    (zum Beispiel <code>Dokumente/Zettel/Backups/</code>). Das Änderungsprotokoll und die
+    {#if connected}
+      Das unverschlüsselte Backup <code>pre-wipe-…zip</code> legt der Zettel Server in seinem Backup-Ordner an
+      (<code>documents/Backups/</code> in seinem Datenverzeichnis, aufgelistet von <code>zettel-server backups</code>).
+    {:else}
+      Das unverschlüsselte Backup <code>pre-wipe-…zip</code> landet im Backup-Ordner der aktiven Datenbank
+      (zum Beispiel <code>Dokumente/Zettel/Backups/</code>).
+    {/if}
+    Das Änderungsprotokoll und die
     Rechnungssiegel werden nie gelöscht: Ausgestellte Rechnungen bleiben im Protokoll erhalten, die
     Integritätsprüfung meldet sie nach dem Löschen als gelöscht.
   </p>
