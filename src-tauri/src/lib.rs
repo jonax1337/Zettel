@@ -5,6 +5,7 @@ use tauri_plugin_sql::{Migration, MigrationKind, PluginConfig};
 use tauri_plugin_window_state::StateFlags;
 
 mod backup;
+mod core_events;
 mod core_server;
 mod eric;
 mod exchange;
@@ -93,6 +94,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
+        .manage(core_events::CoreEvents::default())
         .setup(|app| {
             reveal_main_window_after_timeout(app.handle().clone());
             fs_export::clear_pdf_previews(app.handle());
@@ -163,6 +165,7 @@ pub fn run() {
             core_server::core_server_devices,
             core_server::core_server_set_device_locked,
             core_server::unpair_core_server,
+            core_events::watch_core_server,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -44,6 +44,9 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 keyring = "4.2"
 url = "2"
+# The pause between polls of a Zettel Server's change feed and the wake that ends it; the runtime
+# Tauri already brings.
+tokio = { version = "1", features = ["time", "sync"] }
 
 [target.'cfg(windows)'.dependencies]
 # Text recognition for receipts (Windows.Media.Ocr); the version Tauri already uses.

@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use reqwest::header::RETRY_AFTER;
 use reqwest::redirect::Policy;
 use reqwest::{Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -16,6 +17,8 @@ use tauri::{AppHandle, Runtime, State};
 use url::Url;
 use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, PairingTarget};
 use zettel_client::tls::{self, CertificateProblem};
+
+use crate::core_events::CoreEvents;
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -29,6 +32,8 @@ const LIMITS: Limits = Limits {
     short_timeout: SHORT_TIMEOUT,
     // Exports and a year's change log are the largest results; a larger reply is not read.
     max_reply_bytes: 256 * 1024 * 1024,
+    // The server holds a poll for changes up to 25 s; one that takes longer is taken as lost.
+    poll_timeout: Duration::from_secs(60),
 };
 /// An error body is Zettel's short JSON; a longer one is not read, the status speaks for it. Pairing
 /// and the server's description are as short.
@@ -114,6 +119,8 @@ struct Limits {
     /// Pairing and the server's description.
     short_timeout: Duration,
     max_reply_bytes: usize,
+    /// A poll for changes, which the server holds while nothing changes.
+    poll_timeout: Duration,
 }
 
 /// The paired server as the settings show it; name, version and time zone are the server's answer.
@@ -180,6 +187,11 @@ pub enum ConnectionState {
 }
 
 impl ConnectionState {
+    /// The state when there is no client to ask with: no pairing, or no key store.
+    pub(crate) fn without_client(message: String) -> Self {
+        Self::failed(message.into())
+    }
+
     /// Sorts a failed request by what the app does about it.
     fn failed(Failure { message, status }: Failure) -> Self {
         let unpaired = [NOT_PAIRED, UNREADABLE_PAIRING, UNKNOWN_DEVICE, NOT_PINNED];
@@ -259,6 +271,31 @@ struct Paired {
 #[derive(Deserialize)]
 struct Reply {
     results: Vec<Value>,
+}
+
+/// One answer of the server's change feed (`GET /api/core/events`): where the next poll starts, and
+/// the topics other devices changed since the last one.
+#[derive(Debug, PartialEq, Deserialize)]
+pub(crate) struct Changes {
+    pub cursor: String,
+    pub topics: Vec<String>,
+}
+
+/// Why a poll for changes brought none.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PollFailure {
+    /// The server turned the device away (401: unknown or locked), or there is no pairing to poll
+    /// with. Asking again would only count as failed attempts against this computer's address. The
+    /// state says why, as the connection state would.
+    Refused(ConnectionState),
+    /// The server, or a proxy in front of it, does not offer the change feed to this app (403, 404 of
+    /// an older server, 409 in companion mode, any other refusal). That says nothing about the app's
+    /// other requests; asking again would bring the same answer.
+    Unavailable(StatusCode),
+    /// The server is busy and names when to come back.
+    RetryAfter(Duration),
+    /// No answer, or not one of Zettel's; worth trying again.
+    Failed,
 }
 
 #[derive(Deserialize)]
@@ -392,23 +429,33 @@ pub async fn core_server_set_device_locked<R: Runtime>(
         .await
 }
 
-/// Removes the pairing from the key store. The server keeps the device until it is locked there.
+/// Removes the pairing from the key store and stops following the server's changes. The server
+/// keeps the device until it is locked there.
 #[tauri::command]
 pub async fn unpair_core_server<R: Runtime>(
     app: AppHandle<R>,
     server: State<'_, CoreServer>,
+    events: State<'_, CoreEvents>,
 ) -> Result<(), String> {
-    unpair(&server, KeyStore::of(&app)).await
+    unpair(&server, &events, KeyStore::of(&app)).await
 }
 
-async fn unpair(server: &CoreServer, store: impl PairingStore) -> Result<(), String> {
+async fn unpair(
+    server: &CoreServer,
+    events: &CoreEvents,
+    store: impl PairingStore,
+) -> Result<(), String> {
     off_runtime(move || store.remove()).await?;
     server.forget().await;
+    events.stop();
     Ok(())
 }
 
 impl CoreServer {
-    async fn client<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Arc<CoreClient>, String> {
+    pub(crate) async fn client<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+    ) -> Result<Arc<CoreClient>, String> {
         let version = app.package_info().version.to_string();
         self.client_from(KeyStore::of(app), version).await
     }
@@ -608,11 +655,13 @@ fn http_client(fingerprint: Option<&str>, timeout: Duration) -> Result<reqwest::
 pub struct CoreClient {
     server: Url,
     calls_url: Url,
+    events_url: Url,
     token: String,
     version: String,
     client: reqwest::Client,
     short_timeout: Duration,
     max_reply_bytes: usize,
+    poll_timeout: Duration,
 }
 
 impl CoreClient {
@@ -623,14 +672,20 @@ impl CoreClient {
             .server
             .join("api/core/calls")
             .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
+        let events_url = pairing
+            .server
+            .join("api/core/events")
+            .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
         Ok(Self {
             server: pairing.server.clone(),
             calls_url,
+            events_url,
             token: pairing.token.clone(),
             version,
             client,
             short_timeout: limits.short_timeout,
             max_reply_bytes: limits.max_reply_bytes,
+            poll_timeout: limits.poll_timeout,
         })
     }
 
@@ -725,6 +780,63 @@ impl CoreClient {
         let answer: LockedDevice = self.short_json(Method::POST, &path, &LOCK).await?;
         Ok(answer.device)
     }
+
+    /// The topics changed after `after` (the cursor of the last answer); without one, where to start.
+    /// The server holds the poll until something changes or its time is up.
+    pub(crate) async fn changes(&self, after: Option<&str>) -> Result<Changes, PollFailure> {
+        let mut url = self.events_url.clone();
+        if let Some(after) = after {
+            url.query_pairs_mut().append_pair("after", after);
+        }
+        let response = self
+            .client
+            .get(url)
+            .bearer_auth(&self.token)
+            .timeout(self.poll_timeout)
+            .send()
+            .await
+            .map_err(|_| PollFailure::Failed)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(poll_failure(response).await);
+        }
+        let body = body(response, SHORT_BODY_BYTES, &INFO)
+            .await
+            .map_err(|_| PollFailure::Failed)?;
+        serde_json::from_slice(&body).map_err(|_| PollFailure::Failed)
+    }
+}
+
+/// A refusal does not change by asking again; a busy server says when to come back. A 408 is a proxy
+/// in between that gave up waiting for the held poll: asking again is right. Only a 401 is about the
+/// device itself.
+async fn poll_failure(response: Response) -> PollFailure {
+    let status = response.status();
+    let busy = matches!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+    );
+    let timed_out = status == StatusCode::REQUEST_TIMEOUT;
+    match retry_after(&response) {
+        Some(wait) if busy => PollFailure::RetryAfter(wait),
+        _ if status == StatusCode::UNAUTHORIZED => {
+            let body = body(response, SHORT_BODY_BYTES, &INFO)
+                .await
+                .unwrap_or_default();
+            PollFailure::Refused(ConnectionState::failed(Failure {
+                message: refusal(status, &body),
+                status: Some(status),
+            }))
+        }
+        _ if status.is_client_error() && !busy && !timed_out => PollFailure::Unavailable(status),
+        _ => PollFailure::Failed,
+    }
+}
+
+/// `Retry-After` in seconds, the form the Zettel Server sends.
+fn retry_after(response: &Response) -> Option<Duration> {
+    let seconds = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    seconds.trim().parse().ok().map(Duration::from_secs)
 }
 
 /// The body of a successful response, at most `limit` bytes; an error status becomes its message.
@@ -808,7 +920,7 @@ fn server_message(status: StatusCode, detail: Option<ErrorDetail>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::ErrorKind;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
@@ -826,6 +938,7 @@ mod tests {
         timeout: Duration::from_secs(1),
         max_reply_bytes: 64,
         short_timeout: Duration::from_secs(1),
+        poll_timeout: Duration::from_secs(1),
     };
 
     /// SHORT's reply limit with the real timeouts: a test that gets an answer must not lose it to a
@@ -912,8 +1025,15 @@ mod tests {
         ))
     }
 
-    fn json_response(status: &str, body: &str) -> Option<String> {
+    pub(crate) fn json_response(status: &str, body: &str) -> Option<String> {
         response(status, &format!("content-length: {}\r\n", body.len()), body)
+    }
+
+    /// The app's state of a paired app whose client asks a one-request server answering `reply`.
+    pub(crate) fn server_answering(reply: Option<String>) -> CoreServer {
+        let (pairing, _) = serve(reply);
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+        CoreServer(Mutex::new(Some(Arc::new(client))))
     }
 
     /// A plain TCP listener that should never see a connection; its port.
@@ -1437,18 +1557,21 @@ mod tests {
     }
 
     #[test]
-    fn unpairing_removes_the_pairing_and_the_client_of_it() {
+    fn unpairing_removes_the_pairing_and_the_client_of_it_and_stops_following() {
         let (pairing, _) = serve(None);
         let store = FakeStore::holding(&pairing, "old-token");
         let server = CoreServer::default();
+        let events = CoreEvents::default();
+        events.start(|| async_runtime::spawn(std::future::pending()));
         async_runtime::block_on(async {
             server
                 .client_from(store.clone(), SERVER_VERSION.to_owned())
                 .await
                 .unwrap();
 
-            unpair(&server, store.clone()).await.unwrap();
+            unpair(&server, &events, store.clone()).await.unwrap();
 
+            assert!(!events.is_running());
             assert_eq!(store.kept(), None);
             let client = server
                 .client_from(store.clone(), SERVER_VERSION.to_owned())
@@ -1871,6 +1994,148 @@ mod tests {
                 .unwrap(),
             LOCK.no_answer
         );
+    }
+
+    fn poll(pairing: &Pairing, after: Option<&str>) -> Result<Changes, PollFailure> {
+        let client = CoreClient::new(pairing, "9.9.9".to_owned(), SHORT).unwrap();
+        async_runtime::block_on(client.changes(after))
+    }
+
+    #[test]
+    fn a_poll_for_changes_names_the_cursor_and_carries_the_token() {
+        let reply = r#"{"cursor":"ab.4","topics":["invoices","inbox"]}"#;
+        let (pairing, received) = serve(json_response("200 OK", reply));
+
+        let changes = poll(&pairing, Some("ab.3")).unwrap();
+
+        assert_eq!(
+            changes,
+            Changes {
+                cursor: "ab.4".to_owned(),
+                topics: vec!["invoices".to_owned(), "inbox".to_owned()],
+            }
+        );
+        let request = received.recv().unwrap();
+        assert!(
+            request
+                .head
+                .starts_with("GET /api/core/events?after=ab.3 HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+        assert!(
+            request
+                .head
+                .contains(&format!("authorization: Bearer {TOKEN}\r\n")),
+            "{}",
+            request.head
+        );
+    }
+
+    #[test]
+    fn the_first_poll_names_no_cursor() {
+        let (pairing, received) =
+            serve(json_response("200 OK", r#"{"cursor":"ab.0","topics":[]}"#));
+
+        assert!(poll(&pairing, None).is_ok());
+        let request = received.recv().unwrap();
+        assert!(
+            request
+                .head
+                .starts_with("GET /api/core/events HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+    }
+
+    #[test]
+    fn a_poll_the_server_refuses_is_not_tried_again() {
+        let (pairing, _) = serve(json_response("401 Unauthorized", "{}"));
+        assert!(matches!(poll(&pairing, None), Err(PollFailure::Refused(_))));
+
+        for (status, code) in [
+            ("403 Forbidden", StatusCode::FORBIDDEN),
+            ("404 Not Found", StatusCode::NOT_FOUND),
+            ("409 Conflict", StatusCode::CONFLICT),
+        ] {
+            let (pairing, _) = serve(json_response(status, "{}"));
+            assert_eq!(
+                poll(&pairing, None),
+                Err(PollFailure::Unavailable(code)),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_poll_says_why_as_the_connection_state_would() {
+        let locked = r#"{"error":{"code":"DEVICE_LOCKED","message":"Dieses Gerät ist gesperrt."}}"#;
+        let (pairing, _) = serve(json_response("401 Unauthorized", locked));
+        assert_eq!(
+            poll(&pairing, None),
+            Err(PollFailure::Refused(ConnectionState::Locked {
+                message: LOCKED.to_owned()
+            }))
+        );
+
+        let (pairing, _) = serve(json_response("401 Unauthorized", "{}"));
+        assert_eq!(
+            poll(&pairing, None),
+            Err(PollFailure::Refused(ConnectionState::Unpaired {
+                message: UNKNOWN_DEVICE.to_owned()
+            }))
+        );
+    }
+
+    #[test]
+    fn a_proxy_that_gave_up_waiting_is_asked_again() {
+        let (pairing, _) = serve(json_response("408 Request Timeout", "{}"));
+        assert_eq!(poll(&pairing, None), Err(PollFailure::Failed));
+    }
+
+    #[test]
+    fn a_busy_server_names_when_to_poll_again() {
+        let busy = |status: &str, wait: &str| {
+            let (pairing, _) = serve(response(
+                status,
+                &format!("{wait}content-length: 2\r\n"),
+                "{}",
+            ));
+            poll(&pairing, None)
+        };
+
+        assert_eq!(
+            busy("503 Service Unavailable", "retry-after: 2\r\n"),
+            Err(PollFailure::RetryAfter(Duration::from_secs(2)))
+        );
+        assert_eq!(
+            busy("429 Too Many Requests", "retry-after: 30\r\n"),
+            Err(PollFailure::RetryAfter(Duration::from_secs(30)))
+        );
+        assert_eq!(
+            busy("503 Service Unavailable", ""),
+            Err(PollFailure::Failed)
+        );
+        assert_eq!(busy("429 Too Many Requests", ""), Err(PollFailure::Failed));
+        assert_eq!(busy("502 Bad Gateway", ""), Err(PollFailure::Failed));
+    }
+
+    #[test]
+    fn a_poll_without_an_answer_of_zettel_fails_to_be_tried_again() {
+        let (silent, _) = serve(None);
+        assert_eq!(poll(&silent, None), Err(PollFailure::Failed));
+
+        let (foreign, _) = serve(json_response("200 OK", "<html></html>"));
+        assert_eq!(poll(&foreign, None), Err(PollFailure::Failed));
+    }
+
+    #[test]
+    fn another_certificate_gets_no_poll_and_no_token() {
+        let (mut pairing, received) = serve(json_response("200 OK", "{}"));
+        pairing.fingerprint = Some("0".repeat(64));
+
+        assert_eq!(poll(&pairing, None), Err(PollFailure::Failed));
+        assert_eq!(received.recv().unwrap().head, "");
     }
 
     /// Calls a running Zettel Server of this version. `ZETTEL_LIVE_URL`, `ZETTEL_LIVE_FINGERPRINT`

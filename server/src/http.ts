@@ -2,11 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
+import type { ChangeFeed } from "./changes";
 import { coreCalls } from "./core-calls";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
-import { applyOp, uploadReceipt, type ReceiptUploads } from "./mobile-write";
+import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
@@ -35,6 +36,10 @@ export type ApiContext = {
   clientAddress: (req: IncomingMessage) => string;
   /** Companion mode (plan 3.6): the desktop app on this machine works on the database itself, so none connects. */
   companion: boolean;
+  /** What changed, for the connected desktop apps (plan 5.10). */
+  changes: ChangeFeed;
+  /** How long a poll for changes waits when nothing changed. */
+  changeHoldMs: number;
 };
 
 /** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
@@ -45,6 +50,9 @@ type Route = { method: string; path: RegExp; access: Access; handle: (call: Call
 const DESKTOP: readonly Role[] = ["desktop"];
 /** The Mobile API: for the phone, and a desktop app may read the same. */
 const MOBILE: readonly Role[] = ["phone", "desktop"];
+
+const companionMode = () =>
+  error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.");
 
 const tooManyAttempts = (wait: number) =>
   error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
@@ -162,9 +170,13 @@ const ROUTES: Route[] = [
     path: /^\/api\/core\/calls$/,
     access: DESKTOP,
     handle: async ({ ctx, req }) =>
-      ctx.companion
-        ? error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.")
-        : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version),
+      ctx.companion ? companionMode() : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version, ctx.changes),
+  },
+  {
+    method: "GET",
+    path: /^\/api\/core\/events$/,
+    access: DESKTOP,
+    handle: ({ ctx, req, device, query }) => (ctx.companion ? companionMode() : pollChanges(ctx, req, device!, query.get("after"))),
   },
   { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },
@@ -178,12 +190,36 @@ const ROUTES: Route[] = [
     method: "POST",
     path: /^\/api\/v1\/receipts$/,
     access: MOBILE,
-    handle: ({ ctx, req, device, query }) => uploadReceipt(ctx.core, ctx.uploads, device!, req, query),
+    handle: async ({ ctx, req, device, query }) => {
+      const reply = await uploadReceipt(ctx.core, ctx.uploads, device!, req, query);
+      // The Eingang folder is no table: the feed hears of a new receipt here.
+      if (isApplied(reply)) ctx.changes.publish(["inbox"]);
+      return reply;
+    },
   },
 ];
 
+/**
+ * Long polling: the answer waits until something changed after the cursor `after`, at most changeHoldMs.
+ * A client that gives up (the app quits, a proxy times out) ends the wait with its connection.
+ */
+async function pollChanges(ctx: ApiContext, req: IncomingMessage, device: Device, after: string | null): Promise<Reply> {
+  const gone = new AbortController();
+  const onClose = () => gone.abort();
+  req.socket.once("close", onClose);
+  try {
+    const changes = await ctx.changes.next(after, ctx.changeHoldMs, { device: device.id, gone: gone.signal });
+    // The token was checked when the poll came in; a lock while it waited counts as well.
+    return device.locked ? deviceLocked() : { status: 200, body: changes };
+  } finally {
+    req.socket.off("close", onClose);
+  }
+}
+
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */
 export const routeAccess = () => ROUTES.map(({ method, path, access }) => ({ method, path: path.source, access }));
+
+const deviceLocked = () => error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.");
 
 /** The bearer token of the request: none, or the device it belongs to (undefined for an unknown one). */
 function presentedToken(ctx: ApiContext, req: IncomingMessage): { presented: false } | { presented: true; device: Device | undefined } {
@@ -208,7 +244,7 @@ function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device |
   ctx.limiter.fail(address, ctx.now());
   return {
     reply: token.device
-      ? error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.")
+      ? deviceLocked()
       : error(401, "UNAUTHORIZED", "Das Token ist ungültig.", { "www-authenticate": "Bearer" }),
   };
 }

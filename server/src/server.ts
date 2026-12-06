@@ -12,6 +12,7 @@ import { guessNetworkAddress } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import { BackupService, forgetRestoreRequest, PENDING_MARKER, refusedStagedRestore, scheduleAutoBackups, type AutoBackupSchedule } from "./backups";
+import { CHANGE_HOLD_MS, ChangeFeed, publishWrites } from "./changes";
 import { useHostProcess } from "./core-host";
 import { ServerDatabase } from "./database";
 import { prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
@@ -54,6 +55,8 @@ export type ServerOptions = {
    * server makes none: the command line sets it, tests do not want backups on every start.
    */
   autoBackupEveryMs?: number;
+  /** How long a poll for changes waits when nothing changed (`CHANGE_HOLD_MS`); the tests shorten it. */
+  changeHoldMs?: number;
 };
 
 export type RunningServer = {
@@ -266,6 +269,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     unappliedRestore = await applyStagedRestore(options, dir);
     await migrateOwnDatabase(options, dir.database);
   }
+  const changes = new ChangeFeed();
   const database = new ServerDatabase(
     () => {
       const db = openCurrentDatabase(dir.database, desktop !== undefined);
@@ -273,7 +277,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (!desktop) db.exec("PRAGMA journal_mode = WAL");
       return db;
     },
-    (db) => (desktop ? desktopCallQueue(db) : createCallQueue(db)),
+    (db) => publishWrites(desktop ? desktopCallQueue(db) : createCallQueue(db), () => db, changes),
   );
   const db = database.connect();
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
@@ -298,6 +302,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       pairing,
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
+      changes,
+      changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
     };
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
@@ -334,6 +340,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       backups,
       async close() {
         await schedule?.stop();
+        // A waiting poll would hold server.close() until its time is up.
+        changes.release();
         await admin.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         useHostProcess(null);

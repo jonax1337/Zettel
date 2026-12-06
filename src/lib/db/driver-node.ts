@@ -21,6 +21,8 @@ export type NodeDatabase = {
     all(...bindings: unknown[]): unknown[];
     run(...bindings: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
   };
+  /** SQLite calls `callback` for what a statement does while preparing it; `null` removes it. */
+  setAuthorizer(callback: ((action: number, table: string | null) => number) | null): void;
   close(): void;
 };
 
