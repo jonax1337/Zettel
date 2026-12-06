@@ -1,0 +1,55 @@
+name: Server image
+
+# Pushes the server's container image to GHCR once a release is published, the release gate: the
+# image is the docker-save archive the tag build put into the draft (server.yml), unchanged. Stable
+# releases also move :latest; pre-releases only get their version tag.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release whose image is to be pushed (e.g. v0.30.0)'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  push:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name != 'beta-feed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the image archive
+        id: fetch
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --pattern 'zettel-server-*-image-linux-x86_64.tar.gz' --dir image \
+            || { echo "Release $TAG has no server image (released before the server)."; echo "found=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push to GHCR
+        if: steps.fetch.outputs.found == 'true'
+        env:
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          image="ghcr.io/${OWNER,,}/zettel-server"
+          docker load --input image/zettel-server-*-image-linux-x86_64.tar.gz
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          docker tag "zettel-server:$version" "$image:$version"
+          docker push "$image:$version"
+          prerelease="$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)"
+          if [ "$prerelease" = false ]; then
+            docker tag "zettel-server:$version" "$image:latest"
+            docker push "$image:latest"
+          fi

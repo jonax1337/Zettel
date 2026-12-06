@@ -1,0 +1,139 @@
+name: Server
+
+# The Zettel Server as release artifacts (plan 3.7): per system one archive with the server as a single
+# executable and zettel-host, and the container image as a docker-save archive. build.yml calls this
+# for tags and puts the files into the draft release; server-image.yml pushes the image only once the
+# release is published. Pull requests that touch the server or zettel-host build them as a check.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    branches: ['release/**', main]
+    paths:
+      - 'server/**'
+      - 'src-tauri/core/**'
+      - 'src-tauri/host/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/server.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Archive ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+          - os: macos-15
+            platform: macos-arm64
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      # The executable is a copy of this Node, so its version is pinned (server/.node-version).
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: server/.node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build zettel-host
+        working-directory: src-tauri
+        run: cargo build -p zettel-host --release --locked
+
+      - name: Package
+        shell: bash
+        run: |
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          node server/scripts/package.mjs --zettel-host "src-tauri/target/release/zettel-host$ext" --out "$RUNNER_TEMP/server"
+
+      # The unpacked archive, as a user gets it, with no Node on the PATH.
+      - name: Smoke test
+        shell: bash
+        run: |
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          mkdir "$RUNNER_TEMP/unpacked"
+          archive="$(ls "$RUNNER_TEMP"/server/zettel-server-*.{zip,tar.gz} 2>/dev/null | head -n1)"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            /c/Windows/System32/tar.exe -x -f "$archive" -C "$RUNNER_TEMP/unpacked"
+          else
+            tar -x -z -f "$archive" -C "$RUNNER_TEMP/unpacked"
+          fi
+          node_bin="$(command -v node)"
+          executable="$(ls -d "$RUNNER_TEMP"/unpacked/zettel-server-*)/zettel-server$ext"
+          PATH=/usr/bin:/bin:/c/Windows/System32 "$node_bin" server/scripts/smoke.mjs "$executable"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zettel-server-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/server/zettel-server-*.zip
+            ${{ runner.temp }}/server/zettel-server-*.tar.gz
+          if-no-files-found: error
+
+  image:
+    name: Container image
+    needs: package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: zettel-server-linux-x86_64
+          path: archive
+
+      - name: Build
+        id: build
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./server/package.json").version')"
+          tar -x -z -f archive/zettel-server-*-linux-x86_64.tar.gz -C archive
+          docker build -f server/Dockerfile -t "zettel-server:$version" archive/zettel-server-*-linux-x86_64
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Starts, answers over TLS without a token, pairs through docker exec and stops on SIGTERM.
+      - name: Smoke test
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker volume create zettel-smoke
+          docker run -d --name zettel-smoke -p 127.0.0.1:18420:8420 -v zettel-smoke:/data "zettel-server:$VERSION" \
+            serve --data /data --public-url https://127.0.0.1:18420
+          for i in $(seq 1 60); do docker logs zettel-smoke 2>&1 | grep -q "Bereit auf" && break; sleep 1; done
+          docker logs zettel-smoke
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18420/api/v1/overview)" = 401
+          docker exec zettel-smoke zettel-server pair --data /data | grep -E "Code {11}[A-Z0-9]{4,}"
+          docker stop -t 10 zettel-smoke
+          test "$(docker inspect -f '{{.State.ExitCode}}' zettel-smoke)" = 0
+
+      - name: Save
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: docker save "zettel-server:$VERSION" | gzip > "zettel-server-$VERSION-image-linux-x86_64.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zettel-server-image
+          path: zettel-server-*-image-linux-x86_64.tar.gz
+          if-no-files-found: error

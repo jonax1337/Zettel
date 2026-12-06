@@ -60,3 +60,4 @@ sidecar/tests/fixtures/gdpdu-*.dtd
 # Zettel Server: bundle and the data directory of pnpm server:dev
 server/dist/
 server/.data/
+server/release/

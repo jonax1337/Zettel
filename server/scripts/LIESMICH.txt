@@ -1,0 +1,20 @@
+Zettel Server
+=============
+
+Der Datenbestand von Zettel auf einem eigenen Rechner, für die Handy-App.
+
+Starten (das Datenverzeichnis wird beim ersten Start angelegt):
+
+  zettel-server serve --data <Verzeichnis>
+
+Ein Handy koppeln, während der Server läuft:
+
+  zettel-server pair --data <Verzeichnis>
+
+Verwaltungsseite (Geräte, Kopplungscodes):
+
+  zettel-server admin --data <Verzeichnis>
+
+zettel-host muss neben zettel-server liegen. Betrieb, Autostart, Heimnetz,
+VPN, Reverse Proxy und Backup: docs/server-betrieb.md im Repository
+https://github.com/jonax1337/Zettel
