@@ -197,8 +197,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use reqwest::StatusCode;
+    use serde_json::Value;
+    use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
+    use tauri::{App, Listener};
 
     use super::*;
+    use crate::core_server::tests::{json_response, server_answering};
 
     fn changes(cursor: &str, topics: &[&str]) -> Result<Changes, PollFailure> {
         Ok(Changes {
@@ -478,5 +482,91 @@ mod tests {
         events.start(|| counting(&started, async {}));
 
         assert_eq!(started.load(Ordering::SeqCst), 2);
+    }
+
+    fn mock_app(server: CoreServer, identifier: Option<String>) -> App<MockRuntime> {
+        let mut context = mock_context(noop_assets());
+        if let Some(identifier) = identifier {
+            context.config_mut().identifier = identifier;
+        }
+        mock_builder()
+            .manage(server)
+            .manage(CoreEvents::default())
+            .build(context)
+            .unwrap()
+    }
+
+    /// Emitted by the test after the loop has ended: what the loop emitted arrives before it.
+    const ENDED: &str = "test-loop-ended";
+
+    /// Runs one loop of `app` to its end; the events it emitted, by name and payload.
+    fn events_of_one_loop(app: &App<MockRuntime>) -> Vec<(&'static str, Value)> {
+        let (sent, received) = std::sync::mpsc::channel();
+        for name in [CHANGES_EVENT, STATE_EVENT, ENDED] {
+            let sent = sent.clone();
+            app.listen_any(name, move |event| {
+                let _ = sent.send((name, serde_json::from_str(event.payload()).unwrap()));
+            });
+        }
+
+        async_runtime::block_on(spawn_follow(app.handle().clone())).unwrap();
+        app.emit(ENDED, ()).unwrap();
+
+        let mut events = Vec::new();
+        loop {
+            let event = received
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the end of the loop arrives");
+            if event.0 == ENDED {
+                return events;
+            }
+            events.push(event);
+        }
+    }
+
+    #[test]
+    fn a_device_the_server_turns_away_hands_its_state_to_the_connection_watch() {
+        let app = mock_app(
+            server_answering(json_response("401 Unauthorized", "{}")),
+            None,
+        );
+
+        let events = events_of_one_loop(&app);
+
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].0, STATE_EVENT);
+        assert_eq!(events[0].1["state"], "unpaired");
+    }
+
+    #[test]
+    fn a_feed_only_refused_ends_the_loop_without_telling_the_connection_watch() {
+        let app = mock_app(server_answering(json_response("403 Forbidden", "{}")), None);
+
+        assert_eq!(events_of_one_loop(&app), vec![]);
+    }
+
+    #[test]
+    #[ignore = "uses the system's key store"]
+    fn an_app_without_a_pairing_hands_its_state_to_the_connection_watch() {
+        let service = format!("digital.laux.zettel.test-follow-{}", std::process::id());
+        let app = mock_app(CoreServer::default(), Some(service));
+
+        let events = events_of_one_loop(&app);
+
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].0, STATE_EVENT);
+        assert_eq!(events[0].1["state"], "unpaired");
+    }
+
+    #[test]
+    fn the_webview_listens_to_the_events_by_these_names() {
+        let webview = include_str!("../../src/lib/device/server-changes.ts");
+        for (constant, name) in [
+            ("CHANGES_EVENT", CHANGES_EVENT),
+            ("STATE_EVENT", STATE_EVENT),
+        ] {
+            let declaration = format!("const {constant} = \"{name}\";");
+            assert!(webview.contains(&declaration), "{declaration}");
+        }
     }
 }

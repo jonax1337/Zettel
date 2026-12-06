@@ -920,7 +920,7 @@ fn server_message(status: StatusCode, detail: Option<ErrorDetail>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::ErrorKind;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
@@ -1025,8 +1025,15 @@ mod tests {
         ))
     }
 
-    fn json_response(status: &str, body: &str) -> Option<String> {
+    pub(crate) fn json_response(status: &str, body: &str) -> Option<String> {
         response(status, &format!("content-length: {}\r\n", body.len()), body)
+    }
+
+    /// The app's state of a paired app whose client asks a one-request server answering `reply`.
+    pub(crate) fn server_answering(reply: Option<String>) -> CoreServer {
+        let (pairing, _) = serve(reply);
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+        CoreServer(Mutex::new(Some(Arc::new(client))))
     }
 
     /// A plain TCP listener that should never see a connection; its port.
