@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { errorMessage } from "$lib/utils/error-message";
-  import { Button, CheckField, ConfirmDialog, Field, FormSection, Input, Segmented, focusFirstInvalid, toast } from "$lib/ui";
+  import { Button, CheckField, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
+  import PairingForm from "$lib/components/PairingForm.svelte";
+  import ServerDevices from "./ServerDevices.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { isConnected } from "$lib/core/transport";
   import {
     coreServerAddress,
     coreServerInfo,
     localTimeZone,
-    pairCoreServer,
     timeZoneNotice,
     unpairCoreServer,
     type ServerInfo,
@@ -36,12 +37,7 @@
   let address = $state<string | null>(null);
   let info = $state<ServerInfo | null>(null);
   let infoError = $state<string | null>(null);
-  let link = $state("");
-  let deviceName = $state("");
-  let linkError = $state<string | null>(null);
-  let nameError = $state<string | null>(null);
   let busy = $state(false);
-  let form = $state<HTMLFormElement | null>(null);
 
   const modes = $derived(
     MODES.map((mode) => ({ ...mode, disabled: mode.value === "connected" && !canChooseConnected(section) })),
@@ -84,37 +80,17 @@
     if (on) loadPairing();
   }
 
-  async function pair(event: SubmitEvent) {
-    event.preventDefault();
-    linkError = link.trim() ? null : "Bitte den Kopplungslink einfügen.";
-    nameError = deviceName.trim() ? null : "Bitte einen Namen für diesen Rechner angeben.";
-    if (!linkError && !nameError) {
-      busy = true;
-      let paired: ServerInfo | null = null;
-      try {
-        paired = await pairCoreServer(link, deviceName);
-      } catch (e) {
-        linkError = errorMessage(e);
-      } finally {
-        busy = false;
-      }
-      if (paired) {
-        address = paired.address;
-        section.paired = true;
-        link = "";
-        toast.success("Mit dem Zettel Server gekoppelt", paired.address);
-        // Without a name the server did not describe itself yet: ask again, so that error shows as the info error.
-        if (paired.name) {
-          info = paired;
-          infoError = null;
-        } else {
-          await loadInfo();
-        }
-        return;
-      }
+  async function paired(result: ServerInfo) {
+    address = result.address;
+    section.paired = true;
+    toast.success("Mit dem Zettel Server gekoppelt", result.address);
+    // Without a name the server did not describe itself yet: ask again, so that error shows as the info error.
+    if (result.name) {
+      info = result;
+      infoError = null;
+    } else {
+      await loadInfo();
     }
-    await tick();
-    if (form) focusFirstInvalid(form);
   }
 
   async function unpair() {
@@ -172,20 +148,9 @@
         <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
       </div>
     {:else if canPair(section)}
-      <form bind:this={form} class="mt-4 space-y-3" onsubmit={pair} novalidate>
-        <Field
-          label="Kopplungslink"
-          required
-          error={linkError}
-          hint="Aus „zettel-server pair --role desktop“ oder der Verwaltungsseite des Servers (Rolle Desktop)."
-        >
-          <Input bind:value={link} placeholder="zettel://pair?…" autocomplete="off" spellcheck={false} />
-        </Field>
-        <Field label="Name dieses Rechners" required error={nameError} hint="So erscheint der Rechner in der Geräteverwaltung des Servers.">
-          <Input bind:value={deviceName} placeholder="Büro-PC" autocomplete="off" />
-        </Field>
-        <Button type="submit" disabled={busy}>{busy ? "Kopple…" : "Koppeln"}</Button>
-      </form>
+      <div class="mt-4">
+        <PairingForm onPaired={paired} />
+      </div>
     {:else}
       <p class="mt-4 text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
     {/if}
@@ -204,6 +169,10 @@
     </div>
   {/if}
 </FormSection>
+
+{#if section.developer && section.paired && info}
+  <ServerDevices ownId={info.deviceId} />
+{/if}
 
 <ConfirmDialog
   bind:open={section.restartOpen}
