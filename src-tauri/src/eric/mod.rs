@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 use crate::core_server::CoreServer;
 use crate::core_upload::{send_file, UploadPurpose, UploadedFile};
 use document::{accepted, elster_document, is_digits, transfer_ticket, Submission, TEST_MARKER};
-use pending::{PendingFiling, Receipt, Sent};
+use pending::{Claim, PendingFiling, Receipt, Sent};
 
 /// The Hersteller-ID of the official builds, from the build environment.
 const MANUFACTURER_ID: Option<&str> = option_env!("ERIC_HERSTELLER_ID");
@@ -322,6 +322,18 @@ pub async fn eric_upload_protocol<R: Runtime>(
         .ok_or("Zu dieser Abgabe gibt es kein Übermittlungsprotokoll.")?;
     let client = server.client(&app).await?;
     send_file(&client, protocol, UploadPurpose::Protocol).await
+}
+
+/// Claims the accepted send `id` for one round of recording (`pending::claim`).
+#[tauri::command]
+pub fn eric_claim_filing(app: AppHandle, id: String) -> Result<Claim, String> {
+    pending::claim(&pending_dir(&app)?, &id)
+}
+
+/// Ends a round that could not record the send `id`.
+#[tauri::command]
+pub fn eric_release_filing(app: AppHandle, id: String) -> Result<(), String> {
+    pending::release(&pending_dir(&app)?, &id)
 }
 
 /// Removes the accepted send `id` once its filing is recorded.

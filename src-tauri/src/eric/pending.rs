@@ -12,6 +12,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,11 @@ const DEFAULT_PROTOCOL_STEM: &str = "Protokoll";
 /// id is always complete.
 const UNFINISHED_PREFIX: &str = ".";
 const ID_BYTES: usize = 16;
+/// Held in a send's folder while one round records it (`claim`).
+const CLAIM_FILE: &str = "claim";
+/// A claim older than this was left by a round that ended without releasing it (a crash): a round
+/// records a filing and sends one protocol, which takes seconds, not minutes.
+const CLAIM_STALE_AFTER: Duration = Duration::from_secs(10 * 60);
 const UNKNOWN_ID: &str = "Diese Abgabe ist auf diesem Rechner nicht (mehr) zwischengespeichert.";
 
 /// What the webview hands over with a send, kept as it is for the record.
@@ -190,6 +196,78 @@ pub fn protocol_of(dir: &Path, id: &str) -> Result<Option<PathBuf>, String> {
     }
     let stored = read_entry(dir, id)?.ok_or(UNKNOWN_ID)?;
     Ok(stored.protocol.map(|name| dir.join(id).join(name)))
+}
+
+/// Whether a round may record the send now.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Claim {
+    /// This round records it; it releases or forgets the send afterwards.
+    Claimed,
+    /// Another round records it right now (another window, another Zettel on this computer).
+    Held,
+    /// It was forgotten meanwhile: its filing is recorded.
+    Gone,
+}
+
+/// Claims the send `id` for one round of recording. Two app instances share this folder, and each
+/// would record the send and send its protocol; the claim is a file created only if it does not exist,
+/// which the file system decides for both. A claim left by a crash goes stale and is taken over; should
+/// two rounds still meet, the filing's insert records the ticket once.
+pub fn claim(dir: &Path, id: &str) -> Result<Claim, String> {
+    claim_at(dir, id, SystemTime::now())
+}
+
+fn claim_at(dir: &Path, id: &str, now: SystemTime) -> Result<Claim, String> {
+    if !is_id(id) {
+        return Err(UNKNOWN_ID.to_owned());
+    }
+    let folder = dir.join(id);
+    if !folder.join(FILING_FILE).is_file() {
+        return Ok(Claim::Gone);
+    }
+    let file = folder.join(CLAIM_FILE);
+    match create_claim(&file)? {
+        Claim::Held if is_stale(&file, now) => {
+            remove_claim(&file)?;
+            create_claim(&file)
+        }
+        claim => Ok(claim),
+    }
+}
+
+fn create_claim(file: &Path) -> Result<Claim, String> {
+    match File::create_new(file) {
+        Ok(_) => Ok(Claim::Claimed),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(Claim::Held),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Claim::Gone),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// A claim whose age cannot be read counts as stale: kept forever, it would block the send for good.
+fn is_stale(file: &Path, now: SystemTime) -> bool {
+    fs::metadata(file)
+        .and_then(|meta| meta.modified())
+        .map_or(true, |made| {
+            now.duration_since(made).unwrap_or_default() > CLAIM_STALE_AFTER
+        })
+}
+
+/// Ends a round that did not record the send, so the next one can.
+pub fn release(dir: &Path, id: &str) -> Result<(), String> {
+    if !is_id(id) {
+        return Err(UNKNOWN_ID.to_owned());
+    }
+    remove_claim(&dir.join(id).join(CLAIM_FILE))
+}
+
+fn remove_claim(file: &Path) -> Result<(), String> {
+    match fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Removes the send `id` once its filing is recorded; one that is gone already is no error.
@@ -380,6 +458,52 @@ mod tests {
         fs::write(dir.path().join("notiz.txt"), "x").unwrap();
 
         assert_eq!(list(dir.path()).unwrap(), vec![kept]);
+    }
+
+    #[test]
+    fn a_send_is_recorded_by_one_round_at_a_time_until_it_is_released() {
+        let dir = TempDir::new("eric-pending-claim");
+        let kept = keep(dir.path(), &sent("x"), &receipt(Some(b"%PDF"))).unwrap();
+        let id = &kept.id.clone().unwrap();
+
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Claimed));
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Held));
+        release(dir.path(), id).unwrap();
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Claimed));
+
+        // A claimed send is listed as before, and forgetting it removes the claim with it.
+        assert_eq!(list(dir.path()).unwrap(), vec![kept]);
+        forget(dir.path(), id).unwrap();
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Gone));
+        assert!(!dir.path().join(id).exists());
+    }
+
+    #[test]
+    fn a_claim_left_by_a_crash_is_taken_over_once_it_is_stale() {
+        let dir = TempDir::new("eric-pending-stale");
+        let kept = keep(dir.path(), &sent("x"), &receipt(None)).unwrap();
+        let id = kept.id.as_deref().unwrap();
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Claimed));
+        let made = fs::metadata(dir.path().join(id).join(CLAIM_FILE))
+            .and_then(|meta| meta.modified())
+            .unwrap();
+
+        let soon = made + CLAIM_STALE_AFTER - Duration::from_secs(1);
+        let later = made + CLAIM_STALE_AFTER + Duration::from_secs(1);
+        assert_eq!(claim_at(dir.path(), id, soon), Ok(Claim::Held));
+        assert_eq!(claim_at(dir.path(), id, later), Ok(Claim::Claimed));
+        // The round that took it over holds a fresh claim.
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Held));
+    }
+
+    #[test]
+    fn a_forgotten_or_unknown_send_cannot_be_claimed() {
+        let dir = TempDir::new("eric-pending-claim-gone");
+
+        assert_eq!(claim(dir.path(), &new_id()), Ok(Claim::Gone));
+        assert_eq!(claim(dir.path(), "../x"), Err(UNKNOWN_ID.to_owned()));
+        assert_eq!(release(dir.path(), "../x"), Err(UNKNOWN_ID.to_owned()));
+        release(dir.path(), &new_id()).unwrap();
     }
 
     #[test]

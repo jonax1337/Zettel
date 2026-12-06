@@ -15,7 +15,7 @@ import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { CallResult, WireCall } from "$lib/core/codec";
 import type { ConnectionState, ServerDevice, ServerInfo } from "./core-server";
 import type { EricFilingRecord } from "$lib/db/eric-filings";
-import type { EricResult, EricStatus, EricSubmission, PendingEricFiling } from "$lib/elster/eric";
+import type { EricClaim, EricResult, EricStatus, EricSubmission, PendingEricFiling } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
 import type { UpdateChannel, UpdateMetadata } from "./updater";
@@ -63,6 +63,8 @@ export type DeviceCommands = {
   ];
   eric_pending_filings: [NoArgs, PendingEricFiling[]];
   eric_upload_protocol: [{ id: string }, UploadedFile];
+  eric_claim_filing: [{ id: string }, EricClaim];
+  eric_release_filing: [{ id: string }, void];
   eric_forget_filing: [{ id: string }, void];
   core_calls: [{ calls: WireCall[] }, CallResult[]];
   pair_core_server: [{ link: string; deviceName: string }, ServerInfo];
@@ -119,6 +121,8 @@ export const DEVICE_COMMAND_ARGS = {
   eric_send: ["submission", "certificatePath", "pin", "protocolStem", "dataSet", "record"],
   eric_pending_filings: [],
   eric_upload_protocol: ["id"],
+  eric_claim_filing: ["id"],
+  eric_release_filing: ["id"],
   eric_forget_filing: ["id"],
   core_calls: ["calls"],
   pair_core_server: ["link", "deviceName"],

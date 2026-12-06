@@ -26,7 +26,9 @@ const TABLES = { vat: "vat_filings", annual: "annual_filings", zm: "zm_filings" 
  * Records a return ELSTER accepted from Zettel, with its protocol below the documents root, unless a filing with
  * its transfer ticket is recorded already (by an earlier try whose answer got lost, or by hand). Every filing after
  * the first of a period counts as a correction, so recording a send twice would file a correction nobody sent.
- * The check comes before the protocol is copied: a repeated call copies nothing. Returns whether it recorded.
+ * The check comes before the protocol is copied, so a repeated call copies nothing; the insert checks the ticket again
+ * in the same statement, so two tries at once (two apps on one database) still record it once. Returns whether it
+ * recorded.
  */
 export async function recordEricFiling(record: EricFilingRecord, receipt: EricReceipt): Promise<boolean> {
   if (await ticketRecorded(record.table, receipt.transferTicket)) return false;
@@ -38,10 +40,13 @@ export async function recordEricFiling(record: EricFilingRecord, receipt: EricRe
     protocolPath: receipt.protocolSource === null ? null : await importFilingProtocol(receipt.protocolSource, form, year),
     note: null,
   };
-  if (record.table === "vat") await recordVatFiling({ ...record.filing, ...sent });
-  else if (record.table === "annual") await recordAnnualFiling({ ...record.filing, ...sent });
-  else await recordZmFiling({ ...record.filing, ...sent });
-  return true;
+  const id =
+    record.table === "vat"
+      ? await recordVatFiling({ ...record.filing, ...sent })
+      : record.table === "annual"
+        ? await recordAnnualFiling({ ...record.filing, ...sent })
+        : await recordZmFiling({ ...record.filing, ...sent });
+  return id !== null;
 }
 
 async function ticketRecorded(table: EricFilingRecord["table"], transferTicket: string): Promise<boolean> {

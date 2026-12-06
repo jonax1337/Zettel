@@ -1,5 +1,5 @@
 import { VAT_FILING_CHANNEL_LABELS, type VatFilingChannel } from "./vat-filings";
-import { insert, select } from "./client";
+import { execute, select } from "./client";
 
 /**
  * The annual returns Zettel records filings for: the Anlage EÜR, the Umsatzsteuererklärung and the
@@ -115,24 +115,38 @@ function blankToNull(text: string | null): string | null {
   return text?.trim() ? text.trim() : null;
 }
 
-/** Records a filing; every one after the first for its year is a correction. */
-export async function recordAnnualFiling(filing: NewAnnualFiling): Promise<number> {
-  const earlier = await listAnnualFilings(filing.kind, filing.year);
-  return await insert(
+/**
+ * Records a filing and returns its id, or `null` when a filing with its transfer ticket is recorded already: check and
+ * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. Every
+ * filing after the first of its year is a correction; among sends from Zettel the time ELSTER accepted them decides,
+ * so a send recorded late by another computer does not turn the earlier one into its correction.
+ */
+export async function recordAnnualFiling(filing: NewAnnualFiling): Promise<number | null> {
+  const ticket = blankToNull(filing.transferTicket);
+  const { rowsAffected, lastInsertId } = await execute(
     `INSERT INTO annual_filings
        (kind, year, filed_at, channel, is_correction, result_cent, kennzahlen, transfer_ticket, protocol_path, note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, EXISTS (
+         SELECT 1 FROM annual_filings WHERE kind = ? AND year = ? AND (? <> 'eric' OR channel <> 'eric' OR filed_at <= ?)
+       ), ?, ?, ?, ?, ?
+     WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM annual_filings WHERE transfer_ticket = ?)`,
     [
       filing.kind,
       filing.year,
       filing.filedAt,
       filing.channel,
-      earlier.length > 0 ? 1 : 0,
+      filing.kind,
+      filing.year,
+      filing.channel,
+      filing.filedAt,
       filing.resultCent,
       JSON.stringify(filing.kennzahlen),
-      blankToNull(filing.transferTicket),
+      ticket,
       filing.protocolPath,
       blankToNull(filing.note),
+      ticket,
+      ticket,
     ],
   );
+  return rowsAffected === 0 ? null : lastInsertId!;
 }

@@ -1,6 +1,6 @@
 import type { UstvaFiledValues } from "$lib/elster/ustva-xml";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
-import { insert, select } from "./client";
+import { execute, select } from "./client";
 
 /** How the Voranmeldung reached the Finanzamt; `eric` is a send from Zettel, never chosen by hand. */
 export type VatFilingChannel = "eric" | "elster_upload" | "elster_form" | "tax_advisor" | "other";
@@ -101,24 +101,40 @@ function blankToNull(text: string | null): string | null {
   return text?.trim() ? text.trim() : null;
 }
 
-/** Records a filing; every one after the first for its period is a correction (Kennzahl 10). */
-export async function recordVatFiling(filing: NewVatFiling): Promise<number> {
-  const earlier = await listVatFilings(filing.period);
-  return await insert(
+/**
+ * Records a filing and returns its id, or `null` when a filing with its transfer ticket is recorded already: check and
+ * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. Every
+ * filing after the first of its period is a correction (Kennzahl 10); among sends from Zettel the time ELSTER accepted
+ * them decides, so a send recorded late by another computer does not turn the earlier one into its correction.
+ */
+export async function recordVatFiling(filing: NewVatFiling): Promise<number | null> {
+  const year = filing.period.year;
+  const period = elsterZeitraum(filing.period);
+  const ticket = blankToNull(filing.transferTicket);
+  const { rowsAffected, lastInsertId } = await execute(
     `INSERT INTO vat_filings
        (year, period, filed_at, channel, is_correction, payable_cent, kennzahlen, transfer_ticket, protocol_path, note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, EXISTS (
+         SELECT 1 FROM vat_filings WHERE year = ? AND period = ? AND (? <> 'eric' OR channel <> 'eric' OR filed_at <= ?)
+       ), ?, ?, ?, ?, ?
+     WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM vat_filings WHERE transfer_ticket = ?)`,
     [
-      filing.period.year,
-      elsterZeitraum(filing.period),
+      year,
+      period,
       filing.filedAt,
       filing.channel,
-      earlier.length > 0 ? 1 : 0,
+      year,
+      period,
+      filing.channel,
+      filing.filedAt,
       filing.payableCent,
       JSON.stringify(filing.kennzahlen),
-      blankToNull(filing.transferTicket),
+      ticket,
       filing.protocolPath,
       blankToNull(filing.note),
+      ticket,
+      ticket,
     ],
   );
+  return rowsAffected === 0 ? null : lastInsertId!;
 }

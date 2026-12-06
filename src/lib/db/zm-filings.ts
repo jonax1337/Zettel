@@ -1,6 +1,6 @@
 import type { ZmLine, ZmPeriod } from "$lib/reports/zm";
 import { VAT_FILING_CHANNEL_LABELS, type ManualVatFilingChannel } from "./vat-filings";
-import { insert, select } from "./client";
+import { execute, select } from "./client";
 
 /** How the ZM reached the BZSt; `eric` is a send from Zettel, never chosen by hand. There is no file upload. */
 export type ZmFilingChannel = "eric" | Exclude<ManualVatFilingChannel, "elster_upload"> | "bzst_portal";
@@ -88,24 +88,40 @@ function blankToNull(text: string | null): string | null {
   return text?.trim() ? text.trim() : null;
 }
 
-/** Records a filing; every one after the first for its period is a correction. */
-export async function recordZmFiling(filing: NewZmFiling): Promise<number> {
-  const earlier = await listZmFilings(filing.period);
-  return await insert(
+/**
+ * Records a filing and returns its id, or `null` when a filing with its transfer ticket is recorded already: check and
+ * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. Every
+ * filing after the first of its period is a correction; among sends from Zettel the time ELSTER accepted them decides,
+ * so a send recorded late by another computer does not turn the earlier one into its correction.
+ */
+export async function recordZmFiling(filing: NewZmFiling): Promise<number | null> {
+  const { year, firstMonth, lastMonth } = filing.period;
+  const ticket = blankToNull(filing.transferTicket);
+  const { rowsAffected, lastInsertId } = await execute(
     `INSERT INTO zm_filings
        (year, first_month, last_month, filed_at, channel, is_correction, lines, transfer_ticket, protocol_path, note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, EXISTS (
+         SELECT 1 FROM zm_filings WHERE year = ? AND first_month = ? AND last_month = ? AND (? <> 'eric' OR channel <> 'eric' OR filed_at <= ?)
+       ), ?, ?, ?, ?
+     WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM zm_filings WHERE transfer_ticket = ?)`,
     [
-      filing.period.year,
-      filing.period.firstMonth,
-      filing.period.lastMonth,
+      year,
+      firstMonth,
+      lastMonth,
       filing.filedAt,
       filing.channel,
-      earlier.length > 0 ? 1 : 0,
+      year,
+      firstMonth,
+      lastMonth,
+      filing.channel,
+      filing.filedAt,
       JSON.stringify(filing.lines),
-      blankToNull(filing.transferTicket),
+      ticket,
       filing.protocolPath,
       blankToNull(filing.note),
+      ticket,
+      ticket,
     ],
   );
+  return rowsAffected === 0 ? null : lastInsertId!;
 }

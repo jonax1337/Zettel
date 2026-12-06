@@ -48,7 +48,7 @@ describe("vat filings", () => {
 
   it("marks every later filing of the period as a correction", async () => {
     await recordVatFiling(FILING);
-    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt + 86_400, payableCent: 180_000 });
+    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt + 86_400, payableCent: 180_000, transferTicket: "et4d5e6f" });
 
     expect((await listVatFilings(NOVEMBER)).map((f) => [f.isCorrection, f.payableCent])).toEqual([
       [false, 177_655],
@@ -58,12 +58,22 @@ describe("vat filings", () => {
 
   it("keeps the recording order when a correction is dated before the first filing", async () => {
     await recordVatFiling(FILING);
-    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt - 86_400, payableCent: 150_000 });
+    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt - 86_400, payableCent: 150_000, transferTicket: "et4d5e6f" });
 
     expect((await listVatFilings(NOVEMBER)).map((f) => [f.isCorrection, f.payableCent])).toEqual([
       [false, 177_655],
       [true, 150_000],
     ]);
+  });
+
+  it("records a transfer ticket once", async () => {
+    await recordVatFiling(FILING);
+
+    expect(await recordVatFiling({ ...FILING, transferTicket: ` ${FILING.transferTicket} `, payableCent: 1 })).toBeNull();
+    expect(await recordVatFiling({ ...FILING, transferTicket: null })).toEqual(expect.any(Number));
+    expect(await recordVatFiling({ ...FILING, transferTicket: "  " })).toEqual(expect.any(Number));
+
+    expect((await listVatFilings(NOVEMBER)).map((f) => f.transferTicket)).toEqual(["et1a2b3c", null, null]);
   });
 
   it("keeps months and quarters apart", async () => {

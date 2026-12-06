@@ -36,15 +36,36 @@ export async function pendingEricFilings(): Promise<{ mine: PendingEricFiling[];
   };
 }
 
-/** Records the filing of one accepted send, then has Rust forget it. Returns whether it recorded (false: it was already). */
+const HELD = "Diese Abgabe vermerkt gerade ein anderes Fenster von Zettel. Versuche es gleich noch einmal.";
+
+/**
+ * Records the filing of one accepted send, then has Rust forget it. A kept send is claimed first, so two windows or
+ * two Zettel on this computer never record it (and send its protocol) at once. Returns whether it recorded (false: it
+ * was already).
+ */
 export async function recordPendingEricFiling(pending: PendingEricFiling): Promise<boolean> {
-  const recorded = await recordEricFiling(pending.record, {
+  const { id } = pending;
+  if (id === null) return recordFiling(pending);
+  const claim = await device.call("eric_claim_filing", { id });
+  if (claim === "gone") return false;
+  if (claim === "held") throw new Error(HELD);
+  let recorded: boolean;
+  try {
+    recorded = await recordFiling(pending);
+  } catch (error) {
+    await device.call("eric_release_filing", { id }).catch(() => {});
+    throw error;
+  }
+  await device.call("eric_forget_filing", { id });
+  return recorded;
+}
+
+async function recordFiling(pending: PendingEricFiling): Promise<boolean> {
+  return recordEricFiling(pending.record, {
     transferTicket: pending.transferTicket,
     acceptedAt: pending.acceptedAt,
     protocolSource: await protocolSource(pending),
   });
-  if (pending.id !== null) await device.call("eric_forget_filing", { id: pending.id });
-  return recorded;
 }
 
 /** Where the core finds the protocol: the kept file, or connected its copy on the server, sent anew on every try. */

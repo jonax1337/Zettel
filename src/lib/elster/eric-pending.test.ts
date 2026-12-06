@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EricFilingRecord, EricReceipt } from "$lib/db/eric-filings";
-import type { PendingEricFiling } from "./eric";
+import type { EricClaim, PendingEricFiling } from "./eric";
 
 const device = vi.hoisted(() => ({
   pending: [] as PendingEricFiling[],
   calls: [] as [string, unknown][],
   upload: null as null | ((id: string) => Promise<{ path: string; name: string }>),
+  claim: "claimed" as EricClaim,
 }));
 const core = vi.hoisted(() => ({
   connected: false,
@@ -21,7 +22,8 @@ vi.mock("$lib/device/commands", () => ({
       device.calls.push([command, args]);
       if (command === "eric_pending_filings") return device.pending;
       if (command === "eric_upload_protocol") return device.upload!(args!.id);
-      if (command === "eric_forget_filing") return undefined;
+      if (command === "eric_claim_filing") return device.claim;
+      if (command === "eric_release_filing" || command === "eric_forget_filing") return undefined;
       throw new Error(`Kein Geräte-Befehl im Test: ${command}`);
     },
   },
@@ -61,12 +63,14 @@ function pending(id: string, overrides: Partial<PendingEricFiling> = {}): Pendin
 }
 
 const forgotten = () => device.calls.filter(([command]) => command === "eric_forget_filing").map(([, args]) => (args as { id: string }).id);
+const released = () => device.calls.filter(([command]) => command === "eric_release_filing").map(([, args]) => (args as { id: string }).id);
 const uploaded = () => device.calls.filter(([command]) => command === "eric_upload_protocol").map(([, args]) => (args as { id: string }).id);
 
 beforeEach(() => {
   device.pending = [];
   device.calls = [];
   device.upload = null;
+  device.claim = "claimed";
   core.connected = false;
   core.gate = null;
   core.recorded = [];
@@ -123,6 +127,31 @@ describe("pending ERiC filings", () => {
 
     expect([recorded, failed.map(({ pending }) => pending.id)]).toEqual([1, ["a"]]);
     expect(forgotten()).toEqual(["b"]);
+  });
+
+  it("leaves a send another window records right now alone: nothing is uploaded, recorded, released or forgotten", async () => {
+    core.connected = true;
+    device.claim = "held";
+
+    await expect(recordPendingEricFiling(pending("a"))).rejects.toThrow("anderes Fenster");
+
+    expect([uploaded(), core.recorded, released(), forgotten()]).toEqual([[], [], [], []]);
+  });
+
+  it("does not record a send that was forgotten since it was listed", async () => {
+    device.claim = "gone";
+
+    expect(await recordPendingEricFiling(pending("a"))).toBe(false);
+
+    expect([core.recorded, forgotten()]).toEqual([[], []]);
+  });
+
+  it("releases the claim of a send whose record failed, so the next round can record it", async () => {
+    core.fail = () => new Error("Der Zettel Server hat nicht geantwortet.");
+
+    await expect(recordPendingEricFiling(pending("a"))).rejects.toThrow("nicht geantwortet");
+
+    expect([released(), forgotten()]).toEqual([["a"], []]);
   });
 
   it("forgets a send whose filing is recorded already, without counting it again", async () => {

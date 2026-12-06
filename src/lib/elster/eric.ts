@@ -68,6 +68,12 @@ export type PendingEricFiling = {
   protocolPath: string | null;
 };
 
+/**
+ * Whether a round may record a kept send now (`pending::claim`): `held` while another round records it (another window
+ * or another Zettel on this computer), `gone` once it was forgotten because its filing is recorded.
+ */
+export type EricClaim = "claimed" | "held" | "gone";
+
 /** `unknown`: the connection broke off, only Mein ELSTER tells whether the return arrived. */
 export type EricDelivery = "accepted" | "notAccepted" | "unknown";
 

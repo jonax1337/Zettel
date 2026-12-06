@@ -24,7 +24,8 @@
     /** Decides the folder below `Steuer/` that keeps the protocol. */
     protocolForm: "ustva" | "euer" | "ust" | "zm";
     year: number;
-    record: (entry: FilingEntry) => Promise<unknown>;
+    /** Resolves `null` when a filing with the entered transfer ticket is recorded already. */
+    record: (entry: FilingEntry) => Promise<number | null>;
     onRecorded: () => void;
     /** Fields of the filing's own, above the common ones; `complete` is false while they lack a value. */
     fields?: Snippet;
@@ -84,7 +85,8 @@
       const protocolPath = protocolSource
         ? await importFilingProtocol(protocolSource, protocolForm, year)
         : null;
-      await record({ filedAt: fromIsoDate(filedOn), channel: chosen, transferTicket, protocolPath, note });
+      const id = await record({ filedAt: fromIsoDate(filedOn), channel: chosen, transferTicket, protocolPath, note });
+      if (id === null) throw new Error(`Eine Abgabe mit dem Transferticket ${transferTicket.trim()} ist schon vermerkt.`);
       toast.success("Abgabe vermerkt");
       open = false;
       onRecorded();

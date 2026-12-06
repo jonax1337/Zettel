@@ -71,6 +71,8 @@ vi.mock("$lib/device/commands", () => ({
       if (command === "pick_files") return rust.pick!();
       if (command === "upload_to_server") return rust.upload!(args);
       if (command === "eric_upload_protocol") return rust.sendFile!(rust.keptProtocols.get(args.id)!, "protocol");
+      if (command === "eric_claim_filing") return Promise.resolve("claimed");
+      if (command === "eric_release_filing") return Promise.resolve();
       if (command === "eric_forget_filing") return Promise.resolve(void rust.forgotten.push(args.id));
       if (command === "recognize_server_file") return rust.recognize!((args as unknown as { path: string }).path);
       return Promise.reject(new Error(`Kein Geräte-Befehl im Test: ${command}`));

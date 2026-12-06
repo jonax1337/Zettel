@@ -75,6 +75,24 @@ describe("recordEricFiling", () => {
     expect((await listVatFilings(NOVEMBER)).map((f) => [f.transferTicket, f.isCorrection])).toEqual([["eh33abc", false]]);
   });
 
+  it("records a send tried twice at once (two apps on one database) only once", async () => {
+    const results = await Promise.all([recordEricFiling(VAT, RECEIPT), recordEricFiling(VAT, RECEIPT)]);
+
+    expect(results.sort()).toEqual([false, true]);
+    expect((await listVatFilings(NOVEMBER)).map((f) => [f.transferTicket, f.isCorrection])).toEqual([["eh33abc", false]]);
+  });
+
+  it("orders sends by the time ELSTER accepted them, so a send recorded late is no correction of a later one", async () => {
+    await recordEricFiling(ustvaFilingRecord({ ...INPUT, isCorrection: true }), { ...RECEIPT, transferTicket: "eh33def", acceptedAt: 1_796_100_000 });
+
+    await recordEricFiling(VAT, RECEIPT);
+
+    expect((await listVatFilings(NOVEMBER)).map((f) => [f.transferTicket, f.isCorrection])).toEqual([
+      ["eh33def", false],
+      ["eh33abc", false],
+    ]);
+  });
+
   it("leaves a send alone that was recorded by hand with its ticket", async () => {
     await recordVatFiling({ ...VAT.filing, filedAt: 1_796_000_000, channel: "elster_form", transferTicket: " eh33abc ", protocolPath: null, note: null });
 
