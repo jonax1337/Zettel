@@ -2,7 +2,9 @@ import type { FileHandle } from "node:fs/promises";
 
 /**
  * A file opened for streaming; `size` is what its handle reported, and what is sent. `afterSent` runs
- * once every byte has gone out; a response that fails or ends short does not run it.
+ * once every byte has gone out and been flushed, or when the client stopped taking the bytes (the
+ * transfer idled out), since then nobody will ask for it again; a response that fails or ends short
+ * on the server's side does not run it.
  */
 export type ReplyFile = { handle: FileHandle; size: number; afterSent?: () => Promise<void> };
 

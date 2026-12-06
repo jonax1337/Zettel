@@ -253,7 +253,7 @@ function requestUrl(target: string | undefined): URL | null {
 
 export const requestPath = (target: string | undefined): string | null => requestUrl(target)?.pathname ?? null;
 
-export function send(res: ServerResponse, reply: Reply): void {
+export function send(res: ServerResponse, reply: Reply, fileIdleMs = FILE_IDLE_TIMEOUT_MS): void {
   const { file } = reply;
   res.writeHead(reply.status, {
     "content-type": "application/json; charset=utf-8",
@@ -262,22 +262,31 @@ export function send(res: ServerResponse, reply: Reply): void {
     ...(file ? { "content-length": String(file.size) } : {}),
     ...reply.headers,
   });
-  if (file) sendFile(res, file);
+  if (file) sendFile(res, file, fileIdleMs);
   else res.end(JSON.stringify(reply.body));
 }
+
+/** A file transfer that moves no byte for this long is cut: a client that stopped reading must not hold the handle for good. */
+const FILE_IDLE_TIMEOUT_MS = 60_000;
 
 /**
  * Streams exactly the bytes the handle reported. A file that changes meanwhile never grows the response,
  * and one that shrinks breaks the connection instead of ending a response that promised more: the app
  * must see a failed download, not a short file.
  */
-function sendFile(res: ServerResponse, { handle, size, afterSent }: ReplyFile): void {
-  const sent = () => {
-    res.end();
-    void afterSent?.().catch(() => {});
-  };
+function sendFile(res: ServerResponse, { handle, size, afterSent }: ReplyFile, idleMs: number): void {
+  const finished = () => void afterSent?.().catch(() => {});
+  const sent = () =>
+    res.end(() => {
+      res.setTimeout(0);
+      finished();
+    });
+  res.setTimeout(idleMs, () => {
+    res.destroy();
+    finished();
+  });
   if (size === 0) {
-    void handle.close().then(sent);
+    void handle.close().then(sent, () => res.destroy());
     return;
   }
   const stream = handle.createReadStream({ start: 0, end: size - 1 });
