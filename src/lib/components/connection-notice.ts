@@ -47,7 +47,7 @@ export function connectionNotice(view: ConnectionView): ConnectionNotice | null 
       return {
         title: "Zettel muss neu koppeln",
         message: view.message,
-        hint: "Einen Kopplungscode erzeugt `zettel-server pair --role desktop` am Server.",
+        hint: "Einen Kopplungscode erzeugt „zettel-server pair --role desktop“ am Server.",
         pairing: true,
         retry: null,
       };

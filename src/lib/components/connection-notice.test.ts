@@ -23,6 +23,12 @@ describe("connectionNotice", () => {
     expect(connectionNotice(problem(state))?.pairing).toBe(false);
   });
 
+  it("shows its hints as plain text, without Markdown quoting", () => {
+    for (const state of ["unreachable", "locked", "unpaired", "refused"] as const) {
+      expect(connectionNotice(problem(state))?.hint).not.toContain("`");
+    }
+  });
+
   it("offers no retry where asking again could only be turned away", () => {
     expect(connectionNotice(problem("unpaired"))?.retry).toBeNull();
     expect(connectionNotice(problem("locked"))?.retry).toBe("Erneut prüfen");
