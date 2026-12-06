@@ -4,7 +4,9 @@ The host (Rust) branches on `error.code`, so every code stays pinned here.
 """
 from __future__ import annotations
 
+import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -133,3 +135,20 @@ class TestRespond:
 
     def test_roundtrip(self):
         assert main.respond(json.dumps({"command": "ping"}).encode("utf-8"))["pong"] is True
+
+
+def test_a_handler_that_prints_still_leaves_one_json_object_on_stdout(monkeypatch, capsys):
+    def noisy(_payload):
+        print("WeasyPrint warning: something odd")
+        return {"success": True}
+
+    monkeypatch.setitem(main._COMMANDS, "noisy", main._Command(noisy, "NOISY_FAILED"))
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b'{"command": "noisy"}')))
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    assert main.main() == 0
+    stdout.flush()  # what the interpreter does at exit: text a handler left in the text layer comes out now
+
+    assert json.loads(stdout.buffer.getvalue()) == {"success": True}
+    assert "WeasyPrint warning: something odd" in capsys.readouterr().err

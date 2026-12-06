@@ -12,7 +12,7 @@
  */
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { CallResult, WireCall } from "$lib/core/codec";
-import type { ServerInfo } from "./core-server";
+import type { ConnectionState, ServerDevice, ServerInfo } from "./core-server";
 import type { EricResult, EricStatus, EricSubmission } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
@@ -47,6 +47,9 @@ export type DeviceCommands = {
   pair_core_server: [{ link: string; deviceName: string }, ServerInfo];
   core_server_address: [NoArgs, string | null];
   core_server_info: [NoArgs, ServerInfo];
+  core_server_state: [NoArgs, ConnectionState];
+  core_server_devices: [NoArgs, ServerDevice[]];
+  core_server_set_device_locked: [{ id: string; locked: boolean }, ServerDevice];
   unpair_core_server: [NoArgs, void];
   watch_core_server: [NoArgs, void];
 };
@@ -87,6 +90,9 @@ export const DEVICE_COMMAND_ARGS = {
   pair_core_server: ["link", "deviceName"],
   core_server_address: [],
   core_server_info: [],
+  core_server_state: [],
+  core_server_devices: [],
+  core_server_set_device_locked: ["id", "locked"],
   unpair_core_server: [],
   watch_core_server: [],
 } as const satisfies ArgNames<DeviceCommands>;

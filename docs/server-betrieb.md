@@ -5,7 +5,7 @@ Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du se
 Stand dieser Fassung (Release 0.30):
 
 - Der Server hat einen Mandanten, keine Sandbox.
-- Er erzeugt keine PDFs und macht keine automatischen Backups. Beides kommt mit dem Umbau der Desktop-App zum Client (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)).
+- Er kann PDFs und E-Rechnungs-XML erzeugen (der Python-Sidecar liegt im Archiv und im Image), aber nichts im Server stößt das von sich aus an: Es geschieht erst, wenn die Desktop-App als Client verbunden ist (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)). Automatische Backups macht er nicht; sie kommen mit demselben Umbau.
 - Die Handy-App (Android als APK am Release, iOS über Apple) liest Übersicht, Kunden, Rechnungen, Projekte und Zeiten, erfasst Zeiten und lädt Belege hoch; was sie ohne Verbindung erfasst, sendet sie beim nächsten Kontakt.
 - Der **Begleitbetrieb** auf den Dateien einer vorhandenen Desktop-App ist eine **Vorschau** (unten).
 
@@ -23,8 +23,11 @@ Jedes Release auf GitHub hat neben den Installern der Desktop-App den Server in 
 Das Archiv enthält:
 
 - `zettel-server`: Node.js mit dem Server als eine Datei; ein installiertes Node braucht es nicht.
-- `zettel-host`: Datenbank-Migrationen, Dateien und Zertifikat. Es muss neben `zettel-server` liegen.
+- `zettel-host`: Datenbank-Migrationen, Dateien, Zertifikat und die Befehle, die der Python-Sidecar ausführt (PDF und E-Rechnung erzeugen, PDFs auslesen, Kontoauszüge lesen). Es muss neben `zettel-server` liegen.
+- `sidecar/`: der Python-Sidecar als fertiger Ordner (WeasyPrint, `factur-x`). `zettel-host` sucht ihn neben sich; `--resources <Ordner>` (dann `<Ordner>/sidecar/`) oder die Umgebungsvariable `ZETTEL_SIDECAR` (Pfad der Sidecar-Programmdatei) nennen einen anderen Ort. Der Ordner muss neben `zettel-host` bleiben, wenn du das Archiv verschiebst.
 - `LIESMICH.txt` und die Lizenz.
+
+WeasyPrint im Sidecar lädt beim Erzeugen eines PDFs Pango, Cairo und gdk-pixbuf des Systems. Unter Windows liegen sie im Ordner `sidecar/`. Unter Linux brauchst du `libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 libcairo2 libgdk-pixbuf-2.0-0` und eine Schrift (`fonts-liberation`), unter macOS `brew install pango cairo gdk-pixbuf`; der Sidecar sucht sie dort in `/opt/homebrew/lib`, `/usr/local/lib` und `/usr/lib` (hat deine Umgebung `DYLD_FALLBACK_LIBRARY_PATH` schon Einträge, bleiben sie vorn und die fehlenden dieser Ordner kommen dahinter). Das Image bringt alles mit. Ein PDF braucht je nach Rechner einige Sekunden, in denen der Server nicht schreibt (die Schreibsperre bleibt für die Dauer des Aufrufs gehalten, siehe Plan 5.1).
 
 Server und Desktop-App müssen aus demselben Release stammen, sobald sie dieselbe Datenbank sehen (Begleitbetrieb). Der Server lehnt ein anderes Schema beim Start ab.
 
@@ -84,6 +87,7 @@ zettel-server pair --data <Datenverzeichnis>
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
 - **Koppeln:** In der Handy-App unter Mehr → Koppeln den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
 - **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen.
+- **Desktop-App (Entwicklerfunktion):** Einstellungen → Gefahrenbereich → Zettel Server. Dort koppelt sie sich mit dem Link aus `pair --role desktop`; verbunden zeigt die Seitenleiste den Server mit seinem Zustand (Verbunden, Nicht erreichbar, Gesperrt, Nicht gekoppelt), und dieselben Einstellungen listen die Geräte des Servers mit Rolle und letztem Zugriff und sperren oder entsperren sie. Das eigene Gerät lässt sich dort nicht sperren; am Server geht es mit `devices --lock`.
 
 Gekoppelte Geräte anzeigen und ein verlorenes Gerät sperren (sein Token gilt dann sofort nicht mehr):
 
@@ -96,6 +100,8 @@ zettel-server devices --data <Datenverzeichnis> --unlock <Kennung>
 `zettel-server admin --data <Datenverzeichnis>` gibt die Adresse der Verwaltungsseite aus. Sie läuft nur auf `127.0.0.1` derselben Maschine und kann dasselbe im Browser: Geräte sehen, sperren, Kopplungscodes erzeugen.
 
 **Fehlversuche:** Falsche Codes oder Tokens sind auf zehn je Adresse in 15 Minuten begrenzt, danach antwortet der Server eine Weile mit 429. Gekoppelte Geräte mit gültigem Token sind davon nicht betroffen.
+
+**Gesperrte Desktop-App:** Die verbundene Desktop-App erreicht ihren Server dann nicht mehr und sagt das mit einem Hinweis über den Seiten (nichts wird gespeichert oder geöffnet). Sie fragt nicht von selbst nach, weil jede Anfrage eines gesperrten Geräts als Fehlversuch zählt; „Erneut prüfen“ fragt einmal. Mit `devices --unlock` geht sie ohne weiteres wieder; mit einem neuen Code kann sie auch neu koppeln. Ist der Server nur nicht erreichbar, versucht die App es alle paar Sekunden von selbst.
 
 ## Wie das Handy den Server erreicht
 

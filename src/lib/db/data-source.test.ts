@@ -3,11 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
 const load = vi.hoisted(() => vi.fn());
+const watch = vi.hoisted(() => ({ start: vi.fn(), known: vi.fn(), requestFailed: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load } }));
+vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: watch }));
 
-import { isConnected, useCoreTransport } from "$lib/core/transport";
+import { encode } from "$lib/core/codec";
+import { connectable, isConnected, useCoreTransport } from "$lib/core/transport";
+import { NOTHING_SENT } from "$lib/device/connection-state";
 import { select, setDbDriver } from "./client";
 import { installDataSource } from "./data-source";
 
@@ -18,6 +22,9 @@ describe("installDataSource", () => {
     invoke.mockReset();
     listen.mockReset();
     load.mockReset();
+    watch.start.mockReset();
+    watch.known.mockReset();
+    watch.requestFailed.mockReset();
   });
 
   it("connected, sends core calls through Rust and installs no database driver", async () => {
@@ -36,7 +43,39 @@ describe("installDataSource", () => {
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("watch_core_server"));
   });
 
-  it("locally, runs the db layer on this computer's SQLite and installs no transport", async () => {
+  describe("connected, with a wrapped core write", () => {
+    const createCustomer = vi.fn();
+    const write = connectable({ createCustomer }, "db/queries", "createCustomer");
+
+    it("sends nothing while the device is locked, and the error says why", async () => {
+      watch.known.mockResolvedValue({ state: "locked", message: "Diese Desktop-App ist am Zettel Server gesperrt." });
+      installDataSource("connected");
+
+      await expect(write({ name: "Acme" })).rejects.toThrow(`${NOTHING_SENT} Diese Desktop-App ist am Zettel Server gesperrt.`);
+
+      expect(invoke).not.toHaveBeenCalledWith("core_calls", expect.anything());
+      expect(createCustomer).not.toHaveBeenCalled();
+    });
+
+    it("sends the call to Rust once the link is usable", async () => {
+      watch.known.mockResolvedValue({ state: "connected", info: { address: "https://zettel.example", name: null, version: null, timeZone: null, deviceId: null } });
+      invoke.mockResolvedValue([{ ok: true, value: encode(7) }]);
+      installDataSource("connected");
+
+      await expect(write({ name: "Acme" })).resolves.toBe(7);
+
+      expect(invoke).toHaveBeenCalledWith("core_calls", { calls: [expect.objectContaining({ module: "db/queries", name: "createCustomer" })] });
+      expect(createCustomer).not.toHaveBeenCalled();
+    });
+  });
+
+  it("connected, starts watching the link to the server", () => {
+    installDataSource("connected");
+
+    expect(watch.start).toHaveBeenCalledOnce();
+  });
+
+  it("locally, runs the db layer on this computer's SQLite, installs no transport and never asks a server", async () => {
     invoke.mockResolvedValue("sqlite:zettel.db");
     load.mockResolvedValue({ select: vi.fn().mockResolvedValue([{ one: 1 }]) });
 
@@ -45,7 +84,8 @@ describe("installDataSource", () => {
     expect(isConnected()).toBe(false);
     await expect(select("SELECT 1")).resolves.toEqual([{ one: 1 }]);
     expect(load).toHaveBeenCalledWith("sqlite:zettel.db");
+    expect(watch.start).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("core_server_state");
     expect(listen).not.toHaveBeenCalled();
-    expect(invoke).not.toHaveBeenCalledWith("watch_core_server");
   });
 });

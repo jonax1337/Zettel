@@ -4,6 +4,8 @@
  * restart keeps. The component holds the state and shows it; storage goes through the same store
  * `device/connection-mode.ts` uses.
  */
+import type { ConnectionView } from "$lib/device/connection-state";
+import type { ServerInfo } from "$lib/device/server-types";
 import {
   serverDeveloperSwitch,
   setConnectionMode,
@@ -28,6 +30,15 @@ export type ServerSectionState = {
    */
   pairingAfterRestart: boolean;
 };
+
+/**
+ * What a connected run shows of the server: what the connection watch knows. Asking the server
+ * itself on a page visit would count against its failed-attempt limit while this device is locked.
+ */
+export function infoFromWatch(view: ConnectionView): { info: ServerInfo | null; error: string | null } {
+  if (view.state === "connected") return { info: view.info, error: null };
+  return { info: null, error: view.state === "checking" ? null : view.message };
+}
 
 export function openingState(
   runningMode: ConnectionMode,

@@ -101,15 +101,6 @@ pub async fn list_pdf_versions(path: String) -> Result<Vec<PdfVersion>, String> 
     files::list_pdf_versions(&path)
 }
 
-/// The file a draft preview of the document is written to, below the app's cache directory.
-pub(crate) fn preview_pdf_path(
-    app: &AppHandle,
-    kind: PreviewKind,
-    id: i64,
-) -> Result<PathBuf, String> {
-    files::preview_pdf_path(&context(app)?, kind, id)
-}
-
 /// Removes every preview. Runs when the app starts and exits, so no customer PDF stays in
 /// the cache folder; a file a viewer still holds open stays until the next start.
 pub(crate) fn clear_pdf_previews(app: &AppHandle) {

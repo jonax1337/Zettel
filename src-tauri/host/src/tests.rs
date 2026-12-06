@@ -87,12 +87,12 @@ fn offered_and_pending_commands_are_host_commands_listed_once() {
     assert_eq!(seen.len(), listed.len());
 }
 
-struct Data {
-    root: PathBuf,
+pub(crate) struct Data {
+    pub(crate) root: PathBuf,
 }
 
 impl Data {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let root =
             std::env::temp_dir().join(format!("zettel-host-test-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -100,7 +100,7 @@ impl Data {
         Self { root }
     }
 
-    fn ctx(&self) -> Context {
+    pub(crate) fn ctx(&self) -> Context {
         Context {
             data_dir: self.root.clone(),
             config_dir: self.root.clone(),
@@ -243,7 +243,7 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             "{ not json".to_string(),
             r#"{"id": 7, "payload": {}}"#.to_string(),
             request(8, "bogus", json!({})),
-            request(9, "generate_invoice", json!({ "payload": {} })),
+            request(9, "validator_status", json!({})),
             request(10, "remove_inbox_file", json!({ "path": 3 })),
             request(11, "remove_inbox_file", json!({})),
             request(12, "remove_inbox_file", json!({ "path": outside })),
@@ -277,4 +277,76 @@ fn failures_carry_a_code_and_the_commands_own_message() {
         .as_str()
         .unwrap()
         .starts_with("Kein Beleg im Eingangsordner"));
+}
+
+#[test]
+fn the_sidecar_commands_refuse_arguments_they_cannot_read_before_any_sidecar_starts() {
+    let data = Data::new("sidecar-args");
+    let ctx = data.ctx();
+    let refused =
+        |command: &str, payload: Value| dispatch(&ctx, command, payload).expect_err(command).code;
+
+    assert_eq!(refused("generate_invoice", json!({})), code::INVALID_ARGS);
+    assert_eq!(
+        refused("extract_zugferd", json!({ "path": "a.pdf" })),
+        code::INVALID_ARGS
+    );
+    assert_eq!(
+        refused("extract_text_fields", json!({ "text": 7 })),
+        code::INVALID_ARGS
+    );
+    assert_eq!(
+        refused(
+            "generate_pdf_preview",
+            json!({ "kind": "reminder", "id": 1, "payload": {} })
+        ),
+        code::INVALID_ARGS
+    );
+    assert_eq!(
+        refused(
+            "generate_pdf_preview",
+            json!({ "kind": "invoice", "id": 1 })
+        ),
+        code::INVALID_ARGS
+    );
+}
+
+#[test]
+fn previews_are_removed_when_a_session_starts_and_when_it_ends() {
+    let data = Data::new("previews");
+    let ctx = data.ctx();
+    let previews = data.root.join("cache/pdf-preview");
+    fs::create_dir_all(&previews).unwrap();
+    let left_over = previews.join("Vorschau-Rechnung-1.pdf");
+    let made_during = previews.join("Vorschau-Angebot-2.pdf");
+    fs::write(&left_over, b"%PDF").unwrap();
+
+    // A command that leaves a preview behind, as generate_pdf_preview does, stands in for it.
+    let during = made_during.clone();
+    let input = format!("{}\n", request(1, "list_inbox", json!({})));
+    let mut seen_at_start = None;
+    struct Probe<'a>(&'a mut Option<bool>, PathBuf, PathBuf);
+    impl std::io::Write for Probe<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            *self.0 = Some(self.1.exists());
+            fs::write(&self.2, b"%PDF")?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serve(
+        &ctx,
+        input.as_bytes(),
+        Probe(&mut seen_at_start, left_over.clone(), during),
+    )
+    .unwrap();
+
+    assert_eq!(
+        seen_at_start,
+        Some(false),
+        "left over from an earlier session"
+    );
+    assert!(!made_during.exists(), "made during this one");
 }
