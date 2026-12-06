@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { checkedDocument, isWin32Ambiguous, refusedArgument, rootsOf } from "./core-host";
 import { storedStem, sweepUploads, UPLOAD_MAX_AGE_MS } from "./desktop-upload";
@@ -13,8 +14,8 @@ import { fakeZettelHost } from "./testing/fake-host";
 /** One server for the whole file (each start migrates a database); the tests empty its uploads folder. */
 const state = {} as { base: string; dataDir: string; server: RunningServer; phone: string; desktop: string };
 const client = apiClient(() => state.server, () => join(state.dataDir, "state"));
-const start = (dataDir: string) =>
-  startServer({ dataDir, port: 0, adminPort: 0, transport: { kind: "proxy" }, publicUrl: "https://zettel.example.test", zettelHost: fakeZettelHost(), log: () => {} });
+const start = (dataDir: string, more: Partial<Parameters<typeof startServer>[0]> = {}) =>
+  startServer({ dataDir, port: 0, adminPort: 0, transport: { kind: "proxy" }, publicUrl: "https://zettel.example.test", zettelHost: fakeZettelHost(), log: () => {}, ...more });
 
 beforeAll(async () => {
   state.base = mkdtempSync(join(tmpdir(), "zettel-desktop-upload-"));
@@ -160,17 +161,83 @@ describe("the upload route of the desktop app", () => {
 
     const first = await upload(token, "logo", "Mein Firmenlogo.svg", SVG);
     const again = await upload(token, "logo", "anders.svg", SVG);
-    const other = await upload(token, "logo", "logo.png", PNG);
 
     expect(first.body.path).toMatch(/Logo-[0-9a-f]{8}\.svg$/);
     expect(first.body.path!.startsWith(join(state.dataDir, "documents", "Logo"))).toBe(true);
     expect(again.body.path).toBe(first.body.path);
-    expect(other.body.path).not.toBe(first.body.path);
     expect(readFileSync(first.body.path!)).toEqual(SVG);
     expect(readdirSync(uploadsDir())).toEqual([]);
     // The sidecar reads it at every PDF: a remote call's document keeps it (a logo outside the data set is dropped).
     const document = checkedDocument("generate_invoice", { outputPath: join(state.dataDir, "documents", "Rechnungen", "RE-1.pdf"), company: { logoPath: first.body.path } }, remoteRoots());
     expect((document.company as { logoPath: string }).logoPath).toBe(first.body.path);
+    expect((await upload(token, "logo", "logo.png", PNG)).body.path).not.toBe(first.body.path);
+  });
+});
+
+describe("the logo", () => {
+  const SVG_OTHER = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2"/>');
+  const SVG_THIRD = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="3"/>');
+  const settingsLogo = (path: string | null) => {
+    const db = new DatabaseSync(join(state.dataDir, "zettel.db"));
+    db.prepare("UPDATE settings SET logo_path = ?").run(path);
+    db.close();
+  };
+  const logos = () => readdirSync(join(state.dataDir, "documents", "Logo")).sort();
+
+  it("is only the current one: the one before goes, unless the settings use it", async () => {
+    const token = await desktopToken();
+    const first = (await upload(token, "logo", "a.svg", SVG)).body.path!;
+
+    const second = (await upload(token, "logo", "b.svg", SVG_OTHER)).body.path!;
+    expect(logos()).toEqual([basename(second)]);
+
+    settingsLogo(second);
+    const third = (await upload(token, "logo", "c.svg", SVG_THIRD)).body.path!;
+    expect(logos().sort()).toEqual([basename(second), basename(third)].sort());
+
+    settingsLogo(third);
+    await upload(token, "logo", "a.svg", SVG);
+    expect(logos().sort()).toEqual([basename(first), basename(third)].sort());
+    settingsLogo(null);
+  });
+
+  it("leaves what is not a logo of this route in its folder alone", async () => {
+    mkdirSync(join(state.dataDir, "documents", "Logo"), { recursive: true });
+    writeFileSync(join(state.dataDir, "documents", "Logo", "Eigenes.png"), PNG);
+
+    await upload(await desktopToken(), "logo", "a.svg", SVG);
+
+    expect(logos()).toContain("Eigenes.png");
+  });
+});
+
+describe("how much the uploads may take together", () => {
+  const body = Buffer.concat([PDF, Buffer.alloc(40)]);
+
+  it("is limited: above it the next upload is refused with 507 and nothing of it is kept, until a day has passed", async () => {
+    const dataDir = join(state.base, "kleiner-speicher");
+    const small = await start(dataDir, { uploadsMaxBytes: body.length * 2 });
+    try {
+      const { token } = await apiClient(() => small, () => join(dataDir, "state")).pairDevice("desktop");
+      const send = async () => {
+        const res = await fetch(`http://${LOOPBACK}:${small.port}/api/desktop/uploads?purpose=document&name=a.pdf`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body });
+        return { status: res.status, body: (await res.json()) as { error?: { code: string } } };
+      };
+      const uploads = join(dataDir, "cache", "uploads");
+
+      const accepted = [(await send()).status, (await send()).status];
+      const full = await send();
+      const kept = readdirSync(uploads).length;
+      for (const folder of readdirSync(uploads)) utimesSync(join(uploads, folder), 1, 1);
+      const afterADay = (await send()).status;
+
+      expect(accepted).toEqual([201, 201]);
+      expect(full).toMatchObject({ status: 507, body: { error: { code: "UPLOADS_FULL" } } });
+      expect(kept).toBe(2);
+      expect(afterADay).toBe(201);
+    } finally {
+      await small.close();
+    }
   });
 });
 

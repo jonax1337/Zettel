@@ -14,14 +14,20 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { badRequest } from "./api-values";
 import { WIN32_DEVICE } from "./core-host";
 import { RECEIPT_SIGNATURES, receiveFile, type FileSignature } from "./mobile-write";
-import { error, type Reply } from "./reply";
+import { error, HttpError, type Reply } from "./reply";
 
-/** Where uploads go: the transient ones, and the folder the logo stays in. */
-export type DesktopUploads = { dir: string; logoDir: string };
+/**
+ * Where uploads go: the transient ones, how much of them the server holds at most, and the folder the
+ * logo stays in with what tells which logos the settings still use.
+ */
+export type DesktopUploads = { dir: string; maxBytes: number; logoDir: string; logosInUse: () => string[] };
+
+/** What the uploads of all desktop apps may take together; a stolen token cannot fill the disk faster than they leave. */
+export const UPLOADS_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 /** An upload nobody used within this long is deleted. */
 export const UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -96,6 +102,29 @@ export function sweepUploads(dir: string, nowMs: number, maxAgeMs = UPLOAD_MAX_A
   }
 }
 
+/** The size of all files below `dir`. */
+function folderBytes(dir: string): number {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw e;
+  }
+  return entries.reduce((sum, entry) => sum + (entry.isDirectory() ? folderBytes(join(dir, entry.name)) : (statSync(join(dir, entry.name), { throwIfNoEntry: false })?.size ?? 0)), 0);
+}
+
+const GENERATED_LOGO = new RegExp(`^${LOGO_STEM}-[0-9a-f]+\\.`);
+
+/** Deletes the logos this route made before, except `keep` and the ones the settings use: only the current logo stays. */
+function removeOldLogos(logoDir: string, keep: string, inUse: string[]): void {
+  const used = new Set([keep, ...inUse].map((path) => resolve(path)));
+  for (const entry of readdirSync(logoDir)) {
+    const path = join(logoDir, entry);
+    if (GENERATED_LOGO.test(entry) && !used.has(resolve(path))) rmSync(path, { force: true });
+  }
+}
+
 /** What the server keeps of an upload: the path, and the name under which it keeps it. */
 const stored = (path: string): Reply => ({ status: 201, body: { path, name: basename(path) } });
 
@@ -108,7 +137,9 @@ function store(purpose: Purpose, uploads: DesktopUploads, dir: string, received:
     const hash = createHash("sha256").update(readFileSync(received)).digest("hex").slice(0, LOGO_HASH_LENGTH);
     mkdirSync(uploads.logoDir, { recursive: true });
     const logo = join(uploads.logoDir, `${LOGO_STEM}-${hash}.${ext}`);
+    const inUse = uploads.logosInUse();
     copyFileSync(received, logo);
+    removeOldLogos(uploads.logoDir, logo, inUse);
     return stored(logo);
   }
   const file = join(dir, `${storedStem(name)}.${ext}`);
@@ -124,6 +155,9 @@ export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMe
   const purpose = PURPOSES[purposeName];
 
   sweepUploads(uploads.dir, nowMs);
+  if (folderBytes(uploads.dir) >= uploads.maxBytes) {
+    throw new HttpError(error(507, "UPLOADS_FULL", "Der Speicher für hochgeladene Dateien ist voll. Er leert sich nach einem Tag; bitte später noch einmal versuchen.", { connection: "close" }));
+  }
   const dir = join(uploads.dir, randomUUID());
   mkdirSync(dir, { recursive: true });
   let reply: Reply | undefined;

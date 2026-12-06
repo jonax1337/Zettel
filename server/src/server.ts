@@ -13,7 +13,7 @@ import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import { useHostProcess } from "./core-host";
 import { prepareDataDir, type DesktopFiles } from "./data-dir";
-import { sweepUploads } from "./desktop-upload";
+import { sweepUploads, UPLOADS_MAX_BYTES } from "./desktop-upload";
 import { DeviceStore } from "./devices";
 import { createApi, type ApiContext } from "./http";
 import type { Log } from "./log";
@@ -48,6 +48,8 @@ export type ServerOptions = {
   log: Log;
   /** The clock for code validity, failure windows and "zuletzt gesehen"; the tests move it. */
   now?: () => number;
+  /** How much the uploads of desktop apps may take together; the tests lower it. */
+  uploadsMaxBytes?: number;
 };
 
 export type RunningServer = {
@@ -228,7 +230,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const ctx: ApiContext = {
       core: desktop ? desktopCallQueue(db) : createCallQueue(db),
       uploads: { dir: dir.uploads, inFlight: new Set() },
-      desktopUploads: { dir: dir.desktopUploads, logoDir: join(dir.documents, "Logo") },
+      desktopUploads: {
+        dir: dir.desktopUploads,
+        maxBytes: options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES,
+        logoDir: join(dir.documents, "Logo"),
+        logosInUse: () => (db.prepare("SELECT logo_path FROM settings WHERE logo_path IS NOT NULL").all() as { logo_path: string }[]).map((row) => row.logo_path),
+      },
       devices: DeviceStore.open(join(dir.state, "devices.json")),
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
