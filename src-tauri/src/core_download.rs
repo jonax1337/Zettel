@@ -39,9 +39,38 @@ const OPENABLE_EXTENSIONS: &[&str] = &[
 ];
 /// The name of a file that is saved at a path of the user's: whatever the server called it does not matter.
 const SAVED_FILE_NAME: &str = "download";
+/// The same set as `WIN32_DEVICE` in `server/src/core-host.ts`, lower case.
 const WINDOWS_DEVICE_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    "conin$",
+    "conout$",
+    "com1",
+    "com2",
+    "com3",
+    "com4",
+    "com5",
+    "com6",
+    "com7",
+    "com8",
+    "com9",
+    "com\u{b9}",
+    "com\u{b2}",
+    "com\u{b3}",
+    "lpt1",
+    "lpt2",
+    "lpt3",
+    "lpt4",
+    "lpt5",
+    "lpt6",
+    "lpt7",
+    "lpt8",
+    "lpt9",
+    "lpt\u{b9}",
+    "lpt\u{b2}",
+    "lpt\u{b3}",
 ];
 
 const TOO_LARGE: &str = "Die Datei ist zu groß, um sie vom Zettel Server zu laden.";
@@ -317,7 +346,12 @@ fn local_name(reference: &str) -> Result<String, String> {
 }
 
 fn avoiding_device_name(name: String) -> String {
-    let stem = name.split('.').next().unwrap_or_default().to_lowercase();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     if WINDOWS_DEVICE_NAMES.contains(&stem.as_str()) {
         format!("_{name}")
     } else {
@@ -486,6 +520,19 @@ mod tests {
         assert_eq!(local_name("/d/a:b*c?.pdf").unwrap(), "a_b_c_.pdf");
         assert_eq!(local_name("/d/nul.pdf").unwrap(), "_nul.pdf");
         assert_eq!(local_name("/d/COM1").unwrap(), "_COM1");
+        for device in [
+            "CON .pdf",
+            "COM\u{b9}",
+            "CONOUT$",
+            "conin$.pdf",
+            "LPT\u{b3} .zip",
+        ] {
+            assert_eq!(
+                local_name(&format!("/d/{device}")).unwrap(),
+                format!("_{device}")
+            );
+        }
+        assert_eq!(local_name("/d/console.pdf").unwrap(), "console.pdf");
         assert_eq!(
             local_name("/d/Rechnung\u{202e}fdp.exe").unwrap(),
             "Rechnung_fdp.exe"

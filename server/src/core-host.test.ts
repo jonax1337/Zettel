@@ -121,7 +121,7 @@ describe("host arguments on the server", () => {
   });
 
   it("tell the names Win32 opens differently, on every platform", () => {
-    const ambiguous = ["C:\\Zettel\\Link.\\a.pdf", "C:\\Zettel\\Link \\a.pdf", "C:\\Zettel\\a.pdf:s", "C:\\Zettel\\nul", "C:\\Zettel\\Aux.pdf", "C:\\Zettel\\com1 .txt", "\\\\nas\\share\\a.pdf", "\\\\?\\C:\\a.pdf", "\\Zettel\\a.pdf", "C:a.pdf"];
+    const ambiguous = ["C:\\Zettel\\Link.\\a.pdf", "C:\\Zettel\\Link \\a.pdf", "C:\\Zettel\\a.pdf:s", "C:\\Zettel\\nul", "C:\\Zettel\\Aux.pdf", "C:\\Zettel\\com1 .txt", "C:\\Zettel\\CON .pdf", "C:\\Zettel\\COM¹.pdf", "C:\\Zettel\\CONOUT$", "C:\\Zettel\\conin$.pdf", "\\\\nas\\share\\a.pdf", "\\\\?\\C:\\a.pdf", "\\Zettel\\a.pdf", "C:a.pdf"];
     const plain = ["C:\\Zettel\\Rechnungen\\RE-2026-0001.pdf", "D:/Zettel/Eingang/Handy 2026-12-06 10-00-00.jpg", "C:\\Zettel\\console.pdf", "C:\\Zettel\\..Rechnung.pdf"];
 
     for (const path of ambiguous) expect(isWin32Ambiguous(path), path).toBe(true);

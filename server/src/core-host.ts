@@ -103,7 +103,7 @@ const below = (parent: string, path: string) => {
 /** A `.` or `..` segment: the text could name one folder and the file system, after a link, another. */
 const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
 /** Device names of Win32, also with an extension (`nul.pdf`). */
-const WIN32_DEVICE = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
+const WIN32_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
 
 /**
  * Text that Win32 opens as something other than what Node checks: Node passes names as they are, Win32
