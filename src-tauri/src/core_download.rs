@@ -96,8 +96,12 @@ pub async fn download_server_preview(
 ) -> Result<String, String> {
     let name = local_name(&path)?;
     let target = files::downloaded_preview_path(&context(&app)?, &name)?;
-    let response = server.client(&app).await?.file(&path).await?;
-    save_body(response, &target, MAX_FILE_BYTES).await?;
+    // The partial file lives in the downloads folder, which is cleared at start: a crash must not
+    // leave a `Vorschau-….pdf.part` in the preview folder, whose clearing only knows `.pdf`.
+    let downloaded = fetch(&app, &server, &path, &name).await?;
+    let placed = place_preview(&downloaded, &target);
+    discard_folder_of(&downloaded);
+    placed?;
     Ok(into_text(target))
 }
 
@@ -157,9 +161,7 @@ pub async fn save_server_file(
 ) -> Result<String, String> {
     let file = fetch(&app, &server, &path, SAVED_FILE_NAME).await?;
     let saved = place_at(&file, Path::new(&target));
-    if let Some(dir) = file.parent() {
-        let _ = fs::remove_dir_all(dir);
-    }
+    discard_folder_of(&file);
     saved?;
     Ok(target)
 }
@@ -187,13 +189,33 @@ async fn fetch(
     name: &str,
 ) -> Result<PathBuf, String> {
     let response = server.client(app).await?.file(reference).await?;
-    let dir = files::unique_dir(&downloads_dir(app)?)?;
+    download_into(response, &downloads_dir(app)?, name).await
+}
+
+/// Writes `response` as `name` in a new folder of `base`; a failed download leaves no folder behind.
+async fn download_into(response: Response, base: &Path, name: &str) -> Result<PathBuf, String> {
+    let dir = files::unique_dir(base)?;
     let target = dir.join(name);
     if let Err(e) = save_body(response, &target, MAX_FILE_BYTES).await {
-        let _ = fs::remove_dir_all(&dir);
+        discard_folder_of(&target);
         return Err(e);
     }
     Ok(target)
+}
+
+/// Removes the folder a download was made in (it holds nothing else).
+fn discard_folder_of(file: &Path) {
+    if let Some(dir) = file.parent() {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// Moves a downloaded file to `target`; both lie in the app's cache folder, but a copy takes over
+/// where the rename cannot (another volume through a link).
+fn place_preview(file: &Path, target: &Path) -> Result<(), String> {
+    fs::rename(file, target)
+        .or_else(|_| fs::copy(file, target).map(|_| ()))
+        .map_err(|e| e.to_string())
 }
 
 fn place_at(file: &Path, target: &Path) -> Result<(), String> {
@@ -530,6 +552,52 @@ mod tests {
                 "{outside:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_download_that_fails_leaves_neither_a_folder_nor_a_partial_file() {
+        let dir = TempDir::new("download-into-failed");
+        let downloads = dir.path().join("server-files");
+        let previews = dir.path().join("pdf-preview");
+        fs::create_dir_all(&previews).unwrap();
+
+        let response = http("content-length: 20\r\n", b"%PDF");
+        let error = async_runtime::block_on(download_into(
+            response,
+            &downloads,
+            "Vorschau-Rechnung-1.pdf",
+        ))
+        .unwrap_err();
+
+        assert_eq!(error, INCOMPLETE);
+        assert!(left_in(&downloads).is_empty());
+        assert!(
+            left_in(&previews).is_empty(),
+            "no `.part` in the preview folder"
+        );
+    }
+
+    #[test]
+    fn a_preview_comes_into_the_preview_folder_whole_and_its_download_folder_goes() {
+        let dir = TempDir::new("download-preview");
+        let downloads = dir.path().join("server-files");
+        let previews = dir.path().join("pdf-preview");
+        fs::create_dir_all(&previews).unwrap();
+        let target = previews.join("Vorschau-Rechnung-1.pdf");
+
+        let response = http("content-length: 9\r\n", b"%PDF-1.7\n");
+        let downloaded = async_runtime::block_on(download_into(
+            response,
+            &downloads,
+            "Vorschau-Rechnung-1.pdf",
+        ))
+        .unwrap();
+        place_preview(&downloaded, &target).unwrap();
+        discard_folder_of(&downloaded);
+
+        assert_eq!(fs::read(&target).unwrap(), b"%PDF-1.7\n");
+        assert_eq!(left_in(&previews), ["Vorschau-Rechnung-1.pdf"]);
+        assert!(left_in(&downloads).is_empty());
     }
 
     #[test]
