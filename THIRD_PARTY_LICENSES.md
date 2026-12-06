@@ -114,10 +114,14 @@ WeasyPrint nutzt diese Libraries über die Python-Bindings `cffi` / `pycairo` / 
 | Tool | Version | Lizenz | Verwendung |
 |---|---|---|---|
 | [**KoSIT-Validator**](https://github.com/itplr-kosit/validator) (`validator.jar`, standalone) | 1.6.3 (`tools/download-validator.sh`) | Apache-2.0 (Lizenztext `LICENSE.validator` im Jar) | Validierung der erzeugten E-Rechnungs-XML |
-| [**XRechnung-Prüfkonfiguration**](https://github.com/itplr-kosit/validator-configuration-xrechnung) (Scenarios, Schematron, XSD) | Konfiguration 2026-08-31, XRechnung 3.0.2 | nicht lokal geprüft — siehe Lizenzangabe im Upstream-Repository | Prüfregeln für KoSIT |
+| [**XRechnung-Prüfkonfiguration**](https://github.com/itplr-kosit/validator-configuration-xrechnung) (Scenarios, Schematron, XSD) | Konfiguration 2026-08-31, XRechnung 3.0.2 | Apache-2.0 (Lizenzangabe des Upstream-Repositorys bei GitHub, am 2026-12-06 abgefragt; das entpackte Paket `tools/kosit-validator/` enthält keine Lizenzdatei) | Prüfregeln für KoSIT |
 | **Java-Runtime** (per `jlink` minimiert, `tools/build-jre.sh`) | Java 17 (CI: `actions/setup-java`, Distribution Temurin) | GPL-2.0 mit Classpath-Exception (Lizenztexte in `jre/legal/`) | Laufzeit für den KoSIT-Validator, unter `jre/` mit Release-Builds gebündelt |
 
 Die gebündelte JRE wird unverändert verteilt; die Classpath-Exception erlaubt das Bundling mit Software unter beliebiger Lizenz.
+
+Die Prüfkonfiguration bringt Drittartefakte mit, die ihr README nennt: das Schematron der EN 16931, das Schematron von CIUS und Extension XRechnung sowie die XML-Schemas von UBL 2.1 und UN/CEFACT (16B). Ihre Lizenztexte wurden hier nicht einzeln geprüft; das Schematron der EN 16931 weist GitHub in seinem Repository nicht als eine erkannte Lizenz aus.
+
+**Server-Bündel:** Die Archive des Zettel Servers (Windows, macOS, Linux) und das Container-Image enthalten dieselben unveränderten Teile als `kosit-validator/` und `jre/` neben `zettel-host` (`server/scripts/package.mjs`, `server/Dockerfile`); das Archiv liegt zusammen mit dieser Datei und der Lizenz des Projekts bei, die Lizenztexte der JRE stehen unter `jre/legal/`, der des Validators als `LICENSE.validator` im Jar. Das Image bringt kein Java außer dieser JRE mit.
 
 ## Fonts
 
