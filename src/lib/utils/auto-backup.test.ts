@@ -50,8 +50,8 @@ describe("maybeRunAutoBackup", () => {
     const stamped = monday / 1000 - 3 * 86_400;
     mocks.loadSettings.mockResolvedValue({ ...DUE, lastAutoBackupAt: stamped });
 
-    expect((await maybeRunAutoBackup({ now: () => monday })).status).toBe("skipped");
-    const later = await maybeRunAutoBackup({ now: () => monday + 5 * 86_400_000 });
+    expect((await maybeRunAutoBackup({ nowMs: monday })).status).toBe("skipped");
+    const later = await maybeRunAutoBackup({ nowMs: monday + 5 * 86_400_000 });
 
     expect(later.status).toBe("ran");
     expect(mocks.invoke).toHaveBeenCalledWith("auto_backup_target", { filename: "auto-sat.zip" });
@@ -59,12 +59,12 @@ describe("maybeRunAutoBackup", () => {
   });
 
   it("backs up at the fallback interval when the settings switch it off, and still not without one", async () => {
-    const now = () => Date.UTC(2026, 11, 7, 12);
-    mocks.loadSettings.mockResolvedValue({ ...DUE, autoBackupIntervalDays: 0, lastAutoBackupAt: now() / 1000 - 2 * 86_400 });
+    const nowMs = Date.UTC(2026, 11, 7, 12);
+    mocks.loadSettings.mockResolvedValue({ ...DUE, autoBackupIntervalDays: 0, lastAutoBackupAt: nowMs / 1000 - 2 * 86_400 });
 
-    expect((await maybeRunAutoBackup({ now })).status).toBe("skipped");
-    expect((await maybeRunAutoBackup({ now, fallbackIntervalDays: 1 })).status).toBe("ran");
-    expect((await maybeRunAutoBackup({ now, fallbackIntervalDays: 3 })).status).toBe("skipped");
+    expect((await maybeRunAutoBackup({ nowMs })).status).toBe("skipped");
+    expect((await maybeRunAutoBackup({ nowMs, fallbackIntervalDays: 1 })).status).toBe("ran");
+    expect((await maybeRunAutoBackup({ nowMs, fallbackIntervalDays: 3 })).status).toBe("skipped");
   });
 
   it("skips when auto-backup is switched off", async () => {

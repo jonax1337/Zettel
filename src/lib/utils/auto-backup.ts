@@ -23,9 +23,10 @@ const SECONDS_PER_HOUR = 3_600;
 
 export type AutoBackupOutcome = { status: "ran" | "skipped" | "failed"; message: string };
 
+/** Plain values only: a connected app calls this export across the wire. */
 export type AutoBackupOptions = {
-  /** The clock, in milliseconds; the server's tests move it. The app uses the system time. */
-  now?: () => number;
+  /** The time in milliseconds since the epoch, for a clock that is not the system's (the server's tests move it). */
+  nowMs?: number;
   /**
    * The interval in days when the settings say 0 (the app reads that as "off"). The server has no
    * setting to switch on and keeps a backup anyway; it passes its default here.
@@ -57,7 +58,7 @@ async function writeAutoBackup(filename: string): Promise<string> {
   return targetPath;
 }
 
-export async function maybeRunAutoBackup({ now: clock, fallbackIntervalDays = 0 }: AutoBackupOptions = {}): Promise<AutoBackupOutcome> {
+export async function maybeRunAutoBackup({ nowMs, fallbackIntervalDays = 0 }: AutoBackupOptions = {}): Promise<AutoBackupOutcome> {
   let settings: Settings;
   try {
     settings = await loadSettings();
@@ -65,7 +66,7 @@ export async function maybeRunAutoBackup({ now: clock, fallbackIntervalDays = 0 
     return failed(`Einstellungen nicht lesbar: ${errorMessage(e)}`);
   }
 
-  const date = clock ? new Date(clock()) : new Date();
+  const date = nowMs === undefined ? new Date() : new Date(nowMs);
   const now = toUnix(date);
   const reason = skipReason(settings, now, fallbackIntervalDays);
   if (reason) return { status: "skipped", message: reason };

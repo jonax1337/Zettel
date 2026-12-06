@@ -94,9 +94,9 @@ export class BackupService {
   async autoBackup(): Promise<AutoBackupOutcome> {
     const { database, now } = this.deps;
     try {
-      return await database.core.exclusive(() => maybeRunAutoBackup({ now, fallbackIntervalDays: DEFAULT_AUTO_BACKUP_DAYS }));
+      return await database.core.exclusive(() => maybeRunAutoBackup({ nowMs: now(), fallbackIntervalDays: DEFAULT_AUTO_BACKUP_DAYS }));
     } catch (e) {
-      if (e instanceof HttpError) return { status: "skipped", message: "Eine Wiederherstellung läuft." };
+      if (e instanceof HttpError) return { status: "skipped", message: e.message };
       return { status: "failed", message: e instanceof Error ? e.message : String(e) };
     }
   }

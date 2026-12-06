@@ -248,7 +248,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     },
     (db) => (desktop ? desktopCallQueue(db) : createCallQueue(db)),
   );
-  log(`Datenbank: ${dir.database} (Journal ${journalMode(database.connect())})`);
+  const db = database.connect();
+  log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
   setDbDriver(nodeDriver(database.connection));
   const closeDatabase = () => {
     setDbDriver(null);

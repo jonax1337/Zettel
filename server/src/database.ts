@@ -65,7 +65,8 @@ export class ServerDatabase {
    */
   async replace<T>(work: () => Promise<T>): Promise<T> {
     const queue = this.queue;
-    if (this.isReplacing || queue === null) throw new Unavailable("RESTORING", RESTORING_MESSAGE);
+    if (this.isReplacing) throw new Unavailable("RESTORING", RESTORING_MESSAGE);
+    if (queue === null) throw new Unavailable("UNAVAILABLE", UNAVAILABLE_MESSAGE);
     this.isReplacing = true;
     try {
       return await queue.exclusive(async () => {
