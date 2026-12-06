@@ -144,6 +144,17 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
     expect(existsSync(join(serverData(), "state", "RESTORE_PENDING"))).toBe(false);
   });
 
+  it("leaves a file outside the documents folder out of its backup, although a row names it", async () => {
+    // A connected desktop app can store any path in a row; here a file of state/, next to the device tokens and the TLS key.
+    const secret = join(serverData(), "state", "geheim.txt");
+    writeFileSync(secret, "geheim");
+    withDb(serverDb(), (db) => addInvoice(db, "RE-2026-0001", secret));
+
+    const { name } = (await client.admin("POST", "/api/backups")).body.backup;
+
+    expect(readFileSync(join(serverBackups(), name)).includes("geheim.txt")).toBe(false);
+  });
+
   it("restores a backup of another machine, encrypted: its rows point at the files restored here", async () => {
     // The app side: a database and documents of its own, with a path of a Windows machine in the row.
     const app = join(root, "app");

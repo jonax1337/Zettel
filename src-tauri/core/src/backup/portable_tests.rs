@@ -429,3 +429,53 @@ fn a_staged_restore_nobody_can_read_is_dropped_and_reported() {
     );
     assert!(!server.ctx.data_dir.join(PENDING_MARKER).exists());
 }
+
+fn zip_entry_names(zip: &Path) -> Vec<String> {
+    let mut archive = ZipArchive::new(File::open(zip).unwrap()).unwrap();
+    let mut names: Vec<String> = (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_backup_of_the_server_carries_no_file_outside_its_documents_folder() {
+    let dir = TempDir::new("portable-server-outside");
+    // A connected desktop app can store any path in a row, here the server's TLS key.
+    let key = dir.path().join("daten/state/tls/key.pem");
+    write_file(&key, b"PRIVATE KEY");
+    let server = Machine::server(dir.path())
+        .with_invoice("RE-2026-0001")
+        .with_invoice_row("RE-2026-0002", &key.to_string_lossy());
+
+    let zip = server.write_backup("server.zip", None);
+
+    assert_eq!(
+        zip_entry_names(&zip),
+        ["Rechnungen/RE-2026-0001.pdf", "manifest.json", "zettel.db"]
+    );
+}
+
+#[test]
+fn a_backup_of_the_desktop_app_carries_a_pdf_it_references_outside_its_documents_root() {
+    let dir = TempDir::new("portable-desktop-outside");
+    // Written before the documents root moved (another tenant, a cloud drive).
+    let earlier = dir.path().join("Alt/Zettel/Rechnungen/RE-2026-0002.pdf");
+    write_file(&earlier, b"PDF RE-2026-0002");
+    let desktop = Machine::desktop(dir.path())
+        .with_invoice("RE-2026-0001")
+        .with_invoice_row("RE-2026-0002", &earlier.to_string_lossy());
+
+    let zip = desktop.write_backup("desktop.zip", None);
+
+    assert_eq!(
+        zip_entry_names(&zip),
+        [
+            "Rechnungen/RE-2026-0001.pdf",
+            "Rechnungen/RE-2026-0002.pdf",
+            "manifest.json",
+            "zettel.db"
+        ]
+    );
+}

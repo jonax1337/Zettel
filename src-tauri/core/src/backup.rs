@@ -200,6 +200,28 @@ impl BackupManifest {
     }
 }
 
+/// Which PDFs a backup carries.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PdfScope {
+    /// The PDF folders of the documents root and the PDFs the snapshot
+    /// references elsewhere: the desktop app's root moves (another tenant, a
+    /// cloud drive), and PDFs written before stay where they were.
+    RootAndReferenced,
+    /// The PDF folders of the documents root alone: the server's root never
+    /// moves, and a `pdf_path` elsewhere, which a connected desktop app can
+    /// write, could name any file of the server, its TLS key in `state/` for one.
+    RootOnly,
+}
+
+impl PdfScope {
+    fn of(documents: &Documents) -> Self {
+        match documents {
+            Documents::FollowActiveDataSet { .. } => PdfScope::RootAndReferenced,
+            Documents::Fixed(_) => PdfScope::RootOnly,
+        }
+    }
+}
+
 /// Deletes the file when dropped, so decrypted backup material never outlives
 /// a failed restore.
 struct TempFile(PathBuf);
@@ -255,8 +277,16 @@ pub fn bundle_backup(
     let target = PathBuf::from(target_zip);
     let manifest = BackupManifest::new(db_schema_version, invoice_count);
     let documents_root = ctx.documents_root()?;
+    let scope = PdfScope::of(&ctx.documents);
 
-    write_backup_file(&target, &snapshot, &manifest, &documents_root, password)?;
+    write_backup_file(
+        &target,
+        &snapshot,
+        &manifest,
+        &documents_root,
+        scope,
+        password,
+    )?;
     let _ = fs::remove_file(&snapshot);
     Ok(path_string(&target))
 }
@@ -269,10 +299,11 @@ fn write_backup_file(
     snapshot: &Path,
     manifest: &BackupManifest,
     documents_root: &Path,
+    scope: PdfScope,
     password: Option<String>,
 ) -> Result<(), String> {
     let partial = with_suffix(target, PARTIAL_BACKUP_SUFFIX);
-    let written = write_backup_zip(&partial, snapshot, manifest, documents_root)
+    let written = write_backup_zip(&partial, snapshot, manifest, documents_root, scope)
         .and_then(|()| match password {
             Some(pw) => encrypt_file_in_place(&partial, pw),
             None => Ok(()),
@@ -296,6 +327,7 @@ fn write_backup_zip(
     snapshot: &Path,
     manifest: &BackupManifest,
     documents_root: &Path,
+    scope: PdfScope,
 ) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -310,7 +342,7 @@ fn write_backup_zip(
         .map_err(|e| e.to_string())?;
 
     add_file(&mut zip, DB_ENTRY, snapshot, options)?;
-    for (entry_name, path) in backup_pdf_entries(snapshot, documents_root)? {
+    for (entry_name, path) in backup_pdf_entries(snapshot, documents_root, scope)? {
         add_file(&mut zip, &entry_name, &path, options)?;
     }
 
@@ -334,13 +366,15 @@ fn pdf_dirs() -> Vec<&'static str> {
 }
 
 /// Every PDF the backup carries, as (ZIP entry, file): the PDF folders of
-/// `documents_root`, then the PDFs (with their archived versions) that the
-/// snapshot references elsewhere, e.g. written before the documents root
-/// moved. Those keep their layout below their PDF folder, so a restore puts
-/// them into the documents root. On a name clash the documents root wins.
+/// `documents_root`, then, for `PdfScope::RootAndReferenced`, the PDFs (with
+/// their archived versions) that the snapshot references elsewhere, e.g.
+/// written before the documents root moved. Those keep their layout below
+/// their PDF folder, so a restore puts them into the documents root. On a name
+/// clash the documents root wins.
 fn backup_pdf_entries(
     snapshot: &Path,
     documents_root: &Path,
+    scope: PdfScope,
 ) -> Result<Vec<(String, PathBuf)>, String> {
     let mut entries = Vec::new();
     let mut entry_names = HashSet::new();
@@ -358,6 +392,9 @@ fn backup_pdf_entries(
         for (path, relative) in files_below(&pdf_root)? {
             push(zip_entry_name(dir, &relative), path);
         }
+    }
+    if scope == PdfScope::RootOnly {
+        return Ok(entries);
     }
     for stored in referenced_pdfs(snapshot)? {
         if stored.path.starts_with(documents_root) {
@@ -1907,7 +1944,14 @@ mod tests {
         let zip_path = dir.path().join("backup.zip");
 
         let manifest = BackupManifest::new(CURRENT_SCHEMA, Some(1));
-        write_backup_zip(&zip_path, &snapshot, &manifest, &documents).unwrap();
+        write_backup_zip(
+            &zip_path,
+            &snapshot,
+            &manifest,
+            &documents,
+            PdfScope::RootAndReferenced,
+        )
+        .unwrap();
         let pending = dir.path().join("pending");
         extract_backup(&zip_path, &pending).unwrap();
 
@@ -1970,7 +2014,14 @@ mod tests {
         let zip_path = dir.path().join("backup.zip");
         let manifest = BackupManifest::new(CURRENT_SCHEMA, None);
 
-        write_backup_zip(&zip_path, &snapshot, &manifest, &documents).unwrap();
+        write_backup_zip(
+            &zip_path,
+            &snapshot,
+            &manifest,
+            &documents,
+            PdfScope::RootAndReferenced,
+        )
+        .unwrap();
         let pending = dir.path().join("pending");
         extract_backup(&zip_path, &pending).unwrap();
         let restored = dir.path().join("restored");
@@ -2015,7 +2066,14 @@ mod tests {
         let zip_path = dir.path().join("backup.zip");
         let manifest = BackupManifest::new(CURRENT_SCHEMA, None);
 
-        write_backup_zip(&zip_path, &snapshot, &manifest, &documents_root).unwrap();
+        write_backup_zip(
+            &zip_path,
+            &snapshot,
+            &manifest,
+            &documents_root,
+            PdfScope::RootAndReferenced,
+        )
+        .unwrap();
         let pending = dir.path().join("pending");
         extract_backup(&zip_path, &pending).unwrap();
 
@@ -2046,7 +2104,14 @@ mod tests {
         let zip_path = dir.path().join("backup.zip");
         let manifest = BackupManifest::new(CURRENT_SCHEMA, None);
 
-        write_backup_zip(&zip_path, &snapshot, &manifest, &documents_root).unwrap();
+        write_backup_zip(
+            &zip_path,
+            &snapshot,
+            &manifest,
+            &documents_root,
+            PdfScope::RootAndReferenced,
+        )
+        .unwrap();
 
         let entries = zip_entries(&zip_path);
         assert_eq!(
@@ -2484,6 +2549,7 @@ mod tests {
             &dir.path().join("missing.db"),
             &manifest,
             dir.path(),
+            PdfScope::RootAndReferenced,
             None,
         );
 
@@ -2501,7 +2567,15 @@ mod tests {
         create_snapshot(&snapshot, &[]);
         let manifest = BackupManifest::new(CURRENT_SCHEMA, None);
 
-        write_backup_file(&target, &snapshot, &manifest, dir.path(), None).unwrap();
+        write_backup_file(
+            &target,
+            &snapshot,
+            &manifest,
+            dir.path(),
+            PdfScope::RootAndReferenced,
+            None,
+        )
+        .unwrap();
 
         extract_backup(&target, &dir.path().join("pending")).unwrap();
         assert!(!with_suffix(&target, PARTIAL_BACKUP_SUFFIX).exists());
