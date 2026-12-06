@@ -28,6 +28,8 @@ Das Archiv enthält:
 
 Server und Desktop-App müssen aus demselben Release stammen, sobald sie dieselbe Datenbank sehen (Begleitbetrieb). Der Server lehnt ein anderes Schema beim Start ab.
 
+**Prüfsumme:** Die SHA-256-Prüfsumme jeder Datei zeigt GitHub auf der Release-Seite neben dem Download. Vergleiche sie, bevor du die Datei entsperrst: unter Windows `Get-FileHash <Datei>`, unter macOS `shasum -a 256 <Datei>`, unter Linux `sha256sum <Datei>`.
+
 **Signatur:**
 
 - **Windows:** Die Dateien sind noch nicht mit einem eigenen Zertifikat signiert, Windows warnt beim ersten Start einer heruntergeladenen Datei. Nach dem Entpacken in PowerShell: `Get-ChildItem .\zettel-server-* -Recurse | Unblock-File`.
@@ -169,13 +171,14 @@ Der Server ist so gebaut, als stünde er im öffentlichen Netz: kein Zugriff ohn
 
 ```
 docker run -d --name zettel --restart unless-stopped \
-  -p 8420:8420 -v zettel-daten:/data \
+  -p 192.168.1.10:8420:8420 -v zettel-daten:/data \
   ghcr.io/jonax1337/zettel-server:<version> \
   serve --data /data --public-url https://<Adresse des Hosts>:8420
 ```
 
 - **Adresse:** Im Container sieht der Server nur die Adresse des Containers. `--public-url` mit der Adresse, unter der Geräte den Host erreichen, ist deshalb nötig: Sonst steht im QR-Code die interne Adresse des Containers, und das Handy findet den Server nicht.
-- **Port:** Docker veröffentlicht den Port auf allen Netzwerkkarten des Hosts und umgeht dabei ufw und firewalld. Soll er nur im Heimnetz erreichbar sein, die Adresse mitgeben: `-p 192.168.1.10:8420:8420` (in Compose ebenso unter `ports`).
+- **Port:** Die Beispiele binden den Port an die Adresse des Hosts im Heimnetz (`192.168.1.10`, anpassen). Ohne Adresse (`-p 8420:8420`) veröffentlicht Docker ihn auf allen Netzwerkkarten des Hosts, auf einem gemieteten Server also im Internet, und umgeht dabei ufw und firewalld.
+- **Hinter einem Reverse Proxy:** `--behind-proxy` hört nur auf `127.0.0.1`, im Container also nur im Container. Unter Linux teilt `--network host` das Netz des Hosts, dann erreicht der Proxy den Server auf `127.0.0.1:8420`: `docker run -d --name zettel --network host -v zettel-daten:/data ghcr.io/jonax1337/zettel-server:<version> serve --data /data --behind-proxy --port 8420 --public-url https://zettel.example.de`. Die Verwaltung liegt dann auf `127.0.0.1:8421` des Hosts.
 - **Daten:** Das Datenverzeichnis ist das Volume `/data`.
 - **Benutzer:** Der Server läuft als Benutzer 10001. Bei einem Bind-Mount statt eines Volumes muss der Ordner diesem Benutzer gehören (`chown 10001 <Ordner>`).
 - **Verwaltung:** Die Verwaltungsseite liegt auf `127.0.0.1` *im* Container und ist vom Host aus nicht erreichbar. Koppeln und Sperren gehen über `docker exec`:
@@ -194,7 +197,7 @@ services:
   zettel:
     image: ghcr.io/jonax1337/zettel-server:<version>
     command: ["serve", "--data", "/data", "--public-url", "https://192.168.1.10:8420"]
-    ports: ["8420:8420"]
+    ports: ["192.168.1.10:8420:8420"]
     volumes: ["zettel-daten:/data"]
     restart: unless-stopped
 volumes:
@@ -267,7 +270,7 @@ Automatische Backups macht der Server in dieser Fassung noch nicht. Bis dahin si
 - **Bei gestopptem Server:** das Verzeichnis kopieren, an einen getrennten Ort. Liegen `zettel.db-wal` und `zettel.db-shm` neben der Datenbank, gehören sie dazu.
 - **Im laufenden Betrieb:** Die Datenbank mit SQLite sichern statt die Datei zu kopieren, die gerade geschrieben wird: `sqlite3 <daten>/zettel.db ".backup '<Ziel>/zettel.db'"`. Dazu `documents/` und `state/` kopieren.
 - **Was dazugehört:** `state/` mit Zertifikat und Geräten. Ohne sie bekommt ein wiederhergestellter Server ein neues Zertifikat, und jedes Gerät muss neu gekoppelt werden.
-- **Schutz:** `state/tls/key.pem` ist der private Schlüssel des Servers. Backups liegen deshalb so geschützt wie die Daten selbst. `state/admin.json` entsteht bei jedem Start neu und braucht kein Backup.
+- **Schutz:** `state/tls/key.pem` ist der private Schlüssel des Servers, `state/devices.json` hält die Hashes der Geräte-Tokens. Ein Backup mit `state/` gehört deshalb verschlüsselt oder an einen Ort, auf den nur du zugreifst, wie die Geschäftsdaten selbst. `state/admin.json` entsteht bei jedem Start neu und braucht kein Backup.
 - **Begleitbetrieb:** Datenbank und Belege gehören dann der Desktop-App und sind Teil von deren Backup; hier sicherst du nur `state/`.
 
 Die Aufbewahrungspflichten für Belege (siehe [`COMPLIANCE.md`](../COMPLIANCE.md)) gelten für das Datenverzeichnis wie für die Daten der Desktop-App.
