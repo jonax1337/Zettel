@@ -76,7 +76,11 @@ fn open_with_plugin(db: &Path) -> tauri::Result<()> {
     tauri::async_runtime::block_on(async {
         for pool in app.state::<DbInstances>().0.read().await.values() {
             let DbPool::Sqlite(pool) = pool;
-            pool.close().await;
+            // sqlx can put a connection that is just being released back into the pool after
+            // close() has emptied it; closing again drops that one too.
+            while pool.size() > 0 {
+                pool.close().await;
+            }
         }
     });
     Ok(())
