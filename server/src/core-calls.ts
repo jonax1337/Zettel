@@ -65,14 +65,21 @@ const OUTSIDE_TRANSACTION: ReadonlySet<string> = new Set([
   "utils/auto-backup.maybeRunAutoBackup",
 ]);
 
+type RestoreSections = { customers: boolean; invoices: boolean; settings: boolean };
+
+/** As the core reads it (`RestoreMode::from_sections`): no selection, or every section, is a full restore. */
+const isFullRestore = (sections: RestoreSections | null | undefined) => !sections || (sections.customers && sections.invoices && sections.settings);
+
 /**
  * What a remote call may not do although the core allows it. A full restore replaces the database, and
  * the server does that only on the admin's word (`zettel-server restore`): staged here, it would be applied
  * by the next start without anyone having asked for it.
  */
-const REFUSED: Record<string, (args: never[]) => string | null> = {
+const REFUSED: Record<string, (args: unknown[]) => string | null> = {
   "utils/backup.stageRestore": ([, sections]) =>
-    sections ? null : "Ein vollständiges Backup stellt der Server nur auf Anweisung seiner Verwaltung wieder her (zettel-server restore). Einzeln lassen sich die Kunden wiederherstellen.",
+    isFullRestore(sections as RestoreSections | null | undefined)
+      ? "Ein vollständiges Backup stellt der Server nur auf Anweisung seiner Verwaltung wieder her (zettel-server restore). Einzeln lassen sich die Kunden wiederherstellen."
+      : null,
 };
 
 /** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */

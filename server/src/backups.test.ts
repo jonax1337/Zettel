@@ -233,12 +233,20 @@ describe("core calls of a desktop app", () => {
     expect(customerNames(target)).toEqual(["Acme GmbH"]);
   });
 
-  it("run the automatic backup of the app's own rule", async () => {
-    clock = MONDAY;
+  it("run the automatic backup of the app's own rule, outside a transaction too", async () => {
+    api.state.db.exec("INSERT OR IGNORE INTO settings (id) VALUES (1); UPDATE settings SET auto_backup_interval_days = 7");
     const [result] = await send([["utils/auto-backup", "maybeRunAutoBackup", []]]);
 
     expect(result.ok).toBe(true);
-    expect(decode<{ status: string }>(result.value!).status).toBe("skipped");
+    expect(decode<{ status: string }>(result.value!)).toMatchObject({ status: "ran" });
+    expect(readdirSync(backups()).filter((name) => name.startsWith("auto-"))).toHaveLength(1);
+  });
+
+  it("take the safety backup the app takes before a change that overwrites data", async () => {
+    const [result] = await send([["utils/backup", "writeSafetyBackup", ["vor-dem-update"]]]);
+
+    expect(result.ok).toBe(true);
+    expect(readdirSync(backups()).filter((name) => name.startsWith("vor-dem-update-"))).toHaveLength(1);
   });
 
   it("cannot stage a full restore, which only the admin may start", async () => {
@@ -246,9 +254,17 @@ describe("core calls of a desktop app", () => {
     const { name } = (await api.admin("POST", "/api/backups")).body.backup;
     addCustomer("Beta KG");
 
-    const [full] = await send([["utils/backup", "stageRestore", [join(backups(), name), null, null]]]);
+    const zip = join(backups(), name);
+    const everything = { customers: true, invoices: true, settings: true };
 
-    expect(full).toEqual({ ok: false, message: expect.stringContaining("nur auf Anweisung seiner Verwaltung") });
+    // The core reads "no selection" and "every section" alike as a full restore.
+    const [none, all] = await send([
+      ["utils/backup", "stageRestore", [zip, null, null]],
+      ["utils/backup", "stageRestore", [zip, everything, null]],
+    ]);
+
+    expect(none).toEqual({ ok: false, message: expect.stringContaining("nur auf Anweisung seiner Verwaltung") });
+    expect(all).toEqual(none);
     expect(existsSync(state("RESTORE_PENDING"))).toBe(false);
     expect(await customersOverHttp()).toEqual(["Acme GmbH", "Beta KG"]);
   });

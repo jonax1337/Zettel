@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { decode, encode } from "$lib/core/codec";
+import { version } from "../package.json";
 import { startServer, type RunningServer } from "./server";
 import { apiClient } from "./testing/api-client";
 import { HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
@@ -92,6 +94,52 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
       expect(db.prepare("PRAGMA journal_mode").all()).toEqual([{ journal_mode: "wal" }]);
     });
     expect((await client.admin("GET", "/api/backups")).body.backups.map((b: { kind: string }) => b.kind)).toContain("pre-restore");
+  });
+
+  it("restores the customers on a desktop app's call, on a second connection of zettel-host, and keeps serving", async () => {
+    withDb(serverDb(), (db) => db.exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')"));
+    const { name } = (await client.admin("POST", "/api/backups")).body.backup;
+    withDb(serverDb(), (db) => db.exec("UPDATE customers SET name = 'Geändert'; INSERT INTO customers (customer_number, name) VALUES ('K-0002', 'Beta KG')"));
+    const { token } = await client.pairDevice("desktop");
+    const customersOnly = { customers: true, invoices: false, settings: false };
+
+    const reply = await client.call("POST", "/api/core/calls", {
+      token,
+      body: {
+        version,
+        calls: [
+          { module: "utils/backup", name: "stageRestore", args: encode([join(serverBackups(), name), customersOnly, null]) },
+          { module: "utils/backup", name: "applyPendingPartialRestore", args: encode([]) },
+        ],
+      },
+    });
+
+    expect(reply.body.results.map((r: { ok: boolean; message?: string }) => r.message ?? r.ok)).toEqual([true, true]);
+    expect(decode(reply.body.results[0].value)).toEqual(expect.stringContaining("pending_restore"));
+    withDb(serverDb(), (db) => {
+      expect(db.prepare("SELECT name FROM customers ORDER BY id").all()).toEqual([{ name: "Acme GmbH" }]);
+      expect(db.prepare("SELECT action, table_name FROM audit_log WHERE action = 'restore'").all()).toEqual([{ action: "restore", table_name: "backup" }]);
+    });
+    expect(existsSync(join(serverData(), "state", "RESTORE_PENDING"))).toBe(false);
+    const { token: phone } = await client.pairDevice("phone");
+    expect((await client.call("GET", "/api/v1/customers", { token: phone })).body.customers.map((c: { name: string }) => c.name)).toEqual(["Acme GmbH"]);
+  });
+
+  it("refuses to stage a full restore over a core call, whichever way it is asked for", async () => {
+    const { name } = (await client.admin("POST", "/api/backups")).body.backup;
+    const { token } = await client.pairDevice("desktop");
+    const everything = { customers: true, invoices: true, settings: true };
+
+    const reply = await client.call("POST", "/api/core/calls", {
+      token,
+      body: {
+        version,
+        calls: [null, everything].map((sections) => ({ module: "utils/backup", name: "stageRestore", args: encode([join(serverBackups(), name), sections, null]) })),
+      },
+    });
+
+    expect(reply.body.results.map((r: { ok: boolean }) => r.ok)).toEqual([false, false]);
+    expect(existsSync(join(serverData(), "state", "RESTORE_PENDING"))).toBe(false);
   });
 
   it("restores a backup of another machine, encrypted: its rows point at the files restored here", async () => {
