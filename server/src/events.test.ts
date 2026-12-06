@@ -59,8 +59,8 @@ async function cursorOf(app: Awaited<ReturnType<typeof desktop>>): Promise<strin
   return body.cursor;
 }
 
-function uploadReceipt() {
-  return fetch(`http://${LOOPBACK}:${api.state.server.port}/api/v1/receipts?opId=${randomUUID()}`, {
+function uploadReceipt(opId = randomUUID()) {
+  return fetch(`http://${LOOPBACK}:${api.state.server.port}/api/v1/receipts?opId=${opId}`, {
     method: "POST",
     headers: { authorization: `Bearer ${api.state.token}`, "content-type": "application/octet-stream" },
     body: JPEG,
@@ -115,6 +115,28 @@ describe("change events", () => {
     await laptop.calls(["inbox", "addToInbox", [[join(documents, "scan.pdf")]]]);
 
     expect((await poll).body.topics).toEqual(["inbox"]);
+  });
+
+  it("report nothing for an inbox call that failed", async () => {
+    const office = await desktop();
+    const laptop = await desktop();
+    const poll = office.poll(await cursorOf(office));
+
+    await expect(laptop.calls(["inbox", "addToInbox", [[join(api.state.dataDir, "fehlt.pdf")]]])).rejects.toThrow();
+
+    expect((await poll).body.topics).toEqual([]);
+  });
+
+  it("report nothing for a receipt the phone sends again with the same operation", async () => {
+    const office = await desktop();
+    const opId = randomUUID();
+    expect((await uploadReceipt(opId)).status).toBe(200);
+    const poll = office.poll(await cursorOf(office));
+
+    const again = await uploadReceipt(opId);
+
+    expect(await again.json()).toMatchObject({ status: "duplicate" });
+    expect((await poll).body.topics).toEqual([]);
   });
 
   it("report nothing for calls that only read, or whose writes change nothing", async () => {
