@@ -25,6 +25,7 @@ const LIMITS: Limits = Limits {
     // A request runs up to 100 calls one after another, reports over years among them. The
     // transport needs every request to end, so one the server never answers fails after this.
     timeout: Duration::from_secs(5 * 60),
+    short_timeout: SHORT_TIMEOUT,
     // Exports and a year's change log are the largest results; a larger reply is not read.
     max_reply_bytes: 256 * 1024 * 1024,
 };
@@ -39,16 +40,33 @@ const DESKTOP_ROLE: &str = "desktop";
 const NOT_PAIRED: &str = "Die Desktop-App ist mit keinem Zettel Server gekoppelt.";
 const UNREADABLE_PAIRING: &str = "Die gespeicherte Kopplung ist unlesbar. Bitte neu koppeln.";
 const UNREACHABLE: &str = "Der Zettel Server ist nicht erreichbar.";
-const NO_ANSWER: &str = "Der Zettel Server hat nicht geantwortet. Ob Änderungen dort angekommen sind, zeigt die Seite nach dem Neuladen.";
 const NOT_PINNED: &str = "Das Zertifikat des Servers passt nicht zum Fingerabdruck der Kopplung. Hat der Server ein neues Zertifikat, bitte neu koppeln.";
 const UNTRUSTED: &str = "Das Zertifikat des Servers ist nicht vertrauenswürdig.";
 const UNKNOWN_DEVICE: &str =
     "Der Zettel Server kennt diese Desktop-App nicht mehr. Bitte neu koppeln.";
 const LOCKED: &str = "Diese Desktop-App ist am Zettel Server gesperrt. Entsperren lässt sie sich in der Geräteverwaltung.";
-const TOO_LARGE: &str =
-    "Die Antwort des Zettel Servers ist zu groß. Die Aufrufe sind dort trotzdem gelaufen.";
 const UNEXPECTED: &str = "Der Zettel Server hat unerwartet geantwortet.";
 const NOT_SENT: &str = "Die Anfrage an den Zettel Server ließ sich nicht aufbauen.";
+/// The texts that depend on what a request was: after a lost answer, the calls may have run, the
+/// pairing code may be used up, or only the description is missing.
+struct Wording {
+    no_answer: &'static str,
+    too_large: &'static str,
+}
+
+const CALLS: Wording = Wording {
+    no_answer: "Der Zettel Server hat nicht geantwortet. Ob Änderungen dort angekommen sind, zeigt die Seite nach dem Neuladen.",
+    too_large: "Die Antwort des Zettel Servers ist zu groß. Die Aufrufe sind dort trotzdem gelaufen.",
+};
+const PAIRING: Wording = Wording {
+    no_answer: "Der Zettel Server hat auf die Kopplung nicht geantwortet. Der Code kann schon verbraucht sein: Dann am Server das neue Gerät in der Geräteverwaltung sperren und einen neuen Code erzeugen.",
+    too_large: "Die Antwort des Zettel Servers auf die Kopplung ist zu groß. Der Code kann schon verbraucht sein: Dann am Server das neue Gerät in der Geräteverwaltung sperren und einen neuen Code erzeugen.",
+};
+const INFO: Wording = Wording {
+    no_answer: "Der Zettel Server hat nicht geantwortet.",
+    too_large: "Die Beschreibung des Zettel Servers ist zu groß.",
+};
+
 const PHONE_CODE: &str = "Dieser Code ist für ein Handy. Für die Desktop-App am Server einen Code mit „zettel-server pair --role desktop“ erzeugen; das eben angelegte Handy-Gerät lässt sich dort sperren.";
 
 /// The pairing as the key store holds it.
@@ -81,6 +99,8 @@ impl Pairing {
 #[derive(Clone, Copy)]
 struct Limits {
     timeout: Duration,
+    /// Pairing and the server's description.
+    short_timeout: Duration,
     max_reply_bytes: usize,
 }
 
@@ -93,6 +113,18 @@ pub struct ServerInfo {
     version: Option<String>,
     /// The server computes day boundaries in its own time zone.
     time_zone: Option<String>,
+}
+
+impl ServerInfo {
+    /// A pairing whose server has not described itself (yet).
+    fn paired(address: String) -> Self {
+        Self {
+            address,
+            name: None,
+            version: None,
+            time_zone: None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -156,20 +188,41 @@ pub async fn pair_core_server<R: Runtime>(
     link: String,
     device_name: String,
 ) -> Result<ServerInfo, String> {
-    let stored = pair(&link, &device_name).await?;
+    let store = KeyStore::of(&app);
+    let version = app.package_info().version.to_string();
+    pair_and_keep(&server, store, version, &link, &device_name).await
+}
+
+/// Without a key store there is nowhere to keep the token, so the code is not redeemed. Once the
+/// pairing is stored it holds, even if the server does not describe itself right away: the caller
+/// then asks again, and the code is spent.
+async fn pair_and_keep(
+    server: &CoreServer,
+    store: impl PairingStore,
+    version: String,
+    link: &str,
+    device_name: &str,
+) -> Result<ServerInfo, String> {
+    let checked = store.clone();
+    off_runtime(move || checked.check()).await?;
+    let stored = pair(link, device_name, LIMITS.short_timeout).await?;
     let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
-    let service = app.config().identifier.clone();
-    off_runtime(move || store_pairing(&service, &json)).await?;
+    let kept = store.clone();
+    off_runtime(move || kept.save(&json)).await?;
     server.forget().await;
-    server.client(&app).await?.info().await
+    let described = match server.client_from(store, version).await {
+        Ok(client) => client.info().await,
+        Err(e) => Err(e),
+    };
+    Ok(described.unwrap_or_else(|_| ServerInfo::paired(stored.server)))
 }
 
 /// The paired server's address, read from the key store without asking the server; `None` when the
 /// app is not paired.
 #[tauri::command]
 pub async fn core_server_address<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
-    let service = app.config().identifier.clone();
-    let pairing = off_runtime(move || stored_pairing(&service)).await?;
+    let store = KeyStore::of(&app);
+    let pairing = off_runtime(move || store.load()).await?;
     Ok(pairing.map(|pairing| pairing.server.to_string()))
 }
 
@@ -188,23 +241,34 @@ pub async fn unpair_core_server<R: Runtime>(
     app: AppHandle<R>,
     server: State<'_, CoreServer>,
 ) -> Result<(), String> {
-    let service = app.config().identifier.clone();
-    off_runtime(move || remove_pairing(&service)).await?;
+    unpair(&server, KeyStore::of(&app)).await
+}
+
+async fn unpair(server: &CoreServer, store: impl PairingStore) -> Result<(), String> {
+    off_runtime(move || store.remove()).await?;
     server.forget().await;
     Ok(())
 }
 
 impl CoreServer {
     async fn client<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Arc<CoreClient>, String> {
+        let version = app.package_info().version.to_string();
+        self.client_from(KeyStore::of(app), version).await
+    }
+
+    /// The client of the pairing `store` holds; it is read once and kept until `forget`.
+    async fn client_from(
+        &self,
+        store: impl PairingStore,
+        version: String,
+    ) -> Result<Arc<CoreClient>, String> {
         let mut client = self.0.lock().await;
         if let Some(client) = client.as_ref() {
             return Ok(client.clone());
         }
-        let service = app.config().identifier.clone();
-        let pairing = off_runtime(move || stored_pairing(&service))
+        let pairing = off_runtime(move || store.load())
             .await?
             .ok_or_else(|| NOT_PAIRED.to_owned())?;
-        let version = app.package_info().version.to_string();
         let created = Arc::new(CoreClient::new(&pairing, version, LIMITS)?);
         *client = Some(created.clone());
         Ok(created)
@@ -223,6 +287,48 @@ async fn off_runtime<T: Send + 'static>(
     async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Where the pairing is kept: the system's key store, a stand-in in tests.
+trait PairingStore: Clone + Send + 'static {
+    /// The stored pairing; `None` when the app is not paired.
+    fn load(&self) -> Result<Option<Pairing>, String>;
+    /// Fails when the store cannot keep a pairing; an entry that is missing or unreadable is no failure.
+    fn check(&self) -> Result<(), String>;
+    fn save(&self, json: &str) -> Result<(), String>;
+    /// A missing entry is no failure.
+    fn remove(&self) -> Result<(), String>;
+}
+
+#[derive(Clone)]
+struct KeyStore {
+    service: String,
+}
+
+impl KeyStore {
+    fn of<R: Runtime>(app: &AppHandle<R>) -> Self {
+        Self {
+            service: app.config().identifier.clone(),
+        }
+    }
+}
+
+impl PairingStore for KeyStore {
+    fn load(&self) -> Result<Option<Pairing>, String> {
+        stored_pairing(&self.service)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        key_store_usable(pairing_entry(&self.service).and_then(|entry| entry.get_password()))
+    }
+
+    fn save(&self, json: &str) -> Result<(), String> {
+        store_pairing(&self.service, json)
+    }
+
+    fn remove(&self) -> Result<(), String> {
+        remove_pairing(&self.service)
+    }
 }
 
 fn pairing_entry(service: &str) -> keyring::Result<keyring::Entry> {
@@ -256,9 +362,24 @@ fn pairing_from(stored: keyring::Result<String>) -> Result<Option<Pairing>, Stri
             .map(Some)
             .ok_or_else(|| UNREADABLE_PAIRING.to_owned()),
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(keyring::Error::BadEncoding(_) | keyring::Error::BadDataFormat(..)) => {
-            Err(UNREADABLE_PAIRING.to_owned())
-        }
+        Err(e) if is_unreadable(&e) => Err(UNREADABLE_PAIRING.to_owned()),
+        Err(e) => Err(key_store_error(&e)),
+    }
+}
+
+fn is_unreadable(error: &keyring::Error) -> bool {
+    matches!(
+        error,
+        keyring::Error::BadEncoding(_) | keyring::Error::BadDataFormat(..)
+    )
+}
+
+/// What reading the entry says about the store: a missing or unreadable entry still means a
+/// working store that a new pairing replaces.
+fn key_store_usable(read: keyring::Result<String>) -> Result<(), String> {
+    match read {
+        Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) if is_unreadable(&e) => Ok(()),
         Err(e) => Err(key_store_error(&e)),
     }
 }
@@ -272,9 +393,9 @@ fn key_store_error(error: &keyring::Error) -> String {
 
 /// Redeems the code of a pairing link at its server. Only a code for the role "desktop" gives a
 /// pairing; the pairing to store.
-async fn pair(link: &str, device_name: &str) -> Result<StoredPairing, String> {
+async fn pair(link: &str, device_name: &str, timeout: Duration) -> Result<StoredPairing, String> {
     let target = parse_link(link).map_err(|e| e.to_string())?;
-    let client = http_client(target.fingerprint.as_deref(), SHORT_TIMEOUT)?;
+    let client = http_client(target.fingerprint.as_deref(), timeout)?;
     let url = target
         .server
         .join("api/v1/pair")
@@ -289,9 +410,9 @@ async fn pair(link: &str, device_name: &str) -> Result<StoredPairing, String> {
         .json(&request)
         .send()
         .await
-        .map_err(request_error)?;
+        .map_err(|e| request_error(e, &PAIRING))?;
     let status = response.status();
-    let body = body(response, SHORT_BODY_BYTES).await?;
+    let body = body(response, SHORT_BODY_BYTES, &PAIRING).await?;
     if !status.is_success() {
         // A refused code is no unknown device: the server's own message says why.
         return Err(server_message(status, error_detail(&body)));
@@ -330,6 +451,7 @@ pub struct CoreClient {
     token: String,
     version: String,
     client: reqwest::Client,
+    short_timeout: Duration,
     max_reply_bytes: usize,
 }
 
@@ -347,6 +469,7 @@ impl CoreClient {
             token: pairing.token.clone(),
             version,
             client,
+            short_timeout: limits.short_timeout,
             max_reply_bytes: limits.max_reply_bytes,
         })
     }
@@ -359,8 +482,8 @@ impl CoreClient {
             .json(&json!({ "version": self.version, "calls": calls }))
             .send()
             .await
-            .map_err(request_error)?;
-        let body = success_body(response, self.max_reply_bytes).await?;
+            .map_err(|e| request_error(e, &CALLS))?;
+        let body = success_body(response, self.max_reply_bytes, &CALLS).await?;
         serde_json::from_slice::<Reply>(&body)
             .map(|reply| reply.results)
             .map_err(|_| UNEXPECTED.to_owned())
@@ -375,11 +498,11 @@ impl CoreClient {
             .client
             .get(url)
             .bearer_auth(&self.token)
-            .timeout(SHORT_TIMEOUT)
+            .timeout(self.short_timeout)
             .send()
             .await
-            .map_err(request_error)?;
-        let body = success_body(response, SHORT_BODY_BYTES).await?;
+            .map_err(|e| request_error(e, &INFO))?;
+        let body = success_body(response, SHORT_BODY_BYTES, &INFO).await?;
         let meta: Meta = serde_json::from_slice(&body).map_err(|_| UNEXPECTED.to_owned())?;
         Ok(ServerInfo {
             address: self.server.to_string(),
@@ -391,27 +514,37 @@ impl CoreClient {
 }
 
 /// The body of a successful response, at most `limit` bytes; an error status becomes its message.
-async fn success_body(response: Response, limit: usize) -> Result<Vec<u8>, String> {
+async fn success_body(
+    response: Response,
+    limit: usize,
+    wording: &Wording,
+) -> Result<Vec<u8>, String> {
     let status = response.status();
     if !status.is_success() {
-        let body = body(response, SHORT_BODY_BYTES).await.unwrap_or_default();
+        let body = body(response, SHORT_BODY_BYTES, wording)
+            .await
+            .unwrap_or_default();
         return Err(refusal(status, &body));
     }
-    body(response, limit).await
+    body(response, limit, wording).await
 }
 
 /// The body, at most `limit` bytes.
-async fn body(mut response: Response, limit: usize) -> Result<Vec<u8>, String> {
+async fn body(mut response: Response, limit: usize, wording: &Wording) -> Result<Vec<u8>, String> {
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)
     {
-        return Err(TOO_LARGE.to_owned());
+        return Err(wording.too_large.to_owned());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| request_error(e, wording))?
+    {
         if bytes.len() + chunk.len() > limit {
-            return Err(TOO_LARGE.to_owned());
+            return Err(wording.too_large.to_owned());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -420,13 +553,13 @@ async fn body(mut response: Response, limit: usize) -> Result<Vec<u8>, String> {
 
 /// Without a connection nothing went out. After it, a lost answer may hide calls that ran, so that
 /// case gets its own message.
-fn request_error(error: reqwest::Error) -> String {
+fn request_error(error: reqwest::Error, wording: &Wording) -> String {
     match tls::certificate_problem(&error) {
         Some(CertificateProblem::NotPinned) => NOT_PINNED,
         Some(CertificateProblem::Untrusted) => UNTRUSTED,
         None if error.is_builder() => NOT_SENT,
         None if error.is_connect() => UNREACHABLE,
-        None => NO_ANSWER,
+        None => wording.no_answer,
     }
     .to_owned()
 }
@@ -475,6 +608,7 @@ mod tests {
     const SHORT: Limits = Limits {
         timeout: Duration::from_secs(1),
         max_reply_bytes: 64,
+        short_timeout: Duration::from_secs(1),
     };
 
     /// A request as the fake server got it: the request and header lines, and the body.
@@ -629,7 +763,7 @@ mod tests {
         let (pairing, _) = serve(None);
         let started = Instant::now();
 
-        assert_eq!(call(&pairing, SHORT).unwrap_err(), NO_ANSWER);
+        assert_eq!(call(&pairing, SHORT).unwrap_err(), CALLS.no_answer);
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -686,7 +820,7 @@ mod tests {
     fn a_reply_over_the_limit_is_not_read() {
         let large = "x".repeat(SHORT.max_reply_bytes + 1);
         let (pairing, _) = serve(json_response("200 OK", &large));
-        assert_eq!(call(&pairing, SHORT).unwrap_err(), TOO_LARGE);
+        assert_eq!(call(&pairing, SHORT).unwrap_err(), CALLS.too_large);
 
         let chunked = format!("{:x}\r\n{large}\r\n0\r\n\r\n", large.len());
         let (pairing, _) = serve(response(
@@ -694,7 +828,7 @@ mod tests {
             "transfer-encoding: chunked\r\n",
             &chunked,
         ));
-        assert_eq!(call(&pairing, SHORT).unwrap_err(), TOO_LARGE);
+        assert_eq!(call(&pairing, SHORT).unwrap_err(), CALLS.too_large);
     }
 
     #[test]
@@ -850,7 +984,239 @@ mod tests {
     }
 
     fn pair_with(link: &str, name: &str) -> Result<StoredPairing, String> {
-        async_runtime::block_on(pair(link, name))
+        async_runtime::block_on(pair(link, name, LIMITS.short_timeout))
+    }
+
+    fn pair_with_timeout(link: &str, timeout: Duration) -> Result<StoredPairing, String> {
+        async_runtime::block_on(pair(link, "Büro-PC", timeout))
+    }
+
+    const SERVER_VERSION: &str = "9.9.9";
+    const PAIRED_REPLY: &str = r#"{"token":"new-token","deviceId":"d1","role":"desktop"}"#;
+
+    /// A key store in memory that counts how often the pairing was read.
+    #[derive(Clone, Default)]
+    struct FakeStore {
+        kept: Arc<std::sync::Mutex<Option<String>>>,
+        loads: Arc<std::sync::atomic::AtomicUsize>,
+        without_key_store: bool,
+    }
+
+    impl FakeStore {
+        fn without_key_store() -> Self {
+            Self {
+                without_key_store: true,
+                ..Self::default()
+            }
+        }
+
+        fn holding(pairing: &Pairing, token: &str) -> Self {
+            let store = Self::default();
+            store.keep(pairing, token);
+            store
+        }
+
+        fn keep(&self, pairing: &Pairing, token: &str) {
+            let stored = json!({ "server": pairing.server.as_str(), "fingerprint": pairing.fingerprint, "token": token });
+            *self.kept.lock().unwrap() = Some(stored.to_string());
+        }
+
+        fn kept(&self) -> Option<String> {
+            self.kept.lock().unwrap().clone()
+        }
+
+        fn loads(&self) -> usize {
+            self.loads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl PairingStore for FakeStore {
+        fn load(&self) -> Result<Option<Pairing>, String> {
+            self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.check()?;
+            self.kept()
+                .map(|json| pairing_from(Ok(json)))
+                .transpose()
+                .map(Option::flatten)
+        }
+
+        fn check(&self) -> Result<(), String> {
+            let read = if self.without_key_store {
+                Err(keyring::Error::NoDefaultStore)
+            } else {
+                Err(keyring::Error::NoEntry)
+            };
+            key_store_usable(read)
+        }
+
+        fn save(&self, json: &str) -> Result<(), String> {
+            self.check()?;
+            *self.kept.lock().unwrap() = Some(json.to_owned());
+            Ok(())
+        }
+
+        fn remove(&self) -> Result<(), String> {
+            *self.kept.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    fn keep_pairing(store: &FakeStore, pairing: &Pairing) -> Result<ServerInfo, String> {
+        keep_pairing_at(&CoreServer::default(), store, pairing)
+    }
+
+    fn keep_pairing_at(
+        server: &CoreServer,
+        store: &FakeStore,
+        pairing: &Pairing,
+    ) -> Result<ServerInfo, String> {
+        async_runtime::block_on(pair_and_keep(
+            server,
+            store.clone(),
+            SERVER_VERSION.to_owned(),
+            &link_to(pairing),
+            "Büro-PC",
+        ))
+    }
+
+    #[test]
+    fn without_a_key_store_the_code_is_not_redeemed() {
+        let (pairing, received) = serve(json_response("201 Created", PAIRED_REPLY));
+        let store = FakeStore::without_key_store();
+
+        let refused = keep_pairing(&store, &pairing).err().unwrap();
+
+        assert!(
+            refused.starts_with("Ohne den Schlüsselspeicher"),
+            "{refused}"
+        );
+        assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+        assert_eq!(store.kept(), None);
+    }
+
+    #[test]
+    fn a_stored_pairing_holds_when_the_server_does_not_describe_itself() {
+        // The fake server answers the pairing once and is gone for the request after it.
+        let (pairing, _) = serve(json_response("201 Created", PAIRED_REPLY));
+        let store = FakeStore::default();
+
+        let info = keep_pairing(&store, &pairing).unwrap();
+
+        assert_eq!(
+            serde_json::to_value(info).unwrap(),
+            json!({ "address": pairing.server.as_str(), "name": null, "version": null, "timeZone": null })
+        );
+        let kept = store.kept().expect("the pairing is stored");
+        assert!(kept.contains("new-token"), "{kept}");
+    }
+
+    #[test]
+    fn the_client_reads_the_pairing_again_after_forget() {
+        let (pairing, _) = serve(None);
+        let store = FakeStore::holding(&pairing, "old-token");
+        let server = CoreServer::default();
+        let token = |client: Arc<CoreClient>| client.token.clone();
+        async_runtime::block_on(async {
+            let client = server
+                .client_from(store.clone(), SERVER_VERSION.to_owned())
+                .await;
+            assert_eq!(token(client.unwrap()), "old-token");
+
+            store.keep(&pairing, "new-token");
+            let client = server
+                .client_from(store.clone(), SERVER_VERSION.to_owned())
+                .await;
+            assert_eq!(token(client.unwrap()), "old-token");
+            assert_eq!(store.loads(), 1);
+
+            server.forget().await;
+            let client = server
+                .client_from(store.clone(), SERVER_VERSION.to_owned())
+                .await;
+            assert_eq!(token(client.unwrap()), "new-token");
+            assert_eq!(store.loads(), 2);
+        });
+    }
+
+    #[test]
+    fn pairing_again_replaces_the_client_of_the_old_pairing() {
+        let (pairing, _) = serve(json_response("201 Created", PAIRED_REPLY));
+        let store = FakeStore::holding(&pairing, "old-token");
+        let server = CoreServer::default();
+        let token = || {
+            let client = server.client_from(store.clone(), SERVER_VERSION.to_owned());
+            async_runtime::block_on(client).unwrap().token.clone()
+        };
+        assert_eq!(token(), "old-token");
+
+        keep_pairing_at(&server, &store, &pairing).unwrap();
+
+        assert_eq!(token(), "new-token");
+    }
+
+    #[test]
+    fn unpairing_removes_the_pairing_and_the_client_of_it() {
+        let (pairing, _) = serve(None);
+        let store = FakeStore::holding(&pairing, "old-token");
+        let server = CoreServer::default();
+        async_runtime::block_on(async {
+            server
+                .client_from(store.clone(), SERVER_VERSION.to_owned())
+                .await
+                .unwrap();
+
+            unpair(&server, store.clone()).await.unwrap();
+
+            assert_eq!(store.kept(), None);
+            let client = server
+                .client_from(store.clone(), SERVER_VERSION.to_owned())
+                .await;
+            assert_eq!(client.err().unwrap(), NOT_PAIRED);
+        });
+    }
+
+    #[test]
+    fn an_entry_that_is_missing_or_unreadable_leaves_the_key_store_usable() {
+        assert_eq!(key_store_usable(Ok("{}".to_owned())), Ok(()));
+        assert_eq!(key_store_usable(Err(keyring::Error::NoEntry)), Ok(()));
+        assert_eq!(
+            key_store_usable(Err(keyring::Error::BadEncoding(vec![0xff]))),
+            Ok(())
+        );
+        for refused in [
+            keyring::Error::NoDefaultStore,
+            keyring::Error::NoStorageAccess("gesperrt".into()),
+        ] {
+            let message = key_store_usable(Err(refused)).unwrap_err();
+            assert!(
+                message.starts_with("Ohne den Schlüsselspeicher"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn pairing_and_the_description_have_their_own_words_for_a_lost_or_large_answer() {
+        let link_and_pair = |reply: Option<String>| {
+            let (pairing, _) = serve(reply);
+            pair_with_timeout(&link_to(&pairing), SHORT.short_timeout)
+                .err()
+                .unwrap()
+        };
+        assert_eq!(link_and_pair(None), PAIRING.no_answer);
+        let large = "x".repeat(SHORT_BODY_BYTES + 1);
+        assert_eq!(
+            link_and_pair(json_response("201 Created", &large)),
+            PAIRING.too_large
+        );
+
+        let describe = |reply: Option<String>| {
+            let (pairing, _) = serve(reply);
+            let client = CoreClient::new(&pairing, SERVER_VERSION.to_owned(), SHORT).unwrap();
+            async_runtime::block_on(client.info()).err().unwrap()
+        };
+        assert_eq!(describe(None), INFO.no_answer);
+        assert_eq!(describe(json_response("200 OK", &large)), INFO.too_large);
     }
 
     #[test]

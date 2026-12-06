@@ -10,7 +10,7 @@ const MODE_KEY = "zettel.connection_mode";
 const ON = "1";
 const CONNECTED: ConnectionMode = "connected";
 
-type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function serverDeveloperSwitch(store: Store = localStorage): boolean {
   return store.getItem(DEVELOPER_SWITCH_KEY) === ON;

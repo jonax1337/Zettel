@@ -10,7 +10,7 @@
   import { coreServerInfo, localTimeZone, timeZoneNotice } from "$lib/device/core-server";
   import { loadSettings } from "$lib/db/queries";
   import { sealPendingInvoices } from "$lib/db/seals";
-  import { runAutoBackup } from "./auto-backup-run";
+  import { backsUpLocally, runAutoBackup } from "./auto-backup-run";
   import { isMac } from "$lib/utils/platform";
   import { leavePage, pendingNavigation, stayOnPage } from "$lib/utils/unsaved-guard.svelte";
   import OnboardingWizard from "./OnboardingWizard.svelte";
@@ -76,8 +76,7 @@
     sandbox = await isSandboxActive();
     openOnboardingOnFreshInstall();
     sealUnsealedInvoices();
-    // Sandbox data is disposable, so it is never backed up; a server backs up its own data.
-    if (!sandbox && !connected) {
+    if (backsUpLocally(sandbox, connected)) {
       runAutoBackup()
         .then((outcome) => {
           if (outcome.status === "failed") {

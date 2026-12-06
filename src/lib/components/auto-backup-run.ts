@@ -8,6 +8,11 @@ import { nowUnix } from "$lib/utils/date";
 
 const LAST_FAILURE_KEY = "zettel.autoBackup.lastFailure";
 
+/** Sandbox data is disposable, and a connected app's data lives on the server, which backs it up itself. */
+export function backsUpLocally(sandbox: boolean, connected: boolean): boolean {
+  return !sandbox && !connected;
+}
+
 export type AutoBackupFailure = { at: number; message: string };
 
 export async function runAutoBackup(): Promise<AutoBackupOutcome> {

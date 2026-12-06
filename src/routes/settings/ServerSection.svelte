@@ -13,22 +13,25 @@
     unpairCoreServer,
     type ServerInfo,
   } from "$lib/device/core-server";
+  import type { ConnectionMode } from "$lib/device/connection-mode";
   import {
-    serverDeveloperSwitch,
-    setConnectionMode,
-    setServerDeveloperSwitch,
-    storedConnectionMode,
-    type ConnectionMode,
-  } from "$lib/device/connection-mode";
+    applyRestart,
+    askRestart,
+    canPair,
+    canRestart,
+    cancelRestart,
+    openingState,
+    restartTarget,
+    switchDeveloper,
+    unpaired,
+  } from "./server-section-state";
 
   const MODES: { value: ConnectionMode; label: string }[] = [
     { value: "local", label: "Lokal" },
     { value: "connected", label: "Verbunden" },
   ];
-  /** The mode this run started with; a change takes effect after a restart. */
-  const runningMode: ConnectionMode = isConnected() ? "connected" : "local";
 
-  let developer = $state(serverDeveloperSwitch());
+  let section = $state(openingState(isConnected() ? "connected" : "local"));
   let address = $state<string | null>(null);
   let info = $state<ServerInfo | null>(null);
   let infoError = $state<string | null>(null);
@@ -36,23 +39,26 @@
   let deviceName = $state("");
   let linkError = $state<string | null>(null);
   let nameError = $state<string | null>(null);
-  let chosenMode = $state<string>(storedConnectionMode());
   let busy = $state(false);
-  let restartOpen = $state(false);
-  /** The developer switch went off during a connected run: the restart returns to the local data. */
-  let leaving = $state(false);
   let form = $state<HTMLFormElement | null>(null);
 
   const notice = $derived(info ? timeZoneNotice(info.timeZone, localTimeZone()) : null);
-  const canRestart = $derived(chosenMode !== runningMode && (chosenMode === "local" || address !== null));
+  const modeHint = $derived(
+    section.chosenMode === "connected" && !section.paired
+      ? "Verbunden geht erst nach dem Koppeln."
+      : canRestart(section)
+        ? "Die Betriebsart wechselt beim Neustart."
+        : undefined,
+  );
 
   onMount(() => {
-    if (developer) loadPairing();
+    if (section.developer) loadPairing();
   });
 
   async function loadPairing() {
     try {
       address = await coreServerAddress();
+      section.paired = address !== null;
       if (address) await loadInfo();
     } catch (e) {
       toast.error("Kopplung konnte nicht gelesen werden", errorMessage(e));
@@ -70,20 +76,8 @@
   }
 
   function toggleDeveloper(on: boolean) {
-    if (!on && runningMode === "connected") {
-      leaving = true;
-      restartOpen = true;
-      return;
-    }
-    setServerDeveloperSwitch(on);
-    chosenMode = storedConnectionMode();
+    section = switchDeveloper(section, on);
     if (on) loadPairing();
-  }
-
-  function keepRunning() {
-    if (!leaving) return;
-    leaving = false;
-    developer = true;
   }
 
   async function pair(event: SubmitEvent) {
@@ -93,11 +87,18 @@
     if (!linkError && !nameError) {
       busy = true;
       try {
-        info = await pairCoreServer(link, deviceName);
-        infoError = null;
-        address = info.address;
+        const paired = await pairCoreServer(link, deviceName);
+        address = paired.address;
+        section.paired = true;
         link = "";
-        toast.success("Mit dem Zettel Server gekoppelt", info.address);
+        toast.success("Mit dem Zettel Server gekoppelt", paired.address);
+        // Without a name the server did not describe itself yet: ask again, so that error shows as the info error.
+        if (paired.name) {
+          info = paired;
+          infoError = null;
+        } else {
+          await loadInfo();
+        }
         return;
       } catch (e) {
         linkError = errorMessage(e);
@@ -115,10 +116,8 @@
       await unpairCoreServer();
       address = null;
       info = null;
-      chosenMode = "local";
-      setConnectionMode("local");
+      section = unpaired(section);
       toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Geräteverwaltung sperren.");
-      if (runningMode === "connected") restartOpen = true;
     } catch (e) {
       toast.error("Kopplung konnte nicht entfernt werden", errorMessage(e));
     } finally {
@@ -128,8 +127,7 @@
 
   async function restart() {
     try {
-      if (leaving) setServerDeveloperSwitch(false);
-      else setConnectionMode(chosenMode === "connected" ? "connected" : "local");
+      applyRestart(section);
       await relaunchApp();
     } catch (e) {
       toast.error("Zettel konnte nicht neu starten", errorMessage(e));
@@ -143,14 +141,14 @@
   description="Entwicklerfunktion: Die App arbeitet dann mit den Daten eines Zettel Servers statt mit denen auf diesem Rechner. Was Dateien liest oder schreibt (PDF, Belege, Backups, Exporte), geht verbunden noch nicht."
 >
   <CheckField
-    bind:checked={developer}
+    bind:checked={section.developer}
     label="Verbindung zu einem Zettel Server erlauben"
-    hint="Ohne diesen Schalter arbeitet Zettel wie bisher nur mit den Daten auf diesem Rechner."
+    hint="Ohne diesen Schalter arbeitet Zettel wie bisher nur mit den Daten auf diesem Rechner. Ausschalten behält die Kopplung: Sie bleibt bis zum Entkoppeln gespeichert."
     onCheckedChange={toggleDeveloper}
   />
 
-  {#if developer}
-    {#if address}
+  {#if section.developer}
+    {#if section.paired}
       <div class="mt-4 space-y-1 text-sm">
         <p>Gekoppelt mit <code>{address}</code></p>
         {#if info}
@@ -166,7 +164,7 @@
         <Button type="button" variant="outline" disabled={busy} onclick={loadInfo}>Server prüfen</Button>
         <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
       </div>
-    {:else}
+    {:else if canPair(section)}
       <form bind:this={form} class="mt-4 space-y-3" onsubmit={pair} novalidate>
         <Field
           label="Kopplungslink"
@@ -181,29 +179,33 @@
         </Field>
         <Button type="submit" disabled={busy}>{busy ? "Kopple…" : "Koppeln"}</Button>
       </form>
+    {:else}
+      <p class="mt-4 text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
     {/if}
 
     <div class="mt-5 space-y-2">
-      <p class="text-sm font-semibold">Betriebsart</p>
-      <Segmented bind:value={chosenMode} items={MODES} ariaLabel="Betriebsart" />
-      {#if chosenMode === "connected" && !address}
-        <p class="text-[12.5px] text-muted-foreground">Verbunden geht erst nach dem Koppeln.</p>
-      {:else if canRestart}
-        <p class="text-[12.5px] text-muted-foreground">Die Betriebsart wechselt beim Neustart.</p>
-        <Button type="button" variant="outline" onclick={() => (restartOpen = true)}>Neu starten</Button>
+      <Field label="Betriebsart" hint={modeHint}>
+        <Segmented
+          bind:value={() => section.chosenMode, (mode) => (section.chosenMode = mode as ConnectionMode)}
+          items={MODES}
+          ariaLabel="Betriebsart"
+        />
+      </Field>
+      {#if canRestart(section)}
+        <Button type="button" variant="outline" onclick={() => (section = askRestart(section))}>Neu starten</Button>
       {/if}
     </div>
   {/if}
 </FormSection>
 
 <ConfirmDialog
-  bind:open={restartOpen}
+  bind:open={section.restartOpen}
   title="Zettel neu starten?"
-  description={leaving || chosenMode === "local"
+  description={restartTarget(section) === "local"
     ? "Zettel startet neu und arbeitet dann wieder mit den Daten auf diesem Rechner."
     : "Zettel startet neu und arbeitet dann mit den Daten des Zettel Servers."}
   confirmLabel="Neu starten"
   cancelLabel="Abbrechen"
   onConfirm={restart}
-  onCancel={keepRunning}
+  onCancel={() => (section = cancelRestart(section))}
 />
