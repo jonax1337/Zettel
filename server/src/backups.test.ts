@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -74,6 +74,23 @@ describe("restore over the admin API", () => {
     expect(customerNames(join(backups(), "pre-restore-2026-12-07_12-01-00.zip"))).toEqual(["Acme GmbH", "Beta KG"]);
     expect(customerNames(dataFile("zettel.db.bak"))).toEqual(["Acme GmbH", "Beta KG"]);
     expect([state("RESTORE_PENDING"), state(RESTORE_REQUEST)].filter(existsSync)).toEqual([]);
+  });
+
+  it("does not restore when it cannot save the data as they are first", async () => {
+    const made = (await api.admin("POST", "/api/backups")).body.backup.name as string;
+    const elsewhere = dataFile("anderswo.zip");
+    copyFileSync(join(backups(), made), elsewhere);
+    addCustomer("Beta KG");
+    // A file where the backups folder belongs: the safety backup cannot be written.
+    rmSync(backups(), { recursive: true });
+    writeFileSync(backups(), "kein Ordner");
+
+    const refused = await restore(elsewhere);
+
+    expect(refused).toMatchObject({ status: 500, body: { error: { code: "RESTORE_FAILED" } } });
+    expect(customerNames()).toEqual(["Acme GmbH", "Beta KG"]);
+    expect([state("RESTORE_PENDING"), state(RESTORE_REQUEST), state("pending_restore")].filter(existsSync)).toEqual([]);
+    rmSync(backups());
   });
 
   it("refuses a backup it cannot read or open, and changes nothing", async () => {
