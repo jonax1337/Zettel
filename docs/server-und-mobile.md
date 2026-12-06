@@ -1,6 +1,6 @@
 # Zettel Server, Desktop als Client und Mobile-App: Plan
 
-Stand 2026-12-06, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 auf dem Android-Emulator; auf einem iPhone und einem echten Android-Gerät steht er aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Phase 3 läuft: 3.1 #266, 3.2 #270 und #271, 3.3 #272, 3.4 #273, 3.5 #274 und #276, 3.6 #275, 3.7 #277 und #278, 3.8 #279. Phase 4 läuft: 4.1. Geprüft sind beide Phasen in der CI und unter Linux, am 2026-12-05 auch unter Windows (Abschnitt „Windows-Prüfung nach Phase 2“); der Start der Desktop-App unter macOS steht noch aus.
+Stand 2026-12-06, Zielversion 0.30 und folgende (`release/v0.30`). Spikes S1 bis S4 sind gelaufen (Ergebnisse am Ende), S5 auf dem Android-Emulator; auf einem iPhone und einem echten Android-Gerät steht er aus. Phase 1 ist gemergt (#251 bis #253, #255 bis #257). Phase 2 ist gemergt (2.1 #258, 2.2 #259, 2.3 #260). Phase 3 läuft: 3.1 #266, 3.2 #270 und #271, 3.3 #272, 3.4 #273, 3.5 #274 und #276, 3.6 #275, 3.7 #277 und #278, 3.8 #279. Phase 4 läuft: 4.1 #280. Geprüft sind beide Phasen in der CI und unter Linux, am 2026-12-05 auch unter Windows (Abschnitt „Windows-Prüfung nach Phase 2“); der Start der Desktop-App unter macOS steht noch aus.
 
 ## Entschieden
 

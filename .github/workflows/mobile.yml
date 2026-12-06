@@ -126,12 +126,8 @@ jobs:
       - name: Start in the simulator
         run: |
           set -euo pipefail
-          # `tauri ios build` archives; the app comes from the archive or, failing that, its build products.
-          find mobile/src-tauri/gen/apple "$HOME/Library/Developer/Xcode/DerivedData" -name '*.app' -prune 2>/dev/null || true
-          app="$( (find mobile/src-tauri/gen/apple "$HOME/Library/Developer/Xcode/DerivedData" -path '*.xcarchive/Products/Applications/*.app' -prune 2>/dev/null; \
-            find "$HOME/Library/Developer/Xcode/DerivedData" -path '*iphonesimulator/*.app' -prune 2>/dev/null) | head -n1)"
-          echo "App: $app"
-          test -n "$app"
+          # Where `tauri ios build` puts the simulator app.
+          app=mobile/src-tauri/gen/apple/build/arm64-sim/Zettel.app
           ls "$app"
           plutil -p "$app/Info.plist" | grep -E 'CFBundle(Identifier|Executable|ShortVersionString|Version)|MinimumOSVersion|CFBundleSupportedPlatforms' -A1 || true
           # Simulator apps still need a signature; an ad-hoc one does.
