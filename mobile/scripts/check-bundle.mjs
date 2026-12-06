@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Fails when desktop-only code reached the phone app's bundle: the database layer and the desktop plugins
-// call Tauri commands the phone app does not have.
+// Fails when desktop-only code reached the phone app's bundle: the database layer, the host layer
+// (`src/lib/host.ts`, which names its commands in a table) and the desktop plugins call Tauri commands
+// the phone app does not have.
 //
 //   node mobile/scripts/check-bundle.mjs [assets dir]   default: mobile/dist/assets
 
@@ -8,7 +9,15 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const DESKTOP_MARKERS = ["plugin:sql|", "plugin:updater|", "plugin:dialog|", "plugin:process|", "plugin:opener|"];
+const DESKTOP_MARKERS = [
+  "plugin:sql|",
+  "plugin:updater|",
+  "plugin:dialog|",
+  "plugin:process|",
+  "plugin:opener|",
+  "bundle_backup",
+  "generate_invoice",
+];
 
 const assets = process.argv[2] ?? fileURLToPath(new URL("../dist/assets", import.meta.url));
 const scripts = readdirSync(assets).filter((name) => name.endsWith(".js"));
