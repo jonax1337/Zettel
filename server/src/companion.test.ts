@@ -130,6 +130,27 @@ describe("companion mode", () => {
     expect(reply.body.error.message).toContain("Den Server auf das Release der Desktop-App aktualisieren");
   });
 
+  it("keeps no receipt it could not record, so that sending it again leaves one file", async () => {
+    server = await start();
+    const { token } = await client.pairDevice("phone");
+    const opId = randomUUID();
+    const upload = () =>
+      fetch(`http://${LOOPBACK}:${server!.port}/api/v1/receipts?opId=${opId}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "%PDF-1.7 Beleg" });
+    const app = new DatabaseSync(desktop.database);
+    app.exec("BEGIN IMMEDIATE");
+
+    const busy = await upload();
+    app.exec("ROLLBACK");
+    app.close();
+    const inboxAfterBusy = readdirSync(join(desktop.documents, "Eingang"));
+    const again = await upload();
+
+    expect(busy.status).toBe(503);
+    expect(inboxAfterBusy).toEqual([]);
+    expect(again.status).toBe(200);
+    expect(readdirSync(join(desktop.documents, "Eingang"))).toHaveLength(1);
+  });
+
   it("answers 503 with Retry-After when the desktop app holds the file longer than the server waits", async () => {
     server = await start();
     const { token } = await client.pairDevice("phone");

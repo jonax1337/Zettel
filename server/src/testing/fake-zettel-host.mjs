@@ -5,12 +5,13 @@
 // migrate applies the app's migration files (src/lib/db/migrations) and prints zettel-host's report line;
 // "stale" leaves out the newest one, "fail" fails as zettel-host does (message on stderr, exit 1).
 // serve answers get_documents_root, list_inbox (the files directly in <documents>/Eingang) and
-// add_to_inbox (copies under a free name; without zettel-host's check of extensions), exits on
+// add_to_inbox (copies under a free name; without zettel-host's check of extensions) and
+// remove_inbox_file (without zettel-host's check that the file lies in the folder), exits on
 // "exit_now", and reports any other command as unknown.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -67,6 +68,7 @@ const ANSWERS = {
   get_documents_root: (documents) => documents,
   list_inbox: listInbox,
   add_to_inbox: addToInbox,
+  remove_inbox_file: (_documents, { path }) => rmSync(path) ?? null,
 };
 
 function serve(documents) {
