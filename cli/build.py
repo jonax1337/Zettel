@@ -30,10 +30,28 @@ def pyinstaller_args() -> list[str]:
     ]
 
 
+def check_modules_outside_executable(exe: Path) -> None:
+    """Fail the build when the executable carries the Python modules (see pyinstaller_args)."""
+    # Imported here: PyInstaller is installed where the bundle is built, not for the tests.
+    from PyInstaller.archive.readers import CArchiveReader
+
+    archive = CArchiveReader(str(exe))
+    if "PYZ.pyz" not in archive.toc:
+        return
+    modules = archive.open_embedded_archive("PYZ.pyz").toc
+    if modules:
+        raise SystemExit(
+            f"{exe} carries {len(modules)} Python modules inside the executable; "
+            "every import would reopen it. Build with --debug noarchive."
+        )
+
+
 def main() -> None:
     for d in (ROOT / "dist", ROOT / "build"):
         shutil.rmtree(d, ignore_errors=True)
     subprocess.run(pyinstaller_args(), check=True)
+    exe_name = "zettel-cli.exe" if sys.platform == "win32" else "zettel-cli"
+    check_modules_outside_executable(ROOT / "dist" / "zettel-cli" / exe_name)
 
 
 if __name__ == "__main__":
