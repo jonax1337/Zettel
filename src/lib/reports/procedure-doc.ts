@@ -538,6 +538,7 @@ function restoreSection(): string[] {
     "### 4.3 Wiederherstellung",
     "",
     "- **Vollständige Wiederherstellung**: ersetzt die gesamte Datenbank samt Änderungsprotokoll, Siegelkette und Einstellungen sowie die Belege durch den Stand des Backups und wird beim nächsten Programmstart angewendet. Alles, was nach dem Backup entstanden ist, geht verloren.",
+    "- Danach zeigen die Dateipfade der Belege und des Logos auf die wiederhergestellten Dateien im Dokumente-Ordner. Jede so umgestellte Zeile steht als Änderung ihres Dateipfads im Änderungsprotokoll; die Siegel berührt das nicht, der Dateipfad ist nicht versiegelt.",
     "- Ein Sicherheits-Backup legt die vollständige Wiederherstellung nicht an: Die bisherige Datenbank bleibt als " + code("zettel.db.bak") + " im App-Datenverzeichnis liegen und wird bei der nächsten vollständigen Wiederherstellung überschrieben.",
     "- Die Nummernzähler stehen danach auf dem Stand des Backups; nach dem Backup vergebene Nummern können erneut vergeben werden. " + placeholder("Vorgehen, wenn nach dem Backup Belege entstanden sind: Zähler anpassen, Belege prüfen"),
     "- Rechnungen, Ausgaben, Bankumsätze, Meldungen und Einstellungen lassen sich nur vollständig wiederherstellen: Sie gehen gemeinsam in die Zahlen vergangener Zeiträume und abgegebener Meldungen ein und verweisen teils ohne Fremdschlüssel aufeinander (z. B. Zahlung und Kontoumsatz).",
