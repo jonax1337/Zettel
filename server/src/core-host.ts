@@ -20,11 +20,25 @@ export const HOST_PATH_ARGS: ReadonlySet<string> = new Set(["archived", "files",
 export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
 export const HOST_NAME_ARGS: ReadonlySet<string> = new Set(["filename"]);
+/** Arguments without a path or file name. */
+export const HOST_VALUE_ARGS: ReadonlySet<string> = new Set(["currency", "dbSchemaVersion", "form", "format", "id", "invoiceCount", "kind", "password", "sections", "text", "texts", "vendorSlug", "year"]);
+/** The document a sidecar command renders. It holds paths of its own, checked by `checkedDocument`. */
+export const HOST_DOCUMENT_ARGS: ReadonlySet<string> = new Set(["payload"]);
+
+/** Sidecar commands that write the file their document names as `outputPath`. */
+export const HOST_WRITING_DOCUMENT_COMMANDS: ReadonlySet<string> = new Set(["generate_invoice", "generate_offer", "generate_reminder", "generate_xrechnung"]);
 /**
- * Arguments without a path or file name. `payload` of the sidecar commands does hold paths (the
- * output file, the logo); zettel-host does not offer those commands yet, and 5.4 checks them here.
+ * Sidecar commands that take a document and write nothing to a path of the caller: a preview goes
+ * to a file `zettel-host` chooses, the sheet to none. Their `outputPath` is left out.
  */
-export const HOST_VALUE_ARGS: ReadonlySet<string> = new Set(["currency", "dbSchemaVersion", "form", "format", "id", "invoiceCount", "kind", "password", "payload", "sections", "text", "texts", "vendorSlug", "year"]);
+export const HOST_READING_DOCUMENT_COMMANDS: ReadonlySet<string> = new Set(["generate_pdf_preview", "render_document_html"]);
+/** The fields of a document that name a file; any other field whose name ends in a path-like word is refused. */
+const DOCUMENT_OUTPUT_PATH = "outputPath";
+const DOCUMENT_LOGO_PATH = "company.logoPath";
+const PATH_LIKE_WORDS: ReadonlySet<string> = new Set(["path", "file", "filename", "dir", "directory", "folder", "uri", "url", "href", "src"]);
+
+/** Whether the last word of a field name (`logoPath`, `xml_file`; not `profile`) says path, file, folder or address. */
+export const isPathLikeField = (name: string): boolean => PATH_LIKE_WORDS.has(name.split(/(?=[A-Z])|_/).pop()!.toLowerCase());
 
 /** The folders of the server that host paths may lie in. */
 export type HostFolders = { documents: string; uploads: string; cache: string };
@@ -111,7 +125,7 @@ const isBareName = (name: string) => name !== "." && name !== ".." && /^[^\\/:]+
 /** The message for an argument a caller may not pass; null when it is fine. */
 export function refusedArgument(name: string, value: unknown, roots: Root[]): string | null {
   // An optional path is never refused; `checkedPayload` leaves it out when it lies outside.
-  if (HOST_VALUE_ARGS.has(name) || HOST_OPTIONAL_PATH_ARGS.has(name) || value === null || value === undefined) return null;
+  if (HOST_VALUE_ARGS.has(name) || HOST_DOCUMENT_ARGS.has(name) || HOST_OPTIONAL_PATH_ARGS.has(name) || value === null || value === undefined) return null;
   if (HOST_PATH_ARGS.has(name)) {
     const paths = Array.isArray(value) ? value : [value];
     const outside = paths.find((path) => typeof path !== "string" || !isInside(path, roots));
@@ -131,6 +145,68 @@ export function checkedPayload(payload: Record<string, unknown>, roots: Root[]):
   return Object.fromEntries(Object.entries(payload).map(([name, value]) => [name, optional(name, value) ? null : value]));
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Dotted names of the fields below `value` that are named like a path. */
+function pathLikeFields(value: unknown, parent = ""): string[] {
+  if (Array.isArray(value)) return value.flatMap((item) => pathLikeFields(item, parent));
+  if (!isRecord(value)) return [];
+  return Object.entries(value).flatMap(([name, child]) => {
+    const dotted = parent ? `${parent}.${name}` : name;
+    return [...(isPathLikeField(name) ? [dotted] : []), ...pathLikeFields(child, dotted)];
+  });
+}
+
+/**
+ * The document of a sidecar command (`payload`) as the sidecar may read it. The sidecar writes the PDF
+ * or XML to `outputPath` and reads the logo from `company.logoPath`, so:
+ * - `outputPath` of a writing command must lie inside the data set, else the call is refused; of a
+ *   command that writes nowhere of the caller's choosing it is left out;
+ * - a logo outside the data set is left out, as the sidecar leaves out a logo it cannot read: the
+ *   PDF comes without it (the path stored in the settings may be a path of another machine);
+ * - any other field named like a path is refused, so a field the sidecar learns to read later does
+ *   not pass unchecked (`core-host.test.ts` reads the sidecar's sources for such names).
+ */
+export function checkedDocument(command: string, document: unknown, roots: Root[]): Record<string, unknown> {
+  if (!isRecord(document)) throw new Error(`Die Nutzdaten von ${command} müssen ein Objekt sein.`);
+  const known = new Set([DOCUMENT_OUTPUT_PATH, DOCUMENT_LOGO_PATH]);
+  const stray = pathLikeFields(document).find((field) => !known.has(field));
+  if (stray !== undefined) throw new Error(`Unbekanntes Pfadfeld in den Nutzdaten von ${command}: ${stray}`);
+
+  const { [DOCUMENT_OUTPUT_PATH]: outputPath, ...rest } = document;
+  if (HOST_WRITING_DOCUMENT_COMMANDS.has(command)) {
+    if (typeof outputPath !== "string" || !isInside(outputPath, roots)) {
+      throw new Error(`Der Pfad ${String(outputPath)} liegt nicht im Datenbestand des Servers.`);
+    }
+    rest[DOCUMENT_OUTPUT_PATH] = outputPath;
+  } else if (!HOST_READING_DOCUMENT_COMMANDS.has(command)) {
+    throw new Error(`${command} ist kein Befehl mit Dokument-Nutzdaten.`);
+  }
+  const { company } = rest;
+  if (isRecord(company)) {
+    const logo = company.logoPath;
+    rest.company = { ...company, logoPath: typeof logo === "string" && isInside(logo, roots) ? logo : null };
+  }
+  return rest;
+}
+
+/**
+ * The arguments of a host command as `zettel-host` may get them: optional paths left out when they
+ * lie outside, every argument classified and checked, the document of a sidecar command cleaned.
+ * Throws the refusal's message.
+ */
+export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[]): Record<string, unknown> {
+  const payload = checkedPayload(args, roots);
+  for (const [name, value] of Object.entries(payload)) {
+    const refused = refusedArgument(name, value, roots);
+    if (refused) throw new Error(refused);
+  }
+  for (const name of HOST_DOCUMENT_ARGS) {
+    if (name in payload) payload[name] = checkedDocument(command, payload[name], roots);
+  }
+  return payload;
+}
+
 /** The roots of a test, as `useHostProcess` builds them. */
 export const rootsOf = (...paths: string[]): Root[] => paths.map(root);
 
@@ -138,12 +214,11 @@ export const host: typeof desktopHost = {
   call(command, ...args) {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
     const roots = remoteCall.getStore() ? connected.remote : connected.own;
-    const payload = checkedPayload((args[0] ?? {}) as Record<string, unknown>, roots);
-    for (const [name, value] of Object.entries(payload)) {
-      const refused = refusedArgument(name, value, roots);
-      if (refused) return Promise.reject(new Error(refused));
+    try {
+      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots)) as never;
+    } catch (refusal) {
+      return Promise.reject(refusal);
     }
-    return connected.process.call(command, payload) as never;
   },
 };
 
