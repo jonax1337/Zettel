@@ -30,10 +30,13 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x86_64
+            sidecar_binary: zettel-sidecar.exe
           - os: macos-15
             platform: macos-arm64
+            sidecar_binary: zettel-sidecar
           - os: ubuntu-22.04
             platform: linux-x86_64
+            sidecar_binary: zettel-sidecar
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -105,6 +108,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller==6.22.3
           python build.py
+
+      # Real invoices through zettel-host, compared with the frozen sidecar that was just built. Those
+      # tests skip where no sidecar can run, so the requirement flag makes a skip a failure here. The
+      # comparison reads the PDFs with pypdf from the python on the PATH, which has the requirements.
+      - name: Test zettel-host against the frozen sidecar
+        working-directory: src-tauri
+        env:
+          ZETTEL_SIDECAR: ${{ github.workspace }}/sidecar/dist/zettel-sidecar/${{ matrix.sidecar_binary }}
+          ZETTEL_REQUIRE_SIDECAR: '1'
+        run: cargo test -p zettel-host --locked sidecar_tests
 
       - name: Package
         shell: bash
