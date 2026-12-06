@@ -158,33 +158,58 @@ describe("inbox calls", () => {
   });
 });
 
-describe("closing the server", () => {
-  it("answers a waiting poll instead of waiting for it", async () => {
-    const dataDir = join(mkdtempSync(join(tmpdir(), "zettel-events-")), "daten");
-    const server = await startServer({
-      dataDir,
-      port: 0,
-      adminPort: 0,
-      transport: { kind: "proxy" },
-      publicUrl: "https://zettel.example.test",
-      zettelHost: fakeZettelHost(),
-      log: () => {},
-      changeHoldMs: 60_000,
+/** A server that holds a poll for a minute, so a test sees what happens while one waits. */
+async function withLongHold(test: (close: () => Promise<void>, client: ReturnType<typeof apiClient>) => Promise<void>) {
+  const dataDir = join(mkdtempSync(join(tmpdir(), "zettel-events-")), "daten");
+  const server = await startServer({
+    dataDir,
+    port: 0,
+    adminPort: 0,
+    transport: { kind: "proxy" },
+    publicUrl: "https://zettel.example.test",
+    zettelHost: fakeZettelHost(),
+    log: () => {},
+    changeHoldMs: 60_000,
+  });
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= server.close());
+  try {
+    await test(close, apiClient(() => server, () => join(dataDir, "state")));
+  } finally {
+    await close();
+    rmSync(join(dataDir, ".."), { recursive: true, force: true });
+  }
+}
+
+describe("a waiting poll", () => {
+  it("does not hold up the core calls of the same desktop app", async () => {
+    await withLongHold(async (_close, client) => {
+      const { token } = await client.pairDevice("desktop");
+      const { cursor } = (await client.call("GET", "/api/core/events", { token })).body;
+      let answered = false;
+      void client.call("GET", `/api/core/events?after=${cursor}`, { token }).then(() => (answered = true));
+      await sleep(200);
+
+      const body = { version, calls: [{ module: "db/reminders", name: "countOverdueInvoices", args: encode([]) }] };
+      const reply = await client.call("POST", "/api/core/calls", { token, body });
+
+      expect(reply.status).toBe(200);
+      expect(answered).toBe(false);
     });
-    try {
-      const client = apiClient(() => server, () => join(dataDir, "state"));
+  });
+
+  it("is answered when the server closes, instead of waiting for it", async () => {
+    await withLongHold(async (close, client) => {
       const { token } = await client.pairDevice("desktop");
       const { cursor } = (await client.call("GET", "/api/core/events", { token })).body;
       const poll = client.call("GET", `/api/core/events?after=${cursor}`, { token });
       await sleep(200);
 
       const started = Date.now();
-      await server.close();
+      await close();
 
       expect((await poll).body.topics).toEqual([]);
       expect(Date.now() - started).toBeLessThan(10_000);
-    } finally {
-      rmSync(join(dataDir, ".."), { recursive: true, force: true });
-    }
+    });
   });
 });
