@@ -30,7 +30,8 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::files::{
-    pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR, TRANSACTION_DOCUMENTS_DIR,
+    first_free_path, pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR,
+    TRANSACTION_DOCUMENTS_DIR,
 };
 use crate::tenants;
 use crate::{crypto, Context, Documents};
@@ -240,7 +241,7 @@ pub fn auto_backup_target(ctx: &Context, filename: &str) -> Result<String, Strin
     let preferred = ctx.documents_root().map(|d| d.join(BACKUPS_DIR));
     let unavailable = match preferred {
         Ok(dir) => match fs::create_dir_all(&dir) {
-            Ok(()) => return Ok(path_string(&dir.join(filename))),
+            Ok(()) => return Ok(path_string(&backup_path_in(&dir, filename))),
             Err(e) => format!("{}: {e}", dir.display()),
         },
         Err(e) => e,
@@ -253,7 +254,30 @@ pub fn auto_backup_target(ctx: &Context, filename: &str) -> Result<String, Strin
     }
     let fallback = ctx.data_dir.join(BACKUPS_DIR);
     fs::create_dir_all(&fallback).map_err(|e| e.to_string())?;
-    Ok(path_string(&fallback.join(filename)))
+    Ok(path_string(&backup_path_in(&fallback, filename)))
+}
+
+/// The weekday slots of the automatic backup (`src/lib/utils/auto-backup.ts`): each replaces last week's.
+const WEEKDAY_BACKUPS: [&str; 7] = [
+    "auto-sun.zip",
+    "auto-mon.zip",
+    "auto-tue.zip",
+    "auto-wed.zip",
+    "auto-thu.zip",
+    "auto-fri.zip",
+    "auto-sat.zip",
+];
+
+/// Where a backup named `filename` goes in `dir`. A weekday slot is replaced; any other name is a
+/// backup of its own (before a restore, before a wipe, by hand), and two of them in the same second
+/// both stay: the second gets a counter (`pre-restore-…-2.zip`).
+fn backup_path_in(dir: &Path, filename: &str) -> PathBuf {
+    match filename.rsplit_once('.') {
+        Some((stem, extension)) if !WEEKDAY_BACKUPS.contains(&filename) => {
+            first_free_path(dir, stem, extension)
+        }
+        _ => dir.join(filename),
+    }
 }
 
 /// The frontend issues `VACUUM INTO ?` against the live SQLite connection to

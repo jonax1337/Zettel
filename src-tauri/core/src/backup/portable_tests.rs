@@ -526,3 +526,22 @@ fn the_desktop_app_falls_back_to_its_data_folder_when_its_backups_folder_cannot_
         desktop.ctx.data_dir.join(BACKUPS_DIR).join("pre-wipe.zip")
     );
 }
+
+#[test]
+fn a_backup_of_its_own_never_replaces_one_of_the_same_name_but_a_weekday_slot_does() {
+    let dir = TempDir::new("portable-backup-names");
+    let server = Machine::server(dir.path());
+    for name in ["pre-restore-2026-12-07_12-00-00.zip", "auto-mon.zip"] {
+        write_file(&server.document(&[BACKUPS_DIR, name]), b"vorhanden");
+    }
+    let target = |name| PathBuf::from(auto_backup_target(&server.ctx, name).unwrap());
+
+    assert_eq!(
+        target("pre-restore-2026-12-07_12-00-00.zip"),
+        server.document(&[BACKUPS_DIR, "pre-restore-2026-12-07_12-00-00-2.zip"])
+    );
+    assert_eq!(
+        target("auto-mon.zip"),
+        server.document(&[BACKUPS_DIR, "auto-mon.zip"])
+    );
+}
