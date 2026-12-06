@@ -176,10 +176,12 @@ function pathLikeFields(value: unknown, parent = ""): string[] {
  *   PDF comes without it (the path stored in the settings may be a path of another machine);
  * - `company` must be an object: the sidecar copies it into a dict, and a list of pairs would carry a
  *   `logoPath` that this check never saw;
+ * - neither names a file in `uploads` (what a desktop app uploaded, when given): an output there is
+ *   refused, a logo there is left out, since the logo is moved to `documents/Logo` on upload;
  * - any other field named like a path is refused, so a field the sidecar learns to read later does
  *   not pass unchecked (`core-host.test.ts` reads the sidecar's sources for such names).
  */
-export function checkedDocument(command: string, document: unknown, roots: Root[]): Record<string, unknown> {
+export function checkedDocument(command: string, document: unknown, roots: Root[], uploads: Root | null = null): Record<string, unknown> {
   if (!isRecord(document)) throw new Error(`Die Nutzdaten von ${command} müssen ein Objekt sein.`);
   const known = new Set([DOCUMENT_OUTPUT_PATH, DOCUMENT_LOGO_PATH]);
   const stray = pathLikeFields(document).find((field) => !known.has(field));
@@ -187,7 +189,7 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
 
   const { [DOCUMENT_OUTPUT_PATH]: outputPath, ...rest } = document;
   if (HOST_WRITING_DOCUMENT_COMMANDS.has(command)) {
-    if (typeof outputPath !== "string" || !isInside(outputPath, roots)) {
+    if (typeof outputPath !== "string" || !isInside(outputPath, roots) || (uploads && isAtOrBelow(outputPath, [uploads]))) {
       throw new Error(`Der Pfad ${String(outputPath)} liegt nicht im Datenbestand des Servers.`);
     }
     rest[DOCUMENT_OUTPUT_PATH] = outputPath;
@@ -198,7 +200,7 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
   if ("company" in rest && !isRecord(company)) throw new Error(`Die Firmendaten in den Nutzdaten von ${command} müssen ein Objekt sein.`);
   if (isRecord(company)) {
     const logo = company.logoPath;
-    rest.company = { ...company, logoPath: typeof logo === "string" && isInside(logo, roots) ? logo : null };
+    rest.company = { ...company, logoPath: typeof logo === "string" && isInside(logo, roots) && !(uploads && isAtOrBelow(logo, [uploads])) ? logo : null };
   }
   return rest;
 }
@@ -249,7 +251,7 @@ export function checkedArguments(command: string, args: Record<string, unknown>,
     if (refused) throw new Error(refused);
   }
   for (const name of HOST_DOCUMENT_ARGS) {
-    if (name in payload) payload[name] = checkedDocument(command, payload[name], roots);
+    if (name in payload) payload[name] = checkedDocument(command, payload[name], roots, uploads);
   }
   return payload;
 }

@@ -411,6 +411,19 @@ describe("host.call on the server", () => {
       ]);
     });
 
+    it("is not the output of a document, and not its logo: the logo goes to documents/Logo on upload", async () => {
+      const output = join(documents, "Rechnungen", "RE-1.pdf");
+
+      await expect(host.call("generate_invoice", { payload: documentOf(uploaded("RE-1.pdf")) })).rejects.toThrow(/nicht im Datenbestand/);
+      await host.call("generate_invoice", { payload: documentOf(output, uploaded("logo.png")) });
+      await host.call("render_document_html", { payload: documentOf("", uploaded("logo.png")) });
+
+      expect(forwarded.mock.calls).toEqual([
+        ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }],
+        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }],
+      ]);
+    });
+
     it("leaves the rest of the cache to the commands that use it", async () => {
       await host.call("list_pdf_versions", { path: join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf") });
 
