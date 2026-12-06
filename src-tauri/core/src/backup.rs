@@ -2639,6 +2639,20 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_placement_without_a_live_db_puts_the_previous_one_back() {
+        let dir = TempDir::new("place-db-only-bak-failure");
+        let live = dir.path().join("zettel.db");
+        let backup = live.with_extension("db.bak");
+        fs::write(&backup, b"previous").unwrap();
+
+        let result = place_restored_db(&dir.path().join("missing.db"), &live);
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(&live).unwrap(), b"previous");
+        assert!(!backup.exists());
+    }
+
+    #[test]
     fn a_restored_sqlite_db_reads_its_own_data_not_the_previous_wal() {
         let dir = TempDir::new("place-db-sqlite");
         let original = dir.path().join("original.db");
