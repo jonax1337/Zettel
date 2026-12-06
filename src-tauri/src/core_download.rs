@@ -34,9 +34,10 @@ const MAX_NAME_CHARS: usize = 120;
 const DOWNLOAD_EXTENSIONS: &[&str] = &[
     "pdf", "xml", "zip", "png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "webp",
 ];
-/// What the system opens for a file from the server: documents and pictures.
+/// What the system opens: a PDF and the pictures. Not XML (a browser renders XHTML or SVG as active
+/// content) and not a ZIP; those are shown in the folder instead.
 const OPENABLE_EXTENSIONS: &[&str] = &[
-    "pdf", "xml", "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "heic", "csv", "txt",
+    "pdf", "png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "webp",
 ];
 /// The name of a file that is saved at a path of the user's: whatever the server called it does not matter.
 const SAVED_FILE_NAME: &str = "download";
@@ -45,8 +46,6 @@ const WINDOWS_DEVICE_NAMES: &[&str] = &[
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-const NOT_OPENABLE: &str =
-    "Diese Dateiart wird nicht geöffnet. Sie lässt sich über „Speichern unter“ ablegen.";
 const TOO_LARGE: &str = "Die Datei ist zu groß, um sie vom Zettel Server zu laden.";
 const INCOMPLETE: &str = "Die Datei kam nicht vollständig vom Zettel Server an.";
 
@@ -104,7 +103,8 @@ pub async fn download_server_preview(
     Ok(into_text(target))
 }
 
-/// Downloads a file and opens it with the system's program for it.
+/// Downloads a file and opens it with the system's program for it; a kind that is not safe to open
+/// (XML, ZIP) is shown in the file manager instead.
 #[tauri::command]
 pub async fn open_server_file(
     app: AppHandle,
@@ -112,13 +112,17 @@ pub async fn open_server_file(
     path: String,
 ) -> Result<(), String> {
     let name = cache_name(&path)?;
-    if !is_openable(&name) {
-        return Err(NOT_OPENABLE.to_owned());
-    }
+    let openable = is_openable(&name);
     let file = fetch(&app, &server, &path, &name).await?;
-    app.opener()
-        .open_path(file.to_string_lossy(), None::<&str>)
-        .map_err(|e| e.to_string())
+    if openable {
+        app.opener()
+            .open_path(file.to_string_lossy(), None::<&str>)
+            .map_err(|e| e.to_string())
+    } else {
+        app.opener()
+            .reveal_item_in_dir(&file)
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// Downloads a file and shows it in the file manager.
@@ -477,14 +481,17 @@ mod tests {
         for name in [
             "a.pdf",
             "A.PDF",
-            "x.xml",
             "foto.JPG",
             "beleg.png",
-            "liste.csv",
+            "beleg.heif",
         ] {
             assert!(is_openable(name), "{name}");
         }
         for name in [
+            "x.xml",
+            "liste.csv",
+            "notiz.txt",
+            "a.gif",
             "a.exe",
             "a.bat",
             "a.lnk",
