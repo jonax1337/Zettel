@@ -111,8 +111,8 @@ describe("pairing", () => {
     expect((await call("POST", "/api/v1/pair", { body: { code: inTime, deviceName: "Pünktlich" } })).status).toBe(201);
   });
 
-  it("gives the device the role of its code, which meta then reports with name and version", async () => {
-    const { token } = await pairDevice("phone");
+  it("gives the device the role of its code, which meta then reports with name, version and its own id", async () => {
+    const { token, id } = await pairDevice("phone");
 
     const meta = await call("GET", "/api/v1/meta", { token });
 
@@ -122,6 +122,7 @@ describe("pairing", () => {
       version,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       role: "phone",
+      deviceId: id,
     });
     expect((await call("GET", "/api/v1/meta")).body).toEqual({ apiVersions: [1] });
   });
