@@ -1,8 +1,8 @@
 name: Server
 
 # The Zettel Server as release artifacts (plan 3.7): per system one archive with the server as a single
-# executable, zettel-host and the frozen Python sidecar (plan 5.4), and the container image as a
-# docker-save archive. build.yml calls this
+# executable, zettel-host, the frozen Python sidecar (plan 5.4) and the KoSIT validator with the JRE that
+# runs it (plan 5.5), and the container image as a docker-save archive. build.yml calls this
 # for tags and puts the files into the draft release; server-image.yml pushes the image only once the
 # release is published. Pull requests that touch the server or zettel-host build them as a check.
 on:
@@ -15,6 +15,8 @@ on:
       - 'src-tauri/core/**'
       - 'src-tauri/host/**'
       - 'sidecar/**'
+      - 'tools/download-validator.sh'
+      - 'tools/build-jre.sh'
       - 'pnpm-lock.yaml'
       - '.github/workflows/server.yml'
 
@@ -79,6 +81,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      # jlink for the JRE of the validator; the same distribution as build.yml.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - uses: pnpm/action-setup@v6
         with:
           version: 9
@@ -109,24 +117,37 @@ jobs:
           pip install -r requirements.txt pyinstaller==6.22.3
           python build.py
 
-      # Real invoices through zettel-host, compared with the frozen sidecar that was just built. Those
-      # tests skip where no sidecar can run, so the requirement flag makes a skip a failure here. The
-      # comparison reads the PDFs with pypdf from the python on the PATH, which has the requirements.
-      - name: Test zettel-host against the frozen sidecar
+      # The same scripts as the installer's (build.yml): the validator with its XRechnung scenarios, and
+      # the jlink-minimized JRE that runs it.
+      - name: Download KoSIT validator
+        shell: bash
+        run: tools/download-validator.sh
+
+      - name: Build jlink-minimized JRE
+        shell: bash
+        run: tools/build-jre.sh
+
+      # Real invoices through zettel-host, compared with the frozen sidecar that was just built, and the
+      # validator on the real KoSIT validator. Those tests skip where nothing can run them, so the
+      # requirement flags make a skip a failure here. The comparison reads the PDFs with pypdf from the
+      # python on the PATH, which has the requirements.
+      - name: Test zettel-host against the frozen sidecar and the validator
         working-directory: src-tauri
         env:
           ZETTEL_SIDECAR: ${{ github.workspace }}/sidecar/dist/zettel-sidecar/${{ matrix.sidecar_binary }}
           ZETTEL_REQUIRE_SIDECAR: '1'
-        run: cargo test -p zettel-host --locked sidecar_tests
+          ZETTEL_REQUIRE_VALIDATOR: '1'
+        run: cargo test -p zettel-host --locked -- sidecar_tests validator_tests
 
       - name: Package
         shell: bash
         run: |
           ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
-          node server/scripts/package.mjs --zettel-host "src-tauri/target/release/zettel-host$ext" --sidecar sidecar/dist/zettel-sidecar --out "$RUNNER_TEMP/server"
+          node server/scripts/package.mjs --zettel-host "src-tauri/target/release/zettel-host$ext" --sidecar sidecar/dist/zettel-sidecar --validator tools/kosit-validator --jre tools/jre --out "$RUNNER_TEMP/server"
 
       # The unpacked archive, as a user gets it, with no Node on the PATH; it also creates an invoice
-      # with the sidecar in the archive (server/scripts/smoke-invoice.mjs).
+      # with the sidecar in the archive, checks an XRechnung with the validator and JRE in it (no java on
+      # the PATH of zettel-host) and packs a Jahresarchiv (server/scripts/smoke-host.mjs).
       - name: Smoke test
         shell: bash
         run: |
@@ -173,7 +194,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # Starts, answers over TLS without a token, pairs through docker exec, creates an invoice with
-      # the sidecar in the image (a PDF/A-3 with its XML, read back) and stops on SIGTERM.
+      # the sidecar in the image (a PDF/A-3 with its XML, read back), checks an XRechnung (the image has
+      # no Java but the bundled JRE), packs a Jahresarchiv and stops on SIGTERM.
       - name: Smoke test
         env:
           VERSION: ${{ steps.build.outputs.version }}
@@ -186,9 +208,9 @@ jobs:
           docker logs zettel-smoke
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18420/api/v1/overview)" = 401
           docker exec zettel-smoke zettel-server pair --data /data | grep -E "Code {11}[A-Z0-9]{4,}"
-          node server/scripts/smoke-invoice.mjs request /data/documents/Rechnungen/RE-SMOKE.pdf \
+          node server/scripts/smoke-host.mjs request /data/documents/Rechnungen/RE-SMOKE.pdf \
             | docker exec -i zettel-smoke zettel-host serve --data /data \
-            | node server/scripts/smoke-invoice.mjs verify
+            | node server/scripts/smoke-host.mjs verify
           docker stop -t 10 zettel-smoke
           test "$(docker inspect -f '{{.State.ExitCode}}' zettel-smoke)" = 0
 

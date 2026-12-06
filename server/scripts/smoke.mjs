@@ -1,13 +1,14 @@
 // node server/scripts/smoke.mjs <zettel-server executable>
 // Starts the packaged server (zettel-host next to it) on a fresh data directory and checks that it
 // answers over TLS, pairs through its admin listener and ends on request; then lets its zettel-host,
-// with the sidecar that ships beside it, create an invoice (smoke-invoice.mjs).
+// with the sidecar, the validator and the JRE that ship beside it, create an invoice, check an XRechnung
+// and pack a Jahresarchiv (smoke-host.mjs).
 import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { invoiceProblems, invoiceRequests } from "./smoke-invoice.mjs";
+import { SMOKE_REQUEST_COUNT, smokeProblems, smokeRequests } from "./smoke-host.mjs";
 
 const executable = resolve(process.argv[2]);
 const data = join(mkdtempSync(join(tmpdir(), "zettel-smoke-")), "daten");
@@ -48,13 +49,18 @@ if (status !== 401) fail(`GET /api/v1/overview ohne Token: ${status}, erwartet 4
 const pairing = execFileSync(executable, ["pair", "--data", data], { encoding: "utf8" });
 if (!/Code {11}[A-Z0-9]{4,}/.test(pairing)) fail(`pair gibt keinen Code aus:\n${pairing}`);
 
-// An invoice from the zettel-host next to the server, on the data directory the server prepared; the
-// frozen sidecar renders it (the first start of a PyInstaller bundle can take a while).
+// An invoice, an XRechnung check and a Jahresarchiv from the zettel-host next to the server, on the data
+// directory the server prepared; the frozen sidecar renders (the first start of a PyInstaller bundle can
+// take a while) and the validator runs on the JRE beside it. A java on the PATH would also pass the
+// check, so the host gets a PATH without one: a missing jre/ in the archive fails the test.
 const zettelHost = join(dirname(executable), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
 const pdfPath = join(data, "documents", "Rechnungen", "RE-SMOKE.pdf");
-const rendered = spawnSync(zettelHost, ["serve", "--data", data], { input: invoiceRequests(pdfPath).join("\n") + "\n", encoding: "utf8", timeout: 300_000 });
+const emptyPath = join(data, "..", "leer");
+mkdirSync(emptyPath);
+const withoutJava = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH")), PATH: emptyPath };
+const rendered = spawnSync(zettelHost, ["serve", "--data", data], { input: smokeRequests(pdfPath).join("\n") + "\n", encoding: "utf8", timeout: 300_000, env: withoutJava });
 const answers = (rendered.stdout ?? "").split("\n").filter((line) => line.trim());
-const problems = answers.length === 2 ? invoiceProblems(answers) : [`zettel-host antwortet ${answers.length} Mal statt 2 (Code ${rendered.status}):\n${rendered.stderr}`];
+const problems = answers.length === SMOKE_REQUEST_COUNT ? smokeProblems(answers) : [`zettel-host antwortet ${answers.length} Mal statt ${SMOKE_REQUEST_COUNT} (Code ${rendered.status}):\n${rendered.stderr}`];
 if (!existsSync(pdfPath) || !readFileSync(pdfPath).subarray(0, 5).equals(Buffer.from("%PDF-"))) problems.push(`${pdfPath} ist kein PDF.`);
 for (const problem of problems) fail(problem);
 
@@ -62,4 +68,4 @@ server.kill("SIGTERM");
 await new Promise((done) => server.once("exit", done));
 rmSync(join(data, ".."), { recursive: true, force: true });
 console.log(output.trim());
-if (!process.exitCode) console.log(`Rauchtest bestanden (Port ${ready}, ohne Token ${status}, Kopplungscode ausgegeben, Rechnung mit E-Rechnung erzeugt).`);
+if (!process.exitCode) console.log(`Rauchtest bestanden (Port ${ready}, ohne Token ${status}, Kopplungscode ausgegeben, Rechnung mit E-Rechnung erzeugt, XRechnung geprüft, Jahresarchiv gepackt).`);
