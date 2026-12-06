@@ -402,6 +402,16 @@ describe("host.call on the server", () => {
       expect(forwarded).not.toHaveBeenCalled();
     });
 
+    it("is not reached in a spelling Windows shortens either", async (context) => {
+      if (process.platform !== "win32") context.skip();
+      // Win32 drops the trailing dot, so zettel-host opens Backups\… where Node finds nothing.
+      const dotted = join(documents, "Backups.", "pre-restore-2026-12-07_12-00-00.zip");
+
+      await expect(asRemoteCall(bundleTo(dotted))).rejects.toThrow();
+      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: dotted, previous: null }))).rejects.toThrow();
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
     it("is itself no target of a device", async () => {
       await expect(asRemoteCall(bundleTo(backups()))).rejects.toThrow(/nur neue Backups anlegen/);
       await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: backups(), previous: null }))).rejects.toThrow(/nur neue Backups anlegen/);
