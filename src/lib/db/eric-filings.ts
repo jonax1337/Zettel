@@ -27,12 +27,19 @@ const TABLES = { vat: "vat_filings", annual: "annual_filings", zm: "zm_filings" 
  * its transfer ticket is recorded already (by an earlier try whose answer got lost, or by hand). Every filing after
  * the first of a period counts as a correction, so recording a send twice would file a correction nobody sent.
  * The check comes before the protocol is copied, so a repeated call copies nothing; the insert checks the ticket again
- * in the same statement, so two tries at once (two apps on one database) still record it once. Returns whether it
- * recorded.
+ * in the same statement, so two tries at once (two apps on one database) still record it once. A filing recorded by
+ * hand without a protocol gets none either (rows never change), but the protocol is copied to the documents all the
+ * same: the send is forgotten after this, and its protocol must not go with it. Returns whether it recorded.
  */
 export async function recordEricFiling(record: EricFilingRecord, receipt: EricReceipt): Promise<boolean> {
-  if (await ticketRecorded(record.table, receipt.transferTicket)) return false;
   const { form, year } = protocolPlace(record);
+  const recorded = await recordedFiling(record.table, receipt.transferTicket);
+  if (recorded) {
+    if (recorded.protocol_path === null && receipt.protocolSource !== null) {
+      await importFilingProtocol(receipt.protocolSource, form, year);
+    }
+    return false;
+  }
   const sent = {
     filedAt: receipt.acceptedAt,
     channel: "eric" as const,
@@ -49,11 +56,15 @@ export async function recordEricFiling(record: EricFilingRecord, receipt: EricRe
   return id !== null;
 }
 
-async function ticketRecorded(table: EricFilingRecord["table"], transferTicket: string): Promise<boolean> {
-  const rows = await select<{ found: number }>(`SELECT 1 AS found FROM ${TABLES[table]} WHERE transfer_ticket = ? LIMIT 1`, [
-    transferTicket.trim(),
-  ]);
-  return rows.length > 0;
+async function recordedFiling(
+  table: EricFilingRecord["table"],
+  transferTicket: string,
+): Promise<{ protocol_path: string | null } | undefined> {
+  const rows = await select<{ protocol_path: string | null }>(
+    `SELECT protocol_path FROM ${TABLES[table]} WHERE transfer_ticket = ? LIMIT 1`,
+    [transferTicket.trim()],
+  );
+  return rows[0];
 }
 
 function protocolPlace(record: EricFilingRecord): { form: FilingProtocolForm; year: number } {

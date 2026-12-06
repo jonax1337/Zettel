@@ -93,13 +93,23 @@ describe("recordEricFiling", () => {
     ]);
   });
 
-  it("leaves a send alone that was recorded by hand with its ticket", async () => {
-    await recordVatFiling({ ...VAT.filing, filedAt: 1_796_000_000, channel: "elster_form", transferTicket: " eh33abc ", protocolPath: null, note: null });
+  it("leaves a send alone that was recorded by hand with its ticket and protocol", async () => {
+    const hand = { ...VAT.filing, filedAt: 1_796_000_000, channel: "elster_form", transferTicket: " eh33abc ", note: null } as const;
+    await recordVatFiling({ ...hand, protocolPath: "Steuer/ustva/2026/von-Hand.pdf" });
 
     expect(await recordEricFiling(VAT, RECEIPT)).toBe(false);
 
     expect(copied).toEqual([]);
     expect(await listVatFilings(NOVEMBER)).toHaveLength(1);
+  });
+
+  it("keeps the protocol of a send recorded by hand without one in the documents, leaving the filing as it is", async () => {
+    await recordVatFiling({ ...VAT.filing, filedAt: 1_796_000_000, channel: "elster_form", transferTicket: "eh33abc", protocolPath: null, note: null });
+
+    expect(await recordEricFiling(VAT, RECEIPT)).toBe(false);
+
+    expect(copied).toEqual([["/kept/UStVA_2026-11_Protokoll.pdf", "ustva", 2026]]);
+    expect(await listVatFilings(NOVEMBER)).toMatchObject([{ channel: "elster_form", protocolPath: null }]);
   });
 
   it("records the next send of the period as its correction", async () => {
