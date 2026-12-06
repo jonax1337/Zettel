@@ -134,6 +134,22 @@ impl Machine {
         carried
     }
 
+    /// A backup of this side's database at `target`, as `bundle_backup` writes it.
+    fn bundle_to(&self, target: &Path) -> Result<String, String> {
+        let snapshot = snapshot_db_path(&self.ctx).unwrap();
+        self.connection()
+            .execute("VACUUM INTO ?1", [&snapshot])
+            .unwrap();
+        bundle_backup(
+            &self.ctx,
+            &snapshot,
+            &target.to_string_lossy(),
+            None,
+            CURRENT_SCHEMA,
+            None,
+        )
+    }
+
     /// Stages and applies `zip` as a full restore.
     fn restore(&self, zip: &Path, password: Option<&str>) -> Result<RestoreOutcome, String> {
         stage_restore(
@@ -544,4 +560,38 @@ fn a_backup_of_its_own_never_replaces_one_of_the_same_name_but_a_weekday_slot_do
         target("auto-mon.zip"),
         server.document(&[BACKUPS_DIR, "auto-mon.zip"])
     );
+}
+
+#[test]
+fn the_server_never_replaces_a_backup_that_appeared_while_it_wrote_its_own() {
+    let dir = TempDir::new("portable-server-publish");
+    let server = Machine::server(dir.path());
+    let target = server.document(&[BACKUPS_DIR, "manual-2026-12-07_12-00-00.zip"]);
+    // The desktop app (companion mode) wrote a file of that name after the name was chosen.
+    write_file(&target, b"von der App");
+
+    let err = server.bundle_to(&target).unwrap_err();
+
+    assert!(err.contains("gibt es schon"), "{err}");
+    assert_eq!(fs::read(&target).unwrap(), b"von der App");
+    assert!(!with_suffix(&target, PARTIAL_BACKUP_SUFFIX).exists());
+}
+
+#[test]
+fn the_weekday_slot_and_a_file_picked_in_the_app_are_replaced() {
+    let dir = TempDir::new("portable-replace");
+    let server = Machine::server(dir.path().join("server").as_path());
+    let desktop = Machine::desktop(dir.path().join("app").as_path());
+    let slot = server.document(&[BACKUPS_DIR, "auto-mon.zip"]);
+    let picked = desktop.transfer.join("mein-backup.zip");
+    for old in [&slot, &picked] {
+        write_file(old, b"alt");
+    }
+
+    server.bundle_to(&slot).unwrap();
+    desktop.bundle_to(&picked).unwrap();
+
+    for replaced in [&slot, &picked] {
+        assert_eq!(&fs::read(replaced).unwrap()[..2], b"PK");
+    }
 }

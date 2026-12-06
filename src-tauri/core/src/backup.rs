@@ -311,6 +311,7 @@ pub fn bundle_backup(
     let manifest = BackupManifest::new(db_schema_version, invoice_count);
     let documents_root = ctx.documents_root()?;
     let scope = PdfScope::of(&ctx.documents);
+    let publish = Publish::of(&ctx.documents, &target);
 
     write_backup_file(
         &target,
@@ -318,10 +319,36 @@ pub fn bundle_backup(
         &manifest,
         &documents_root,
         scope,
+        publish,
         password,
     )?;
     let _ = fs::remove_file(&snapshot);
     Ok(path_string(&target))
+}
+
+/// How a finished backup takes its place at the target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Publish {
+    /// Over a file of the same name: a weekday slot of the automatic backup, and in the app a file
+    /// the user picked in the save dialog, which asked before.
+    Replace,
+    /// Only where no file is: on the server, where the desktop app may write into the same folder
+    /// (companion mode) between the choice of the name and the write, every backup but a weekday
+    /// slot is one of its own.
+    New,
+}
+
+impl Publish {
+    fn of(documents: &Documents, target: &Path) -> Self {
+        let weekday_slot = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| WEEKDAY_BACKUPS.contains(&name));
+        match documents {
+            Documents::Fixed(_) if !weekday_slot => Publish::New,
+            _ => Publish::Replace,
+        }
+    }
 }
 
 /// Writes the backup next to `target` and moves it into place only once it
@@ -333,6 +360,7 @@ fn write_backup_file(
     manifest: &BackupManifest,
     documents_root: &Path,
     scope: PdfScope,
+    publish: Publish,
     password: Option<String>,
 ) -> Result<(), String> {
     let partial = with_suffix(target, PARTIAL_BACKUP_SUFFIX);
@@ -341,11 +369,55 @@ fn write_backup_file(
             Some(pw) => encrypt_file_in_place(&partial, pw),
             None => Ok(()),
         })
-        .and_then(|()| fs::rename(&partial, target).map_err(|e| e.to_string()));
+        .and_then(|()| match publish {
+            Publish::Replace => fs::rename(&partial, target).map_err(|e| e.to_string()),
+            Publish::New => publish_new(&partial, target),
+        });
     if written.is_err() {
         let _ = fs::remove_file(&partial);
     }
     written
+}
+
+/// Gives the finished `partial` the name `target` unless a file has it: a hard link fails where
+/// one exists, where `rename` would replace it. A file system without hard links (a network share)
+/// gets a copy instead.
+fn publish_new(partial: &Path, target: &Path) -> Result<(), String> {
+    match fs::hard_link(partial, target) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(backup_exists(target)),
+        Err(_) => copy_new(partial, target)?,
+    }
+    let _ = fs::remove_file(partial);
+    Ok(())
+}
+
+/// Copies `source` into a file `target` created only if none is there; a failed copy leaves none.
+fn copy_new(source: &Path, target: &Path) -> Result<(), String> {
+    let mut copy = File::options()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => backup_exists(target),
+            _ => e.to_string(),
+        })?;
+    let copied = File::open(source)
+        .and_then(|mut source| io::copy(&mut source, &mut copy))
+        .and_then(|_| copy.sync_all());
+    if let Err(e) = copied {
+        drop(copy);
+        let _ = fs::remove_file(target);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+fn backup_exists(target: &Path) -> String {
+    format!(
+        "Ein Backup {} gibt es schon; es wird nicht ersetzt.",
+        target.display()
+    )
 }
 
 /// `path` with `suffix` appended to its file name (`a.db` → `a.db-wal`).
@@ -2598,6 +2670,26 @@ mod tests {
     }
 
     #[test]
+    fn copying_a_backup_into_place_never_replaces_a_file() {
+        let dir = TempDir::new("copy-new");
+        let source = dir.path().join("backup.zip.partial");
+        let taken = dir.path().join("taken.zip");
+        let free = dir.path().join("free.zip");
+        fs::write(&source, b"neu").unwrap();
+        fs::write(&taken, b"alt").unwrap();
+
+        let err = copy_new(&source, &taken).unwrap_err();
+        copy_new(&source, &free).unwrap();
+        let failed = copy_new(&dir.path().join("missing"), &dir.path().join("none.zip"));
+
+        assert!(err.contains("gibt es schon"), "{err}");
+        assert_eq!(fs::read(&taken).unwrap(), b"alt");
+        assert_eq!(fs::read(&free).unwrap(), b"neu");
+        assert!(failed.is_err());
+        assert!(!dir.path().join("none.zip").exists());
+    }
+
+    #[test]
     fn a_failed_backup_keeps_the_previous_file_at_the_target() {
         let dir = TempDir::new("backup-atomic");
         let target = dir.path().join("auto-mon.zip");
@@ -2610,6 +2702,7 @@ mod tests {
             &manifest,
             dir.path(),
             PdfScope::RootAndReferenced,
+            Publish::Replace,
             None,
         );
 
@@ -2633,6 +2726,7 @@ mod tests {
             &manifest,
             dir.path(),
             PdfScope::RootAndReferenced,
+            Publish::Replace,
             None,
         )
         .unwrap();
