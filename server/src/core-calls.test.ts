@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { decode, encode, MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import { version } from "../package.json";
-import type { CallQueue } from "$lib/db/driver-node";
+import type { CallQueue, CallRunner } from "$lib/db/driver-node";
 import { coreCalls, READ_CALLS } from "./core-calls";
 import { CORE_TABLE } from "./core-table";
 import { LOOPBACK } from "./server";
@@ -156,7 +156,13 @@ describe("core calls", () => {
 describe("the queue a core call runs in", () => {
   const spyQueue = () => {
     const used: string[] = [];
-    const runner = (kind: string) => async () => (used.push(kind), encodedNothing);
+    // Answers without running the call: only the queue it was given to matters here.
+    const runner =
+      (kind: string): CallRunner =>
+      async () => {
+        used.push(kind);
+        return encodedNothing as never;
+      };
     const queue: CallQueue = { write: runner("write"), read: runner("read") };
     return { queue, used };
   };
