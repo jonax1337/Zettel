@@ -1,3 +1,5 @@
+import { isConnected } from "$lib/core/transport";
+import { onServerChanges } from "$lib/device/server-changes";
 import { errorMessage } from "$lib/utils/error-message";
 
 /**
@@ -7,6 +9,9 @@ import { errorMessage } from "$lib/utils/error-message";
  *
  * Reads that `fetch` makes before its first `await` are tracked when `reload()`
  * runs inside an `$effect`, so filters used there re-trigger the query.
+ *
+ * Connected to a Zettel Server, the query refreshes whenever another device
+ * changed data.
  */
 export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
   let data = $state(initial);
@@ -14,10 +19,10 @@ export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
   let error = $state<string | null>(null);
   let latestRequest = 0;
 
-  async function reload() {
+  async function load(showLoading: boolean) {
     const request = ++latestRequest;
     const isLatest = () => request === latestRequest;
-    loading = true;
+    if (showLoading) loading = true;
     try {
       const result = await fetch();
       if (!isLatest()) return;
@@ -30,6 +35,12 @@ export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
     }
   }
 
+  const reload = () => load(true);
+  /** Loads again without "Lade…": the page keeps showing what it has until the new data is there. */
+  const refresh = () => load(false);
+
+  if (isConnected()) $effect(() => onServerChanges(() => void refresh()));
+
   return {
     get data() {
       return data;
@@ -41,5 +52,6 @@ export function createQueryState<T>(initial: T, fetch: () => Promise<T>) {
       return error;
     },
     reload,
+    refresh,
   };
 }

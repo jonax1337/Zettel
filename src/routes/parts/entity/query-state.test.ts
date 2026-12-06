@@ -52,6 +52,39 @@ describe("createQueryState", () => {
     expect(state.loading).toBe(false);
   });
 
+  it("refreshes without showing it is loading, and keeps the data until the new data is there", async () => {
+    const next = deferred<string[]>();
+    let fetchNext = false;
+    const state = createQueryState<string[]>([], async () => (fetchNext ? next.promise : ["alt"]));
+    await state.reload();
+    fetchNext = true;
+
+    const refreshing = state.refresh();
+
+    expect(state.loading).toBe(false);
+    expect(state.data).toEqual(["alt"]);
+    next.resolve(["alt", "neu"]);
+    await refreshing;
+    expect(state.data).toEqual(["alt", "neu"]);
+  });
+
+  it("lets a refresh supersede a reload that is still running", async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const pending = [first, second];
+    const state = createQueryState<string>("", () => pending.shift()!.promise);
+
+    const reloading = state.reload();
+    const refreshing = state.refresh();
+    second.resolve("neu");
+    await refreshing;
+    first.resolve("alt");
+    await reloading;
+
+    expect(state.data).toBe("neu");
+    expect(state.loading).toBe(false);
+  });
+
   it("does not let a superseded failure clobber the newer result", async () => {
     const first = deferred<string>();
     const second = deferred<string>();
