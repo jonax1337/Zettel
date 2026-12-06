@@ -9,6 +9,7 @@ import {
 import {
   applyRestart,
   askRestart,
+  canChooseConnected,
   canPair,
   canRestart,
   cancelRestart,
@@ -162,5 +163,14 @@ describe("the restart", () => {
 
   it("is asked for by the restart button", () => {
     expect(askRestart(started("local").state).restartOpen).toBe(true);
+  });
+});
+
+describe("canChooseConnected", () => {
+  it("needs a pairing, also after unpairing during a connected run", () => {
+    const { store, state } = started("connected");
+
+    expect(canChooseConnected(state)).toBe(true);
+    expect(canChooseConnected(unpaired(state, store))).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use tauri::async_runtime::{self, Mutex};
 use tauri::{AppHandle, Runtime, State};
 use url::Url;
-use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address};
+use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, PairingTarget};
 use zettel_client::tls::{self, CertificateProblem};
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
@@ -66,6 +66,8 @@ const INFO: Wording = Wording {
     no_answer: "Der Zettel Server hat nicht geantwortet.",
     too_large: "Die Beschreibung des Zettel Servers ist zu groß.",
 };
+
+const CODE_SPENT: &str = "Die Kopplung ist beim Server angelegt, ließ sich aber nicht speichern, und der Code ist verbraucht: Am Server das neue Gerät in der Geräteverwaltung sperren und einen neuen Code erzeugen.";
 
 const PHONE_CODE: &str = "Dieser Code ist für ein Handy. Für die Desktop-App am Server einen Code mit „zettel-server pair --role desktop“ erzeugen; das eben angelegte Handy-Gerät lässt sich dort sperren.";
 
@@ -193,9 +195,10 @@ pub async fn pair_core_server<R: Runtime>(
     pair_and_keep(&server, store, version, &link, &device_name).await
 }
 
-/// Without a key store there is nowhere to keep the token, so the code is not redeemed. Once the
-/// pairing is stored it holds, even if the server does not describe itself right away: the caller
-/// then asks again, and the code is spent.
+/// A malformed link is refused before the key store is touched. Without a key store there is
+/// nowhere to keep the token, so the code is not redeemed. Once the pairing is stored it holds,
+/// even if the server does not describe itself right away: the caller then asks again, and the
+/// code is spent.
 async fn pair_and_keep(
     server: &CoreServer,
     store: impl PairingStore,
@@ -203,12 +206,15 @@ async fn pair_and_keep(
     link: &str,
     device_name: &str,
 ) -> Result<ServerInfo, String> {
+    let target = parse_link(link).map_err(|e| e.to_string())?;
     let checked = store.clone();
     off_runtime(move || checked.check()).await?;
-    let stored = pair(link, device_name, LIMITS.short_timeout).await?;
+    let stored = pair(&target, device_name, LIMITS.short_timeout).await?;
     let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
     let kept = store.clone();
-    off_runtime(move || kept.save(&json)).await?;
+    off_runtime(move || kept.save(&json))
+        .await
+        .map_err(|e| format!("{CODE_SPENT} {e}"))?;
     server.forget().await;
     let described = match server.client_from(store, version).await {
         Ok(client) => client.info().await,
@@ -393,8 +399,11 @@ fn key_store_error(error: &keyring::Error) -> String {
 
 /// Redeems the code of a pairing link at its server. Only a code for the role "desktop" gives a
 /// pairing; the pairing to store.
-async fn pair(link: &str, device_name: &str, timeout: Duration) -> Result<StoredPairing, String> {
-    let target = parse_link(link).map_err(|e| e.to_string())?;
+async fn pair(
+    target: &PairingTarget,
+    device_name: &str,
+    timeout: Duration,
+) -> Result<StoredPairing, String> {
     let client = http_client(target.fingerprint.as_deref(), timeout)?;
     let url = target
         .server
@@ -423,7 +432,7 @@ async fn pair(link: &str, device_name: &str, timeout: Duration) -> Result<Stored
     }
     Ok(StoredPairing {
         server: target.server.to_string(),
-        fingerprint: target.fingerprint,
+        fingerprint: target.fingerprint.clone(),
         token: paired.token,
     })
 }
@@ -975,6 +984,17 @@ mod tests {
         assert_eq!(remove_pairing(&service), Ok(()));
     }
 
+    /// A pairing to a port where nobody answers, and the listener to check that nobody was asked.
+    fn unreachable_pairing() -> (TcpListener, Pairing) {
+        let (listener, port) = untouched_listener();
+        let pairing = Pairing {
+            server: Url::parse(&format!("https://127.0.0.1:{port}")).unwrap(),
+            fingerprint: Some(tls::fingerprint(b"unused")),
+            token: TOKEN.to_owned(),
+        };
+        (listener, pairing)
+    }
+
     fn link_to(pairing: &Pairing) -> String {
         let fingerprint = pairing.fingerprint.as_deref().unwrap();
         format!(
@@ -984,11 +1004,13 @@ mod tests {
     }
 
     fn pair_with(link: &str, name: &str) -> Result<StoredPairing, String> {
-        async_runtime::block_on(pair(link, name, LIMITS.short_timeout))
+        let target = parse_link(link).map_err(|e| e.to_string())?;
+        async_runtime::block_on(pair(&target, name, LIMITS.short_timeout))
     }
 
     fn pair_with_timeout(link: &str, timeout: Duration) -> Result<StoredPairing, String> {
-        async_runtime::block_on(pair(link, "Büro-PC", timeout))
+        let target = parse_link(link).map_err(|e| e.to_string())?;
+        async_runtime::block_on(pair(&target, "Büro-PC", timeout))
     }
 
     const SERVER_VERSION: &str = "9.9.9";
@@ -1000,12 +1022,20 @@ mod tests {
         kept: Arc<std::sync::Mutex<Option<String>>>,
         loads: Arc<std::sync::atomic::AtomicUsize>,
         without_key_store: bool,
+        save_fails: bool,
     }
 
     impl FakeStore {
         fn without_key_store() -> Self {
             Self {
                 without_key_store: true,
+                ..Self::default()
+            }
+        }
+
+        fn failing_to_save() -> Self {
+            Self {
+                save_fails: true,
                 ..Self::default()
             }
         }
@@ -1051,6 +1081,9 @@ mod tests {
 
         fn save(&self, json: &str) -> Result<(), String> {
             self.check()?;
+            if self.save_fails {
+                return Err("Der Schlüsselspeicher ist voll.".to_owned());
+            }
             *self.kept.lock().unwrap() = Some(json.to_owned());
             Ok(())
         }
@@ -1081,7 +1114,7 @@ mod tests {
 
     #[test]
     fn without_a_key_store_the_code_is_not_redeemed() {
-        let (pairing, received) = serve(json_response("201 Created", PAIRED_REPLY));
+        let (listener, pairing) = unreachable_pairing();
         let store = FakeStore::without_key_store();
 
         let refused = keep_pairing(&store, &pairing).err().unwrap();
@@ -1090,7 +1123,40 @@ mod tests {
             refused.starts_with("Ohne den Schlüsselspeicher"),
             "{refused}"
         );
-        assert!(received.recv_timeout(Duration::from_millis(300)).is_err());
+        assert!(nobody_connected(&listener));
+        assert_eq!(store.kept(), None);
+    }
+
+    #[test]
+    fn a_malformed_link_is_refused_before_the_key_store_is_read() {
+        let store = FakeStore::without_key_store();
+        let server = CoreServer::default();
+
+        let refused = async_runtime::block_on(pair_and_keep(
+            &server,
+            store.clone(),
+            SERVER_VERSION.to_owned(),
+            "https://zettel.example/?c=ABCD2345",
+            "Büro-PC",
+        ));
+
+        assert_eq!(
+            refused.err().unwrap(),
+            "Das ist kein Kopplungslink von Zettel."
+        );
+    }
+
+    #[test]
+    fn a_pairing_that_cannot_be_saved_says_the_code_is_spent() {
+        let (pairing, _) = serve(json_response("201 Created", PAIRED_REPLY));
+        let store = FakeStore::failing_to_save();
+
+        let refused = keep_pairing(&store, &pairing).err().unwrap();
+
+        assert_eq!(
+            refused,
+            format!("{CODE_SPENT} Der Schlüsselspeicher ist voll.")
+        );
         assert_eq!(store.kept(), None);
     }
 

@@ -23,8 +23,8 @@ export type ServerSectionState = {
   /** The developer switch went off during a connected run: the restart returns to the local data. */
   leaving: boolean;
   /**
-   * Unpaired during a connected run: calls still go to the old server and the pages show its data,
-   * so a new pairing waits for the restart.
+   * Unpaired during a connected run: the pages' data source is fixed to the server for this run,
+   * so a new pairing could not take effect and waits for the restart.
    */
   pairingAfterRestart: boolean;
 };
@@ -49,6 +49,11 @@ export function canRestart(state: ServerSectionState): boolean {
   return (
     state.chosenMode !== state.runningMode && (state.chosenMode === "local" || state.paired)
   );
+}
+
+/** Connected is only a choice once there is a pairing to connect with. */
+export function canChooseConnected(state: ServerSectionState): boolean {
+  return state.paired;
 }
 
 export function canPair(state: ServerSectionState): boolean {

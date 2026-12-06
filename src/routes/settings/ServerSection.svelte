@@ -17,6 +17,7 @@
   import {
     applyRestart,
     askRestart,
+    canChooseConnected,
     canPair,
     canRestart,
     cancelRestart,
@@ -42,6 +43,9 @@
   let busy = $state(false);
   let form = $state<HTMLFormElement | null>(null);
 
+  const modes = $derived(
+    MODES.map((mode) => ({ ...mode, disabled: mode.value === "connected" && !canChooseConnected(section) })),
+  );
   const notice = $derived(info ? timeZoneNotice(info.timeZone, localTimeZone()) : null);
   const modeHint = $derived(
     section.chosenMode === "connected" && !section.paired
@@ -86,8 +90,15 @@
     nameError = deviceName.trim() ? null : "Bitte einen Namen für diesen Rechner angeben.";
     if (!linkError && !nameError) {
       busy = true;
+      let paired: ServerInfo | null = null;
       try {
-        const paired = await pairCoreServer(link, deviceName);
+        paired = await pairCoreServer(link, deviceName);
+      } catch (e) {
+        linkError = errorMessage(e);
+      } finally {
+        busy = false;
+      }
+      if (paired) {
         address = paired.address;
         section.paired = true;
         link = "";
@@ -100,10 +111,6 @@
           await loadInfo();
         }
         return;
-      } catch (e) {
-        linkError = errorMessage(e);
-      } finally {
-        busy = false;
       }
     }
     await tick();
@@ -187,7 +194,7 @@
       <Field label="Betriebsart" hint={modeHint}>
         <Segmented
           bind:value={() => section.chosenMode, (mode) => (section.chosenMode = mode as ConnectionMode)}
-          items={MODES}
+          items={modes}
           ariaLabel="Betriebsart"
         />
       </Field>
