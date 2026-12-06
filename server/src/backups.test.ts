@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { decode, encode } from "$lib/core/codec";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
+import { RESTORE_REQUEST } from "./backups";
 import { fakeZettelHost } from "./testing/fake-host";
 import { backupFile, createBackup, formatBackups, formatRestore, listBackups, restoreBackup } from "./admin-client";
 import { useServerWithPhone } from "./testing/server-fixture";
@@ -72,7 +73,7 @@ describe("restore over the admin API", () => {
     // The state before the restore is a backup like any other, and the old file stays beside the new one.
     expect(customerNames(join(backups(), "pre-restore-2026-12-07_12-01-00.zip"))).toEqual(["Acme GmbH", "Beta KG"]);
     expect(customerNames(dataFile("zettel.db.bak"))).toEqual(["Acme GmbH", "Beta KG"]);
-    expect(existsSync(state("RESTORE_PENDING"))).toBe(false);
+    expect([state("RESTORE_PENDING"), state(RESTORE_REQUEST)].filter(existsSync)).toEqual([]);
   });
 
   it("refuses a backup it cannot read or open, and changes nothing", async () => {

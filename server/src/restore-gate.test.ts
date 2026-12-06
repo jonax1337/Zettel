@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { encode } from "$lib/core/codec";
 import { version } from "../package.json";
+import { refusedStagedRestore } from "./backups";
 import { LOOPBACK } from "./server";
 import { fakeZettelHost } from "./testing/fake-host";
 import { useServerWithPhone } from "./testing/server-fixture";
@@ -31,6 +32,12 @@ async function untilRefused(): Promise<Response> {
   throw new Error("Der Server hat keine Anfrage während der Wiederherstellung abgewiesen.");
 }
 
+async function untilFinishable(): Promise<void> {
+  for (const started = Date.now(); refusedStagedRestore(join(api.state.dataDir, "state")) !== null; await new Promise((resolve) => setTimeout(resolve, 25))) {
+    if (Date.now() - started > 8000) throw new Error("Die Wiederherstellung hat ihren Auftrag samt Sicherung nicht hinterlegt.");
+  }
+}
+
 describe("requests during a restore", () => {
   it("are answered 503 RESTORING in German, none from the file that is being replaced, and the server serves the restored data after", async () => {
     const backup = (await api.admin("POST", "/api/backups")).body.backup.name as string;
@@ -49,6 +56,8 @@ describe("requests during a restore", () => {
     });
     expect(await call.json()).toEqual({ results: [{ ok: false, message: expect.stringContaining("stellt gerade ein Backup wieder her") }] });
     expect((await api.admin("GET", "/api/backups")).status).toBe(200);
+    // Held in apply-restore, after the data set as it was is saved: stopped now, the server would finish the restore at its next start.
+    await untilFinishable();
 
     writeFileSync(join(api.state.dataDir, "state", "continue-restore"), "go");
     expect((await restoring).status).toBe(200);

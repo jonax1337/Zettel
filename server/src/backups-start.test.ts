@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PENDING_MARKER } from "./backups";
+import { PENDING_MARKER, RESTORE_REQUEST } from "./backups";
 import { startServer, type RunningServer, type ServerOptions } from "./server";
 import { fakeZettelHost } from "./testing/fake-host";
 
@@ -58,39 +58,86 @@ function addCustomer(name: string): void {
   db.close();
 }
 
-/** What a tool leaves when it stages a restore for the next start (the desktop app, an interrupted restore). */
+const stateFile = (name: string) => join(dataDir(), "state", name);
+
+/** What a restore leaves staged for the next start (the server's own, stopped in the middle, or a tool's). */
 function stage(backup: string): void {
-  mkdirSync(join(dataDir(), "state", "pending_restore"), { recursive: true });
-  copyFileSync(backup, join(dataDir(), "state", "pending_restore", "zettel.db"));
-  writeFileSync(join(dataDir(), "state", PENDING_MARKER), "pending");
+  mkdirSync(stateFile("pending_restore"), { recursive: true });
+  copyFileSync(backup, join(stateFile("pending_restore"), "zettel.db"));
+  writeFileSync(stateFile(PENDING_MARKER), "pending");
+}
+
+/** What the admin's restore leaves once it saved the data set as it was. */
+const request = (safetyBackup: string) => writeFileSync(stateFile(RESTORE_REQUEST), JSON.stringify({ safetyBackup }));
+
+/** A backup with Acme GmbH, Beta KG added after it, the server stopped; the backup's path. */
+async function backupThenChange(): Promise<string> {
+  const first = await start();
+  addCustomer("Acme GmbH");
+  const { name } = await first.backups!.create();
+  addCustomer("Beta KG");
+  await stop();
+  return join(dataDir(), "documents", "Backups", name);
 }
 
 describe("a restore staged while the server was stopped", () => {
-  it("is applied before the database opens", async () => {
-    const first = await start();
-    addCustomer("Acme GmbH");
-    const { name } = await first.backups!.create();
-    addCustomer("Beta KG");
-    await stop();
-    stage(join(dataDir(), "documents", "Backups", name));
+  it("is finished before the database opens when the admin asked for it and the data set as it was is saved", async () => {
+    const backup = await backupThenChange();
+    stage(backup);
+    request(backup);
 
     await start();
 
     expect(customers()).toEqual(["Acme GmbH"]);
     expect(logged).toContain("Ein vorbereitetes Backup wurde wiederhergestellt; die bisherige Datenbank liegt als zettel.db.bak daneben.");
-    expect(existsSync(join(dataDir(), "state", PENDING_MARKER))).toBe(false);
+    expect([PENDING_MARKER, RESTORE_REQUEST].filter((name) => existsSync(stateFile(name)))).toEqual([]);
+  });
+
+  it("is discarded, not applied, when nobody asked for it: the server stopped before it saved the data set", async () => {
+    stage(await backupThenChange());
+
+    await start();
+
+    expect(customers()).toEqual(["Acme GmbH", "Beta KG"]);
+    expect(logged.some((line) => line.startsWith("Ein vorbereitetes Backup wird verworfen, nicht eingespielt: Die Verwaltung hat sie nicht angestoßen"))).toBe(true);
+    expect([PENDING_MARKER, "pending_restore"].filter((name) => existsSync(stateFile(name)))).toEqual([]);
+  });
+
+  it("is discarded, not applied, when the safety backup it names is gone", async () => {
+    stage(await backupThenChange());
+    request(join(dataDir(), "documents", "Backups", "pre-restore-geloescht.zip"));
+
+    await start();
+
+    expect(customers()).toEqual(["Acme GmbH", "Beta KG"]);
+    expect(logged.some((line) => line.startsWith("Ein vorbereitetes Backup wird verworfen, nicht eingespielt: Die Sicherung des Stands davor fehlt"))).toBe(true);
+    expect([PENDING_MARKER, RESTORE_REQUEST].filter((name) => existsSync(stateFile(name)))).toEqual([]);
   });
 
   it("that cannot be applied is logged, and the server starts on the database it has", async () => {
     await start();
     addCustomer("Acme GmbH");
+    const { name } = await server!.backups!.create();
     await stop();
-    writeFileSync(join(dataDir(), "state", PENDING_MARKER), "pending");
+    writeFileSync(stateFile(PENDING_MARKER), "pending");
+    request(join(dataDir(), "documents", "Backups", name));
 
     await start();
 
     expect(customers()).toEqual(["Acme GmbH"]);
     expect(logged.some((line) => line.startsWith("Ein vorbereitetes Backup ließ sich nicht wiederherstellen, der Server startet mit der vorhandenen Datenbank:"))).toBe(true);
+  });
+});
+
+describe("a restore request without a staged restore", () => {
+  it("is removed at the start, so it cannot let a later one through", async () => {
+    const backup = await backupThenChange();
+    request(backup);
+
+    await start();
+
+    expect(existsSync(stateFile(RESTORE_REQUEST))).toBe(false);
+    expect(customers()).toEqual(["Acme GmbH", "Beta KG"]);
   });
 });
 

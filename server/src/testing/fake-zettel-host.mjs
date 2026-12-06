@@ -1,5 +1,5 @@
 // A stand-in for zettel-host in the server's tests, which run without a Rust build:
-//   fake-zettel-host.mjs [--mode ok|stale|fail|slow-restore] migrate <db>
+//   fake-zettel-host.mjs [--mode ok|stale|fail|slow-restore|slow-migrate] migrate <db>
 //   fake-zettel-host.mjs serve --data <dir> [--documents <dir>]
 //   fake-zettel-host.mjs apply-restore --data <dir>
 //   fake-zettel-host.mjs tls-cert <dir>
@@ -13,12 +13,13 @@
 // discard_pending_restore) and apply-restore work on a "backup" that is the database file itself,
 // with a line "FAKE-ENC:<password>" in front when one was given: no ZIP, no PDFs, no cipher (the real
 // ones are tested in src-tauri/core/src/backup/portable_tests.rs and server/src/restore-real-host.test.ts).
-// apply-restore in mode "slow-restore" waits until <data>/state/continue-restore exists.
+// apply-restore in mode "slow-restore" waits until <data>/state/continue-restore exists; migrate in mode
+// "slow-migrate" waits, for a staged database (in <data>/state/pending_restore), until <data>/state/continue-migrate exists.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 
@@ -26,7 +27,11 @@ const migrations = resolve(import.meta.dirname, "../../../src/lib/db/migrations"
 const args = process.argv.slice(2);
 const mode = args[0] === "--mode" ? args.splice(0, 2)[1] : "ok";
 
-function migrate(path) {
+async function migrate(path) {
+  if (mode === "slow-migrate" && basename(dirname(path)) === "pending_restore") {
+    const gate = join(dirname(dirname(path)), "continue-migrate");
+    while (!existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   if (mode === "fail") {
     process.stderr.write("error returned from database: unable to open database file\n");
     process.exit(1);
@@ -162,7 +167,7 @@ function tlsCert(dir) {
   for (const name of files) copyFileSync(join(import.meta.dirname, "tls-test-only", name), join(dir, name));
 }
 
-if (args[0] === "migrate") migrate(args[1]);
+if (args[0] === "migrate") await migrate(args[1]);
 else if (args[0] === "tls-cert") tlsCert(args[1]);
 else if (args[0] === "apply-restore" && args[1] === "--data" && args.length === 3) await applyRestore(args[2]);
 else if (args[0] === "serve" && args[1] === "--data" && (args.length === 3 || (args.length === 5 && args[3] === "--documents"))) {

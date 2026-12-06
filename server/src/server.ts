@@ -11,7 +11,7 @@ import { version } from "../package.json";
 import { guessNetworkAddress } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
-import { BackupService, PENDING_MARKER, scheduleAutoBackups, type AutoBackupSchedule } from "./backups";
+import { BackupService, forgetRestoreRequest, PENDING_MARKER, refusedStagedRestore, scheduleAutoBackups, type AutoBackupSchedule } from "./backups";
 import { useHostProcess } from "./core-host";
 import { ServerDatabase } from "./database";
 import { prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
@@ -98,18 +98,41 @@ function openCurrentDatabase(path: string, desktop: boolean): NodeDatabase {
 }
 
 /**
- * A restore that was staged and not applied (the server stopped in between, or a tool staged one) comes
- * first, as it does in the desktop app: it is applied before the database opens. One that cannot be
+ * A restore that was staged and not applied comes first, before the database opens: the admin's restore,
+ * if the server stopped in the middle of it, is finished. Any other (`refusedStagedRestore`) is logged and
+ * left for `zettel-host serve` to discard; the result says whether there is one. A restore that cannot be
  * applied is logged and left; the server starts on the database it has.
  */
-async function applyStagedRestore(options: ServerOptions, dir: DataDir): Promise<void> {
-  if (!existsSync(join(dir.state, PENDING_MARKER))) return;
+async function applyStagedRestore(options: ServerOptions, { root, state }: DataDir): Promise<boolean> {
+  const staged = () => existsSync(join(state, PENDING_MARKER));
+  if (!staged()) {
+    forgetRestoreRequest(state);
+    return false;
+  }
+  const refused = refusedStagedRestore(state);
+  if (refused) {
+    options.log(`Ein vorbereitetes Backup wird verworfen, nicht eingespielt: ${refused}`);
+    forgetRestoreRequest(state);
+    return true;
+  }
   try {
-    const { applied, warnings } = await applyRestore(options.zettelHost, dir.root);
+    const { applied, warnings } = await applyRestore(options.zettelHost, root);
     if (applied) options.log("Ein vorbereitetes Backup wurde wiederhergestellt; die bisherige Datenbank liegt als zettel.db.bak daneben.");
     for (const warning of warnings) options.log(`Wiederherstellung: ${warning}`);
   } catch (e) {
     options.log(`Ein vorbereitetes Backup ließ sich nicht wiederherstellen, der Server startet mit der vorhandenen Datenbank: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // zettel-host keeps a restore it could not read for another try; the request stays with it.
+  if (!staged()) forgetRestoreRequest(state);
+  return false;
+}
+
+/** Discards a staged restore the start did not apply; one left behind is refused again at the next start. */
+async function discardStagedRestore(host: HostProcess, log: Log): Promise<void> {
+  try {
+    await host.call("discard_pending_restore", {});
+  } catch (e) {
+    log(`Die verworfene Wiederherstellung ließ sich nicht wegräumen: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -234,9 +257,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
 
+  let unappliedRestore = false;
   if (desktop) checkDesktopFiles(desktop, log);
   else {
-    await applyStagedRestore(options, dir);
+    unappliedRestore = await applyStagedRestore(options, dir);
     await migrateOwnDatabase(options, dir.database);
   }
   const database = new ServerDatabase(
@@ -277,6 +301,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     pairing.fingerprint = listener.fingerprint;
 
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
+    if (unappliedRestore) await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache });
     log(`Dokumente: ${documents}`);

@@ -3,6 +3,7 @@
  * with the key from `state/admin.json`: `pair` and `devices`. They work wherever the server's
  * own machine is, also through `docker exec` into its container, whose admin page the host cannot reach.
  */
+import { request } from "node:http";
 import { isAbsolute, resolve } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
@@ -14,21 +15,44 @@ export type IssuedCode = ReturnType<typeof issueCode>;
 
 const ROLE_LABEL: Record<Role, string> = { desktop: "Desktop", phone: "Handy" };
 
-async function adminRequest<T>(stateDir: string, method: string, path: string, body?: object): Promise<T> {
+function connectionError(e: NodeJS.ErrnoException, port: number): Error {
+  if (e.code === "ECONNREFUSED") return new Error(`Der Server antwortet nicht auf ${ADMIN_ADDRESS}:${port}. Läuft er?`);
+  return new Error(`Die Verbindung zum Server brach ab (${e.message}). Was er bis dahin getan hat, steht in seinem Protokoll.`);
+}
+
+/**
+ * One request to the admin listener, answered when the server is done. Over `node:http`, which sets no
+ * time limit of its own, not `fetch`, whose undici client brings some (300 s for the answer's headers by
+ * default): a restore or backup of a large data set can take longer, and an admin told the server does
+ * not answer would restart one that is still at work.
+ */
+function adminRequest<T>(stateDir: string, method: string, path: string, body?: object): Promise<T> {
   const access = readAdminAccess(stateDir);
-  let res: Response;
-  try {
-    res = await fetch(`http://${ADMIN_ADDRESS}:${access.port}${path}`, {
-      method,
-      headers: { [ADMIN_HEADER]: access.key, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new Error(`Der Server antwortet nicht auf ${ADMIN_ADDRESS}:${access.port}. Läuft er?`);
-  }
-  const reply = (await res.json()) as T & { error?: { message: string } };
-  if (!res.ok) throw new Error(reply.error?.message ?? `Der Server antwortet mit ${res.status}.`);
-  return reply;
+  return new Promise((resolveReply, reject) => {
+    const req = request(
+      { host: ADMIN_ADDRESS, port: access.port, method, path, headers: { [ADMIN_HEADER]: access.key, "content-type": "application/json" } },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => (text += chunk));
+        res.on("error", (e) => reject(connectionError(e, access.port)));
+        res.on("end", () => {
+          const status = res.statusCode ?? 0;
+          let reply: T & { error?: { message: string } };
+          try {
+            reply = JSON.parse(text);
+          } catch {
+            reject(new Error(`Der Server antwortet mit ${status} und unverständlich.`));
+            return;
+          }
+          if (status >= 200 && status < 300) resolveReply(reply);
+          else reject(new Error(reply.error?.message ?? `Der Server antwortet mit ${status}.`));
+        });
+      },
+    );
+    req.on("error", (e) => reject(connectionError(e, access.port)));
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
 }
 
 export function requestPairingCode(stateDir: string, role: Role): Promise<IssuedCode> {

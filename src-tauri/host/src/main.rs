@@ -19,8 +19,9 @@
 //! staged database over `<data>/zettel.db` (the previous one stays as `zettel.db.bak`) and
 //! restores the documents, and prints one JSON line,
 //! `{"success": true, "applied": <bool>, "warnings": [<text>]}`. The server runs it with its
-//! database closed, at startup (a restore a desktop app staged) and for a restore it runs
-//! itself; `applied` is false when nothing was staged. A restore that cannot be applied prints
+//! database closed, for a restore it runs itself and at startup, to finish one it stopped in the
+//! middle of (only the admin's, once the data set as it was is saved: `server/src/backups.ts`);
+//! `applied` is false when nothing was staged. A restore that cannot be applied prints
 //! the error to stderr and exits with 1.
 //!
 //! `tls-cert` writes a new self-signed certificate as `cert.pem` and `key.pem` into a directory and
