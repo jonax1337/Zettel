@@ -30,6 +30,24 @@ class DevicePlugin: Plugin {
   override func load(webview: WKWebView) {
     webview.scrollView.contentInsetAdjustmentBehavior = .never
     forgetSecretsOfEarlierInstall()
+    excludeAppDataFromBackup()
+  }
+
+  /// The app's data folder (Tauri's app_data_dir: Application Support/<bundle id>) holds the outbox and
+  /// a phone timer of one pairing; like on Android it stays out of iCloud and computer backups.
+  private func excludeAppDataFromBackup() {
+    guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+      let bundleId = Bundle.main.bundleIdentifier
+    else { return }
+    var folder = support.appendingPathComponent(bundleId, isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try folder.setResourceValues(values)
+    } catch {
+      NSLog("Zettel: data folder stays in backups: \(error)")
+    }
   }
 
   /// A reinstalled app starts unpaired, as on Android, instead of finding the old token.

@@ -2,14 +2,16 @@
 //! webview: the commands return what the app shows and keep the rest here.
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_zettel_device::DeviceExt;
 use url::Url;
 
 use crate::error::{AppError, ErrorCode};
+use crate::outbox::Outbox;
 use crate::pairing_link::{self, PairingTarget};
 use crate::reads;
 use crate::server::{self, Server};
+use crate::timer::{self, TimerLock};
 
 const STORE_KEY: &str = "connection";
 const PHONE_ROLE: &str = "phone";
@@ -94,10 +96,21 @@ pub async fn check_connection<R: Runtime>(app: AppHandle<R>) -> Result<ServerSta
 }
 
 /// Forgets the pairing on this phone. The server keeps the device; it can be locked there.
+/// What waited for this server goes with the pairing: readings, the outbox and a phone timer.
 #[tauri::command]
 pub async fn unpair<R: Runtime>(app: AppHandle<R>) -> Result<(), AppError> {
-    reads::forget(&app).await?;
+    forget_pairing_data(&app).await?;
     blocking(move || app.device().delete_secret(STORE_KEY)).await
+}
+
+/// Readings, the outbox and a phone timer belong to one pairing. The timer stays locked until the
+/// outbox is empty too, so a timer stopped meanwhile cannot put its entry into the emptied outbox.
+async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
+    let timer_lock = app.state::<TimerLock>();
+    let _timer = timer_lock.0.lock().await;
+    reads::forget(app).await?;
+    app.state::<Outbox>().clear(app).await?;
+    timer::remove_with_copies(app)
 }
 
 /// The pairing, or the error that says there is none.
@@ -115,6 +128,13 @@ async fn pair<R: Runtime>(
     target: PairingTarget,
     device_name: &str,
 ) -> Result<ConnectionInfo, AppError> {
+    // The outbox and readings belong to the server paired now.
+    if load(app).await?.is_some() {
+        return Err(AppError::new(
+            ErrorCode::InvalidInput,
+            "Dieses Telefon ist schon gekoppelt. Bitte zuerst entkoppeln.",
+        ));
+    }
     let server = Server::new(&target.server, target.fingerprint.as_deref())?;
     server::check_api_version(&server.meta(None).await?)?;
     let paired = server
@@ -140,8 +160,9 @@ async fn pair<R: Runtime>(
     };
     let info = ConnectionInfo::from(&connection);
     let stored = serde_json::to_string(&connection).expect("a connection serialises");
-    // Dropped first: should that fail, the old pairing and its copies stay together.
-    reads::forget(app).await?;
+    // Unpairing empties these; what is left came through a restore or reinstall and belongs to an
+    // earlier pairing. Dropped first: should that fail, nothing is paired.
+    forget_pairing_data(app).await?;
     let handle = app.clone();
     blocking(move || handle.device().set_secret(STORE_KEY, &stored)).await?;
     Ok(info)

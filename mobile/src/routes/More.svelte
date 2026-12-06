@@ -6,8 +6,11 @@
   import Segmented from "$lib/ui/Segmented.svelte";
   import { theme, type ThemeMode } from "$lib/theme.svelte";
   import { errorMessage } from "$lib/utils/error-message";
+  import NavRow from "../components/NavRow.svelte";
   import PageTitle from "../components/PageTitle.svelte";
   import { connection } from "../connection.svelte";
+  import { outbox } from "../outbox.svelte";
+  import { phoneTimer } from "../phone-timer.svelte";
 
   const THEME_ITEMS: { value: ThemeMode; label: string }[] = [
     { value: "system", label: "System" },
@@ -21,6 +24,26 @@
   const version = isTauri() ? getVersion() : Promise.resolve(null);
 
   let confirmUnpair = $state(false);
+
+  const outboxDetail = $derived.by(() => {
+    const unfinished = outbox.unfinished;
+    if (unfinished.length === 0) return "Alles gesendet";
+    const rejected = unfinished.filter((op) => op.state === "rejected").length;
+    const waiting = unfinished.length - rejected;
+    return [waiting > 0 && `${waiting} wartend`, rejected > 0 && `${rejected} abgelehnt`].filter(Boolean).join(", ");
+  });
+
+  const unpairLoss = $derived.by(() => {
+    const unsent = outbox.unfinished.length;
+    const parts = [
+      unsent > 0 &&
+        (unsent === 1
+          ? "ein Eintrag, den der Server noch nicht bestätigt hat"
+          : `${unsent} Einträge, die der Server noch nicht bestätigt hat`),
+      phoneTimer.timer && "der laufende Timer",
+    ].filter(Boolean);
+    return parts.length > 0 ? ` Verloren gehen dabei ${parts.join(" und ")}.` : "";
+  });
   let unpairError = $state<string | null>(null);
 
   const checkText = $derived.by(() => {
@@ -77,6 +100,12 @@
   {/if}
 </section>
 
+{#if connection.info}
+  <ul class="mb-4 divide-y rounded-xl bg-surface">
+    <NavRow href="/mehr/ausgangskorb" label="Ausgangskorb" detail={outboxDetail} />
+  </ul>
+{/if}
+
 <section class="divide-y rounded-xl bg-surface">
   <div class="flex items-center justify-between gap-3 px-4 py-3">
     <span class="font-bold">Darstellung</span>
@@ -95,7 +124,7 @@
 <ConfirmDialog
   bind:open={confirmUnpair}
   title="Entkoppeln?"
-  description="Das Telefon vergisst den Server und sein Token. Am Server bleibt es eingetragen; sperren lässt es sich dort in der Geräteverwaltung."
+  description={`Das Telefon vergisst den Server, sein Token und alles, was es von ihm gelesen hat. Am Server bleibt es eingetragen; sperren lässt es sich dort in der Geräteverwaltung.${unpairLoss}`}
   confirmLabel="Entkoppeln"
   destructive
   onConfirm={unpair}

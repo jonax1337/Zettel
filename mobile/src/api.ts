@@ -9,7 +9,9 @@ export type Resource =
   | { kind: "customers" }
   | { kind: "customer"; id: number }
   | { kind: "invoices"; filter: InvoiceFilter }
-  | { kind: "projects" };
+  | { kind: "projects" }
+  | { kind: "day"; date: string }
+  | { kind: "timer" };
 
 export type InvoiceFilter = "open" | "overdue";
 
@@ -65,3 +67,58 @@ export type Project = {
   customerName: string | null;
   hourlyRateCent: number | null;
 };
+
+/** A time entry on the server. A range entry carries `startedAt` and `endedAt`; a running one no duration. */
+export type TimeEntry = {
+  id: number;
+  projectId: number;
+  projectName: string;
+  customerName: string | null;
+  date: string;
+  startedAt: number | null;
+  endedAt: number | null;
+  durationMinutes: number | null;
+  description: string;
+  status: "running" | "open" | "billed";
+};
+
+/** The timer running on the server, started at a desktop app. */
+export type ServerTimer = {
+  id: number;
+  projectId: number;
+  projectName: string;
+  customerName: string | null;
+  date: string;
+  startedAt: number;
+  description: string;
+};
+
+/** A time entry recorded on the phone, as it waits in the outbox. */
+export type NewEntry = {
+  projectId: number;
+  projectName: string;
+  date: string;
+  minutes: number | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  description: string;
+};
+
+export type OpState = "waiting" | "sending" | "sent" | "rejected";
+
+/** One operation of the outbox (`outbox.rs`). */
+export type Op = {
+  opId: string;
+  kind: "time.create";
+  entry: NewEntry;
+  createdAt: number;
+  state: OpState;
+  /** Why the server refused it. */
+  error: string | null;
+  sentAt: number | null;
+  /** Went to the server without a clear answer; it is sent again unchanged until one comes. */
+  attempted: boolean;
+};
+
+/** A timer started on the phone; it lives there until it is stopped. */
+export type PhoneTimer = { projectId: number; projectName: string; description: string; startedAt: number };

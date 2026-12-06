@@ -36,7 +36,7 @@ export const MAX_RECEIPT_BYTES = 25 * 1024 * 1024;
 export const RECEIPT_KIND = "receipt.upload";
 
 type Payload = Record<string, unknown>;
-/** Checked before the transaction; runs inside it and throws the core's message when it is rejected. */
+/** Runs inside the transaction and throws the core's message when it is rejected. */
 type Operation = () => Promise<unknown>;
 type OpIdentity = Pick<ClientOp, "opId" | "kind" | "deviceId">;
 
@@ -148,8 +148,10 @@ export function applyOp(core: CallQueue, device: Device, body: Payload): Promise
   const opId = opIdOf(body.opId);
   const kind = body.kind;
   if (typeof kind !== "string" || !Object.hasOwn(OPERATIONS, kind)) throw badRequest(`kind muss eine von ${OP_KINDS.join(", ")} sein.`);
-  const operation = OPERATIONS[kind](payloadOf(body.payload));
-  return exactlyOnce(core, { opId, kind, deviceId: device.id }, operation);
+  // The payload is checked after the lookup, so a repetition of an applied operation is answered as
+  // such even when its payload no longer passes (a stricter check after an update of the server).
+  const operationOf = OPERATIONS[kind];
+  return exactlyOnce(core, { opId, kind, deviceId: device.id }, () => operationOf(payloadOf(body.payload))());
 }
 
 /** Where uploads wait until zettel-host copied them, and the opIds being uploaded right now. */

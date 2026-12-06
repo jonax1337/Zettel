@@ -17,6 +17,8 @@ pub enum ErrorCode {
     Unauthorized,
     TooManyAttempts,
     NotFound,
+    /// The server refused an operation for good (archived project, billed entry, wrong values).
+    Rejected,
     Server,
     Storage,
     Device,

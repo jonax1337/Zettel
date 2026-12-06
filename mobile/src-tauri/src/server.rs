@@ -56,6 +56,19 @@ struct PairRequest<'a> {
     platform: &'a str,
 }
 
+/// `applied` or `duplicate`; either way the result is what the server holds.
+/// A failed operation, and whether the server may have applied it all the same.
+#[derive(Debug)]
+pub struct OpFailure {
+    pub error: AppError,
+    pub may_have_arrived: bool,
+}
+
+#[derive(Deserialize)]
+struct OpReply {
+    result: Value,
+}
+
 #[derive(Deserialize)]
 struct ErrorBody {
     error: ErrorDetail,
@@ -122,6 +135,36 @@ impl Server {
     pub async fn get(&self, path: &str, token: &str) -> Result<Value, AppError> {
         let request = self.client.get(self.url(path)).bearer_auth(token);
         read(request.send().await.map_err(request_error)?).await
+    }
+
+    /// Sends one operation of the outbox; the result the server applied, or applied before.
+    pub async fn post_op(&self, op: &impl Serialize, token: &str) -> Result<Value, OpFailure> {
+        let request = self
+            .client
+            .post(self.url("api/v1/ops"))
+            .bearer_auth(token)
+            .json(op);
+        let response = request.send().await.map_err(|error| OpFailure {
+            // Without a connection nothing went out; a timeout after it may have cost the answer only.
+            may_have_arrived: !error.is_connect(),
+            error: request_error(error),
+        })?;
+        if !response.status().is_success() {
+            // Zettel rolls an operation back before it answers with its own error body. A status
+            // without one comes from something in between (a proxy's 502 while the server
+            // restarted), which may have passed the operation on.
+            let (error, from_zettel) = refusal(response).await;
+            return Err(OpFailure {
+                error,
+                may_have_arrived: !from_zettel,
+            });
+        }
+        // A success whose body is lost did record.
+        let reply: OpReply = read(response).await.map_err(|error| OpFailure {
+            error,
+            may_have_arrived: true,
+        })?;
+        Ok(reply.result)
     }
 
     fn url(&self, path: &str) -> Url {
@@ -241,6 +284,12 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
             AppError::new(ErrorCode::Server, "Der Server hat unerwartet geantwortet.")
         });
     }
+    Err(refusal(response).await.0)
+}
+
+/// The error of a response with an error status, and whether it came with Zettel's own error body.
+async fn refusal(response: Response) -> (AppError, bool) {
+    let status = response.status();
     let retry_after = response
         .headers()
         .get(RETRY_AFTER)
@@ -251,7 +300,8 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<ErrorBody>(&bytes).ok())
         .map(|body| body.error);
-    Err(server_error(status, detail, retry_after))
+    let from_zettel = detail.is_some();
+    (server_error(status, detail, retry_after), from_zettel)
 }
 
 /// The body, at most MAX_RESPONSE_BYTES.
@@ -291,6 +341,15 @@ fn server_error(
         }
         (StatusCode::TOO_MANY_REQUESTS, _) => (ErrorCode::TooManyAttempts, too_many_attempts(retry_after)),
         (StatusCode::NOT_FOUND, Some(_)) => (ErrorCode::NotFound, detail.map(|d| d.message).unwrap_or_default()),
+        // Another upload of the same receipt is still running: try again later, not a refusal.
+        (StatusCode::CONFLICT, Some("IN_PROGRESS")) => (ErrorCode::Server, detail.map(|d| d.message).unwrap_or_default()),
+        (
+            StatusCode::BAD_REQUEST
+            | StatusCode::CONFLICT
+            | StatusCode::PAYLOAD_TOO_LARGE
+            | StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Some(_),
+        ) => (ErrorCode::Rejected, detail.map(|d| d.message).unwrap_or_default()),
         (_, _) => (
             ErrorCode::Server,
             detail.map_or_else(|| format!("Der Server hat mit Fehler {} geantwortet.", status.as_u16()), |d| d.message),
@@ -491,6 +550,52 @@ mod tests {
         assert_eq!(error.code, ErrorCode::Unreachable);
     }
 
+    #[tokio::test]
+    async fn an_operation_tells_whether_it_may_have_arrived() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = Url::parse(&format!("https://127.0.0.1:{port}")).unwrap();
+        let unconnected = Server::new(&url, None)
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert!(!unconnected.may_have_arrived);
+
+        let refused_body = r#"{"error":{"code":"REJECTED","message":"Projekt archiviert"}}"#;
+        let (url, fingerprint) = serve_reply(
+            "409 Conflict",
+            "content-type: application/json\r\n",
+            refused_body.into(),
+        );
+        let refused = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert_eq!(refused.error.code, ErrorCode::Rejected);
+        assert!(!refused.may_have_arrived);
+
+        let (url, fingerprint) = serve_reply("200 OK", "", "kein JSON".into());
+        let unreadable = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert!(unreadable.may_have_arrived);
+
+        let (url, fingerprint) = serve_reply("502 Bad Gateway", "", "<html>nginx</html>".into());
+        let from_a_proxy = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .post_op(&serde_json::json!({}), "token")
+            .await
+            .unwrap_err();
+        assert!(from_a_proxy.may_have_arrived);
+    }
+
     fn detail(code: &str, message: &str) -> Option<ErrorDetail> {
         Some(ErrorDetail {
             code: code.to_owned(),
@@ -529,6 +634,22 @@ mod tests {
             ),
             // A 404 without the API's error body is a wrong address, not a missing record.
             (StatusCode::NOT_FOUND, None, ErrorCode::Server),
+            (
+                StatusCode::CONFLICT,
+                detail("REJECTED", "Das Projekt ist archiviert."),
+                ErrorCode::Rejected,
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                detail("BAD_REQUEST", "date muss ein Kalendertag sein."),
+                ErrorCode::Rejected,
+            ),
+            (
+                StatusCode::CONFLICT,
+                detail("IN_PROGRESS", "Wird gerade hochgeladen."),
+                ErrorCode::Server,
+            ),
+            (StatusCode::CONFLICT, None, ErrorCode::Server),
         ];
         for (status, detail, expected) in cases {
             assert_eq!(

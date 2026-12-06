@@ -4,7 +4,6 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +11,9 @@ use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::connection;
+use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
+use crate::files::{self, ignore_missing, write_atomically};
 use crate::server::Server;
 
 /// In the app's cache folder: left out of backups on Android and iOS; the system may empty it when
@@ -24,10 +25,23 @@ const CACHE_DIR: &str = "readings";
 pub enum Resource {
     Overview,
     Customers,
-    Customer { id: u32 },
-    Invoices { filter: InvoiceFilter },
+    Customer {
+        id: u32,
+    },
+    Invoices {
+        filter: InvoiceFilter,
+    },
     Projects,
+    /// The time entries of one day.
+    Day {
+        date: Day,
+    },
+    /// The timer running on the server, started at a desktop app.
+    Timer,
 }
+
+/// Copies of earlier days are dropped when a day is stored, so they do not pile up.
+const DAY_PREFIX: &str = "day-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +67,8 @@ impl Resource {
             Self::Customer { id } => format!("api/v1/customers/{id}"),
             Self::Invoices { filter } => format!("api/v1/invoices?filter={}", filter.as_str()),
             Self::Projects => "api/v1/projects".to_owned(),
+            Self::Day { date } => format!("api/v1/time-entries?from={date}&to={date}"),
+            Self::Timer => "api/v1/timer".to_owned(),
         }
     }
 
@@ -63,6 +79,8 @@ impl Resource {
             Self::Customer { id } => format!("customer-{id}.json"),
             Self::Invoices { filter } => format!("invoices-{}.json", filter.as_str()),
             Self::Projects => "projects.json".to_owned(),
+            Self::Day { date } => format!("{DAY_PREFIX}{date}.json"),
+            Self::Timer => "timer.json".to_owned(),
         }
     }
 }
@@ -96,13 +114,24 @@ impl Cache {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// Replaces the copy as a whole, so a crash leaves the old one or the new one.
     fn store(&self, resource: Resource, snapshot: &Snapshot) -> io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
-        let path = self.dir.join(resource.file_name());
-        let partial = path.with_extension("partial");
-        fs::write(&partial, serde_json::to_vec(snapshot)?)?;
-        fs::rename(partial, path)
+        let name = resource.file_name();
+        write_atomically(&self.dir.join(&name), &serde_json::to_vec(snapshot)?)?;
+        if matches!(resource, Resource::Day { .. }) {
+            self.drop_other_days(&name)?;
+        }
+        Ok(())
+    }
+
+    fn drop_other_days(&self, kept: &str) -> io::Result<()> {
+        for entry in fs::read_dir(&self.dir)? {
+            let name = entry?.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(DAY_PREFIX) && name != kept {
+                ignore_missing(fs::remove_file(self.dir.join(name.as_ref())))?;
+            }
+        }
+        Ok(())
     }
 
     fn remove(&self, resource: Resource) -> io::Result<()> {
@@ -111,13 +140,6 @@ impl Cache {
 
     fn clear(&self) -> io::Result<()> {
         ignore_missing(fs::remove_dir_all(&self.dir))
-    }
-}
-
-fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
     }
 }
 
@@ -184,7 +206,7 @@ pub async fn read<R: Runtime>(
         Ok(data) => {
             let snapshot = Snapshot {
                 data,
-                fetched_at: now(),
+                fetched_at: files::now(),
             };
             readings
                 .if_current(generation, || {
@@ -245,12 +267,6 @@ fn storage_error(error: io::Error) -> AppError {
     )
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -283,11 +299,16 @@ mod tests {
             resource(json!({ "kind": "customer", "id": 7 })).path(),
             "api/v1/customers/7"
         );
+        assert_eq!(
+            resource(json!({ "kind": "day", "date": "2026-12-06" })).path(),
+            "api/v1/time-entries?from=2026-12-06&to=2026-12-06"
+        );
         for unknown in [
             json!({ "kind": "customer", "id": "7/../../meta" }),
             json!({ "kind": "customer", "id": -1 }),
             json!({ "kind": "invoices", "filter": "all" }),
             json!({ "kind": "devices" }),
+            json!({ "kind": "day", "date": "2026-12-06&to=2027-12-06" }),
         ] {
             assert!(
                 serde_json::from_value::<Resource>(unknown.clone()).is_err(),
@@ -310,10 +331,14 @@ mod tests {
                 filter: InvoiceFilter::Overdue,
             },
             Resource::Projects,
+            Resource::Day {
+                date: Day::parse("2026-12-06").unwrap(),
+            },
+            Resource::Timer,
         ]
         .map(Resource::file_name)
         .into();
-        assert_eq!(names.len(), 7);
+        assert_eq!(names.len(), 9);
     }
 
     #[test]
@@ -370,6 +395,25 @@ mod tests {
 
         let now = readings.generation().await;
         assert!(readings.if_current(now, || Ok(())).await.is_ok());
+    }
+
+    #[test]
+    fn a_new_day_replaces_the_copy_of_the_one_before() {
+        let cache = temp_cache();
+        let day = |date: &str| Resource::Day {
+            date: Day::parse(date).unwrap(),
+        };
+        let snapshot = || Snapshot {
+            data: json!({ "entries": [] }),
+            fetched_at: 1,
+        };
+        cache.store(day("2026-12-05"), &snapshot()).unwrap();
+        cache.store(Resource::Projects, &snapshot()).unwrap();
+        cache.store(day("2026-12-06"), &snapshot()).unwrap();
+        assert_eq!(cache.load(day("2026-12-05")), None);
+        assert!(cache.load(day("2026-12-06")).is_some());
+        assert!(cache.load(Resource::Projects).is_some());
+        cache.clear().unwrap();
     }
 
     #[test]
