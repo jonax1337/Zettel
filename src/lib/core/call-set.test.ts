@@ -2,7 +2,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { coreCallSet, type CoreCallSet } from "./call-set";
 import calls from "./calls.json";
-import { LOCAL_ONLY_EXPORTS } from "./manifest";
+import { classifyExports, createProjectProgram } from "./exports";
+import { CORE_MODULES, LOCAL_ONLY_EXPORTS } from "./manifest";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 
@@ -12,7 +13,7 @@ describe("core call set", () => {
   }, 120_000);
 
   it("sees imports from components and leaves out helpers, callbacks and what stays local", () => {
-    const has = (module: string, name: string) => (calls as CoreCallSet)[module]?.calls.includes(name) ?? false;
+    const has = (module: string, name: string) => (calls as CoreCallSet)[module]?.includes(name) ?? false;
 
     // Imported by routes and components, among them Svelte files.
     expect(has("db/invoices", "getInvoiceYears")).toBe(true);
@@ -26,4 +27,15 @@ describe("core call set", () => {
       expect(has(module, name), local).toBe(false);
     }
   });
+
+  it("keeps only exports on the device that exist and would be sent", () => {
+    const entries = Object.keys(LOCAL_ONLY_EXPORTS).map((key) => [key.slice(0, key.lastIndexOf(".")), key.slice(key.lastIndexOf(".") + 1)]);
+    const file = (module: string) => resolve(repoRoot, "src/lib", `${module}.ts`);
+    const program = createProjectProgram(entries.map(([module]) => file(module)));
+
+    for (const [module, name] of entries) {
+      expect(CORE_MODULES, module).toContain(module);
+      expect(classifyExports(program, file(module)).sent, `${module}.${name}`).toContain(name);
+    }
+  }, 60_000);
 });

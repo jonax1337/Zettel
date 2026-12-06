@@ -2,9 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { decode, encode } from "$lib/core/codec";
+import { decode, encode, MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import { version } from "../package.json";
-import { MAX_CORE_BODY_BYTES } from "./core-calls";
 import { LOOPBACK } from "./server";
 import { useServerWithPhone } from "./testing/server-fixture";
 

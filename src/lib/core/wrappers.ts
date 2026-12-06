@@ -1,15 +1,9 @@
 /**
  * The Vite plugin that puts `core/transport.ts` between the app and the core (plan 5.2). Every import
- * of a core module of `calls.json` from outside the core gets a wrapper module instead: it passes each
- * call (the server's call table holds the same) through `connectable`, each export of
- * `LOCAL_ONLY_EXPORTS` through `localOnly`, and re-exports the module's other values as they are.
- * The core modules keep calling each other directly; connected, they run on the server and not here.
- *
- * A core module may import a file outside the core that imports a core module again
- * (`db/invoices` → `db/invoice-rows.ts` → `db/doc-queries`), so a wrapper can run before its module
- * has finished. It therefore reads the module's functions at call time and re-exports the values by
- * name, which stays live; `export *` alone copies only the names present at that moment in Vitest's
- * module runner.
+ * of a core module with calls in `calls.json` from outside the core gets a wrapper module instead: it
+ * re-exports the real module and passes each of those calls (the server's call table holds the same)
+ * through `connectable` and each export of `LOCAL_ONLY_EXPORTS` through `localOnly`. The core modules
+ * keep calling each other directly; connected, they run on the server and not here.
  *
  * Loaded by `vite.config.ts`; imports are relative and name the file, as in `testing/transport.ts`.
  */
@@ -20,29 +14,28 @@ import { CORE_MODULES, LOCAL_ONLY_EXPORTS } from "./manifest.ts";
 
 const WRAPPER = "\0zettel-core-call:";
 /**
- * Importers whose imports get wrapped: the app's modules. Vite also resolves a module it loads by URL
- * against `index.html`; that is no import of the app, and wrapping it would wrap the core module itself.
+ * Importers that are no module of the app: Vite resolves a module it loads by URL against
+ * `index.html` (wrapping that import would wrap a core module in itself), and packages never import
+ * the core.
  */
-const SOURCE_FILE = /\.(ts|svelte)$/;
+const NOT_THE_APP = /\.html$|\/node_modules\//;
 
-/** An import whose last segment names a core module file (`$lib/db/queries`, `./queries.ts`); only these get resolved. */
-function coreSpecifier(modules: string[]): RegExp {
+const moduleOf = (key: string) => key.slice(0, key.lastIndexOf("."));
+const nameOf = (key: string) => key.slice(key.lastIndexOf(".") + 1);
+
+/** An import whose last segment names one of `modules` (`$lib/db/queries`, `./queries.ts`); only these get resolved. */
+function importOf(modules: string[]): RegExp {
   const names = new Set(modules.map((m) => m.slice(m.lastIndexOf("/") + 1)));
   return new RegExp(`(?:^|/)(?:${[...names].join("|")})(?:\\.[jt]s)?$`);
 }
 
-/** The names of `LOCAL_ONLY_EXPORTS` that belong to `module`. */
-const localOnlyNames = (module: string) =>
-  Object.keys(LOCAL_ONLY_EXPORTS)
-    .filter((key) => key.startsWith(`${module}.`))
-    .map((key) => key.slice(module.length + 1));
-
 export function coreCallWrappers(root: string): Plugin {
   const base = root.replace(/\\/g, "/");
-  const calls = JSON.parse(readFileSync(`${base}/src/lib/core/calls.json`, "utf8")) as CoreCallSet;
   const fileOf = (module: string) => `${base}/src/lib/${module}.ts`;
+  const calls = JSON.parse(readFileSync(`${base}/src/lib/core/calls.json`, "utf8")) as CoreCallSet;
+  const localOnly = Object.keys(LOCAL_ONLY_EXPORTS);
+  const wrapped = new Map(Object.keys(calls).concat(localOnly.map(moduleOf)).map((m) => [fileOf(m), m]));
   const coreFiles = new Set(CORE_MODULES.map(fileOf));
-  const wrapped = new Map<string, string>(Object.keys(calls).map((m) => [fileOf(m), m]));
   const transport = JSON.stringify(`${base}/src/lib/core/transport.ts`);
 
   return {
@@ -50,10 +43,10 @@ export function coreCallWrappers(root: string): Plugin {
     enforce: "pre",
     // Hook filters keep every other import inside Rolldown, without a call into this plugin.
     resolveId: {
-      filter: { id: coreSpecifier([...wrapped.values()]) },
+      filter: { id: importOf([...wrapped.values()]) },
       async handler(source, importer, options) {
         const from = importer?.split("?")[0];
-        if (!from || from.startsWith(WRAPPER) || !SOURCE_FILE.test(from) || coreFiles.has(from)) return null;
+        if (!from || from.startsWith(WRAPPER) || NOT_THE_APP.test(from) || coreFiles.has(from)) return null;
         const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
         if (!resolved || resolved.id.includes("?") || !wrapped.has(resolved.id)) return null;
         return WRAPPER + resolved.id;
@@ -65,18 +58,15 @@ export function coreCallWrappers(root: string): Plugin {
         const file = id.slice(WRAPPER.length);
         const module = wrapped.get(file)!;
         const real = JSON.stringify(file);
-        const { calls: sent, values } = calls[module];
-        const localOnly = localOnlyNames(module);
-        const passedOn = values.filter((name) => !localOnly.includes(name));
-        const call = (name: string) => `export const ${name} = connectable(real, ${JSON.stringify(module)}, ${JSON.stringify(name)});`;
+        const named = (name: string) => JSON.stringify(name);
         return [
           `import * as real from ${real};`,
           `import { connectable, localOnly } from ${transport};`,
-          // Exports added since calls.json was written, until its test regenerates it.
           `export * from ${real};`,
-          `export { ${passedOn.join(", ")} } from ${real};`,
-          ...sent.map(call),
-          ...localOnly.map((name) => `export const ${name} = localOnly(real, ${JSON.stringify(name)});`),
+          ...(calls[module] ?? []).map((name) => `export const ${name} = connectable(real, ${named(module)}, ${named(name)});`),
+          ...localOnly
+            .filter((key) => moduleOf(key) === module)
+            .map((key) => `export const ${nameOf(key)} = localOnly(real, ${named(nameOf(key))});`),
         ].join("\n");
       },
     },

@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
-import { coreCalls, MAX_CORE_BODY_BYTES } from "./core-calls";
+import { coreCalls } from "./core-calls";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";

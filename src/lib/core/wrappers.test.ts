@@ -18,7 +18,9 @@ const wrapperOf = (module: string, importer: string) => resolveId.call(context, 
 describe("core call wrappers", () => {
   it("wrap a core module imported by the app", async () => {
     expect(await wrapperOf("db/queries", `${base}/src/routes/Customers.svelte`)).toBe(`\0zettel-core-call:${file("db/queries")}`);
-    expect(await wrapperOf("db/queries", `${base}/src/lib/db/invoice-rows.ts`)).toMatch(/^\0zettel-core-call:/);
+    for (const importer of ["src/lib/db/invoice-rows.ts", "src/lib/x.svelte.ts", "src/lib/x.js", "src/routes/Customers.svelte?svelte&type=script"]) {
+      expect(await wrapperOf("db/queries", `${base}/${importer}`), importer).toMatch(/^\0zettel-core-call:/);
+    }
   });
 
   it("leave the imports of core modules, of the wrapper itself and of index.html alone", async () => {
@@ -26,6 +28,7 @@ describe("core call wrappers", () => {
     expect(await wrapperOf("db/queries", `\0zettel-core-call:${file("db/queries")}`)).toBeNull();
     // Vite resolves a module it loads by URL against index.html; wrapping that wrapped the module in itself.
     expect(await wrapperOf("db/queries", `${base}/index.html`)).toBeNull();
+    expect(await wrapperOf("db/queries", `${base}/node_modules/.pnpm/x/index.js`)).toBeNull();
   });
 
   it("only see imports that can name a core module", () => {
@@ -42,6 +45,5 @@ describe("core call wrappers", () => {
 
     expect(queries).toContain('export const listCustomers = connectable(real, "db/queries", "listCustomers");');
     expect(copy).toContain('export const writeDatabaseCopy = localOnly(real, "writeDatabaseCopy");');
-    expect(copy).not.toMatch(/export \{[^}]*writeDatabaseCopy/);
   });
 });

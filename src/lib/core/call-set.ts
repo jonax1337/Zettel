@@ -14,12 +14,8 @@ import { resolveSpecifier } from "../testing/imports.ts";
 import { classifyExports, createProjectProgram } from "./exports.ts";
 import { CORE_MODULES, LOCAL_ONLY_EXPORTS } from "./manifest.ts";
 
-/**
- * Per core module the app wraps: `calls`, the exports that cross the wire, and `values`, its other
- * value exports, which the wrapper passes on as they are. Modules without calls or local-only exports
- * are left out; the app imports them unwrapped.
- */
-export type CoreCallSet = Record<string, { calls: string[]; values: string[] }>;
+/** Per core module, the sorted names of its exports that cross the wire; modules without any are left out. */
+export type CoreCallSet = Record<string, string[]>;
 
 const CORE = new Set<string>(CORE_MODULES);
 const ALL = "*";
@@ -80,11 +76,10 @@ export function coreCallSet(repoRoot: string): CoreCallSet {
   const set: CoreCallSet = {};
   for (const module of CORE_MODULES) {
     const wanted = imported.get(module) ?? new Set<string>();
-    const exports = classifyExports(program, moduleFile(module));
-    const localOnly = (name: string) => `${module}.${name}` in LOCAL_ONLY_EXPORTS;
-    const calls = exports.sent.filter((name) => (wanted.has(ALL) || wanted.has(name)) && !localOnly(name));
-    const values = [...exports.sent, ...exports.internal, ...exports.local].filter((name) => !calls.includes(name)).sort();
-    if (calls.length > 0 || values.some(localOnly)) set[module] = { calls, values };
+    const calls = classifyExports(program, moduleFile(module)).sent.filter(
+      (name) => (wanted.has(ALL) || wanted.has(name)) && !(`${module}.${name}` in LOCAL_ONLY_EXPORTS),
+    );
+    if (calls.length > 0) set[module] = calls;
   }
   return set;
 }

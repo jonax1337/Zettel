@@ -13,6 +13,8 @@ export type WireCall = { module: string; name: string; args: string };
 export type CallResult = { ok: true; value: string } | { ok: false; message: string };
 /** The most calls one request may bundle. */
 export const MAX_CORE_CALLS = 100;
+/** The largest request body the server takes: a document with many positions, settings with a logo. */
+export const MAX_CORE_BODY_BYTES = 8 * 1024 * 1024;
 
 export const encode = (value: unknown): string => stringify(value);
 

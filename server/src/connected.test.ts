@@ -58,8 +58,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  server.stdin!.end();
-  await new Promise((resolve) => server.once("exit", resolve));
+  if (server && server.exitCode === null) {
+    const exited = new Promise((resolve) => server.once("exit", resolve));
+    server.stdin!.end();
+    await exited;
+  }
   rmSync(tempDir, { recursive: true, force: true });
 });
 

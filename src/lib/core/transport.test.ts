@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { decode, encode, MAX_CORE_CALLS, type CallResult, type WireCall } from "./codec";
+import { decode, encode, MAX_CORE_BODY_BYTES, MAX_CORE_CALLS, type CallResult, type WireCall } from "./codec";
 import { connectable, LOCAL_ONLY_MESSAGE, localOnly, useCoreTransport, type CoreSend } from "./transport";
 
 /** A server that answers every call with its decoded arguments, and the requests it got. */
@@ -53,6 +53,16 @@ describe("core calls", () => {
     expect(server.requests.map((r) => r.length)).toEqual([MAX_CORE_CALLS, MAX_CORE_CALLS, 1]);
   });
 
+  it("go out in requests below the server's body limit, a larger one alone", async () => {
+    const server = echoServer();
+    useCoreTransport(server.send);
+    const third = "x".repeat(MAX_CORE_BODY_BYTES / 3);
+
+    await Promise.all([echo(third), echo(third), echo(third), echo("x".repeat(MAX_CORE_BODY_BYTES)), echo(1)]);
+
+    expect(server.requests.map((r) => r.length)).toEqual([2, 1, 1, 1]);
+  });
+
   it("fail with the core's message, the others in the request still succeed", async () => {
     useCoreTransport(async (calls) => calls.map((_, i): CallResult => (i === 0 ? { ok: false, message: "Rechnung 999 nicht gefunden." } : { ok: true, value: encode(i) })));
 
@@ -83,6 +93,7 @@ describe("core calls", () => {
     const [refused, sent] = await Promise.allSettled([echo(() => {}), echo(1)]);
 
     expect(refused.status).toBe("rejected");
+    expect((refused as PromiseRejectedResult).reason.message).toMatch(/^db\/queries\.listCustomers lässt sich nicht an den Server schicken: /);
     expect(sent).toEqual({ status: "fulfilled", value: [1] });
     expect(server.requests.flat()).toHaveLength(1);
   });

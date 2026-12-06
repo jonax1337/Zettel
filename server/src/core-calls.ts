@@ -9,15 +9,13 @@
  * the results of the other calls; anything else (a wrong request, another version) answers the whole
  * request with an error status, before any call runs.
  */
-import { decode, encode, MAX_CORE_CALLS, type CallResult } from "$lib/core/codec";
+import { decode, encode, MAX_CORE_BODY_BYTES, MAX_CORE_CALLS, type CallResult } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import { badRequest } from "./api-values";
 import { asRemoteCall } from "./core-host";
 import { CORE_TABLE, type CoreFunction } from "./core-table";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
-/** Larger than the Mobile API's limit: a document with many positions, settings with a logo. */
-export const MAX_CORE_BODY_BYTES = 8 * 1024 * 1024;
 
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
 
