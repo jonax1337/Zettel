@@ -54,6 +54,10 @@ if (!/Code {11}[A-Z0-9]{4,}/.test(pairing)) fail(`pair gibt keinen Code aus:\n${
 // take a while) and the validator runs on the JRE beside it. A java on the PATH would also pass the
 // check, so the host gets a PATH without one: a missing jre/ in the archive fails the test.
 const zettelHost = join(dirname(executable), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
+// The licence texts of what ships: the project's, the third parties' and the EUPL of the Schematron in the validator.
+for (const licence of ["LICENSE", "THIRD_PARTY_LICENSES.md", join("kosit-validator", "EUPL-1.2.txt")]) {
+  if (!existsSync(join(dirname(executable), licence))) fail(`${licence} fehlt im Archiv.`);
+}
 const pdfPath = join(data, "documents", "Rechnungen", "RE-SMOKE.pdf");
 const emptyPath = join(data, "..", "leer");
 mkdirSync(emptyPath);

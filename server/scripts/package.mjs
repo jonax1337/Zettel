@@ -29,6 +29,7 @@ if (process.version !== `v${shippedNode}`) {
   throw new Error(`Gebaut wird mit Node ${shippedNode} (server/.node-version), nicht ${process.version}: die Datei ist eine Kopie dieses Node.`);
 }
 
+const EUPL_TEXT = "EUPL-1.2.txt";
 const PLATFORMS = { win32: "windows", darwin: "macos", linux: "linux" };
 const ARCHS = { x64: "x86_64", arm64: "arm64" };
 const exe = (name) => (process.platform === "win32" ? `${name}.exe` : name);
@@ -101,6 +102,8 @@ chmodSync(zettelHost, 0o755);
 for (const [folder, name] of [[sidecarFolder, "sidecar"], [validatorFolder, "kosit-validator"], [jreFolder, "jre"]]) {
   cpSync(folder, join(stage, name), { recursive: true, verbatimSymlinks: true });
 }
+// The EN 16931 Schematron inside the validator configuration is EUPL-1.2 licensed; its text travels with it.
+copyFileSync(resolve(serverDir, "..", "tools", "licenses", EUPL_TEXT), join(stage, "kosit-validator", EUPL_TEXT));
 copyFileSync(join(here, "LIESMICH.txt"), join(stage, "LIESMICH.txt"));
 copyFileSync(resolve(serverDir, "..", "LICENSE"), join(stage, "LICENSE"));
 copyFileSync(resolve(serverDir, "..", "THIRD_PARTY_LICENSES.md"), join(stage, "THIRD_PARTY_LICENSES.md"));

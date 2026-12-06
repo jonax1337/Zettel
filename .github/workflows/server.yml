@@ -17,6 +17,7 @@ on:
       - 'sidecar/**'
       - 'tools/download-validator.sh'
       - 'tools/build-jre.sh'
+      - 'tools/licenses/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/server.yml'
 

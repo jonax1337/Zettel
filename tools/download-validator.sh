@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Downloads KoSIT validator + xrechnung scenarios into tools/kosit-validator/.
-# Run once for local dev. CI calls the same script. End-users get the validator
-# downloaded on first use by the app itself (see validator.rs:download_validator).
+# Run once for local dev. CI calls the same script. The installers and the server archive bundle
+# the folder as it is, so it also gets the EUPL text of the EN 16931 Schematron (tools/licenses).
 set -euo pipefail
 
 VALIDATOR_VERSION="1.6.3"
@@ -33,6 +33,9 @@ if [[ ! -f "scenarios.xml" ]]; then
   fi
   rm -f scenarios.zip
 fi
+
+# Always, also when the downloads were there already: the folder is what ships.
+cp "$ROOT/licenses/EUPL-1.2.txt" "$DEST/EUPL-1.2.txt"
 
 echo "✓ validator ready in $DEST"
 echo "  jar:        $(ls -la validator.jar | awk '{print $5}') bytes"
