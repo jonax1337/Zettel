@@ -7,7 +7,7 @@
  */
 import { open, rm } from "node:fs/promises";
 import { badRequest } from "./api-values";
-import { exportFolderOf, remoteFilePath } from "./core-host";
+import { exportFolderOf, hostConnected, remoteFilePath } from "./core-host";
 import { error, HttpError, type Reply } from "./reply";
 
 /** The largest file the server sends; the app refuses a larger one as well (`core_download.rs`). */
@@ -19,6 +19,8 @@ const refuse = (status: number, code: string, message: string) => new HttpError(
 export async function coreFile(body: Record<string, unknown>): Promise<Reply> {
   const { path } = body;
   if (typeof path !== "string" || path === "") throw badRequest("path muss der Pfad einer Datei sein.");
+  // Without the host the server does not know its folders: that is no verdict on the path.
+  if (!hostConnected()) throw refuse(503, "HOST_UNAVAILABLE", "Der Server hat zettel-host nicht gestartet und kann keine Dateien liefern.");
   const real = remoteFilePath(path);
   if (real === null) throw refuse(403, "FORBIDDEN", `Der Pfad ${path} liegt nicht im Datenbestand des Servers.`);
 

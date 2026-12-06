@@ -248,6 +248,9 @@ export function remoteFilePath(path: string): string | null {
   return connected ? realPathInside(path, connected.remote) : null;
 }
 
+/** Whether the core is connected to a running `zettel-host` and so knows the folders of the data set. */
+export const hostConnected = (): boolean => connected !== null;
+
 /** The folder of an export (`<cache>/exports/<folder>`) when `real` is the file of one; null for any other file. */
 export function exportFolderOf(real: string): string | null {
   return connected && dirname(dirname(real)) === connected.exports ? dirname(real) : null;
