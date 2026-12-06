@@ -1,7 +1,8 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { open } from "$lib/device/dialog";
+  import { isConnected } from "$lib/core/transport";
+  import { pathForCore, pickFile, type PickedFile } from "$lib/device/upload";
   import { Button, toast } from "$lib/ui";
   import { cn } from "$lib/utils";
   import {
@@ -16,15 +17,17 @@
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ValidationResult from "./parts/reports/ValidationResult.svelte";
   import { listenForFileDrop } from "./parts/entity/file-drop";
-  import { firstValidatableFile, VALIDATOR_UNAVAILABLE_MESSAGE } from "./parts/reports/validate-files";
+  import { firstValidatableFile, VALIDATOR_UNAVAILABLE_MESSAGE, validatorIntro } from "./parts/reports/validate-files";
 
   let status = $state<ValidatorStatus | null>(null);
   let report = $state<ValidationReport | null>(null);
   let loading = $state(false);
   let activeFile = $state<string | null>(null);
   let dropHover = $state(false);
+  let statusKnown = $state(false);
 
   const canValidate = $derived(!!status?.installed && !!status?.hasJava);
+  const intro = $derived(validatorIntro(isConnected(), statusKnown, canValidate));
 
   onMount(() => {
     loadStatus();
@@ -37,13 +40,16 @@
       status = await getValidatorStatus();
     } catch (e) {
       toast.error("Status konnte nicht geladen werden", errorMessage(e));
+    } finally {
+      statusKnown = true;
     }
   }
 
-  function handleDrop(paths: string[]) {
-    const file = firstValidatableFile(paths);
+  function handleDrop(files: PickedFile[]) {
+    const path = firstValidatableFile(files.map((file) => file.path));
+    const file = files.find((candidate) => candidate.path === path);
     if (!file) {
-      if (paths.length > 0) toast.warning("Nur PDF- oder XML-Dateien können geprüft werden.");
+      if (files.length > 0) toast.warning("Nur PDF- oder XML-Dateien können geprüft werden.");
       return;
     }
     if (!canValidate || loading) {
@@ -53,36 +59,33 @@
     runValidate(file);
   }
 
-  async function pickFile(): Promise<string | null> {
-    const selected = await open({
-      multiple: false,
-      directory: false,
+  const chooseFile = () =>
+    pickFile({
       filters: [
         { name: "E-Rechnung", extensions: ["pdf", "xml"] },
         { name: "PDF", extensions: ["pdf"] },
         { name: "XML", extensions: ["xml"] },
       ],
     });
-    return typeof selected === "string" ? selected : null;
-  }
 
   async function pickAndValidate() {
     try {
-      const path = await pickFile();
-      if (path) await runValidate(path);
+      const file = await chooseFile();
+      if (file) await runValidate(file);
     } catch (e) {
       toast.error("Datei-Dialog fehlgeschlagen", errorMessage(e));
     }
   }
 
-  async function runValidate(path: string) {
+  async function runValidate(file: PickedFile) {
     loading = true;
     report = null;
-    activeFile = path;
+    activeFile = file.path;
     try {
-      report = path.toLowerCase().endsWith(".xml")
-        ? await validateXml(path)
-        : await validatePdf(path);
+      const corePath = await pathForCore(file, "document");
+      report = file.path.toLowerCase().endsWith(".xml")
+        ? await validateXml(corePath)
+        : await validatePdf(corePath);
     } catch (e) {
       toast.error("Validierung fehlgeschlagen", errorMessage(e));
     } finally {
@@ -109,7 +112,13 @@
       <FileUp class="size-6 shrink-0" />
       <div class="min-w-0 flex-1">
         <b class="text-foreground">PDF oder XML hierher ziehen.</b>
-        Die Prüfung läuft lokal gegen die offiziellen KoSIT- und XRechnung-Regeln, nichts verlässt deinen Rechner.
+        {#if intro === "server-unavailable"}
+          Verbunden ist die Prüfung noch nicht verfügbar: Der Zettel Server kann sie erst mit einem späteren Release.
+        {:else if intro === "server"}
+          Die Prüfung läuft gegen die offiziellen KoSIT- und XRechnung-Regeln auf deinem Zettel Server; die Datei geht dorthin.
+        {:else}
+          Die Prüfung läuft lokal gegen die offiziellen KoSIT- und XRechnung-Regeln, nichts verlässt deinen Rechner.
+        {/if}
       </div>
       <Button onclick={pickAndValidate} disabled={!canValidate || loading}>Datei prüfen</Button>
     </div>

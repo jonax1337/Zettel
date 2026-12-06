@@ -88,8 +88,12 @@ export type QueueOptions = {
  * wait (up to the busy timeout) instead of failing halfway through the call. `read` takes no write
  * lock, so it does not hold up the desktop app on the same file, and runs with `query_only`, so a read
  * that tries to write fails instead of writing outside the write lock.
+ *
+ * `exclusive` takes its turn in the same line but opens no transaction, for what SQLite does not do
+ * inside one: `VACUUM INTO` (the backup's copy of the file) and a second connection that writes to the
+ * file (a partial restore). Nothing of another call runs meanwhile, and nothing is rolled back if it fails.
  */
-export type CallQueue = { write: CallRunner; read: CallRunner };
+export type CallQueue = { write: CallRunner; read: CallRunner; exclusive: CallRunner };
 
 type Transaction = { begin: string; end: string };
 
@@ -99,8 +103,9 @@ const READ: Transaction = { begin: "BEGIN; PRAGMA query_only = ON", end: "PRAGMA
 export function createCallQueue(db: NodeDatabase, { pauseMs = 0 }: QueueOptions = {}): CallQueue {
   let queue: Promise<unknown> = Promise.resolve();
   const pause = () => (pauseMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, pauseMs)) : undefined);
-  const enqueue = <T>(call: () => Promise<T>, transaction: Transaction): Promise<T> => {
+  const enqueue = <T>(call: () => Promise<T>, transaction: Transaction | null): Promise<T> => {
     const next = queue.then(async () => {
+      if (transaction === null) return call();
       db.exec(transaction.begin);
       try {
         const result = await call();
@@ -116,5 +121,5 @@ export function createCallQueue(db: NodeDatabase, { pauseMs = 0 }: QueueOptions 
     queue = next.catch(() => undefined).then(pause);
     return next;
   };
-  return { write: (call) => enqueue(call, WRITE), read: (call) => enqueue(call, READ) };
+  return { write: (call) => enqueue(call, WRITE), read: (call) => enqueue(call, READ), exclusive: (call) => enqueue(call, null) };
 }

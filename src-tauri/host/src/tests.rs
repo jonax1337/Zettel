@@ -105,6 +105,7 @@ impl Data {
             data_dir: self.root.clone(),
             config_dir: self.root.clone(),
             cache_dir: self.root.join("cache"),
+            snapshot_dir: self.root.join("cache"),
             resource_dir: None,
             documents: Documents::Fixed(self.root.join("documents")),
         }
@@ -230,6 +231,83 @@ fn a_command_without_result_answers_null_and_the_root_is_the_fixed_folder() {
             json!({ "currency": "eur" })
         ),
         Ok(json!("1"))
+    );
+}
+
+#[test]
+fn the_backup_commands_work_in_the_folders_of_the_server() {
+    let data = Data::new("backup");
+    let ctx = data.ctx();
+
+    assert_eq!(
+        dispatch(
+            &ctx,
+            "auto_backup_target",
+            json!({ "filename": "auto-mon.zip" })
+        ),
+        Ok(json!(data
+            .root
+            .join("documents")
+            .join("Backups")
+            .join("auto-mon.zip")
+            .to_string_lossy()))
+    );
+    assert_eq!(
+        dispatch(&ctx, "snapshot_db_path", Value::Null),
+        Ok(json!(data
+            .root
+            .join("cache")
+            .join("zettel.backup.tmp.db")
+            .to_string_lossy()))
+    );
+    assert_eq!(
+        dispatch(&ctx, "discard_pending_restore", json!({})),
+        Ok(Value::Null)
+    );
+    let failed = |command: &str, payload: Value| match dispatch(&ctx, command, payload) {
+        Err(failure) => (failure.code, failure.message),
+        Ok(value) => panic!("{command} answered {value}"),
+    };
+    assert_eq!(
+        failed("apply_pending_partial_restore", Value::Null),
+        (
+            code::FAILED,
+            "Keine ausstehende Wiederherstellung gefunden.".to_string()
+        )
+    );
+    assert_eq!(
+        failed("stage_restore", json!({ "sourceZip": "/x/b.zip" })).0,
+        code::FAILED
+    );
+    assert_eq!(
+        failed(
+            "bundle_backup",
+            json!({ "snapshotPath": "/x/s.db", "targetZip": "/x/b.zip", "dbSchemaVersion": 54 })
+        )
+        .1,
+        "snapshot missing: /x/s.db"
+    );
+}
+
+#[test]
+fn a_section_selection_arrives_as_the_app_sends_it() {
+    let data = Data::new("sections");
+    let zip = data.file("b.zip", b"not a zip");
+    let outcome = |sections: Value| match dispatch(
+        &data.ctx(),
+        "stage_restore",
+        json!({ "sourceZip": zip, "sections": sections, "password": null }),
+    ) {
+        Err(failure) => failure.message,
+        Ok(value) => panic!("staged {value}"),
+    };
+
+    // Everything is a full restore, which then fails on the file; one other section is refused
+    // before the file is looked at.
+    assert!(!outcome(Value::Null).starts_with("Einzeln"));
+    assert!(
+        outcome(json!({ "customers": false, "invoices": true, "settings": false }))
+            .starts_with("Einzeln wiederherstellen lassen sich nur die Kunden.")
     );
 }
 

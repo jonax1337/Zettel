@@ -5,27 +5,57 @@
  * has no database: whatever the wrappers do not send fails instead of reaching one.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { build } from "vite";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CallResult, WireCall } from "$lib/core/codec";
 import { LOCAL_ONLY_MESSAGE, useCoreTransport, type CoreSend } from "$lib/core/transport";
-import { guardCoreSend, NOTHING_SENT, type ConnectionView } from "$lib/device/connection-state";
+import { guardCoreSend, NOTHING_SENT, requireUsableLink, type ConnectionView } from "$lib/device/connection-state";
 import { writeDatabaseCopy } from "$lib/db/database-copy";
 import { listYears } from "$lib/db/doc-queries";
 import { cancelInvoice, getInvoiceYears } from "$lib/db/invoices";
+import { pathForCore, pickFiles, useUploadGate, type PickedFile, type UploadPurpose } from "$lib/device/upload";
+import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
+import { addToInbox, inboxContains } from "$lib/inbox";
+import { importFilingProtocol } from "$lib/documents";
+import { parseBankStatement } from "$lib/sidecar/bank";
+import { extractEinvoiceXml, extractTextPdf, extractZugferd, importExpensePdf, importTransactionDocument } from "$lib/sidecar/extract";
+import { validatePdf, validateXml } from "$lib/validator";
 import { loadProjectTimeFigures } from "$lib/db/project-overview";
 import { createCustomer, listCustomers } from "$lib/db/queries";
+import { runDangerAction } from "../../src/routes/settings/danger-run";
 import { version } from "../package.json";
+import { pendingHostCommands } from "./testing/pending-commands.mjs";
 import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
+
+/**
+ * What the Rust commands `pick_files` and `upload_to_server` do, as seen from this process (set up in
+ * `beforeAll`): the dialog returns what the test lets the user choose, each file gets a handle, and a
+ * handle sends its file once; a path is never taken.
+ */
+const rust = vi.hoisted(() => ({
+  chosen: [] as string[],
+  pick: null as null | (() => Promise<unknown>),
+  upload: null as null | ((args: { handle: string; purpose: string }) => Promise<unknown>),
+}));
+vi.mock("$lib/device/commands", () => ({
+  device: {
+    call: (command: string, args: { handle: string; purpose: string }) =>
+      command === "pick_files" ? rust.pick!() : command === "upload_to_server" ? rust.upload!(args) : Promise.reject(new Error(`Kein Geräte-Befehl im Test: ${command}`)),
+  },
+}));
 
 const here = import.meta.dirname;
 let tempDir: string;
+/** The file the fake host notes what it read in (outside the data directory). */
+const HOST_READS = () => join(tempDir, "host-reads.jsonl");
 let server: ChildProcess;
 let send: CoreSend;
+let access: { port: number; token: string };
 const requests: WireCall[][] = [];
 
 /** Builds `testing/connected-server.ts` like the server bundle and starts it; resolves its port and a desktop token. */
@@ -34,6 +64,7 @@ async function startServerProcess(): Promise<{ port: number; token: string }> {
   await build({ ...config, build: { ...config.build, ssr: resolve(here, "testing/connected-server.ts") } });
   server = spawn(process.execPath, [join(tempDir, "bundle", BUNDLE_NAME), join(tempDir, "daten"), resolve(here, "testing/fake-zettel-host.mjs")], {
     stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, FAKE_HOST_READS: HOST_READS() },
   });
   const [line] = await Promise.race([
     createInterface({ input: server.stdout! })[Symbol.asyncIterator]().next().then((r) => [r.value as string]),
@@ -44,7 +75,28 @@ async function startServerProcess(): Promise<{ port: number; token: string }> {
 
 beforeAll(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "zettel-connected-"));
-  const { port, token } = await startServerProcess();
+  const { port, token } = (access = await startServerProcess());
+  const handles = new Map<string, string>();
+  rust.pick = async () =>
+    rust.chosen.map((path) => {
+      const handle = randomBytes(16).toString("hex");
+      handles.set(handle, path);
+      return { handle, path, name: basename(path) };
+    });
+  rust.upload = async ({ handle, purpose }) => {
+    const path = handles.get(handle);
+    if (!path) throw new Error("Diese Auswahl gibt es nicht mehr; bitte die Datei noch einmal wählen.");
+    handles.delete(handle);
+    const query = new URLSearchParams({ purpose, name: basename(path) });
+    const res = await fetch(`http://127.0.0.1:${port}/api/desktop/uploads?${query}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" },
+      body: readFileSync(path),
+    });
+    const body = (await res.json()) as { error?: { message: string } };
+    if (!res.ok) throw new Error(body.error!.message);
+    return body;
+  };
   send = async (calls) => {
     requests.push(calls);
     const res = await fetch(`http://127.0.0.1:${port}/api/core/calls`, {
@@ -69,6 +121,7 @@ afterAll(async () => {
 
 afterEach(() => {
   useCoreTransport(null);
+  useUploadGate(null);
   requests.length = 0;
 });
 
@@ -130,6 +183,169 @@ describe("a connected desktop app", () => {
   });
 });
 
+type Place = { purpose: UploadPurpose; file: string; content: Buffer; run: (corePath: string) => Promise<unknown>; copy?: (result: unknown) => string };
+const PDF = (tag: string) => Buffer.from(`%PDF-1.7\n${tag}\n`);
+const XML = (tag: string) => Buffer.from(`<?xml version="1.0"?><Invoice><!-- ${tag} --></Invoice>`);
+const documents = () => join(tempDir, "daten", "documents");
+
+/** Every host command that takes a file the user picks on this computer, as the place that calls it does. */
+const PLACES: Record<string, Place> = {
+  extract_zugferd: { purpose: "document", file: "Rechnung.pdf", content: PDF("zugferd"), run: (path) => extractZugferd(path) },
+  extract_text_pdf: { purpose: "document", file: "Rechnung.pdf", content: PDF("text"), run: (path) => extractTextPdf(path) },
+  extract_einvoice_xml: { purpose: "document", file: "xrechnung.xml", content: XML("einvoice"), run: (path) => extractEinvoiceXml(path) },
+  parse_bank_statement: { purpose: "statement", file: "umsatz.sta", content: Buffer.from(":20:STARTUMS\r\n"), run: (path) => parseBankStatement(path, "auto") },
+  inbox_contains: { purpose: "document", file: "Rechnung.pdf", content: PDF("contains"), run: (path) => inboxContains(path) },
+  add_to_inbox: { purpose: "document", file: "Eingang-neu.pdf", content: PDF("inbox"), run: (path) => addToInbox([path]), copy: (result) => (result as string[])[0] },
+  import_expense_pdf: { purpose: "document", file: "Telekom Dezember.pdf", content: PDF("expense"), run: (path) => importExpensePdf(path, "telekom"), copy: (result) => result as string },
+  import_transaction_document: { purpose: "document", file: "Kassenbon.pdf", content: PDF("transaction"), run: (path) => importTransactionDocument(path, 2026), copy: (result) => result as string },
+  import_filing_protocol: { purpose: "protocol", file: "ustva-protokoll.pdf", content: PDF("protocol"), run: (path) => importFilingProtocol(path, "ustva", 2026), copy: (result) => join(documents(), result as string) },
+  validate_einvoice_xml: { purpose: "document", file: "xrechnung.xml", content: XML("validate"), run: (path) => validateXml(path) },
+  validate_einvoice_pdf: { purpose: "document", file: "factur-x.pdf", content: PDF("validate"), run: (path) => validatePdf(path) },
+};
+
+/** The commands the real zettel-host still refuses (`PENDING`); the stand-in refuses them alike. */
+const PENDING = new Set(pendingHostCommands().map(({ name }) => name));
+
+const sha256 = (content: Buffer) => createHash("sha256").update(content).digest("hex");
+const hostReads = () =>
+  (existsSync(HOST_READS()) ? readFileSync(HOST_READS(), "utf8") : "")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { command: string; path: string; size: number; sha256: string } & { payload?: Record<string, unknown>; refused?: string });
+
+/** The user chooses a file in the dialog of Rust. */
+async function pick(path: string): Promise<PickedFile> {
+  rust.chosen = [path];
+  const [file] = await pickFiles({});
+  return file;
+}
+
+/** A file on "this computer": outside everything the server holds. */
+function fileOnThisComputer(name: string, content: Buffer): string {
+  const dir = join(tempDir, "computer");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, name);
+  writeFileSync(path, content);
+  return path;
+}
+
+describe("a connected desktop app with files of its own computer", () => {
+  it("has a place for every host command that takes a file picked here", () => {
+    const uploads = Object.entries(HOST_PATH_ORIGINS)
+      .filter(([, args]) => Object.values(args).includes("upload"))
+      .map(([command]) => command);
+
+    expect(Object.keys(PLACES).sort()).toEqual(uploads.sort());
+  });
+
+  it.each(Object.entries(PLACES))("%s reads the copy the server keeps, byte for byte", async (command, place) => {
+    useCoreTransport(send);
+    const local = fileOnThisComputer(place.file, place.content);
+
+    const corePath = await pathForCore(await pick(local), place.purpose);
+    expect(corePath).not.toBe(local);
+    expect(corePath.startsWith(join(tempDir, "daten", "cache", "uploads"))).toBe(true);
+
+    if (PENDING.has(command)) {
+      // The server path got through the server's checks to the host, which does not offer the command yet.
+      await expect(place.run(corePath)).rejects.toThrow("noch nicht verfügbar");
+      expect(hostReads().some((entry) => entry.command === command && entry.refused === "NOT_AVAILABLE" && Object.values(entry.payload ?? {}).includes(corePath))).toBe(true);
+      return;
+    }
+    const result = await place.run(corePath);
+
+    expect(hostReads()).toContainEqual({ command, path: corePath, size: place.content.length, sha256: sha256(place.content) });
+    if (place.copy) expect(readFileSync(place.copy(result))).toEqual(place.content);
+  });
+
+  it("lets the change feed hear a file put into the Eingang from here, as it hears one from a phone", async () => {
+    useCoreTransport(send);
+    const poll = async (after?: string) => {
+      const query = after === undefined ? "" : `?after=${encodeURIComponent(after)}`;
+      const res = await fetch(`http://127.0.0.1:${access.port}/api/core/events${query}`, { headers: { authorization: `Bearer ${access.token}` } });
+      return (await res.json()) as { cursor: string; topics: string[] };
+    };
+    const { cursor } = await poll();
+    const place = PLACES.add_to_inbox;
+
+    await place.run(await pathForCore(await pick(fileOnThisComputer(place.file, place.content)), place.purpose));
+
+    expect((await poll(cursor)).topics).toContain("inbox");
+  });
+
+  it("does not let the path of a file of this computer reach the host", async () => {
+    useCoreTransport(send);
+    const local = fileOnThisComputer("Rechnung.pdf", PDF("lokal"));
+    const before = hostReads().length;
+
+    await expect(importExpensePdf(local, "telekom")).rejects.toThrow("liegt nicht im Datenbestand des Servers");
+    await expect(addToInbox([local])).rejects.toThrow("liegt nicht im Datenbestand des Servers");
+
+    expect(hostReads()).toHaveLength(before);
+  });
+
+  it("sends only what was picked, and a picked file once", async () => {
+    useCoreTransport(send);
+    const local = fileOnThisComputer("Rechnung.pdf", PDF("einmal"));
+    const uploads = () => (existsSync(join(tempDir, "daten", "cache", "uploads")) ? readdirSync(join(tempDir, "daten", "cache", "uploads")).length : 0);
+    const before = uploads();
+
+    const forged: PickedFile = { path: local, handle: "0123456789abcdef0123456789abcdef" };
+    await expect(pathForCore(forged, "document")).rejects.toThrow("Diese Auswahl gibt es nicht mehr");
+    expect(uploads()).toBe(before);
+
+    const file = await pick(local);
+    await pathForCore(file, "document");
+    await expect(pathForCore(file, "document")).rejects.toThrow("Diese Auswahl gibt es nicht mehr");
+    expect(uploads()).toBe(before + 1);
+  });
+
+  it("keeps the logo below the documents, where the sidecar reads it for every PDF", async () => {
+    useCoreTransport(send);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+
+    const corePath = await pathForCore(await pick(fileOnThisComputer("firmenlogo.png", png)), "logo");
+
+    expect(corePath.startsWith(join(documents(), "Logo"))).toBe(true);
+    expect(readFileSync(corePath)).toEqual(png);
+  });
+});
+
+describe("the Gefahrenbereich of a connected desktop app", () => {
+  const backups = () => join(tempDir, "daten", "documents", "Backups");
+
+  it("deletes nothing when the server cannot take the safety backup", async () => {
+    useCoreTransport(send);
+    await createCustomer(customer("Bleibt GmbH"));
+    // A file where the folder belongs: the server cannot create it.
+    rmSync(backups(), { recursive: true, force: true });
+    writeFileSync(backups(), "kein Ordner");
+    const backedUp: string[] = [];
+
+    try {
+      await expect(runDangerAction({ kind: "wipeAll" }, (path) => backedUp.push(path))).rejects.toThrow();
+    } finally {
+      rmSync(backups(), { force: true });
+    }
+
+    expect(backedUp).toEqual([]);
+    expect(requests.flat().map((call) => call.module)).not.toContain("db/danger");
+    expect((await listCustomers()).map((c) => c.name)).toContain("Bleibt GmbH");
+  });
+
+  it("takes the safety backup into the server's backups folder, then deletes", async () => {
+    useCoreTransport(send);
+    await createCustomer(customer("Weg GmbH"));
+    const backedUp: string[] = [];
+
+    await runDangerAction({ kind: "wipeAll" }, (path) => backedUp.push(path));
+
+    expect(backedUp.map((path) => resolve(dirname(path)))).toEqual([resolve(backups())]);
+    expect(existsSync(backedUp[0])).toBe(true);
+    expect(await listCustomers()).toEqual([]);
+  });
+});
+
 describe("a connected desktop app whose link to the server is not usable", () => {
   const statusOf = (view: ConnectionView) => ({ known: async () => view, requestFailed: () => undefined });
   const PROBLEMS: ConnectionView[] = [
@@ -148,6 +364,21 @@ describe("a connected desktop app whose link to the server is not usable", () =>
     expect(requests).toEqual([]);
     useCoreTransport(send);
     expect((await listCustomers()).map((c) => c.name)).not.toContain(name);
+  });
+
+  it.each(PROBLEMS)("uploads no file while the link is $state: nothing leaves, and the pick is still there afterwards", async (problem) => {
+    useCoreTransport(send);
+    const uploadsDir = join(tempDir, "daten", "cache", "uploads");
+    const uploads = () => (existsSync(uploadsDir) ? readdirSync(uploadsDir).length : 0);
+    const file = await pick(fileOnThisComputer("Rechnung.pdf", PDF(`Verbindung ${problem.state}`)));
+    const before = uploads();
+    useUploadGate(() => requireUsableLink(statusOf(problem)));
+
+    await expect(pathForCore(file, "document")).rejects.toThrow(`${NOTHING_SENT} ${"message" in problem ? problem.message : ""}`);
+
+    expect(uploads()).toBe(before);
+    useUploadGate(null);
+    expect((await pathForCore(file, "document")).startsWith(uploadsDir)).toBe(true);
   });
 
   it("writes as before once the link is usable again", async () => {

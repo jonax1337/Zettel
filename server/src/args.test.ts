@@ -13,6 +13,7 @@ describe("parseCommand", () => {
       publicUrl: undefined,
       zettelHost: undefined,
       desktop: undefined,
+      autoBackup: true,
     });
     expect([DEFAULT_PORT, DEFAULT_ADMIN_PORT, DEFAULT_LISTEN]).toEqual([8420, 8421, "0.0.0.0"]);
   });
@@ -28,6 +29,7 @@ describe("parseCommand", () => {
       publicUrl: "https://zettel.lan",
       zettelHost: "/opt/zh",
       desktop: undefined,
+      autoBackup: true,
     });
   });
 
@@ -59,6 +61,18 @@ describe("parseCommand", () => {
     expect(parseCommand(["devices", "--data", "d", "--lock", "abc"])).toEqual({ command: "devices", dataDir: "d", lock: { id: "abc", locked: true } });
     expect(parseCommand(["devices", "--data", "d", "--unlock", "abc"])).toMatchObject({ lock: { id: "abc", locked: false } });
     expect(() => parseCommand(["devices", "--data", "d", "--lock", "a", "--unlock", "b"])).toThrow("--lock und --unlock schließen sich aus.");
+  });
+
+  it("keeps an automatic backup unless told not to", () => {
+    expect(parseCommand(["serve", "--data", "d"])).toMatchObject({ autoBackup: true });
+    expect(parseCommand(["serve", "--data", "d", "--no-auto-backup"])).toMatchObject({ autoBackup: false });
+  });
+
+  it("lists, makes and restores backups; a restore names its backup", () => {
+    expect(parseCommand(["backups", "--data", "d"])).toEqual({ command: "backups", dataDir: "d" });
+    expect(parseCommand(["backup", "--data", "d"])).toEqual({ command: "backup", dataDir: "d" });
+    expect(parseCommand(["restore", "--data", "d", "--file", "auto-mon.zip"])).toEqual({ command: "restore", dataDir: "d", file: "auto-mon.zip" });
+    expect(() => parseCommand(["restore", "--data", "d"])).toThrow("restore braucht --file");
   });
 
   it("refuses a missing data directory, another command and an invalid port", () => {

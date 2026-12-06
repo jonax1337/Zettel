@@ -5,6 +5,7 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use zettel_core::backup::{self, PartialRestoreSections};
 use zettel_core::files::{self, FilingForm, PreviewKind};
 use zettel_core::sidecar::SidecarLaunch;
 use zettel_core::year_archive::{self, ArchiveText};
@@ -116,6 +117,32 @@ host_commands! {
         sidecar(ctx).and_then(|s| validator::validate_einvoice_pdf(ctx, &s, &a.pdf_path))
     };
 
+    snapshot_db_path() => |ctx, a| backup::snapshot_db_path(ctx);
+    auto_backup_target(filename: String) => |ctx, a| backup::auto_backup_target(ctx, &a.filename);
+    bundle_backup(
+        snapshot_path: String,
+        target_zip: String,
+        invoice_count: Option<u32>,
+        db_schema_version: u32,
+        password: Option<String>,
+    ) => |ctx, a| {
+        backup::bundle_backup(
+            ctx,
+            &a.snapshot_path,
+            &a.target_zip,
+            a.invoice_count,
+            a.db_schema_version,
+            a.password,
+        )
+    };
+    stage_restore(
+        source_zip: String,
+        sections: Option<PartialRestoreSections>,
+        password: Option<String>,
+    ) => |ctx, a| backup::stage_restore(ctx, &a.source_zip, a.sections, a.password);
+    apply_pending_partial_restore() => |ctx, a| backup::apply_pending_partial_restore(ctx);
+    discard_pending_restore() => |ctx, a| backup::discard_pending_restore(ctx);
+
     fetch_ecb_exchange_rate(currency: String) => |ctx, a| {
         exchange::fetch_ecb_exchange_rate(&a.currency)
     };
@@ -123,12 +150,4 @@ host_commands! {
 
 /// Host commands that still run only inside the desktop app, with the cut of
 /// docs/server-und-mobile.md that brings them to `zettel-host`.
-pub static PENDING: &[(&str, &str)] = &[
-    // Backup and restore.
-    ("snapshot_db_path", "5c"),
-    ("auto_backup_target", "5c"),
-    ("bundle_backup", "5c"),
-    ("stage_restore", "5c"),
-    ("apply_pending_partial_restore", "5c"),
-    ("discard_pending_restore", "5c"),
-];
+pub static PENDING: &[(&str, &str)] = &[];

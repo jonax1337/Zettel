@@ -15,6 +15,8 @@ export type DataDir = {
   cache: string;
   /** Where a connected desktop app's Jahresarchiv is written: the one folder of the cache a device may name as a target. */
   archives: string;
+  /** Files of a connected desktop app, below `cache/` so that remote host calls reach them and no backup does. */
+  desktopUploads: string;
 };
 
 /** Companion mode: the desktop app's database and documents folder instead of the server's own. */
@@ -30,6 +32,7 @@ export function dataDirAt(root: string): DataDir {
     uploads: join(root, "state", "uploads"),
     cache: join(root, "cache"),
     archives: join(root, "cache", "archives"),
+    desktopUploads: join(root, "cache", "uploads"),
   };
 }
 

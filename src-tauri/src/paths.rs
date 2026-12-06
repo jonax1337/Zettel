@@ -27,6 +27,7 @@ pub fn context(app: &AppHandle) -> Result<Context, String> {
         data_dir: app_data_dir(app)?,
         config_dir: app_config_dir(app)?,
         cache_dir: path.app_cache_dir().map_err(|e| e.to_string())?,
+        snapshot_dir: app_data_dir(app)?,
         resource_dir: path.resource_dir().ok(),
         documents: Documents::FollowActiveDataSet {
             documents_dir: documents_dir(),
