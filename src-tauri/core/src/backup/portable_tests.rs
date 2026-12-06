@@ -324,6 +324,26 @@ fn stored(path: &str) -> StoredPdf {
 }
 
 #[test]
+fn a_stored_path_never_leads_out_of_the_documents_folder() {
+    let root = Path::new("neuer-root");
+    // On Windows a segment with a drive ("C:", "C:RE.pdf") would replace the whole path when joined.
+    for stored_path in [
+        r"C:\x\Rechnungen\C:\RE-7.pdf",
+        r"C:\x\Rechnungen\C:RE-8.pdf",
+        "/a/Rechnungen/D:/RE-9.pdf",
+        "/a/Rechnungen/../RE-10.pdf",
+    ] {
+        let restored = stored(stored_path).restored_path(root);
+        assert!(
+            restored
+                .as_ref()
+                .is_none_or(|path| path.starts_with(root.join("Rechnungen"))),
+            "{stored_path}: {restored:?}"
+        );
+    }
+}
+
+#[test]
 fn a_stored_path_is_split_at_both_separators_wherever_it_comes_from() {
     let root = Path::new("neuer-root");
     let below = |relative: &[&str]| {

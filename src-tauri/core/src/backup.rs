@@ -19,7 +19,7 @@
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::OpenFlags;
@@ -483,7 +483,14 @@ impl StoredPdf {
             Some(layout_folder) => &segments[layout_folder + 1..],
             None => &segments[segments.len() - 1..],
         };
-        if relative.contains(&"..") {
+        // On Windows a segment such as `C:` would replace the whole path when joined.
+        let is_name = |segment: &&str| {
+            matches!(
+                Path::new(segment).components().collect::<Vec<_>>()[..],
+                [Component::Normal(_)]
+            )
+        };
+        if !relative.iter().all(is_name) {
             return None;
         }
         let mut restored = documents_root.join(self.dir);
