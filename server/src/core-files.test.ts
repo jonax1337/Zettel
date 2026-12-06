@@ -1,7 +1,7 @@
-import { closeSync, existsSync, mkdirSync, openSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { MAX_DOWNLOAD_BYTES } from "./core-files";
+import { DOWNLOAD_EXTENSIONS, MAX_DOWNLOAD_BYTES } from "./core-files";
 import { LOOPBACK } from "./server";
 import { useServerWithPhone } from "./testing/server-fixture";
 
@@ -102,13 +102,37 @@ describe("downloading a file of the data set", () => {
   });
 
   it("answers 404 for a file that is not there and for a folder", async () => {
-    mkdirSync(join(documents(), "Rechnungen"), { recursive: true });
+    mkdirSync(join(documents(), "Rechnungen.pdf"), { recursive: true });
 
-    const missing = await download(join(documents(), "Rechnungen", "gibt-es-nicht.pdf"));
-    const folder = await download(join(documents(), "Rechnungen"));
+    const missing = await download(join(documents(), "Rechnungen.pdf", "gibt-es-nicht.pdf"));
+    const folder = await download(join(documents(), "Rechnungen.pdf"));
 
     expect([missing.status, errorOf(missing).code]).toEqual([404, "NOT_FOUND"]);
     expect([folder.status, errorOf(folder).code]).toEqual([404, "NOT_FOUND"]);
+  });
+
+  it("sends only the kinds of file the app takes: a copy of the database in the cache stays where it is", async () => {
+    const refused = [
+      put(join(cache(), "zettel-kopie.db")),
+      put(join(cache(), "pdf-preview", "Vorschau.pdf.lnk")),
+      put(join(documents(), "Rechnungen", "RE-1.exe")),
+      put(join(documents(), "Rechnungen", "ohne-endung")),
+      put(join(documents(), "notiz.txt")),
+    ];
+    const sent = DOWNLOAD_EXTENSIONS.map((extension, i) => put(join(documents(), `Beleg-${i}.${i % 2 ? extension.toUpperCase() : extension}`)));
+
+    for (const path of refused) expect([path, (await download(path)).status], path).toEqual([path, 403]);
+    for (const path of sent) expect([path, (await download(path)).status], path).toEqual([path, 200]);
+    expect(errorOf(await download(refused[0]))).toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("names the same kinds of file as the app does", () => {
+    const rust = readFileSync(join(import.meta.dirname, "..", "..", "src-tauri", "src", "core_download.rs"), "utf8");
+    const list = /const DOWNLOAD_EXTENSIONS: &\[&str\] = &\[([^\]]*)\];/.exec(rust)?.[1];
+
+    expect(list, "DOWNLOAD_EXTENSIONS in core_download.rs").toBeDefined();
+    const inApp = [...list!.matchAll(/"([a-z0-9]+)"/g)].map(([, extension]) => extension);
+    expect([...DOWNLOAD_EXTENSIONS].sort()).toEqual(inApp.sort());
   });
 
   it("refuses a file above the limit without sending any of it", async () => {

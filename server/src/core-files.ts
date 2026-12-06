@@ -6,12 +6,20 @@
  * calls (`core-host.ts`). Nothing else leaves the machine, whatever the path says.
  */
 import { open, rm } from "node:fs/promises";
+import { extname } from "node:path";
 import { badRequest } from "./api-values";
 import { exportFolderOf, hostConnected, remoteFilePath } from "./core-host";
 import { error, HttpError, type Reply } from "./reply";
 
 /** The largest file the server sends; the app refuses a larger one as well (`core_download.rs`). */
 export const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+
+/**
+ * The kinds of file the server sends, by extension: what the app takes from a server
+ * (`DOWNLOAD_EXTENSIONS` in `src-tauri/src/core_download.rs`; a test keeps the two lists equal). A
+ * database copy in the cache or any other file the data set holds for itself is not among them.
+ */
+export const DOWNLOAD_EXTENSIONS = ["pdf", "xml", "zip", "png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "webp"];
 
 const refuse = (status: number, code: string, message: string) => new HttpError(error(status, code, message));
 
@@ -23,6 +31,10 @@ export async function coreFile(body: Record<string, unknown>): Promise<Reply> {
   if (!hostConnected()) throw refuse(503, "HOST_UNAVAILABLE", "Der Server hat zettel-host nicht gestartet und kann keine Dateien liefern.");
   const real = remoteFilePath(path);
   if (real === null) throw refuse(403, "FORBIDDEN", `Der Pfad ${path} liegt nicht im Datenbestand des Servers.`);
+
+  if (!DOWNLOAD_EXTENSIONS.includes(extname(real).slice(1).toLowerCase())) {
+    throw refuse(403, "FORBIDDEN", "Diese Dateiart liefert der Server nicht.");
+  }
 
   const handle = await open(real, "r").catch(() => null);
   if (handle === null) throw refuse(404, "NOT_FOUND", "Die Datei gibt es auf dem Server nicht.");
