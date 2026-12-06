@@ -399,6 +399,18 @@ describe("host.call on the server", () => {
       });
     });
 
+    it("forwards an archive without a previous version, or with one outside the data set (left out), as before", async () => {
+      const path = join(documents, "Rechnungen", "RE-1.pdf");
+
+      await host.call("archive_pdf_version", { path, previous: null });
+      await host.call("archive_pdf_version", { path, previous: join(base, "anderer-rechner", "RE-1.pdf") });
+
+      expect(forwarded.mock.calls).toEqual([
+        ["archive_pdf_version", { path, previous: null }],
+        ["archive_pdf_version", { path, previous: null }],
+      ]);
+    });
+
     it("leaves the rest of the cache to the commands that use it", async () => {
       await host.call("list_pdf_versions", { path: join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf") });
 

@@ -231,7 +231,8 @@ function refusedUploadedFile(command: string, name: string, value: unknown, uplo
   const origin = (HOST_PATH_ORIGINS as Record<string, Record<string, string> | undefined>)[command]?.[name];
   if (!HOST_PATH_ARGS.has(name) || origin === "upload") return null;
   const paths = Array.isArray(value) ? value : [value];
-  const uploaded = paths.find((path) => typeof path !== "string" || isAtOrBelow(path, [uploads]));
+  // An optional path that is absent (null) names nothing; `checkedPayload` has left out one that lay outside.
+  const uploaded = paths.find((path) => path != null && (typeof path !== "string" || isAtOrBelow(path, [uploads])));
   return uploaded === undefined ? null : `Der Pfad ${String(uploaded)} ist eine hochgeladene Datei; ${command} nimmt sie nicht als ${name}.`;
 }
 
