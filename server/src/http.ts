@@ -4,6 +4,7 @@ import type { FailureLimiter } from "./attempts";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
+import { applyOp, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
 import { error, HttpError, type Reply } from "./reply";
 
@@ -15,6 +16,7 @@ export const MAX_BODY_BYTES = 4096;
 export type ApiContext = {
   /** The core's database calls, one transaction each. */
   core: CallQueue;
+  uploads: ReceiptUploads;
   devices: DeviceStore;
   codes: PairingCodes;
   limiter: FailureLimiter;
@@ -154,6 +156,13 @@ const ROUTES: Route[] = [
   { method: "GET", path: /^\/api\/v1\/invoices$/, access: MOBILE, handle: ({ ctx, query }) => invoices(ctx.core, query) },
   { method: "GET", path: /^\/api\/v1\/time-entries$/, access: MOBILE, handle: ({ ctx, query }) => timeEntries(ctx.core, query) },
   { method: "GET", path: /^\/api\/v1\/timer$/, access: MOBILE, handle: ({ ctx }) => timer(ctx.core) },
+  { method: "POST", path: /^\/api\/v1\/ops$/, access: MOBILE, handle: async ({ ctx, req, device }) => applyOp(ctx.core, device!, await readJson(req)) },
+  {
+    method: "POST",
+    path: /^\/api\/v1\/receipts$/,
+    access: MOBILE,
+    handle: ({ ctx, req, device, query }) => uploadReceipt(ctx.core, ctx.uploads, device!, req, query),
+  },
 ];
 
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */

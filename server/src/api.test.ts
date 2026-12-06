@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { request } from "node:http";
 import { DatabaseSync } from "node:sqlite";
@@ -66,6 +67,8 @@ const MOBILE_CALLS: Record<string, ConcreteCall> = {
   "GET ^\\/api\\/v1\\/invoices$": { method: "GET", path: "/api/v1/invoices?filter=overdue" },
   "GET ^\\/api\\/v1\\/time-entries$": { method: "GET", path: "/api/v1/time-entries?from=2026-12-01&to=2026-12-07" },
   "GET ^\\/api\\/v1\\/timer$": { method: "GET", path: "/api/v1/timer" },
+  "POST ^\\/api\\/v1\\/ops$": { method: "POST", path: "/api/v1/ops", body: JSON.stringify({ opId: "some-op", kind: "time.delete", payload: { id: 999 } }) },
+  "POST ^\\/api\\/v1\\/receipts$": { method: "POST", path: "/api/v1/receipts?opId=some-op", body: "%PDF-1.7 Beleg" },
 };
 /** The test below checks that none is missing. */
 const PROTECTED_CALLS = { ...DESKTOP_CALLS, ...MOBILE_CALLS };
@@ -208,13 +211,19 @@ describe("roles", () => {
     seedCustomer();
     const desktop = await pairDevice("desktop");
     const phone = await pairDevice("phone");
-    const concrete = (calls: Record<string, ConcreteCall>) => Object.values(calls).map((c) => ({ ...c, path: c.path.replace("some-id", phone.id) }));
+    // A fresh opId per call: the desktop repeating the phone's operation would be another device's opId.
+    const concrete = (calls: Record<string, ConcreteCall>) =>
+      Object.values(calls).map((c) => ({
+        ...c,
+        path: c.path.replace("some-id", phone.id).replace("some-op", randomUUID()),
+        body: typeof c.body === "string" ? c.body.replace("some-op", randomUUID()) : c.body,
+      }));
 
     for (const { method, path, body } of concrete(DESKTOP_CALLS)) {
       expect(await call(method, path, { token: phone.token, body }), `phone ${method} ${path}`).toMatchObject({ status: 403 });
     }
-    for (const { method, path } of concrete(MOBILE_CALLS)) {
-      expect((await call(method, path, { token: phone.token })).status, `phone ${method} ${path}`).toBe(200);
+    for (const { method, path, body } of concrete(MOBILE_CALLS)) {
+      expect((await call(method, path, { token: phone.token, body })).status, `phone ${method} ${path}`).toBe(200);
     }
     // Afterwards, since the desktop's calls include locking the phone.
     for (const { method, path, body } of concrete(PROTECTED_CALLS)) {
@@ -222,11 +231,11 @@ describe("roles", () => {
     }
   });
 
-  it("admits the phone to exactly the Mobile API, which only reads so far (writing follows in 3.5)", () => {
+  it("admits the phone to exactly the Mobile API, which writes only through the outbox and receipts", () => {
     const phoneRoutes = protectedRoutes.filter((r) => r.access !== "public" && r.access.includes("phone"));
 
     expect(phoneRoutes.map((r) => `${r.method} ${r.path}`).sort()).toEqual(Object.keys(MOBILE_CALLS).sort());
-    expect(new Set(phoneRoutes.map((r) => r.method))).toEqual(new Set(["GET"]));
+    expect(phoneRoutes.filter((r) => r.method !== "GET").map((r) => r.path)).toEqual(["^\\/api\\/v1\\/ops$", "^\\/api\\/v1\\/receipts$"]);
   });
 });
 

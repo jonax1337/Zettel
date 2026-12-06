@@ -1,15 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { startOfWeekUnix } from "$lib/dashboard/weeks";
 import { countOverdueInvoices, listOverdueInvoices } from "$lib/db/reminders";
 import { addDaysUnix, nowUnix, SECONDS_PER_DAY, startOfDayUnix, toIsoDate } from "$lib/utils/date";
 import { MAX_RANGE_DAYS } from "./mobile-read";
-import { startServer, type RunningServer } from "./server";
-import { apiClient } from "./testing/api-client";
-import { fakeZettelHost } from "./testing/fake-host";
+import { useServerWithPhone } from "./testing/server-fixture";
 
 // The core reads the real clock (nowUnix), so the fixtures are placed relative to it.
 const NOW = nowUnix();
@@ -17,38 +13,14 @@ const TODAY = startOfDayUnix(new Date(NOW * 1000));
 const MONDAY = startOfWeekUnix(TODAY);
 const dueIn = (days: number) => NOW + days * SECONDS_PER_DAY;
 
-let dataDir: string;
-let server: RunningServer;
-let db: DatabaseSync;
-let token: string;
-const { call, pairDevice } = apiClient(() => server, () => join(dataDir, "state"));
-const get = (path: string) => call("GET", path, { token });
-
-beforeEach(async () => {
+let invoiceCounter = 0;
+const { state, get } = useServerWithPhone((db) => {
   invoiceCounter = 0;
-  dataDir = join(mkdtempSync(join(tmpdir(), "zettel-mobile-")), "daten");
-  server = await startServer({
-    dataDir,
-    port: 0,
-    adminPort: 0,
-    transport: { kind: "proxy" },
-    publicUrl: "https://zettel.example.test",
-    zettelHost: fakeZettelHost(),
-    log: () => {},
-  });
-  db = new DatabaseSync(join(dataDir, "zettel.db"));
   db.exec(`
     INSERT INTO customers (id, customer_number, name, contact_person, street, postal_code, city, email, phone, vat_id, notes)
     VALUES (1, 'K-0001', 'Acme GmbH', 'Erika Muster', 'Hauptstr. 1', '10115', 'Berlin', 'info@acme.test', '030 123', 'DE123456789', 'intern'),
            (2, 'K-0002', 'Beta KG', NULL, '', '', 'Hamburg', NULL, NULL, NULL, NULL);
   `);
-  token = (await pairDevice("phone")).token;
-});
-
-afterEach(async () => {
-  db.close();
-  await server.close();
-  rmSync(join(dataDir, ".."), { recursive: true, force: true });
 });
 
 type InvoiceSeed = {
@@ -62,11 +34,9 @@ type InvoiceSeed = {
   creditNoteOf?: number;
 };
 
-let invoiceCounter = 0;
-
 function seedInvoice(inv: InvoiceSeed): number {
   invoiceCounter += 1;
-  const result = db
+  const result = state.db
     .prepare(
       `INSERT INTO invoices (number, customer_id, issue_date, due_date, status, subtotal, total, eur_total_cent,
                              amount_paid_cent, currency, is_credit_note, corrects_invoice_id)
@@ -106,14 +76,14 @@ function seedEveryInvoiceKind() {
 }
 
 function seedProjects(): void {
-  db.exec(`
+  state.db.exec(`
     INSERT INTO projects (id, customer_id, name, hourly_rate_cent, archived) VALUES
       (1, 1, 'Website', 9_000, 0), (2, 2, 'Shop', 8_000, 0), (3, 1, 'Alt', 5_000, 1);
   `.replace(/(\d)_(\d)/g, "$1$2"));
 }
 
 function seedEntry(day: number, minutes: number | null, options: { invoiceId?: number; startedAt?: number } = {}): number {
-  const result = db
+  const result = state.db
     .prepare("INSERT INTO time_entries (project_id, entry_date, started_at, duration_minutes, description, invoice_id) VALUES (1, ?, ?, ?, 'Arbeit', ?)")
     .run(day, options.startedAt ?? null, minutes, options.invoiceId ?? null);
   return Number(result.lastInsertRowid);
@@ -127,7 +97,7 @@ describe("overview", () => {
     seedEntry(MONDAY, 45);
     seedEntry(addDaysUnix(MONDAY, -1), 60);
     seedEntry(TODAY, null, { startedAt: NOW - 600 });
-    const inbox = join(dataDir, "documents", "Eingang");
+    const inbox = join(state.dataDir, "documents", "Eingang");
     mkdirSync(join(inbox, "Aussortiert"), { recursive: true });
     writeFileSync(join(inbox, "a.pdf"), "%PDF-1.7");
     writeFileSync(join(inbox, "b.jpg"), "jpg");

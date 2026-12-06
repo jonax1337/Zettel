@@ -10,6 +10,8 @@ export type DataDir = {
   state: string;
   /** Certificate and key of the TLS mode; zettel-host creates the folder with them. */
   tls: string;
+  /** Receipts from phones until zettel-host has copied them into the Eingang folder. */
+  uploads: string;
   cache: string;
 };
 
@@ -20,6 +22,7 @@ function dataDirAt(root: string): DataDir {
     documents: join(root, "documents"),
     state: join(root, "state"),
     tls: join(root, "state", "tls"),
+    uploads: join(root, "state", "uploads"),
     cache: join(root, "cache"),
   };
 }

@@ -180,6 +180,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const pairing = { address: "", fingerprint: null as string | null };
     const ctx: ApiContext = {
       core: createCallQueue(db),
+      uploads: { dir: dir.uploads, inFlight: new Set() },
       devices: DeviceStore.open(join(dir.state, "devices.json")),
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),

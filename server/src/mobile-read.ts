@@ -13,17 +13,16 @@ import { listOverdueInvoices } from "$lib/db/reminders";
 import { getRunningTimer, listTimeEntries, type TimeEntryListRow } from "$lib/db/time-entries";
 import { listInbox } from "$lib/inbox";
 import { summarizeEntries } from "$lib/time/summary";
-import { addDaysUnix, fromIsoDate, nowUnix, startOfDayUnix, toIsoDate } from "$lib/utils/date";
-import { error, HttpError, type Reply } from "./reply";
+import { addDaysUnix, nowUnix, startOfDayUnix, toIsoDate } from "$lib/utils/date";
+import { badRequest, calendarDay } from "./api-values";
+import { error, type Reply } from "./reply";
 
 /** The longest period `time-entries` returns at once, in days. */
 export const MAX_RANGE_DAYS = 366;
 const DAYS_PER_WEEK = 7;
-const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const INVOICE_FILTERS = ["open", "overdue"] as const;
 
-const ok = (body: unknown): Reply => ({ status: 200, body });
-const badRequest = (message: string) => new HttpError(error(400, "BAD_REQUEST", message));
+export const ok = (body: unknown): Reply => ({ status: 200, body });
 
 /** Overdue as the sidebar counts it (`overdue-count`); every overdue invoice is also open. */
 async function overdueInvoiceIds(): Promise<Set<number>> {
@@ -138,20 +137,12 @@ export async function invoices(core: CallQueue, query: URLSearchParams): Promise
   });
 }
 
-function calendarDay(query: URLSearchParams, name: string): number {
-  const value = query.get(name);
-  if (value === null || !CALENDAR_DAY.test(value) || toIsoDate(fromIsoDate(value)) !== value) {
-    throw badRequest(`${name} muss ein Kalendertag im Format JJJJ-MM-TT sein.`);
-  }
-  return fromIsoDate(value);
-}
-
 function entryStatus(entry: TimeEntryListRow): "running" | "open" | "billed" {
   if (entry.durationMinutes === null) return "running";
   return entry.invoiceId === null ? "open" : "billed";
 }
 
-function entryOut(entry: TimeEntryListRow) {
+export function entryOut(entry: TimeEntryListRow) {
   return {
     id: entry.id,
     projectId: entry.projectId,
@@ -168,8 +159,8 @@ function entryOut(entry: TimeEntryListRow) {
 
 /** The entries on the work days `from` to `to`, both included, at most MAX_RANGE_DAYS. */
 export async function timeEntries(core: CallQueue, query: URLSearchParams): Promise<Reply> {
-  const from = calendarDay(query, "from");
-  const to = calendarDay(query, "to");
+  const from = calendarDay(query.get("from"), "from");
+  const to = calendarDay(query.get("to"), "to");
   if (to < from) throw badRequest("to darf nicht vor from liegen.");
   if (to >= addDaysUnix(from, MAX_RANGE_DAYS)) throw badRequest(`Höchstens ${MAX_RANGE_DAYS} Tage auf einmal.`);
   return core.read(async () =>
