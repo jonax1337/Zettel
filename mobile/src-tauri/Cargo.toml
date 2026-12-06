@@ -1,0 +1,27 @@
+[package]
+name = "zettel-mobile"
+version = "0.29.0-rc.3"
+description = "Zettel for Android and iOS"
+authors = ["Jonas Laux"]
+edition = "2021"
+rust-version = "1.77"
+
+# Its own workspace: the phone app builds for other targets than the desktop app in src-tauri.
+[workspace]
+
+[lib]
+name = "zettel_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

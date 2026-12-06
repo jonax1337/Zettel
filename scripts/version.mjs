@@ -20,6 +20,8 @@ const CARGO_PACKAGES = [
   { name: "zettel-core", manifest: "src-tauri/core/Cargo.toml" },
   { name: "zettel-host", manifest: "src-tauri/host/Cargo.toml" },
 ];
+/** The phone app's crate, a workspace of its own with its own lock file. */
+const MOBILE_CRATE = { name: "zettel-mobile", manifest: "mobile/src-tauri/Cargo.toml", lock: "mobile/src-tauri/Cargo.lock" };
 
 const read = (path) => readFileSync(ROOT + path, "utf8");
 const write = (path, text) => writeFileSync(ROOT + path, text);
@@ -46,11 +48,15 @@ const cargoManifest = (path, pattern, label = path) => ({
 const manifests = [
   jsonManifest("package.json"),
   jsonManifest("server/package.json"),
+  jsonManifest("mobile/package.json"),
   jsonManifest("src-tauri/tauri.conf.json"),
+  jsonManifest("mobile/src-tauri/tauri.conf.json"),
   ...CARGO_PACKAGES.map(({ name, manifest }) => cargoManifest(manifest, cargoPackageVersion(name))),
   ...CARGO_PACKAGES.map(({ name }) =>
     cargoManifest("src-tauri/Cargo.lock", lockPackageVersion(name), `src-tauri/Cargo.lock (${name})`),
   ),
+  cargoManifest(MOBILE_CRATE.manifest, cargoPackageVersion(MOBILE_CRATE.name)),
+  cargoManifest(MOBILE_CRATE.lock, lockPackageVersion(MOBILE_CRATE.name), `${MOBILE_CRATE.lock} (${MOBILE_CRATE.name})`),
 ];
 
 function setVersion(version) {
