@@ -126,8 +126,10 @@ jobs:
       - name: Start in the simulator
         run: |
           set -euo pipefail
-          app="$(find mobile/src-tauri/gen/apple/build "$HOME/Library/Developer/Xcode/DerivedData" -name '*.app' -path '*iphonesimulator*' -prune 2>/dev/null | head -n1)"
+          # `tauri ios build` archives; the app to install is the one inside the archive.
+          app="$(find mobile/src-tauri/gen/apple/build -path '*.xcarchive/Products/Applications/*.app' -prune | head -n1)"
           echo "App: $app"
+          test -n "$app"
           device="$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")).devices; const all=Object.entries(d).filter(([r])=>r.includes("iOS")).flatMap(([,v])=>v); console.log(all.find((x)=>x.name.startsWith("iPhone")).udid)')"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device"
