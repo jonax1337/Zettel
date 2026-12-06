@@ -1,0 +1,763 @@
+{
+  "dashboard/kleinunternehmer-turnover": {
+    "calls": [
+      "loadKleinunternehmerTurnover"
+    ],
+    "values": [
+      "loadGesamtumsatzCent"
+    ]
+  },
+  "dashboard/overview-queries": {
+    "calls": [
+      "draftInvoiceSummary",
+      "expectedPaymentsByWeek",
+      "monthlyExpensesNet",
+      "receivablesByAge"
+    ],
+    "values": []
+  },
+  "dashboard/queries": {
+    "calls": [
+      "cashFlowForecast30d",
+      "loadFollowUps",
+      "loadKpis",
+      "monthlyRevenueInPeriod",
+      "oldestOverdue",
+      "openInvoiceRows",
+      "topCustomersInPeriod"
+    ],
+    "values": [
+      "EXPENSE_STATUSES",
+      "FORECAST_HORIZON_DAYS",
+      "OPEN_BALANCE_SQL",
+      "OPEN_RECEIVABLE_SQL",
+      "REVENUE_AMOUNT_SQL",
+      "REVENUE_NET_SQL",
+      "REVENUE_STATUSES",
+      "listOpenInvoices",
+      "monthlyTransactionSums",
+      "recurringEstimates"
+    ]
+  },
+  "dashboard/tax": {
+    "calls": [
+      "computeTaxRücklage"
+    ],
+    "values": [
+      "projectAnnualProfitCent",
+      "vatInSurplusCent"
+    ]
+  },
+  "db/annual-filings": {
+    "calls": [
+      "listAnnualFilings",
+      "recordAnnualFiling"
+    ],
+    "values": [
+      "ANNUAL_FILING_CHANNEL_LABELS",
+      "MANUAL_ANNUAL_FILING_CHANNEL_LABELS",
+      "latestAnnualFilings"
+    ]
+  },
+  "db/assets": {
+    "calls": [
+      "createAsset",
+      "deleteAsset",
+      "getAsset",
+      "listAssets",
+      "listAssetsOfExpense",
+      "loadReportAssets",
+      "updateAsset"
+    ],
+    "values": []
+  },
+  "db/audit": {
+    "calls": [
+      "hasReleasedTimeEntries",
+      "listInvoiceHistory",
+      "listOfferHistory",
+      "loadAuditLogForExport"
+    ],
+    "values": [
+      "auditLogCsv"
+    ]
+  },
+  "db/bank": {
+    "calls": [
+      "assignBookingToExpense",
+      "assignBookingToInvoice",
+      "countOpenBankBookings",
+      "createExpenseFromTemplate",
+      "getBankBooking",
+      "getBankBookingYears",
+      "importBankBookings",
+      "linkBookingToTransaction",
+      "listBankAccounts",
+      "listBankBookings",
+      "loadAllBookingLinks",
+      "renameBankAccount",
+      "setBankBookingIgnored",
+      "unlinkBankBooking"
+    ],
+    "values": [
+      "bookingState",
+      "countBankBookingsOfYear",
+      "defaultAccountName",
+      "listBookingLinks",
+      "transactionLinkRejection"
+    ]
+  },
+  "db/bank-statements": {
+    "calls": [
+      "loadAccountStatements"
+    ],
+    "values": []
+  },
+  "db/catalog": {
+    "calls": [
+      "createCatalogItem",
+      "deleteCatalogItem",
+      "getCatalogItem",
+      "listCatalog",
+      "searchCatalog",
+      "setArchived",
+      "updateCatalogItem"
+    ],
+    "values": []
+  },
+  "db/customer-overview": {
+    "calls": [
+      "loadCustomerListFigures",
+      "loadCustomerOverview",
+      "unbilledMinutes"
+    ],
+    "values": [
+      "EMPTY_INVOICE_FIGURES"
+    ]
+  },
+  "db/danger": {
+    "calls": [
+      "resetNumberingCounters",
+      "wipeAllBusinessData",
+      "wipeTables"
+    ],
+    "values": [
+      "WIPEABLE_TABLE_LABELS"
+    ]
+  },
+  "db/database-copy": {
+    "calls": [],
+    "values": [
+      "writeDatabaseCopy"
+    ]
+  },
+  "db/expense-categories": {
+    "calls": [
+      "createCategory",
+      "listCategories",
+      "setCategoryArchived",
+      "updateCategory"
+    ],
+    "values": [
+      "accountForSkr",
+      "categoryInputErrors",
+      "normalizeCategoryInput"
+    ]
+  },
+  "db/expense-discounts": {
+    "calls": [
+      "addExpenseDiscount",
+      "deleteExpenseDiscount",
+      "getExpenseDiscount",
+      "loadDiscountsBetween",
+      "previewExpenseDiscount"
+    ],
+    "values": [
+      "discountDateRejection",
+      "expenseDiscountRejection",
+      "loadDiscountInputVatBetween"
+    ]
+  },
+  "db/expense-payments": {
+    "calls": [
+      "addExpensePayment",
+      "deleteExpensePayment",
+      "listExpensePayments",
+      "payExpenseInFull"
+    ],
+    "values": [
+      "DISCOUNT_BLOCKS_PAYMENTS",
+      "assertNoExpenseDiscount",
+      "expenseOpenCent",
+      "expensePaymentRejection",
+      "expenseStatusForPaid",
+      "recomputeExpenseStatus"
+    ]
+  },
+  "db/expenses": {
+    "calls": [
+      "cancelExpense",
+      "createExpense",
+      "deleteExpense",
+      "getExpense",
+      "getExpenseYears",
+      "listCategories",
+      "listExpenseListCategories",
+      "listExpenses",
+      "loadExpensesForExport",
+      "markExpensePaid",
+      "recordExpenseValidation",
+      "updateExpense"
+    ],
+    "values": [
+      "computeTotals",
+      "hasPayments"
+    ]
+  },
+  "db/flat-rates": {
+    "calls": [
+      "createFlatRate",
+      "deleteFlatRate",
+      "getFlatRate",
+      "getFlatRateYears",
+      "listFlatRates",
+      "loadFlatRatesBetween",
+      "updateFlatRate"
+    ],
+    "values": []
+  },
+  "db/invoice-payments": {
+    "calls": [
+      "addPayment",
+      "deletePayment",
+      "listPayments"
+    ],
+    "values": [
+      "invoiceOpenBalanceCent",
+      "paymentRejection",
+      "recomputeInvoiceStatus",
+      "statusForPaidAmount"
+    ]
+  },
+  "db/invoices": {
+    "calls": [
+      "cancelInvoice",
+      "createCreditNoteFromInvoice",
+      "createInvoice",
+      "deleteInvoice",
+      "findCreditNoteFor",
+      "getInvoice",
+      "getInvoiceYears",
+      "listInvoices",
+      "loadCreditedCent",
+      "loadInvoicesForExport",
+      "markPaid",
+      "markSent",
+      "recordInvoiceValidation",
+      "reopenDraft",
+      "updateInvoice",
+      "updateInvoiceInternalMeta"
+    ],
+    "values": [
+      "buildInvoiceFilter",
+      "creditNoteInputFor",
+      "displayInvoiceNumber",
+      "isDraftNumber",
+      "issueInvoice",
+      "orKeep",
+      "recordGeneratedPdf"
+    ]
+  },
+  "db/kleinunternehmer": {
+    "calls": [
+      "countInvoicesWithOldStatus",
+      "listKleinunternehmerPeriods",
+      "recordKleinunternehmerChange",
+      "removeLatestKleinunternehmerChange",
+      "setInitialKleinunternehmerStatus"
+    ],
+    "values": [
+      "FROM_THE_BEGINNING",
+      "isKleinunternehmerAt",
+      "isKleinunternehmerThroughout",
+      "isRegularThroughout",
+      "kleinunternehmerAtSql",
+      "statusChangeError"
+    ]
+  },
+  "db/offers": {
+    "calls": [
+      "convertToInvoice",
+      "createOffer",
+      "deleteOffer",
+      "expireDueOffers",
+      "getOffer",
+      "getOfferYears",
+      "listOffers",
+      "markAccepted",
+      "markRejected",
+      "markSent",
+      "openOffersStats",
+      "reopenDraft",
+      "updateOffer"
+    ],
+    "values": [
+      "mapOffer"
+    ]
+  },
+  "db/project-overview": {
+    "calls": [
+      "loadProjectTimeFigures"
+    ],
+    "values": [
+      "EMPTY_PROJECT_TIME_FIGURES"
+    ]
+  },
+  "db/projects": {
+    "calls": [
+      "createProject",
+      "deleteProject",
+      "listProjects",
+      "setProjectArchived",
+      "updateProject"
+    ],
+    "values": [
+      "getProject",
+      "mapProject"
+    ]
+  },
+  "db/queries": {
+    "calls": [
+      "createCustomer",
+      "createVendor",
+      "deleteCustomer",
+      "deleteVendor",
+      "getCustomer",
+      "getVendor",
+      "listCustomers",
+      "listVendors",
+      "loadSettings",
+      "saveAutoBackupInterval",
+      "saveNumberCounters",
+      "saveSettings",
+      "updateCustomer",
+      "updateVendor"
+    ],
+    "values": [
+      "SETTINGS_DEFAULTS",
+      "changedNumberCounters",
+      "readSettings",
+      "saveLastAutoBackupAt"
+    ]
+  },
+  "db/recurring": {
+    "calls": [
+      "createRecurring",
+      "deleteRecurring",
+      "dueRecurring",
+      "generateInvoiceFromRecurring",
+      "getRecurring",
+      "listRecurring",
+      "toggleActive",
+      "updateRecurring"
+    ],
+    "values": [
+      "DUE_SOON_DAYS",
+      "addInterval",
+      "mapRecurring",
+      "templatePrefillRejection"
+    ]
+  },
+  "db/recurring-expenses": {
+    "calls": [
+      "createRecurringExpense",
+      "deleteRecurringExpense",
+      "dueRecurringExpenses",
+      "generateExpenseFromRecurring",
+      "getRecurringExpense",
+      "listRecurringExpenses",
+      "recurringExpenseInputFromExpense",
+      "setRecurringExpenseActive",
+      "updateRecurringExpense"
+    ],
+    "values": [
+      "bookingCoverage",
+      "generateExpenseDatedAt"
+    ]
+  },
+  "db/reminders": {
+    "calls": [
+      "buildReminderDraft",
+      "countOverdueInvoices",
+      "createReminder",
+      "deleteReminder",
+      "getReminder",
+      "listOverdueInvoices",
+      "listReminders",
+      "listRemindersForInvoice",
+      "markReminderSent",
+      "updateReminder"
+    ],
+    "values": [
+      "levelLabel",
+      "remindableAmountCents"
+    ]
+  },
+  "db/seals": {
+    "calls": [
+      "checkInvoiceSeal",
+      "sealPendingInvoices",
+      "verifyInvoiceChain"
+    ],
+    "values": [
+      "GENESIS_HASH",
+      "appendSeal",
+      "canonicalSealDocument",
+      "chainHashOf",
+      "contentHashOf"
+    ]
+  },
+  "db/search": {
+    "calls": [
+      "search"
+    ],
+    "values": []
+  },
+  "db/time-billing": {
+    "calls": [
+      "billTimeEntries",
+      "countReleasableTimeEntries",
+      "previewTimeBilling",
+      "releaseTimeEntriesOfReversedInvoice"
+    ],
+    "values": []
+  },
+  "db/time-entries": {
+    "calls": [
+      "createTimeEntry",
+      "deleteTimeEntry",
+      "getRunningTimer",
+      "listTimeEntries",
+      "startTimer",
+      "stopTimer",
+      "updateTimeEntry"
+    ],
+    "values": [
+      "getTimeEntriesByIds"
+    ]
+  },
+  "db/transactions": {
+    "calls": [
+      "createTransaction",
+      "deleteTransaction",
+      "getTransaction",
+      "getTransactionYears",
+      "listTransactions",
+      "loadTransactionsPaidBetween",
+      "updateTransaction"
+    ],
+    "values": [
+      "TRANSACTION_KIND_GROUPS",
+      "listRecordedPrepayments",
+      "sumTaxPaidForPeriodYear"
+    ]
+  },
+  "db/vat-filings": {
+    "calls": [
+      "listVatFilings",
+      "recordVatFiling"
+    ],
+    "values": [
+      "MANUAL_VAT_FILING_CHANNEL_LABELS",
+      "VAT_FILING_CHANNEL_LABELS",
+      "latestVatFilingsSince",
+      "vatFilingKey"
+    ]
+  },
+  "db/vendor-overview": {
+    "calls": [
+      "loadVendorListFigures"
+    ],
+    "values": [
+      "EMPTY_VENDOR_FIGURES"
+    ]
+  },
+  "db/zm-filings": {
+    "calls": [
+      "listZmFilings",
+      "recordZmFiling"
+    ],
+    "values": [
+      "MANUAL_ZM_FILING_CHANNEL_LABELS",
+      "ZM_FILING_CHANNEL_LABELS",
+      "listZmFilingsOfYears"
+    ]
+  },
+  "documents": {
+    "calls": [
+      "documentPath",
+      "importFilingProtocol"
+    ],
+    "values": []
+  },
+  "exchange-rate": {
+    "calls": [
+      "fetchEcbExchangeRate"
+    ],
+    "values": []
+  },
+  "inbox": {
+    "calls": [
+      "addToInbox",
+      "inboxContains",
+      "listInbox",
+      "removeInboxFile",
+      "setAsideInboxFile"
+    ],
+    "values": []
+  },
+  "reports/annual-return-status": {
+    "calls": [
+      "loadUnfiledAnnualReturns"
+    ],
+    "values": []
+  },
+  "reports/audit-export": {
+    "calls": [
+      "writeAuditExport"
+    ],
+    "values": [
+      "buildAuditExport",
+      "loadAuditExport"
+    ]
+  },
+  "reports/euer-filing": {
+    "calls": [
+      "loadChangedEuerYears"
+    ],
+    "values": [
+      "euerFiledValues",
+      "sameAnnualFiledValues"
+    ]
+  },
+  "reports/euer-load": {
+    "calls": [
+      "buildEuerReport"
+    ],
+    "values": []
+  },
+  "reports/procedure-doc-load": {
+    "calls": [
+      "loadProcedureDoc"
+    ],
+    "values": [
+      "loadProcedureDocFacts"
+    ]
+  },
+  "reports/tax-prepayment-status": {
+    "calls": [
+      "loadUnpaidTaxPrepayments"
+    ],
+    "values": []
+  },
+  "reports/ustva": {
+    "calls": [
+      "loadUstvaContaining",
+      "loadUstvaPeriod"
+    ],
+    "values": [
+      "KZ_INPUT_VAT",
+      "KZ_SMALL_BUSINESS_SUPPLIES",
+      "VAT_ACCOUNTING_LABELS",
+      "acquisitionTaxCent",
+      "acquisitionTaxSumCent",
+      "buildUstvaReport",
+      "convertGroupsToEur",
+      "formatUstvaAmount",
+      "loadUstvaPeriods",
+      "loadVatFigures",
+      "owesSpecialPrepayment",
+      "payableOf",
+      "recipientTaxOf",
+      "remainingPayableCent",
+      "sumOutgoingNet",
+      "sumPrivateUseBase",
+      "sumReverseChargePurchases",
+      "sumSmallBusinessNet",
+      "sumTransactionVat",
+      "sumUstvaPayableOfYear",
+      "summarizeUstva",
+      "truncateToWholeEuros",
+      "ustvaToCsv"
+    ]
+  },
+  "reports/vat-annual": {
+    "calls": [
+      "loadChangedVatReturnYears",
+      "loadVatAnnualReturn"
+    ],
+    "values": [
+      "VAT_RETURN_RESULT_KZ",
+      "VAT_RETURN_YEARS",
+      "vatAnnualFiledValues",
+      "vatAnnualReturnOf",
+      "vatAnnualToCsv"
+    ]
+  },
+  "reports/vat-return-status": {
+    "calls": [
+      "loadVatReturnStatus"
+    ],
+    "values": [
+      "firstRecordedDay",
+      "loadVatReturnStatusOfYears"
+    ]
+  },
+  "reports/vat-special-prepayment": {
+    "calls": [
+      "loadDueSpecialPrepayment",
+      "loadSpecialPrepaymentProposal"
+    ],
+    "values": [
+      "specialPrepaymentOf"
+    ]
+  },
+  "reports/year-archive": {
+    "calls": [
+      "writeYearArchive"
+    ],
+    "values": [
+      "loadYearArchive",
+      "writeArchiveZip"
+    ]
+  },
+  "reports/year-end": {
+    "calls": [
+      "loadYearEndFacts"
+    ],
+    "values": []
+  },
+  "reports/zm": {
+    "calls": [
+      "loadIntraEuInvoicesForYears"
+    ],
+    "values": [
+      "ZM_KIND_LABELS",
+      "buildZmReport",
+      "goodsByMonthOf",
+      "loadIntraEuInvoices",
+      "loadZmReport",
+      "parseEuVatId",
+      "sameZmLines",
+      "sameZmPeriod",
+      "zmCorrectionLines",
+      "zmLinesOf",
+      "zmPeriodKey",
+      "zmPeriodLabel",
+      "zmPeriodSpan",
+      "zmPeriodsOfYear",
+      "zmToCsv"
+    ]
+  },
+  "reports/zm-status": {
+    "calls": [
+      "loadZmStatus"
+    ],
+    "values": [
+      "loadZmStatusOfYears"
+    ]
+  },
+  "sidecar/bank": {
+    "calls": [
+      "parseBankStatement"
+    ],
+    "values": []
+  },
+  "sidecar/extract": {
+    "calls": [
+      "extractEinvoiceXml",
+      "extractTextFields",
+      "extractTextPdf",
+      "extractZugferd",
+      "importExpensePdf",
+      "importTransactionDocument"
+    ],
+    "values": []
+  },
+  "sidecar/invoice": {
+    "calls": [
+      "exportInvoiceXrechnung",
+      "generateInvoicePdf",
+      "listPdfVersions",
+      "previewInvoicePdf"
+    ],
+    "values": [
+      "buildInvoicePayload",
+      "findCorrectedInvoice"
+    ]
+  },
+  "sidecar/offer": {
+    "calls": [
+      "generateOfferPdf",
+      "previewOfferPdf"
+    ],
+    "values": [
+      "buildOfferPayload"
+    ]
+  },
+  "sidecar/pdf-preview": {
+    "calls": [
+      "discardPdfPreviews"
+    ],
+    "values": [
+      "SETTINGS_MISSING_MESSAGE",
+      "readSettingsForPreview",
+      "renderPreviewPdf"
+    ]
+  },
+  "sidecar/preview": {
+    "calls": [
+      "renderInvoiceSheet",
+      "renderOfferSheet",
+      "renderReminderSheet"
+    ],
+    "values": []
+  },
+  "sidecar/reminder": {
+    "calls": [
+      "generateReminderPdf"
+    ],
+    "values": [
+      "buildReminderPayload",
+      "loadReminderContext",
+      "storedSnapshotOrRebuilt"
+    ]
+  },
+  "utils/auto-backup": {
+    "calls": [
+      "maybeRunAutoBackup"
+    ],
+    "values": []
+  },
+  "utils/backup": {
+    "calls": [
+      "applyPendingPartialRestore",
+      "backupFolder",
+      "discardPendingRestore",
+      "stageRestore",
+      "writeBackupZip",
+      "writeSafetyBackup"
+    ],
+    "values": [
+      "backupTimestamp"
+    ]
+  },
+  "validator": {
+    "calls": [
+      "getValidatorStatus",
+      "validatePdf",
+      "validateXml"
+    ],
+    "values": []
+  }
+}

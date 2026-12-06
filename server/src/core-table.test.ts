@@ -1,93 +1,23 @@
 /**
  * Keeps `core-table.ts`, the core calls a connected desktop app may send (plan 5.1), in step with
- * the core. A call qualifies when its type marks it as sent (`core/exports.ts`) and a module outside
- * the core imports it: only those get a wrapper in the app (5.2); helpers the core modules call among
- * themselves, with arguments that so far only came from their own code, stay off the wire.
- * `LOCAL_ONLY_EXPORTS` names the few the app keeps to itself.
+ * `calls.json` (`src/lib/core/call-set.ts`), from which the app's wrappers are made as well. Static
+ * imports, so the single-file server bundle holds every module and `tsc` checks every reference.
  */
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { classifyExports, createProjectProgram } from "$lib/core/exports";
-import { CORE_MODULES, LOCAL_ONLY_EXPORTS } from "$lib/core/manifest";
-import { resolveSpecifier } from "$lib/testing/imports";
-
-const repoRoot = resolve(import.meta.dirname, "../..");
-const moduleFile = (module: string) => resolve(repoRoot, "src/lib", `${module}.ts`);
-const CORE = new Set<string>(CORE_MODULES);
-const ALL = "*";
-const SVELTE_SCRIPT = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
+import calls from "$lib/core/calls.json";
+import type { CoreCallSet } from "$lib/core/call-set";
 
 /** `reports/ustva-cash` becomes `reports_ustvaCash`. */
 const binding = (module: string) => module.replaceAll("/", "_").replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
 
-/** The app's source files outside the core, as `/src/…` paths: no tests, no test tooling. */
-function filesOutsideTheCore(): string[] {
-  return (readdirSync(resolve(repoRoot, "src"), { recursive: true }) as string[])
-    .map((file) => `/src/${file.replaceAll("\\", "/")}`)
-    .filter((path) => /\.(ts|svelte)$/.test(path) && !/\.test\.ts$/.test(path))
-    .filter((path) => !path.startsWith("/src/lib/testing/") && !path.startsWith("/src/lib/core/"))
-    .filter((path) => !CORE.has(path.replace(/^\/src\/lib\//, "").replace(/\.ts$/, "")));
-}
-
-/** The names each core module is imported with from outside the core; `*` for a namespace or dynamic import. */
-function importedFromOutside(): Map<string, Set<string>> {
-  const imported = new Map<string, Set<string>>();
-  const note = (path: string, specifier: string, names: string[]) => {
-    const module = resolveSpecifier(path, specifier).replace(/^\/src\/lib\//, "");
-    if (!CORE.has(module)) return;
-    const set = imported.get(module) ?? new Set<string>();
-    for (const name of names) set.add(name);
-    imported.set(module, set);
-  };
-  for (const path of filesOutsideTheCore()) {
-    const text = readFileSync(resolve(repoRoot, path.slice(1)), "utf8");
-    const scripts = path.endsWith(".svelte") ? [...text.matchAll(SVELTE_SCRIPT)].map((m) => m[1]) : [text];
-    for (const script of scripts) {
-      const source = ts.createSourceFile(path, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-      const visit = (node: ts.Node) => {
-        if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-          const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
-          if (!(clause?.isTypeOnly || (ts.isExportDeclaration(node) && node.isTypeOnly))) {
-            const bindings = clause?.namedBindings ?? (ts.isExportDeclaration(node) ? node.exportClause : undefined);
-            const names =
-              bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))
-                ? bindings.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text)
-                : bindings || ts.isExportDeclaration(node)
-                  ? [ALL]
-                  : [];
-            note(path, node.moduleSpecifier.text, clause?.name ? [...names, "default"] : names);
-          }
-        }
-        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteral(node.arguments[0])) {
-          note(path, node.arguments[0].text, [ALL]);
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(source);
-    }
-  }
-  return imported;
-}
-
-function renderCoreTable(): string {
-  const program = createProjectProgram(CORE_MODULES.map(moduleFile));
-  const imported = importedFromOutside();
-  const sent = CORE_MODULES.map((module) => {
-    const wanted = imported.get(module) ?? new Set<string>();
-    const names = classifyExports(program, moduleFile(module))
-      .sent.filter((name) => (wanted.has(ALL) || wanted.has(name)) && !(`${module}.${name}` in LOCAL_ONLY_EXPORTS))
-      .toSorted();
-    return { module, names };
-  }).filter(({ names }) => names.length > 0);
-  const imports = sent.map(({ module }) => `import * as ${binding(module)} from "$lib/${module}";`);
-  const entries = sent.map(({ module, names }) =>
-    [`  ["${module}", new Map<string, CoreFunction>([`, ...names.map((name) => `    ["${name}", ${binding(module)}.${name}],`), "  ])],"].join("\n"),
+function renderCoreTable(set: CoreCallSet): string {
+  const modules = Object.keys(set).filter((module) => set[module].calls.length > 0);
+  const imports = modules.map((module) => `import * as ${binding(module)} from "$lib/${module}";`);
+  const entries = modules.map((module) =>
+    [`  ["${module}", new Map<string, CoreFunction>([`, ...set[module].calls.map((name) => `    ["${name}", ${binding(module)}.${name}],`), "  ])],"].join("\n"),
   );
   return [
-    "// Generated by core-table.test.ts from CORE_MODULES (src/lib/core/manifest.ts), the export typing",
-    "// (src/lib/core/exports.ts) and the imports from outside the core; update with `pnpm test -- -u core-table`.",
+    "// Generated by core-table.test.ts from src/lib/core/calls.json (`pnpm test -- -u call-set`); update with `pnpm test -- -u core-table`.",
     ...imports,
     "",
     "export type CoreFunction = (...args: never[]) => Promise<unknown>;",
@@ -101,24 +31,7 @@ function renderCoreTable(): string {
 }
 
 describe("core table", () => {
-  it("lists the sent exports the app imports outside the core (update with `pnpm test -- -u core-table`)", async () => {
-    await expect(renderCoreTable()).toMatchFileSnapshot("./core-table.ts");
-  }, 120_000);
-
-  it("sees imports from components and leaves out helpers, callbacks and what stays local", async () => {
-    const { CORE_TABLE } = await import("./core-table");
-    const has = (module: string, name: string) => CORE_TABLE.get(module)?.has(name) ?? false;
-
-    // Imported by routes and components, among them Svelte files.
-    expect(has("db/invoices", "getInvoiceYears")).toBe(true);
-    expect(has("db/queries", "listCustomers")).toBe(true);
-    // Called only by core modules; listYears takes a table name into its SQL.
-    expect(has("db/doc-queries", "listYears")).toBe(false);
-    // Takes a callback, so it can never cross the wire.
-    expect(has("sidecar/render-document", "renderDocument")).toBe(false);
-    for (const local of Object.keys(LOCAL_ONLY_EXPORTS)) {
-      const [module, name] = [local.slice(0, local.lastIndexOf(".")), local.slice(local.lastIndexOf(".") + 1)];
-      expect(has(module, name), local).toBe(false);
-    }
+  it("holds the calls of calls.json (update with `pnpm test -- -u core-table`)", async () => {
+    await expect(renderCoreTable(calls)).toMatchFileSnapshot("./core-table.ts");
   });
 });
