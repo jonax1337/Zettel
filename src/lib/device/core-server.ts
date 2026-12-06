@@ -11,6 +11,27 @@ export type ServerInfo = {
   name: string | null;
   version: string | null;
   timeZone: string | null;
+  /** This app's own entry in the server's device list. */
+  deviceId: string | null;
+};
+
+/**
+ * How the paired server is doing. Only "unreachable" is worth asking again by itself; a locked or
+ * unknown device ("unpaired") is turned away and counted against the address's failed attempts each time.
+ */
+export type ConnectionState =
+  | { state: "connected"; info: ServerInfo }
+  | { state: "unreachable" | "locked" | "unpaired" | "refused"; message: string };
+
+/** A device of the server's list. */
+export type ServerDevice = {
+  id: string;
+  name: string;
+  role: "desktop" | "phone";
+  platform: string;
+  created: string;
+  lastSeen: string | null;
+  locked: boolean;
 };
 
 /** The transport of a connected app. */
@@ -28,6 +49,18 @@ export function coreServerAddress(): Promise<string | null> {
 
 export function coreServerInfo(): Promise<ServerInfo> {
   return device.call("core_server_info");
+}
+
+export function coreServerState(): Promise<ConnectionState> {
+  return device.call("core_server_state");
+}
+
+export function coreServerDevices(): Promise<ServerDevice[]> {
+  return device.call("core_server_devices");
+}
+
+export function setServerDeviceLocked(id: string, locked: boolean): Promise<ServerDevice> {
+  return device.call("core_server_set_device_locked", { id, locked });
 }
 
 export function unpairCoreServer(): Promise<void> {
