@@ -36,7 +36,9 @@ const exe = (name) => (process.platform === "win32" ? `${name}.exe` : name);
 
 /** The real folder of a --option (a link to it is followed), which must hold each of `markers`; `hint` says how to make it. */
 function bundledFolder(option, markers, hint) {
-  const folder = realpathSync(resolve(values[option]));
+  const given = resolve(values[option]);
+  if (!existsSync(given)) throw new Error(`${given} gibt es nicht: ${hint}.`);
+  const folder = realpathSync(given);
   const missing = markers.find((marker) => !existsSync(join(folder, marker)));
   if (missing) throw new Error(`${folder} enthält kein ${missing}: ${hint}.`);
   return folder;

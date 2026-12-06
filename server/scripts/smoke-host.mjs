@@ -24,6 +24,8 @@ export const INVOICE_TOTAL_CENT = payload.invoice.total;
 /** The Jahresarchiv holds the text, the invoice and its XRechnung. */
 const ARCHIVED_FILES = 3;
 const STORED_INVOICE = "Rechnungen/RE-SMOKE.pdf";
+/** The scenario the validator picks for the XRechnung (CII) of the test; another one checked it against the wrong rules. */
+const XRECHNUNG_SCENARIO = "EN16931 XRechnung (CII)";
 
 /** The request lines, in the order of `smokeProblems`'s answers. */
 export function smokeRequests(pdfPath) {
@@ -65,6 +67,7 @@ export function smokeProblems(answerLines) {
   else if (status.result?.installed !== true || status.result?.has_java !== true) problems.push(`Validator oder Java fehlen: ${JSON.stringify(status.result)}`);
   if (!validated?.success) problems.push(failure("validate_einvoice_xml", validated));
   else if (validated.result?.valid !== true) problems.push(`Die XRechnung besteht die Prüfung nicht: ${JSON.stringify(validated.result)}`);
+  else if (validated.result?.scenario !== XRECHNUNG_SCENARIO) problems.push(`Der Validator prüfte nach dem Szenario ${JSON.stringify(validated.result?.scenario)}, erwartet ${XRECHNUNG_SCENARIO}.`);
 
   if (!archived?.success) problems.push(failure("write_year_archive", archived));
   else if (archived.result?.written !== ARCHIVED_FILES || archived.result?.missing?.length !== 0) {

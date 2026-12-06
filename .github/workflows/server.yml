@@ -140,6 +140,12 @@ jobs:
           ZETTEL_REQUIRE_VALIDATOR: '1'
         run: cargo test -p zettel-host --locked -- sidecar_tests validator_tests
 
+      # The checks of a Win32 path (a share, a device, a stream, a trailing dot) run only where the
+      # platform is Windows; the other server tests run in ci.yml.
+      - name: Test the path checks of the server
+        if: matrix.os == 'windows-latest'
+        run: pnpm vitest run server/src/core-host.test.ts
+
       - name: Package
         shell: bash
         run: |
