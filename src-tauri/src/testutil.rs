@@ -1,10 +1,14 @@
 //! Shared helpers for unit tests that need real files.
 
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 static NEXT_ID: AtomicU32 = AtomicU32::new(0);
+
+const REMOVE_RETRIES: u32 = 40;
+const REMOVE_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 /// Fresh, empty directory below the OS temp dir, removed on drop.
 pub struct TempDir(PathBuf);
@@ -33,9 +37,24 @@ fn create_unused(parent: &Path, label: &str, ids: &AtomicU32) -> PathBuf {
     }
 }
 
+/// sqlx releases a closed SQLite file on its worker thread, a moment after `close()` returned,
+/// and Windows refuses to remove the directory until then.
+fn remove_dir_all_retrying(path: &Path) -> io::Result<()> {
+    let mut retries = 0;
+    loop {
+        match std::fs::remove_dir_all(path) {
+            Err(e) if e.kind() != ErrorKind::NotFound && retries < REMOVE_RETRIES => {
+                retries += 1;
+                std::thread::sleep(REMOVE_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
+}
+
 impl Drop for TempDir {
     fn drop(&mut self) {
-        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+        if let Err(e) = remove_dir_all_retrying(&self.0) {
             if e.kind() != ErrorKind::NotFound {
                 eprintln!("could not remove temp dir {}: {e}", self.0.display());
             }

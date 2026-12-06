@@ -125,6 +125,18 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// sqlx releases a closed SQLite file on its worker thread, a moment after `close()` returned,
+    /// and Windows refuses to remove the directory until then.
+    fn remove_dir_all_retrying(dir: &Path) {
+        for _ in 0..40 {
+            if std::fs::remove_dir_all(dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        eprintln!("could not remove temp dir {}", dir.display());
+    }
+
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
     }
@@ -168,14 +180,15 @@ mod tests {
     #[test]
     fn migrate_reports_the_applied_versions_and_the_latest_as_the_server_reads_them() {
         let dir = std::env::temp_dir().join(format!("zettel-host-migrate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        // A leftover of an earlier process with the same PID must not be reused.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
         let db = dir.join("zettel.db");
         let latest = migrations::build_migrations().last().unwrap().version;
 
         let first: serde_json::Value = serde_json::from_str(&migrate_report(&db).unwrap()).unwrap();
         let again: serde_json::Value = serde_json::from_str(&migrate_report(&db).unwrap()).unwrap();
-        // Best effort, like zettel-core's TempDir: on Windows SQLite may still hold the file a moment.
-        let _ = std::fs::remove_dir_all(&dir);
+        remove_dir_all_retrying(&dir);
 
         assert_eq!(
             first,
