@@ -70,7 +70,7 @@ fn try_run_directly(command: &str, payload: &Value) -> Result<Value, String> {
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     serde_json::from_slice(&output.stdout).map_err(|e| {
         format!(
-            "no JSON answer ({e}), {}, stdout:\n{}\nstderr:\n{}",
+            "{sidecar:?}: no JSON answer ({e}), {}, stdout:\n{}\nstderr:\n{}",
             output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
