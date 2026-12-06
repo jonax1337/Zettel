@@ -19,8 +19,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -44,9 +43,6 @@ const FALLBACK_VALIDATOR_FOLDER: &str = "validator";
 /// The JVM start plus the Schematron run take a few seconds; far longer
 /// means the validator hangs.
 const VALIDATOR_TIMEOUT: Duration = Duration::from_secs(180);
-
-/// Distinguishes runs started in the same nanosecond.
-static RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Serialize)]
 pub struct ValidationFinding {
@@ -135,7 +131,7 @@ pub fn validate_einvoice_xml(ctx: &Context, xml_path: &str) -> Result<Validation
     if !input.exists() {
         return Err(format!("Eingabedatei nicht gefunden: {xml_path}"));
     }
-    validate_in(ctx, input, &RunDir::create()?)
+    validate_in(ctx, input, &RunDir::create(ctx)?)
 }
 
 /// Validates the XML embedded in a PDF; `sidecar` reads it out.
@@ -157,7 +153,7 @@ pub fn validate_einvoice_pdf(
         .and_then(|v| v.as_str())
         .ok_or("Sidecar lieferte kein XML zurück.")?;
 
-    let run_dir = RunDir::create()?;
+    let run_dir = RunDir::create(ctx)?;
     let input = run_dir.0.join(EXTRACTED_XML_FILE);
     fs::write(&input, xml).map_err(|e| format!("tmp write: {e}"))?;
     validate_in(ctx, &input, &run_dir)
@@ -193,23 +189,49 @@ fn validate_in(ctx: &Context, input: &Path, run_dir: &RunDir) -> Result<Validati
 
 /// A work dir of its own per validation, so parallel runs never read each
 /// other's input or report. Removed with everything in it when dropped.
+///
+/// It lies in the app's cache folder, not in the shared temp folder: the invoice XML is
+/// customer data, and in `/tmp` another user could read it or create the folder first.
 struct RunDir(PathBuf);
 
 impl RunDir {
-    fn create() -> Result<Self, String> {
-        Self::create_in(&std::env::temp_dir().join(WORK_ROOT_DIR))
+    fn create(ctx: &Context) -> Result<Self, String> {
+        Self::create_in(&ctx.cache_dir.join(WORK_ROOT_DIR))
     }
 
     fn create_in(root: &Path) -> Result<Self, String> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let run = RUN_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = root.join(format!("run-{}-{nanos}-{run}", std::process::id()));
-        fs::create_dir_all(&dir).map_err(|e| format!("tmpdir: {e}"))?;
+        private_dir_builder(true)
+            .create(root)
+            .map_err(|e| format!("tmpdir: {e}"))?;
+        let dir = root.join(format!("run-{:016x}", random_u64()));
+        make_private_dir(&dir)?;
         Ok(Self(dir))
     }
+}
+
+/// Creates `dir` for this process alone and fails when it already exists, so a folder
+/// somebody else made beforehand is never used.
+fn make_private_dir(dir: &Path) -> Result<(), String> {
+    private_dir_builder(false)
+        .create(dir)
+        .map_err(|e| format!("tmpdir: {e}"))
+}
+
+fn private_dir_builder(recursive: bool) -> fs::DirBuilder {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+}
+
+/// 64 random bits from the standard library's per-instance hasher seed, which is why
+/// the name of a run dir cannot be guessed.
+fn random_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
 }
 
 impl Drop for RunDir {
@@ -522,6 +544,40 @@ mod tests {
 
         assert!(!first_path.exists());
         assert!(second.0.is_dir());
+    }
+
+    #[test]
+    fn a_run_dir_lies_in_the_cache_folder_not_in_the_shared_temp_folder() {
+        let dir = TempDir::new("validator-cache");
+        let ctx = context(dir.path(), None);
+
+        let run = RunDir::create(&ctx).unwrap();
+
+        assert_eq!(run.0.parent().unwrap(), ctx.cache_dir.join(WORK_ROOT_DIR));
+        assert!(!run.0.starts_with(std::env::temp_dir().join(WORK_ROOT_DIR)));
+    }
+
+    #[test]
+    fn a_dir_that_exists_already_is_never_taken_over() {
+        let root = TempDir::new("validator-precreated");
+        let theirs = root.path().join("run-theirs");
+        fs::create_dir(&theirs).unwrap();
+
+        assert!(make_private_dir(&theirs).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_dir_and_the_folder_above_it_belong_to_the_owner_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TempDir::new("validator-mode");
+        let ctx = context(root.path(), None);
+
+        let run = RunDir::create(&ctx).unwrap();
+
+        let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&run.0), 0o700);
+        assert_eq!(mode(run.0.parent().unwrap()), 0o700);
     }
 
     #[test]
