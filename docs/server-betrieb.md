@@ -41,7 +41,7 @@ Server und Desktop-App müssen aus demselben Release stammen, sobald sie dieselb
 zettel-server serve --data <Datenverzeichnis>
 ```
 
-Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt (außer mit `--behind-proxy`) ein eigenes TLS-Zertifikat. Er hört auf allen IPv4-Adressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token.
+Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenbank und erzeugt (außer mit `--behind-proxy`) ein eigenes TLS-Zertifikat. Er hört auf allen IPv4-Adressen auf Port **8420** (HTTPS) und schreibt sein Protokoll auf die Standardausgabe. Jede Anfrage steht dort mit Methode, Pfad, Status und Dauer, nie mit Parametern, Inhalt oder Token. Eine verbundene Desktop-App fragt etwa alle 25 Sekunden nach Änderungen anderer Geräte; das ist je eine Zeile `GET /api/core/events`.
 
 | Option | Bedeutung |
 |---|---|
@@ -159,6 +159,7 @@ location / {
 
 - **`X-Forwarded-For`:** Der Proxy muss die Adresse des Clients anhängen (Caddy tut das von sich aus). Der Server begrenzt Fehlversuche nach dem letzten Eintrag. Fehlt er, teilen sich alle Clients beim Koppeln eine Grenze.
 - **Größe der Belege:** Belege dürfen bis 25 MB groß sein, nginx begrenzt Anfragen ohne `client_max_body_size` auf 1 MB.
+- **Änderungsmeldungen:** Der Server hält eine Abfrage der Desktop-App nach Änderungen bis zu 25 Sekunden offen. nginx wartet von sich aus 60 Sekunden auf eine Antwort (`proxy_read_timeout`), Caddy ohne Grenze. Ein Proxy mit kürzerer Grenze lässt Änderungen später ankommen, verloren gehen sie nicht.
 - **Verwaltung:** Der Verwaltungsport 8421 gehört nicht in den Proxy.
 
 ### Im Internet
