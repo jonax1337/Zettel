@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::RETRY_AFTER;
+use reqwest::redirect::Policy;
 use reqwest::{Response, StatusCode};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
@@ -24,6 +25,9 @@ use crate::error::{AppError, ErrorCode};
 /// The Mobile API version this app speaks.
 pub const API_VERSION: u32 = 1;
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// More than any reply of the Mobile API; a larger one is not read, so a hostile server cannot fill
+/// the phone's memory.
+const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +73,9 @@ impl Server {
     pub fn new(base: &Url, fingerprint: Option<&str>) -> Result<Self, AppError> {
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls_config(fingerprint)?)
+            // A redirect could lead the pairing code to plain HTTP or another host.
+            .redirect(Policy::none())
+            .https_only(true)
             .timeout(TIMEOUT)
             .build()
             .map_err(|e| {
@@ -220,7 +227,7 @@ impl ServerCertVerifier for PinnedCertificate {
 async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
     let status = response.status();
     if status.is_success() {
-        return response.json().await.map_err(|_| {
+        return serde_json::from_slice(&body(response).await?).map_err(|_| {
             AppError::new(ErrorCode::Server, "Der Server hat unerwartet geantwortet.")
         });
     }
@@ -229,12 +236,31 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T, AppError> {
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse().ok());
-    let detail = response
-        .json::<ErrorBody>()
+    let detail = body(response)
         .await
         .ok()
+        .and_then(|bytes| serde_json::from_slice::<ErrorBody>(&bytes).ok())
         .map(|body| body.error);
     Err(server_error(status, detail, retry_after))
+}
+
+/// The body, at most MAX_RESPONSE_BYTES.
+async fn body(mut response: Response) -> Result<Vec<u8>, AppError> {
+    let too_large = || AppError::new(ErrorCode::Server, "Die Antwort des Servers ist zu groß.");
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 fn server_error(
@@ -318,7 +344,12 @@ mod tests {
     use super::*;
 
     /// A one-request HTTPS server with a fresh self-signed certificate; answers `body` with `status`.
-    fn serve_once(status: &'static str, body: &'static str) -> (Url, String) {
+    fn serve_once(status: &'static str, body: &str) -> (Url, String) {
+        serve_reply(status, "", body.to_owned())
+    }
+
+    /// Like serve_once, with extra header lines (each ending in `\r\n`).
+    fn serve_reply(status: &'static str, headers: &'static str, body: String) -> (Url, String) {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
         let cert = certified.cert.der().clone();
         let fingerprint = hex::encode(Sha256::digest(cert.as_ref()));
@@ -346,7 +377,7 @@ mod tests {
                 line.clear();
             }
             let reply = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{headers}connection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = stream.write_all(reply.as_bytes());
@@ -404,6 +435,33 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::PairingFailed);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed() {
+        let (url, fingerprint) = serve_reply(
+            "307 Temporary Redirect",
+            "location: http://127.0.0.1:9/api/v1/pair\r\n",
+            String::new(),
+        );
+        let error = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .pair("ABCD2345", "Telefon", "android")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Server);
+        assert!(error.message.contains("307"), "{}", error.message);
+    }
+
+    #[tokio::test]
+    async fn a_reply_over_the_limit_is_not_read() {
+        let (url, fingerprint) = serve_reply("200 OK", "", "x".repeat(MAX_RESPONSE_BYTES + 1));
+        let error = Server::new(&url, Some(&fingerprint))
+            .unwrap()
+            .meta(None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, "Die Antwort des Servers ist zu groß.");
     }
 
     #[tokio::test]

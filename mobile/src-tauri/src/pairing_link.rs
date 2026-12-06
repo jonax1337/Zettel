@@ -72,6 +72,9 @@ fn server_address(input: &str) -> Result<Url, AppError> {
     if url.host_str().is_none_or(str::is_empty)
         || !matches!(url.path(), "" | "/")
         || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
         return Err(invalid(
             "Die Adresse des Servers ist ungültig (nur https://Rechner:Port, ohne Pfad).",
@@ -176,6 +179,17 @@ mod tests {
     fn rejects_plain_http_paths_and_bad_codes() {
         assert!(pairing_target("http://192.168.1.10:8420", "ABCD2345", None).is_err());
         assert!(pairing_target("https://a.example/zettel", "ABCD2345", None).is_err());
+        // An address that would show one host and connect to another, or carry credentials.
+        for address in [
+            "https://zettel.example.org@evil.example",
+            "https://user:secret@a.example",
+            "https://a.example#x",
+        ] {
+            assert!(
+                pairing_target(address, "ABCD2345", None).is_err(),
+                "{address}"
+            );
+        }
         // 0, 1, I, L and O are not in the alphabet; seven characters are too few.
         for code in ["ABCD234O", "ABCD2341", "ABCD234"] {
             assert!(

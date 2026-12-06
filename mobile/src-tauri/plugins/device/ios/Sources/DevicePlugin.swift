@@ -18,11 +18,26 @@ struct KeyValueArgs: Decodable {
 /// Called by the app's Rust code, not by the webview.
 class DevicePlugin: Plugin {
   private let service = "digital.laux.zettel.mobile"
+  /// Set in UserDefaults, which an uninstall removes; the Keychain survives it.
+  private let installedKey = "zettel.installed"
 
   /// The page lays itself out under the system bars with env(safe-area-inset-*); a scroll view that
   /// insets its content as well leaves an empty band below the tab bar.
   override func load(webview: WKWebView) {
     webview.scrollView.contentInsetAdjustmentBehavior = .never
+    forgetSecretsOfEarlierInstall()
+  }
+
+  /// A reinstalled app starts unpaired, as on Android, instead of finding the old token.
+  private func forgetSecretsOfEarlierInstall() {
+    let defaults = UserDefaults.standard
+    if defaults.bool(forKey: installedKey) { return }
+    let all: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+    ]
+    SecItemDelete(all as CFDictionary)
+    defaults.set(true, forKey: installedKey)
   }
 
   private func item(_ key: String) -> [String: Any] {
