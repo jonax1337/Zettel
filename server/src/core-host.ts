@@ -12,6 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { host as desktopHost } from "$lib/host";
+import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import type { HostProcess } from "./zettel-host";
 
 /** Arguments that name a file or folder of the server. `core-host.test.ts` checks the three lists against `host-commands.json`. */
@@ -54,10 +55,10 @@ export const isPathLikeField = (name: string): boolean => {
 };
 
 /** The folders of the server that host paths may lie in. */
-export type HostFolders = { documents: string; uploads: string; cache: string };
+export type HostFolders = { documents: string; uploads: string; cache: string; /** What a connected desktop app uploaded; below `cache`. */ desktopUploads: string };
 type Root = { given: string; real: string };
 
-let connected: { process: HostProcess; own: Root[]; remote: Root[]; backups: string } | null = null;
+let connected: { process: HostProcess; own: Root[]; remote: Root[]; desktopUploads: Root; backups: string } | null = null;
 const remoteCall = new AsyncLocalStorage<true>();
 
 /** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
@@ -93,7 +94,7 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     return;
   }
   const [documents, uploads, cache] = [folders.documents, folders.uploads, folders.cache].map(root);
-  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], backups: join(folders.documents, BACKUPS_DIR) };
+  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], desktopUploads: root(folders.desktopUploads), backups: join(folders.documents, BACKUPS_DIR) };
 }
 
 const below = (parent: string, path: string) => {
@@ -104,7 +105,7 @@ const below = (parent: string, path: string) => {
 /** A `.` or `..` segment: the text could name one folder and the file system, after a link, another. */
 const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
 /** Device names of Win32, also with an extension (`nul.pdf`). */
-const WIN32_DEVICE = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
+export const WIN32_DEVICE = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
 
 /**
  * Text that Win32 opens as something other than what Node checks: Node passes names as they are, Win32
@@ -189,10 +190,12 @@ function pathLikeFields(value: unknown, parent = ""): string[] {
  *   PDF comes without it (the path stored in the settings may be a path of another machine);
  * - `company` must be an object: the sidecar copies it into a dict, and a list of pairs would carry a
  *   `logoPath` that this check never saw;
+ * - neither names a file in `uploads` (what a desktop app uploaded, when given): an output there is
+ *   refused, a logo there is left out, since the logo is moved to `documents/Logo` on upload;
  * - any other field named like a path is refused, so a field the sidecar learns to read later does
  *   not pass unchecked (`core-host.test.ts` reads the sidecar's sources for such names).
  */
-export function checkedDocument(command: string, document: unknown, roots: Root[]): Record<string, unknown> {
+export function checkedDocument(command: string, document: unknown, roots: Root[], uploads: Root | null = null): Record<string, unknown> {
   if (!isRecord(document)) throw new Error(`Die Nutzdaten von ${command} müssen ein Objekt sein.`);
   const known = new Set([DOCUMENT_OUTPUT_PATH, DOCUMENT_LOGO_PATH]);
   const stray = pathLikeFields(document).find((field) => !known.has(field));
@@ -200,7 +203,7 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
 
   const { [DOCUMENT_OUTPUT_PATH]: outputPath, ...rest } = document;
   if (HOST_WRITING_DOCUMENT_COMMANDS.has(command)) {
-    if (typeof outputPath !== "string" || !isInside(outputPath, roots)) {
+    if (typeof outputPath !== "string" || !isInside(outputPath, roots) || (uploads && isAtOrBelow(outputPath, [uploads]))) {
       throw new Error(`Der Pfad ${String(outputPath)} liegt nicht im Datenbestand des Servers.`);
     }
     rest[DOCUMENT_OUTPUT_PATH] = outputPath;
@@ -211,7 +214,7 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
   if ("company" in rest && !isRecord(company)) throw new Error(`Die Firmendaten in den Nutzdaten von ${command} müssen ein Objekt sein.`);
   if (isRecord(company)) {
     const logo = company.logoPath;
-    rest.company = { ...company, logoPath: typeof logo === "string" && isInside(logo, roots) ? logo : null };
+    rest.company = { ...company, logoPath: typeof logo === "string" && isInside(logo, roots) && !(uploads && isAtOrBelow(logo, [uploads])) ? logo : null };
   }
   return rest;
 }
@@ -235,18 +238,34 @@ export function isAtOrBelow(path: string, roots: Root[]): boolean {
 }
 
 /**
+ * The message for a path argument that names a file an upload left in `cache/uploads` although its
+ * origin is not `upload` (`HOST_PATH_ORIGINS`): an uploaded file is the user's choice for the
+ * commands that read what was picked, and nothing else may be fed with it (a PDF that is also a ZIP
+ * must never reach `stage_restore`). Null when the argument is fine.
+ */
+function refusedUploadedFile(command: string, name: string, value: unknown, uploads: Root): string | null {
+  const origin = (HOST_PATH_ORIGINS as Record<string, Record<string, string> | undefined>)[command]?.[name];
+  if (!HOST_PATH_ARGS.has(name) || origin === "upload") return null;
+  const paths = Array.isArray(value) ? value : [value];
+  // An optional path that is absent (null) names nothing; `checkedPayload` has left out one that lay outside.
+  const uploaded = paths.find((path) => path != null && (typeof path !== "string" || isAtOrBelow(path, [uploads])));
+  return uploaded === undefined ? null : `Der Pfad ${String(uploaded)} ist eine hochgeladene Datei; ${command} nimmt sie nicht als ${name}.`;
+}
+
+/**
  * The arguments of a host command as `zettel-host` may get them: optional paths left out when they
- * lie outside, every argument classified and checked, the document of a sidecar command cleaned.
+ * lie outside, every argument classified and checked (and, when `uploads` is given, none but an
+ * `upload` argument naming an uploaded file), the document of a sidecar command cleaned.
  * Throws the refusal's message.
  */
-export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[]): Record<string, unknown> {
+export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[], uploads: Root | null = null): Record<string, unknown> {
   const payload = checkedPayload(args, roots);
   for (const [name, value] of Object.entries(payload)) {
-    const refused = refusedArgument(name, value, roots);
+    const refused = refusedArgument(name, value, roots) ?? (uploads && refusedUploadedFile(command, name, value, uploads));
     if (refused) throw new Error(refused);
   }
   for (const name of HOST_DOCUMENT_ARGS) {
-    if (name in payload) payload[name] = checkedDocument(command, payload[name], roots);
+    if (name in payload) payload[name] = checkedDocument(command, payload[name], roots, uploads);
   }
   return payload;
 }
@@ -289,7 +308,7 @@ export const host: typeof desktopHost = {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
     const remote = remoteCall.getStore() === true;
     try {
-      const checked = checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, remote ? connected.remote : connected.own);
+      const checked = checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, remote ? connected.remote : connected.own, connected.desktopUploads);
       // Resolved per call: the folder may appear (or be replaced) after the server started.
       return connected.process.call(command, remote ? keptOutOfBackups(command, checked, rootsOf(connected.backups)) : checked) as never;
     } catch (refusal) {

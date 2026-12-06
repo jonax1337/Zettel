@@ -8,7 +8,14 @@
 // serve answers get_documents_root, list_inbox (the files directly in <documents>/Eingang) and
 // add_to_inbox (copies under a free name; without zettel-host's check of extensions) and
 // remove_inbox_file (without zettel-host's check that the file lies in the folder), exits on
-// "exit_now", and reports any other command as unknown.
+// "exit_now", and reports any other command as unknown. It also reads the files of the commands that
+// take a file picked on the desktop (extract_*, parse_bank_statement, validate_*, inbox_contains,
+// import_*) like the real ones do, or fails with "Quelldatei nicht gefunden"; with FAKE_HOST_READS=<file> set, each file it read goes
+// into that file as { command, path, size, sha256 }, and the import commands copy it
+// where the real ones do (Eingangsrechnungen/, Vorgaenge/<year>/, Steuer/<form>/<year>/).
+// Commands in the PENDING list of the real zettel-host (pending-commands.mjs) are refused as it refuses them
+// (NOT_AVAILABLE), with { command, payload, refused } noted instead of a read; the answers below for such a
+// command (validate_*) apply once a package moves it out of PENDING.
 // The backup commands (snapshot_db_path, auto_backup_target, bundle_backup, stage_restore,
 // discard_pending_restore) and apply-restore work on a "backup" that is the database file itself,
 // with a line "FAKE-ENC:<password>" in front when one was given: no ZIP, no PDFs, no cipher (the real
@@ -19,9 +26,11 @@
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { pendingHostCommands } from "./pending-commands.mjs";
 import { DatabaseSync } from "node:sqlite";
 
 const migrations = resolve(import.meta.dirname, "../../../src/lib/db/migrations");
@@ -76,6 +85,26 @@ function addToInbox(documents, { paths }) {
   });
 }
 
+/** Reads a source file as the real commands do and notes what it read. */
+function readSource(ctx, path) {
+  if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`Quelldatei nicht gefunden: ${path}`);
+  const content = readFileSync(path);
+  if (process.env.FAKE_HOST_READS) appendFileSync(process.env.FAKE_HOST_READS, `${JSON.stringify({ command: ctx.command, path, size: content.length, sha256: createHash("sha256").update(content).digest("hex") })}\n`);
+}
+
+function copyInto(ctx, source, dir) {
+  readSource(ctx, source);
+  mkdirSync(dir, { recursive: true });
+  const target = join(dir, basename(source));
+  copyFileSync(source, target);
+  return target;
+}
+
+const reading = (shape) => (ctx, args) => {
+  readSource(ctx, args.pdfPath ?? args.xmlPath ?? args.path);
+  return shape;
+};
+
 const ENC_PREFIX = "FAKE-ENC:";
 const SQLITE_HEADER = "SQLite format 3";
 const staging = (data) => ({ dir: join(data, "state", "pending_restore"), marker: join(data, "state", "RESTORE_PENDING") });
@@ -111,29 +140,54 @@ function discardPendingRestore(data) {
 }
 
 const ANSWERS = {
-  get_documents_root: (documents) => documents,
-  list_inbox: listInbox,
-  add_to_inbox: addToInbox,
-  remove_inbox_file: (_documents, { path }) => rmSync(path) ?? null,
-  snapshot_db_path: (_documents, _payload, data) => (mkdirSync(join(data, "cache"), { recursive: true }), join(data, "cache", "zettel.backup.tmp.db")),
-  auto_backup_target: (documents, { filename }) => (mkdirSync(join(documents, "Backups"), { recursive: true }), join(documents, "Backups", filename)),
-  bundle_backup: bundleBackup,
-  stage_restore: (_documents, payload, data) => stageRestore(data, payload),
-  discard_pending_restore: (_documents, _payload, data) => discardPendingRestore(data),
+  get_documents_root: ({ documents }) => documents,
+  list_inbox: ({ documents }) => listInbox(documents),
+  add_to_inbox: (ctx, { paths }) => {
+    for (const path of paths) readSource(ctx, path);
+    return addToInbox(ctx.documents, { paths });
+  },
+  remove_inbox_file: (_ctx, { path }) => rmSync(path) ?? null,
+  inbox_contains: (ctx, { path }) => {
+    readSource(ctx, path);
+    return dirname(path) === join(ctx.documents, "Eingang");
+  },
+  extract_zugferd: reading({ success: true, found: false }),
+  extract_text_pdf: reading({ success: true, found: false }),
+  extract_einvoice_xml: reading({ success: true, found: false }),
+  parse_bank_statement: reading({ success: true, format: "camt", bookings: [], statements: [] }),
+  validate_einvoice_xml: reading({ valid: true, scenario: null, findings: [] }),
+  validate_einvoice_pdf: reading({ valid: true, scenario: null, findings: [] }),
+  import_expense_pdf: (ctx, { srcPath, vendorSlug }) => copyInto(ctx, srcPath, join(ctx.documents, "Eingangsrechnungen", ...(vendorSlug ? [vendorSlug] : []))),
+  import_transaction_document: (ctx, { srcPath, year }) => copyInto(ctx, srcPath, join(ctx.documents, "Vorgaenge", String(year))),
+  import_filing_protocol: (ctx, { srcPath, form, year }) => {
+    const target = copyInto(ctx, srcPath, join(ctx.documents, "Steuer", form.toUpperCase(), String(year)));
+    return target.slice(ctx.documents.length + 1).replaceAll("\\", "/");
+  },
+  snapshot_db_path: (ctx) => (mkdirSync(join(ctx.data, "cache"), { recursive: true }), join(ctx.data, "cache", "zettel.backup.tmp.db")),
+  auto_backup_target: (ctx, { filename }) => (mkdirSync(join(ctx.documents, "Backups"), { recursive: true }), join(ctx.documents, "Backups", filename)),
+  bundle_backup: (ctx, payload) => bundleBackup(ctx.documents, payload),
+  stage_restore: (ctx, payload) => stageRestore(ctx.data, payload),
+  discard_pending_restore: (ctx) => discardPendingRestore(ctx.data),
 };
 
 function serve(documents, data) {
+  const pending = pendingHostCommands();
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
     let response;
-    try {
-      response =
-        command in ANSWERS
-          ? { id, success: true, result: ANSWERS[command](documents, payload, data) }
-          : { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
-    } catch (e) {
-      response = { id, success: false, error: { code: "FAILED", message: e.message } };
+    const refused = pending.find(({ name }) => name === command);
+    if (refused) {
+      if (process.env.FAKE_HOST_READS) appendFileSync(process.env.FAKE_HOST_READS, `${JSON.stringify({ command, payload, refused: "NOT_AVAILABLE" })}\n`);
+      response = { id, success: false, error: { code: "NOT_AVAILABLE", message: `${command} ist im Server noch nicht verfügbar (folgt in ${refused.follows}).` } };
+    } else if (!(command in ANSWERS)) {
+      response = { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
+    } else {
+      try {
+        response = { id, success: true, result: ANSWERS[command]({ documents, data, command }, payload) };
+      } catch (e) {
+        response = { id, success: false, error: { code: "FAILED", message: e.message } };
+      }
     }
     process.stdout.write(`${JSON.stringify(response)}\n`);
   });

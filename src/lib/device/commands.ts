@@ -2,7 +2,7 @@
  * Commands that stay on the computer the app runs on, whoever holds the data: the
  * mail program, the operating system's text recognition, ERiC (certificate and PIN
  * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
- * connection to a Zettel Server (`core_calls`, the pairing and its change feed; the token stays in this computer's key store).
+ * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle; the token stays in this computer's key store).
  * Local-only commands (sandbox, tenants, the CLI) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
  *
@@ -17,6 +17,7 @@ import type { EricResult, EricStatus, EricSubmission } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
 import type { UpdateChannel, UpdateMetadata } from "./updater";
+import type { FileFilter, PickedByRust, UploadedFile, UploadPurpose } from "./upload";
 
 /** A data set the desktop app can switch to; the built-in one has the id `default`. */
 export type TenantEntry = {
@@ -51,6 +52,8 @@ export type DeviceCommands = {
   core_server_devices: [NoArgs, ServerDevice[]];
   core_server_set_device_locked: [{ id: string; locked: boolean }, ServerDevice];
   unpair_core_server: [NoArgs, void];
+  pick_files: [{ title: string | null; filters: FileFilter[]; multiple: boolean }, PickedByRust[]];
+  upload_to_server: [{ handle: string; purpose: UploadPurpose }, UploadedFile];
   watch_core_server: [NoArgs, void];
 };
 
@@ -94,6 +97,8 @@ export const DEVICE_COMMAND_ARGS = {
   core_server_devices: [],
   core_server_set_device_locked: ["id", "locked"],
   unpair_core_server: [],
+  pick_files: ["title", "filters", "multiple"],
+  upload_to_server: ["handle", "purpose"],
   watch_core_server: [],
 } as const satisfies ArgNames<DeviceCommands>;
 

@@ -18,7 +18,7 @@ const DEFAULT_STEM: &str = "beleg";
 /// What Zettel can read as a receipt: PDFs, e-invoice XML and images the
 /// operating system's text recognition decodes. Mirrors \`RECEIPT_EXTENSIONS\`
 /// in src/lib/expense-documents.ts.
-const RECEIPT_EXTENSIONS: [&str; 10] = [
+pub const RECEIPT_EXTENSIONS: [&str; 10] = [
     "pdf", "xml", "png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "webp",
 ];
 

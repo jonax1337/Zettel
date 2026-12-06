@@ -43,7 +43,7 @@ const SHORT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The role a pairing code has to carry for the desktop app; a phone may not send core calls.
 const DESKTOP_ROLE: &str = "desktop";
 
-const NOT_PAIRED: &str = "Die Desktop-App ist mit keinem Zettel Server gekoppelt.";
+pub(crate) const NOT_PAIRED: &str = "Die Desktop-App ist mit keinem Zettel Server gekoppelt.";
 const UNREADABLE_PAIRING: &str = "Die gespeicherte Kopplung ist unlesbar. Bitte neu koppeln.";
 const UNREACHABLE: &str = "Der Zettel Server ist nicht erreichbar.";
 const NOT_PINNED: &str = "Das Zertifikat des Servers passt nicht zum Fingerabdruck der Kopplung. Hat der Server ein neues Zertifikat, bitte neu koppeln.";
@@ -59,6 +59,11 @@ struct Wording {
     no_answer: &'static str,
     too_large: &'static str,
 }
+
+const UPLOAD: Wording = Wording {
+    no_answer: "Der Zettel Server hat nicht geantwortet. Ob die Datei dort angekommen ist, bleibt offen; bitte noch einmal wählen.",
+    too_large: "Die Antwort des Zettel Servers ist zu groß.",
+};
 
 const CALLS: Wording = Wording {
     no_answer: "Der Zettel Server hat nicht geantwortet. Ob Änderungen dort angekommen sind, zeigt die Seite nach dem Neuladen.",
@@ -839,6 +844,36 @@ fn retry_after(response: &Response) -> Option<Duration> {
     seconds.trim().parse().ok().map(Duration::from_secs)
 }
 
+impl CoreClient {
+    /// Sends `file` as the body of a POST to `route` (`query` after the question mark) and returns
+    /// the body of the answer. The file is one request: the token goes along as for the calls, the
+    /// answer is a short JSON.
+    pub(crate) async fn post_file(
+        &self,
+        route: &str,
+        query: &[(&str, &str)],
+        file: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        let mut url = self
+            .server
+            .join(route)
+            .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
+        url.query_pairs_mut().extend_pairs(query);
+        let response = self
+            .client
+            .post(url)
+            .bearer_auth(&self.token)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(file)
+            .send()
+            .await
+            .map_err(|e| request_error(e, &UPLOAD))?;
+        success_body(response, SHORT_BODY_BYTES, &UPLOAD)
+            .await
+            .map_err(String::from)
+    }
+}
+
 /// The body of a successful response, at most `limit` bytes; an error status becomes its message.
 async fn success_body(
     response: Response,
@@ -954,6 +989,8 @@ pub(crate) mod tests {
     struct Received {
         head: String,
         body: Value,
+        /// The body as it came, for a request that is no JSON.
+        raw: Vec<u8>,
     }
 
     /// A one-request HTTPS server with a fresh self-signed certificate. It answers with `reply`
@@ -1017,6 +1054,7 @@ pub(crate) mod tests {
         Received {
             head,
             body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+            raw: body,
         }
     }
 
@@ -1085,6 +1123,81 @@ pub(crate) mod tests {
             request.body,
             json!({ "version": "9.9.9", "calls": [list_customers()] })
         );
+    }
+
+    fn post(pairing: &Pairing, file: &[u8]) -> Result<Vec<u8>, String> {
+        let client = CoreClient::new(pairing, "9.9.9".to_owned(), LIMITS)?;
+        let query = [("purpose", "document"), ("name", "Rechnung März & Co.pdf")];
+        async_runtime::block_on(client.post_file("api/desktop/uploads", &query, file.to_vec()))
+    }
+
+    #[test]
+    fn a_file_goes_to_the_server_as_the_body_with_token_purpose_and_name() {
+        let reply = r#"{"path":"/srv/cache/uploads/1/a.pdf","name":"a.pdf"}"#;
+        let (pairing, received) = serve(json_response("201 Created", reply));
+        let file = [0u8, 159, 146, 150, b'%', b'P', b'D', b'F'];
+
+        let answer = post(&pairing, &file).unwrap();
+
+        assert_eq!(answer, reply.as_bytes());
+        let request = received.recv().unwrap();
+        assert!(
+            request.head.starts_with(
+                "POST /api/desktop/uploads?purpose=document&name=Rechnung+M%C3%A4rz+%26+Co.pdf HTTP/1.1\r\n"
+            ),
+            "{}",
+            request.head
+        );
+        assert!(
+            request
+                .head
+                .contains(&format!("authorization: Bearer {TOKEN}\r\n")),
+            "{}",
+            request.head
+        );
+        assert!(
+            request
+                .head
+                .contains("content-type: application/octet-stream\r\n"),
+            "{}",
+            request.head
+        );
+        assert_eq!(request.raw, file);
+    }
+
+    #[test]
+    fn a_file_of_another_certificate_is_not_sent_and_the_token_stays_home() {
+        let (mut pairing, received) = serve(json_response("201 Created", "{}"));
+        pairing.fingerprint = Some("0".repeat(64));
+
+        assert_eq!(post(&pairing, b"%PDF-").unwrap_err(), NOT_PINNED);
+        assert_eq!(received.recv().unwrap().head, "");
+    }
+
+    #[test]
+    fn a_file_the_server_refuses_shows_its_message() {
+        let body = r#"{"error":{"code":"UNSUPPORTED_FILE","message":"Diese Datei ist hier nicht zulässig."}}"#;
+        let (pairing, _) = serve(json_response("415 Unsupported Media Type", body));
+
+        assert_eq!(
+            post(&pairing, b"hallo").unwrap_err(),
+            "Diese Datei ist hier nicht zulässig."
+        );
+    }
+
+    #[test]
+    fn a_file_without_an_answer_says_it_may_have_arrived() {
+        let (pairing, _) = serve(None);
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), SHORT).unwrap();
+
+        let lost = async_runtime::block_on(client.post_file(
+            "api/desktop/uploads",
+            &[],
+            b"%PDF-".to_vec(),
+        ))
+        .unwrap_err();
+
+        assert_eq!(lost, UPLOAD.no_answer);
     }
 
     #[test]

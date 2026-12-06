@@ -17,6 +17,15 @@ export function validationVerdictLabel(valid: boolean): string {
 export const VALIDATOR_UNAVAILABLE_MESSAGE =
   "Die Prüfung ist auf diesem Gerät nicht verfügbar. Bitte Zettel neu installieren oder auf die neueste Version aktualisieren.";
 
+/**
+ * Which intro the page shows above the drop area. Connected, the check runs on the server; until the
+ * server can do that (the status is read and says no) the page says so instead of promising it.
+ */
+export function validatorIntro(connected: boolean, statusKnown: boolean, canValidate: boolean): "local" | "server" | "server-unavailable" {
+  if (!connected) return "local";
+  return statusKnown && !canValidate ? "server-unavailable" : "server";
+}
+
 /** Name of the file without its folders; the validator reports Windows and POSIX paths. */
 export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
