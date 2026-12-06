@@ -14,7 +14,7 @@ Without the secrets a tag still builds the desktop release. The `prepare` job th
 
 | Job | Runner | Result |
 |---|---|---|
-| `android` | ubuntu-22.04 | One universal APK (64- and 32-bit ARM), signed with the release key and checked with `apksigner`, attached to the draft release. Without the key the job still runs as a check that the minified release build compiles, and it uploads nothing. |
+| `android` | ubuntu-22.04 | On a tag: one universal APK (64- and 32-bit ARM), signed with the release key and checked with `apksigner`, attached to the draft release. Elsewhere, or without the key, the job still runs as a check that the minified release build compiles, and it uploads nothing; the release key signs nothing but tags. A failed `android` job does not hold back the desktop release, so the checklist below looks for the APK. |
 | `ios` | macos-15 | Only on tags with the Apple secrets. Builds with `tauri ios build --export-method app-store-connect` and uploads with `xcrun altool --upload-app` to App Store Connect, where the build appears in TestFlight. |
 
 On pushes and pull requests to `main`, `android` runs too. Debug builds for every pull request that touches the app come from `mobile.yml`.
@@ -30,7 +30,7 @@ keytool -genkeypair -v -keystore zettel-release.jks -storetype PKCS12 \
 
 Keep the keystore and its password in your password manager and in a second safe place. Android installs an update only if it is signed with the same key. A lost key means every user has to uninstall the app, which deletes its pairing and outbox, and install it again.
 
-PKCS12 keystores have a single password, which is used both as the store password and the key password.
+PKCS12 keystores have a single password, which is used both as the store password and the key password. Avoid `\` in it: `keystore.properties` is a Java properties file, where a backslash starts an escape.
 
 ### GitHub secrets
 
@@ -83,6 +83,10 @@ The app has no updater. A new APK installs over the old one and keeps the pairin
 | `APPLE_DEVELOPMENT_TEAM` | The team ID (Membership details) |
 
 The job writes the key to the runner's temporary folder only and passes it as `APPLE_API_KEY_PATH`.
+
+The Xcode project is generated in CI (`tauri ios init`), so its asset catalog starts with the template icon. Both `build.yml` and `mobile.yml` copy `mobile/src-tauri/icons/ios/` over it. These icons have no alpha channel, because App Store Connect rejects a transparent app icon; after regenerating them, check that again.
+
+Apple asks apps for a privacy manifest (`PrivacyInfo.xcprivacy`) when they or their libraries use certain APIs (file timestamps, `UserDefaults`, disk space). Whether the generated project needs one shows only on the first upload: App Store Connect then names the missing reasons by e-mail. Add the file to the Xcode project in that case.
 
 ### Versions
 
