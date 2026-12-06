@@ -57,6 +57,8 @@ struct DocumentColumn {
     dir: &'static str,
     /// What the file is, where a restore reports one it cannot reach.
     label: &'static str,
+    /// The column that tells the row apart in that report, if the table has one.
+    name: Option<&'static str>,
 }
 
 const DOCUMENT_COLUMNS: [DocumentColumn; 7] = [
@@ -65,42 +67,49 @@ const DOCUMENT_COLUMNS: [DocumentColumn; 7] = [
         column: "pdf_path",
         dir: "Rechnungen",
         label: "PDF einer Rechnung",
+        name: Some("number"),
     },
     DocumentColumn {
         table: "offers",
         column: "pdf_path",
         dir: "Angebote",
         label: "PDF eines Angebots",
+        name: Some("number"),
     },
     DocumentColumn {
         table: "reminders",
         column: "pdf_path",
         dir: "Mahnungen",
         label: "PDF einer Mahnung",
+        name: Some("number"),
     },
     DocumentColumn {
         table: "expenses",
         column: "pdf_path",
         dir: INCOMING_INVOICES_DIR,
         label: "Beleg einer Ausgabe",
+        name: Some("internal_number"),
     },
     DocumentColumn {
         table: "recurring_expenses",
         column: "pdf_path",
         dir: INCOMING_INVOICES_DIR,
         label: "Beleg einer wiederkehrenden Ausgabe",
+        name: Some("name"),
     },
     DocumentColumn {
         table: "transactions",
         column: "pdf_path",
         dir: TRANSACTION_DOCUMENTS_DIR,
         label: "Beleg eines Vorgangs",
+        name: Some("description"),
     },
     DocumentColumn {
         table: "settings",
         column: "logo_path",
         dir: LOGO_DIR,
         label: "Logo",
+        name: None,
     },
 ];
 /// Folders of the documents root that a backup carries although no row holds
@@ -645,6 +654,8 @@ struct StoredDocument {
     source: &'static DocumentColumn,
     rowid: i64,
     path: PathBuf,
+    /// The value of [`DocumentColumn::name`].
+    name: Option<String>,
 }
 
 impl StoredDocument {
@@ -751,29 +762,39 @@ fn referenced_documents(snapshot: &Path) -> Result<Vec<StoredDocument>, String> 
 fn stored_documents(conn: &rusqlite::Connection) -> Result<Vec<StoredDocument>, String> {
     let mut documents = Vec::new();
     for source in &DOCUMENT_COLUMNS {
-        let DocumentColumn { table, column, .. } = source;
-        if !table_columns(conn, "main", table)?
-            .iter()
-            .any(|c| c == column)
-        {
+        let DocumentColumn {
+            table,
+            column,
+            name,
+            ..
+        } = source;
+        let columns = table_columns(conn, "main", table)?;
+        if !columns.iter().any(|c| c == column) {
             continue;
         }
+        let name = name.filter(|name| columns.iter().any(|c| c == name));
         let rows = conn
             .prepare(&format!(
-                "SELECT rowid, {column} FROM {table} WHERE {column} IS NOT NULL AND {column} <> ''"
+                "SELECT rowid, {column}, {} FROM {table} WHERE {column} IS NOT NULL AND {column} <> ''",
+                name.unwrap_or("NULL")
             ))
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
             .map_err(|e| format!("{table}.{column}: {e}"))?;
-        documents.extend(rows.into_iter().map(|(rowid, path)| StoredDocument {
+        documents.extend(rows.into_iter().map(|(rowid, path, name)| StoredDocument {
             source,
             rowid,
             path: PathBuf::from(path),
+            name,
         }));
     }
     Ok(documents)
@@ -808,6 +829,10 @@ fn repoint_restored_documents(
             label,
             ..
         } = stored.source;
+        let what = match &stored.name {
+            Some(name) => format!("{label} ({name})"),
+            None => label.to_string(),
+        };
         let current = match stored.restored_copy(documents_root, source_root, reach) {
             Some(copy) if copy != stored.path => {
                 tx.execute(
@@ -822,11 +847,11 @@ fn repoint_restored_documents(
         if !reach.reaches(&current, documents_root) {
             unreachable.push(if current.is_file() {
                 format!(
-                    "{label} liegt außerhalb des Dokumente-Ordners: {}",
+                    "{what} liegt außerhalb des Dokumente-Ordners: {}",
                     current.display()
                 )
             } else {
-                format!("{label} fehlt: {}", current.display())
+                format!("{what} fehlt: {}", current.display())
             });
         }
     }
@@ -846,15 +871,22 @@ fn restore_documents(
     reach: PdfScope,
 ) -> Vec<String> {
     let Some(documents_root) = documents_root else {
-        return vec!["documents dir unavailable, PDFs not restored".into()];
+        return vec![
+            "Kein Dokumente-Ordner verfügbar: Belege und Dokumente wurden nicht wiederhergestellt."
+                .into(),
+        ];
     };
     let mut warnings = Vec::new();
     if let Err(e) = copy_document_dirs(pending_root, documents_root) {
-        warnings.push(format!("could not restore PDFs: {e}"));
+        warnings.push(format!(
+            "Belege und Dokumente ließen sich nicht wiederherstellen: {e}"
+        ));
     }
     match repoint_restored_documents(db, documents_root, source_root, reach) {
         Ok(unreachable) => warnings.extend(unreachable),
-        Err(e) => warnings.push(format!("could not point restored rows at their PDFs: {e}")),
+        Err(e) => warnings.push(format!(
+            "Die Zeilen ließen sich nicht auf die wiederhergestellten Belege und Dokumente umstellen: {e}"
+        )),
     }
     warnings
 }

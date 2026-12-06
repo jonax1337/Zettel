@@ -335,6 +335,7 @@ fn stored(path: &str) -> StoredDocument {
         source: &DOCUMENT_COLUMNS[0],
         rowid: 1,
         path: PathBuf::from(path),
+        name: None,
     }
 }
 
@@ -424,7 +425,7 @@ fn a_restore_without_a_documents_folder_still_replaces_the_database_and_says_so(
     assert!(outcome.applied);
     assert_eq!(
         outcome.warnings,
-        ["documents dir unavailable, PDFs not restored"]
+        ["Kein Dokumente-Ordner verfügbar: Belege und Dokumente wurden nicht wiederhergestellt."]
     );
     assert_eq!(other.invoices()[0].0, "RE-2026-0008");
 }
@@ -878,7 +879,7 @@ fn a_restore_names_each_document_it_could_not_bring_back() {
     assert_eq!(
         outcome.map(|o| o.warnings),
         Ok(vec![format!(
-            "PDF einer Rechnung fehlt: {}",
+            "PDF einer Rechnung (RE-2026-0002) fehlt: {}",
             gone.display()
         )])
     );
