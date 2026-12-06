@@ -72,11 +72,12 @@ jobs:
         working-directory: mobile/src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # The newest NDK of the runner image.
       - name: Build APK
         working-directory: mobile
-        env:
-          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: pnpm tauri android build --debug --apk --target aarch64 --ci
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/$(ls "$ANDROID_HOME/ndk" | sort -V | tail -n1)"
+          pnpm tauri android build --debug --apk --target aarch64 --ci
 
       - uses: actions/upload-artifact@v7
         with:
@@ -116,20 +117,17 @@ jobs:
         working-directory: mobile
         run: pnpm tauri ios init --ci
 
-      # Unsigned simulator build: the Xcode project's build phase compiles the Rust part for the simulator.
+      # A simulator build needs no signing. The Xcode project's build phase asks the running Tauri CLI
+      # for its options, so the build goes through `tauri ios build`, not xcodebuild alone.
       - name: Build for the simulator
-        working-directory: mobile/src-tauri/gen/apple
-        run: |
-          set -euo pipefail
-          project="$(ls -d *.xcodeproj | head -n1)"
-          scheme="$(xcodebuild -list -json -project "$project" | node -e 'const l=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(l.project.schemes.find((s)=>s.endsWith("_iOS")) ?? l.project.schemes[0])')"
-          xcodebuild -project "$project" -scheme "$scheme" -configuration debug -sdk iphonesimulator -arch arm64 \
-            -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO build
+        working-directory: mobile
+        run: pnpm tauri ios build --debug --target aarch64-sim --ci
 
       - name: Start in the simulator
         run: |
           set -euo pipefail
-          app="$(find "$RUNNER_TEMP/derived/Build/Products" -maxdepth 2 -name '*.app' -path '*iphonesimulator*' | head -n1)"
+          app="$(find mobile/src-tauri/gen/apple/build "$HOME/Library/Developer/Xcode/DerivedData" -name '*.app' -path '*iphonesimulator*' -prune 2>/dev/null | head -n1)"
+          echo "App: $app"
           device="$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")).devices; const all=Object.entries(d).filter(([r])=>r.includes("iOS")).flatMap(([,v])=>v); console.log(all.find((x)=>x.name.startsWith("iPhone")).udid)')"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device"
