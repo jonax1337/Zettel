@@ -1,19 +1,20 @@
 /**
  * Core calls of a connected desktop app (plan 5.1): the app names a module of `CORE_MODULES`, one of
- * its sent exports and the arguments, and the server runs the call on its database, each in its own
+ * the exports it calls from outside the core (`core-table.ts`) and the arguments, and the server runs the call on its database, each in its own
  * transaction. Arguments and results are encoded as in the test run through the transport
  * (`core/codec.ts`).
  *
  * Unlike the Mobile API this is no stable interface: the core changes with every release, so app and
  * server must be the same version. A call the core rejects comes back as its (German) message, next to
  * the results of the other calls; anything else (a wrong request, another version) answers the whole
- * request with an error status.
+ * request with an error status, before any call runs.
  */
 import { decode, encode } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import { badRequest } from "./api-values";
+import { asRemoteCall } from "./core-host";
 import { CORE_TABLE, type CoreFunction } from "./core-table";
-import { error, HttpError, type Reply } from "./reply";
+import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
 /** Larger than the Mobile API's limit: a document with many positions, settings with a logo. */
 export const MAX_CORE_BODY_BYTES = 8 * 1024 * 1024;
@@ -57,21 +58,19 @@ function parsedCalls(body: Record<string, unknown>, serverVersion: string): Core
   return body.calls.map(parsedCall);
 }
 
+/** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */
 async function run(core: CallQueue, { fn, args }: CoreCall): Promise<CallResult> {
-  let value: unknown;
   try {
-    value = await core.write(() => fn(...args));
+    return { ok: true, value: await core.write(async () => encode(await fn(...args))) };
   } catch (e) {
-    if (e instanceof HttpError) throw e;
-    return { ok: false, message: e instanceof Error ? e.message : String(e) };
+    return { ok: false, message: isDatabaseBusy(e) ? BUSY_MESSAGE : e instanceof Error ? e.message : String(e) };
   }
-  return { ok: true, value: encode(value) };
 }
 
 /** Runs the calls one after another, in order; a call the core rejects does not stop the ones after it. */
 export async function coreCalls(core: CallQueue, body: Record<string, unknown>, serverVersion: string): Promise<Reply> {
   const calls = parsedCalls(body, serverVersion);
   const results: CallResult[] = [];
-  for (const call of calls) results.push(await run(core, call));
+  for (const call of calls) results.push(await asRemoteCall(() => run(core, call)));
   return { status: 200, body: { results } };
 }

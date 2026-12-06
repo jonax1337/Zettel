@@ -241,7 +241,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
     const documents = String(await hostProcess.call("get_documents_root", {}));
-    useHostProcess(hostProcess, [documents, dir.uploads, dir.cache]);
+    useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache });
     log(`Dokumente: ${documents}`);
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };

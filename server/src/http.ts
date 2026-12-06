@@ -7,7 +7,7 @@ import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
 import { applyOp, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
-import { error, HttpError, type Reply } from "./reply";
+import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
@@ -252,24 +252,13 @@ export function send(res: ServerResponse, reply: Reply): void {
   res.end(JSON.stringify(reply.body));
 }
 
-const SQLITE_BUSY = 5;
-const SQLITE_LOCKED = 6;
 const BUSY_RETRY_SECONDS = 2;
-
-/**
- * Another process held the file longer than the busy timeout (in companion mode the desktop app):
- * nothing was written, and a phone's outbox can send again.
- */
-function isDatabaseBusy(e: unknown): boolean {
-  const errcode = (e as { errcode?: unknown } | null)?.errcode;
-  return e instanceof Error && "code" in e && e.code === "ERR_SQLITE_ERROR" && (errcode === SQLITE_BUSY || errcode === SQLITE_LOCKED);
-}
 
 /** Turns an exception into its reply: an HttpError as decided, anything else as 500 (logged). */
 export function replyForError(e: unknown, log: Log, what: string): Reply {
   if (e instanceof HttpError) return e.reply;
   if (isDatabaseBusy(e)) {
-    return error(503, "BUSY", "Die Datenbank ist gerade belegt. Bitte gleich noch einmal versuchen.", { "retry-after": String(BUSY_RETRY_SECONDS) });
+    return error(503, "BUSY", BUSY_MESSAGE, { "retry-after": String(BUSY_RETRY_SECONDS) });
   }
   log(`Fehler bei ${what}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
   return error(500, "INTERNAL", "Interner Fehler des Servers.");

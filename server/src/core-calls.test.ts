@@ -81,6 +81,16 @@ describe("core calls", () => {
     expect(reply.results[1].ok).toBe(true);
   });
 
+  it("keep the phones' uploads out of the desktop app's reach", async () => {
+    const uploads = join(api.state.dataDir, "state", "uploads", "offen");
+    mkdirSync(uploads, { recursive: true });
+    writeFileSync(join(uploads, "beleg.pdf"), "%PDF-1.7");
+
+    const { body: reply } = await send([["inbox", "addToInbox", [[join(uploads, "beleg.pdf")]]]]);
+
+    expect(reply.results[0]).toEqual({ ok: false, message: expect.stringMatching(/liegt nicht im Datenbestand des Servers/) });
+  });
+
   it("are for the desktop app only", async () => {
     const { status, body: reply } = await send([["db/queries", "listCustomers", []]], { role: "phone" });
 
