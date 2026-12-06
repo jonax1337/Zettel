@@ -5,8 +5,7 @@
   import ServerSection from "./ServerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
   import { writeSafetyBackup } from "$lib/utils/backup";
-  import { discardServerFiles } from "$lib/device/download";
-  import { discardPdfPreviews as discardPreviewFiles } from "$lib/sidecar/pdf-preview";
+  import { discardCachedFiles } from "./discard-files";
   import { isSandboxActive } from "$lib/device/data-set";
   import { refreshOverdueCount } from "$lib/overdue-count.svelte";
   import {
@@ -67,8 +66,7 @@
    */
   async function discardPdfPreviews() {
     try {
-      await discardPreviewFiles();
-      await discardServerFiles();
+      await discardCachedFiles();
     } catch (e) {
       toast.warning("Vorschau-Dateien konnten nicht entfernt werden", errorMessage(e));
     }
