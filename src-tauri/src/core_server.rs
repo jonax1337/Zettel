@@ -151,9 +151,10 @@ struct Meta {
     device_id: Option<String>,
 }
 
-/// What the app can say about its link to the paired server. Only `Unreachable` is worth asking
-/// again by itself: a locked or unknown device is turned away (and counted against the address's
-/// failed attempts) each time, and a refusal has to be read first.
+/// What the app can say about its link to the paired server. Only `Unreachable` (also: the server
+/// or a proxy in front of it answers with a 5xx while it restarts) is worth asking again by itself:
+/// a locked or unknown device is turned away (and counted against the address's failed attempts)
+/// each time, and a refusal has to be read first.
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ConnectionState {
@@ -179,14 +180,17 @@ pub enum ConnectionState {
 }
 
 impl ConnectionState {
-    /// Sorts the message of a failed request by what the app does about it.
-    fn failed(message: String) -> Self {
+    /// Sorts a failed request by what the app does about it.
+    fn failed(Failure { message, status }: Failure) -> Self {
         let unpaired = [NOT_PAIRED, UNREADABLE_PAIRING, UNKNOWN_DEVICE, NOT_PINNED];
         if message == LOCKED {
             Self::Locked { message }
         } else if unpaired.contains(&message.as_str()) {
             Self::Unpaired { message }
-        } else if message == UNREACHABLE || message == INFO.no_answer {
+        } else if message == UNREACHABLE
+            || message == INFO.no_answer
+            || status.is_some_and(|status| status.is_server_error())
+        {
             Self::Unreachable { message }
         } else {
             Self::Refused { message }
@@ -205,6 +209,27 @@ pub struct DeviceInfo {
     created: String,
     last_seen: Option<String>,
     locked: bool,
+}
+
+/// A failed request: what to tell the user, and the status of the answer when there was one.
+struct Failure {
+    message: String,
+    status: Option<StatusCode>,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            status: None,
+        }
+    }
+}
+
+impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        failure.message
+    }
 }
 
 #[derive(Deserialize)]
@@ -339,7 +364,7 @@ async fn server_state(
 ) -> ConnectionState {
     match server.client_from(store, version).await {
         Ok(client) => client.state().await,
-        Err(message) => ConnectionState::failed(message),
+        Err(message) => ConnectionState::failed(message.into()),
     }
 }
 
@@ -630,11 +655,11 @@ impl CoreClient {
         method: Method,
         path: &str,
         wording: &Wording,
-    ) -> Result<T, String> {
+    ) -> Result<T, Failure> {
         let url = self
             .server
             .join(path)
-            .map_err(|_| UNREADABLE_PAIRING.to_owned())?;
+            .map_err(|_| Failure::from(UNREADABLE_PAIRING.to_owned()))?;
         let response = self
             .client
             .request(method, url)
@@ -644,10 +669,14 @@ impl CoreClient {
             .await
             .map_err(|e| request_error(e, wording))?;
         let body = success_body(response, SHORT_BODY_BYTES, wording).await?;
-        serde_json::from_slice(&body).map_err(|_| UNEXPECTED.to_owned())
+        serde_json::from_slice(&body).map_err(|_| UNEXPECTED.to_owned().into())
     }
 
     async fn info(&self) -> Result<ServerInfo, String> {
+        Ok(self.described().await?)
+    }
+
+    async fn described(&self) -> Result<ServerInfo, Failure> {
         let meta: Meta = self.short_json(Method::GET, "api/v1/meta", &INFO).await?;
         Ok(ServerInfo {
             address: self.server.to_string(),
@@ -661,7 +690,7 @@ impl CoreClient {
     /// The server runs core calls only for the version of this app, so another version is no
     /// working link, however well it answers.
     async fn state(&self) -> ConnectionState {
-        match self.info().await {
+        match self.described().await {
             Ok(info) => match info.version.as_deref() {
                 Some(server) if server != self.version => ConnectionState::Refused {
                     message: format!(
@@ -671,7 +700,7 @@ impl CoreClient {
                 },
                 _ => ConnectionState::Connected { info },
             },
-            Err(message) => ConnectionState::failed(message),
+            Err(failure) => ConnectionState::failed(failure),
         }
     }
 
@@ -703,15 +732,18 @@ async fn success_body(
     response: Response,
     limit: usize,
     wording: &Wording,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Failure> {
     let status = response.status();
     if !status.is_success() {
         let body = body(response, SHORT_BODY_BYTES, wording)
             .await
             .unwrap_or_default();
-        return Err(refusal(status, &body));
+        return Err(Failure {
+            message: refusal(status, &body),
+            status: Some(status),
+        });
     }
-    body(response, limit, wording).await
+    Ok(body(response, limit, wording).await?)
 }
 
 /// The body, at most `limit` bytes.
@@ -1670,9 +1702,26 @@ mod tests {
             }
         );
         assert_eq!(
-            state_after("502 Bad Gateway", ""),
+            state_after("404 Not Found", ""),
             ConnectionState::Refused {
+                message: "Der Zettel Server hat mit Fehler 404 geantwortet.".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_server_that_is_restarting_is_asked_again_by_the_app() {
+        assert_eq!(
+            state_after("502 Bad Gateway", ""),
+            ConnectionState::Unreachable {
                 message: "Der Zettel Server hat mit Fehler 502 geantwortet.".to_owned()
+            }
+        );
+        let busy = r#"{"error":{"code":"BUSY","message":"Die Datenbank ist belegt."}}"#;
+        assert_eq!(
+            state_after("503 Service Unavailable", busy),
+            ConnectionState::Unreachable {
+                message: "Die Datenbank ist belegt.".to_owned()
             }
         );
     }
