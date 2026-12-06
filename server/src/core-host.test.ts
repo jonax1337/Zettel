@@ -16,6 +16,7 @@ import {
   HOST_READING_DOCUMENT_COMMANDS,
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
+  asRemoteCall,
   host,
   isPathLikeField,
   isWin32Ambiguous,
@@ -315,6 +316,53 @@ describe("host.call on the server", () => {
 
     for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Unbekanntes Pfadfeld/);
     expect(forwarded).not.toHaveBeenCalled();
+  });
+
+  describe("from a device, the backups folder", () => {
+    const backups = () => join(documents, "Backups");
+    const existing = () => join(backups(), "pre-restore-2026-12-07_12-00-00.zip");
+    beforeEach(() => {
+      mkdirSync(backups());
+      writeFileSync(existing(), "Stand davor");
+    });
+
+    it("takes a new backup and is read by a restore, nothing else", async () => {
+      const added = { snapshotPath: join(base, "cache", "kopie.db"), targetZip: join(backups(), "pre-wipe-2026-12-07_12-00-00.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null };
+
+      await asRemoteCall(() => host.call("bundle_backup", added));
+      await asRemoteCall(() => host.call("stage_restore", { sourceZip: existing(), sections: null, password: null }));
+
+      expect(forwarded.mock.calls.map(([command]) => command)).toEqual(["bundle_backup", "stage_restore"]);
+    });
+
+    it("is never written over, moved or renamed into by a device", async () => {
+      const refused: (() => Promise<unknown>)[] = [
+        () => host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip: existing(), invoiceCount: null, dbSchemaVersion: 1, password: null }),
+        () => host.call("generate_invoice", { payload: documentOf(join(backups(), "RE-1.pdf")) }),
+        () => host.call("restore_pdf_version", { archived: join(documents, "Rechnungen", "Versionen", "RE-1.pdf"), path: existing() }),
+        () => host.call("restore_pdf_version", { archived: existing(), path: join(documents, "Rechnungen", "RE-1.pdf") }),
+        () => host.call("archive_pdf_version", { path: existing(), previous: null }),
+      ];
+
+      for (const call of refused) await expect(asRemoteCall(call)).rejects.toThrow(/nur neue Backups anlegen/);
+      expect(forwarded).not.toHaveBeenCalled();
+    });
+
+    it("is left out where a device may only point at it: a previous PDF, a logo", async () => {
+      await asRemoteCall(() => host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: existing() }));
+      await asRemoteCall(() => host.call("render_document_html", { payload: documentOf("", existing()) }));
+
+      expect(forwarded.mock.calls).toEqual([
+        ["archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: null }],
+        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }],
+      ]);
+    });
+
+    it("stays the server's own for its own calls", async () => {
+      await host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip: existing(), invoiceCount: null, dbSchemaVersion: 1, password: null });
+
+      expect(forwarded).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("refuses a document on a command it does not know as one, before anything is sent", () => {

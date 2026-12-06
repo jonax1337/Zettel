@@ -62,7 +62,6 @@ const OUTSIDE_TRANSACTION: ReadonlySet<string> = new Set([
   "utils/backup.writeBackupZip",
   "utils/backup.writeSafetyBackup",
   "utils/backup.applyPendingPartialRestore",
-  "utils/auto-backup.maybeRunAutoBackup",
 ]);
 
 const SECTION_KEYS = ["customers", "invoices", "settings"];
@@ -86,13 +85,15 @@ function isCustomersOnly(sections: unknown): boolean {
 /**
  * What a remote call may not do although the core allows it. A full restore replaces the database, and
  * the server does that only on the admin's word (`zettel-server restore`): staged here, it would be applied
- * by the next start without anyone having asked for it.
+ * by the next start without anyone having asked for it. The automatic backup is the server's own schedule:
+ * from a device, with a clock of its choosing, it would overwrite the seven weekday backups.
  */
 const REFUSED: Record<string, (args: unknown[]) => string | null> = {
   "utils/backup.stageRestore": ([, sections]) =>
     isCustomersOnly(sections)
       ? null
       : "Ein vollständiges Backup stellt der Server nur auf Anweisung seiner Verwaltung wieder her (zettel-server restore). Einzeln lassen sich die Kunden wiederherstellen.",
+  "utils/auto-backup.maybeRunAutoBackup": () => "Automatische Backups macht der Server selbst, nach seinem eigenen Zeitplan.",
 };
 
 /** Encoded inside the transaction: a result that cannot cross the wire takes its writes back with it. */

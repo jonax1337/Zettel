@@ -234,13 +234,22 @@ describe("core calls of a desktop app", () => {
     expect(customerNames(target)).toEqual(["Acme GmbH"]);
   });
 
-  it("run the automatic backup of the app's own rule, outside a transaction too", async () => {
-    api.state.db.exec("INSERT OR IGNORE INTO settings (id) VALUES (1); UPDATE settings SET auto_backup_interval_days = 7");
-    const [result] = await send([["utils/auto-backup", "maybeRunAutoBackup", []]]);
+  it("cannot run the automatic backup, which would overwrite the weekday backups with a clock of its own", async () => {
+    const [result] = await send([["utils/auto-backup", "maybeRunAutoBackup", [{ nowMs: MONDAY + 3 * DAY }]]]);
 
-    expect(result.ok).toBe(true);
-    expect(decode<{ status: string }>(result.value!)).toMatchObject({ status: "ran" });
-    expect(readdirSync(backups()).filter((name) => name.startsWith("auto-"))).toHaveLength(1);
+    expect(result).toEqual({ ok: false, message: "Automatische Backups macht der Server selbst, nach seinem eigenen Zeitplan." });
+    expect(existsSync(backups()) ? readdirSync(backups()) : []).toEqual([]);
+  });
+
+  it("cannot write a backup over one the server has", async () => {
+    mkdirSync(backups(), { recursive: true });
+    const existing = join(backups(), "pre-restore-2026-12-07_12-00-00.zip");
+    writeFileSync(existing, "Stand vor der Wiederherstellung");
+
+    const [result] = await send([["utils/backup", "writeBackupZip", [existing, null]]]);
+
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("nur neue Backups anlegen") });
+    expect(readFileSync(existing, "utf8")).toBe("Stand vor der Wiederherstellung");
   });
 
   it("take the safety backup the app takes before a change that overwrites data", async () => {
