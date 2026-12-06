@@ -327,7 +327,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
     if (unappliedRestore) await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}));
-    useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, desktopUploads: dir.desktopUploads });
+    useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
     log(`Dokumente: ${documents}`);
     const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
     const port = await listen(server, options.port, listener.address);

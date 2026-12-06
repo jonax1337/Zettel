@@ -19,5 +19,7 @@ pub mod sidecar;
 pub mod tenants;
 #[cfg(test)]
 mod testutil;
+pub mod validator;
+pub mod year_archive;
 
 pub use context::{Context, Documents};

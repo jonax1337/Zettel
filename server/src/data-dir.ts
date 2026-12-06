@@ -13,6 +13,8 @@ export type DataDir = {
   /** Receipts from phones until zettel-host has copied them into the Eingang folder. */
   uploads: string;
   cache: string;
+  /** Where a connected desktop app's Jahresarchiv is written: the one folder of the cache a device may name as a target. */
+  archives: string;
   /** Files of a connected desktop app, below `cache/` so that remote host calls reach them and no backup does. */
   desktopUploads: string;
 };
@@ -29,6 +31,7 @@ export function dataDirAt(root: string): DataDir {
     tls: join(root, "state", "tls"),
     uploads: join(root, "state", "uploads"),
     cache: join(root, "cache"),
+    archives: join(root, "cache", "archives"),
     desktopUploads: join(root, "cache", "uploads"),
   };
 }
@@ -63,7 +66,7 @@ function restrictToUser(path: string): void {
  * here. Existing folders keep their permissions, except `state/`: it holds the device tokens, the
  * admin key and the TLS key and belongs to the server alone, so it is made private on every start.
  * In companion mode database and documents are the desktop app's, and the data directory holds only
- * `state/` and `cache/`.
+ * `state/` and `cache/` (with `archives/`).
  */
 export function prepareDataDir(root: string, desktop?: DesktopFiles): DataDir {
   const dir = { ...dataDirAt(root), ...desktop };
@@ -73,7 +76,7 @@ export function prepareDataDir(root: string, desktop?: DesktopFiles): DataDir {
     restrictToUser(dir.root);
   }
   // Inside a folder restricted above they inherit its permissions; inside an existing one they need their own.
-  for (const path of desktop ? [dir.state, dir.cache] : [dir.documents, dir.state, dir.cache]) {
+  for (const path of desktop ? [dir.state, dir.cache, dir.archives] : [dir.documents, dir.state, dir.cache, dir.archives]) {
     if (existsSync(path)) continue;
     mkdirSync(path, { mode: 0o700 });
     if (!newRoot && path !== dir.state) restrictToUser(path);

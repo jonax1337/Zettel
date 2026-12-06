@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, findingSeverityMeta, firstValidatableFile, validationVerdictLabel, validatorIntro } from "./validate-files";
+import { baseName, findingSeverityMeta, firstValidatableFile, validationVerdictLabel } from "./validate-files";
 
 describe("firstValidatableFile", () => {
   it("picks the first PDF or XML regardless of case", () => {
@@ -17,15 +17,6 @@ describe("validationVerdictLabel", () => {
   it("uses German labels instead of the validator's ACCEPTABLE/REJECTED", () => {
     expect(validationVerdictLabel(true)).toBe("Bestanden");
     expect(validationVerdictLabel(false)).toBe("Abgelehnt");
-  });
-});
-
-describe("validatorIntro", () => {
-  it("says what runs where: locally, on the server, or that the server cannot yet", () => {
-    expect(validatorIntro(false, true, false)).toBe("local");
-    expect(validatorIntro(true, false, false)).toBe("server");
-    expect(validatorIntro(true, true, true)).toBe("server");
-    expect(validatorIntro(true, true, false)).toBe("server-unavailable");
   });
 });
 

@@ -32,6 +32,19 @@ const UNSEEN_CHANGES = new Map<string, readonly ChangeTopic[]>([
 
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
 
+/**
+ * Calls that take long and write nothing to the database (the validator's JVM takes 8 to 9 seconds, the
+ * Jahresarchiv packs every file of a year): they run in `read`, so the write lock stays free for the desktop app
+ * and the CLI on the same file instead of failing them with "database is locked" after five seconds. `read` runs
+ * with `query_only`, so a call that starts to write fails instead of writing unprotected.
+ */
+export const READ_CALLS: ReadonlySet<string> = new Set([
+  "validator.getValidatorStatus",
+  "validator.validatePdf",
+  "validator.validateXml",
+  "reports/year-archive.writeYearArchive",
+]);
+
 function decodedArgs(text: unknown, label: string): never[] {
   let args: unknown;
   try {
@@ -114,7 +127,7 @@ async function run(core: CallQueue, { module, name, fn, args }: CoreCall): Promi
   const label = `${module}.${name}`;
   const refused = REFUSED[label]?.(args);
   if (refused) return { ok: false, message: refused };
-  const lane = OUTSIDE_TRANSACTION.has(label) ? core.exclusive : core.write;
+  const lane = READ_CALLS.has(label) ? core.read : OUTSIDE_TRANSACTION.has(label) ? core.exclusive : core.write;
   try {
     return { ok: true, value: await lane(async () => encode(await fn(...args))) };
   } catch (e) {

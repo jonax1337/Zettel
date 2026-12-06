@@ -19,7 +19,9 @@ sqlx = { version = "=0.8.6", default-features = false, features = ["sqlite", "mi
 tokio = { version = "1", features = ["rt"] }
 futures-core = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
+# The Jahresarchiv: the versions and features of the desktop app's own (src-tauri/Cargo.toml).
 zip = { version = "9", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
 walkdir = "2"
 aes-gcm = "0.11"
 argon2 = "0.6"

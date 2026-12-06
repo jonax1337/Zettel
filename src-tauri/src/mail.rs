@@ -360,11 +360,11 @@ mod platform {
 mod platform {
     use super::MailOutcome;
     use super::MailRequest;
-    use crate::process::{background_command, output_within};
     use std::io::ErrorKind;
     use std::path::Path;
     use std::process::Stdio;
     use std::time::Duration;
+    use zettel_core::process::{background_command, output_within};
 
     /// Mail programs may keep the launcher process alive while their window is
     /// open, so waiting longer than this would only hold the worker thread.

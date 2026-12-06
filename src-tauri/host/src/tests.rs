@@ -321,7 +321,6 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             "{ not json".to_string(),
             r#"{"id": 7, "payload": {}}"#.to_string(),
             request(8, "bogus", json!({})),
-            request(9, "validator_status", json!({})),
             request(10, "remove_inbox_file", json!({ "path": 3 })),
             request(11, "remove_inbox_file", json!({})),
             request(12, "remove_inbox_file", json!({ "path": outside })),
@@ -341,20 +340,30 @@ fn failures_carry_a_code_and_the_commands_own_message() {
             (&Value::Null, code::INVALID_JSON),
             (&json!(7), code::INVALID_JSON),
             (&json!(8), code::UNKNOWN_COMMAND),
-            (&json!(9), code::NOT_AVAILABLE),
             (&json!(10), code::INVALID_ARGS),
             (&json!(11), code::INVALID_ARGS),
             (&json!(12), code::FAILED),
         ]
     );
-    assert!(responses[3]["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("5c"));
-    assert!(responses[6]["error"]["message"]
+    assert!(responses[5]["error"]["message"]
         .as_str()
         .unwrap()
         .starts_with("Kein Beleg im Eingangsordner"));
+}
+
+#[test]
+fn a_pending_command_is_refused_with_the_step_that_brings_it() {
+    let pending = [("backup_cloud", "5c")];
+
+    let failure = pending_failure(&pending, "backup_cloud").unwrap();
+
+    assert_eq!(failure.code, code::NOT_AVAILABLE);
+    assert!(
+        failure.message.contains("folgt in 5c"),
+        "{}",
+        failure.message
+    );
+    assert!(pending_failure(&pending, "bogus").is_none());
 }
 
 #[test]
@@ -427,4 +436,74 @@ fn previews_are_removed_when_a_session_starts_and_when_it_ends() {
         "left over from an earlier session"
     );
     assert!(!made_during.exists(), "made during this one");
+}
+
+fn entry_names(zip_path: &Path) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
+    (0..archive.len())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_year_archive_through_the_host_holds_what_the_desktop_app_packs() {
+    let data = Data::new("year-archive");
+    let ctx = data.ctx();
+    let documents = data.root.join("documents");
+    fs::create_dir_all(documents.join("Rechnungen")).unwrap();
+    fs::create_dir_all(documents.join("Steuer/UStVA/2025")).unwrap();
+    fs::create_dir_all(data.root.join("cache")).unwrap();
+    let invoice = documents.join("Rechnungen/RE-2025-0001.pdf");
+    fs::write(&invoice, b"%PDF-1").unwrap();
+    fs::write(documents.join("Rechnungen/RE-2025-0001.xml"), b"<Invoice/>").unwrap();
+    fs::write(documents.join("Steuer/UStVA/2025/protokoll.pdf"), b"%PDF-2").unwrap();
+    // Stored paths are data: one that exists outside the documents folder and one of another
+    // machine are listed as missing, as the desktop app lists them, and nothing is read from them.
+    let outside = data.root.join("outside.pdf");
+    fs::write(&outside, b"%PDF-3").unwrap();
+    let foreign = "C:\\Zettel\\Rechnungen\\RE-2024-0001.pdf";
+    let texts = json!([{ "name": "Inhalt.txt", "content": "Jahresarchiv 2025" }]);
+    let files = json!([
+        invoice,
+        "Steuer/UStVA/2025/protokoll.pdf",
+        "Steuer/UStVA/2025/fehlt.pdf",
+        outside,
+        foreign
+    ]);
+    let archive = |name: &str| data.root.join("cache").join(name);
+
+    let hosted = dispatch(
+        &ctx,
+        "write_year_archive",
+        json!({ "target": archive("host.zip"), "texts": texts, "files": files }),
+    )
+    .unwrap();
+    let own = zettel_core::year_archive::write_year_archive(
+        &ctx,
+        archive("own.zip").to_str().unwrap(),
+        &serde_json::from_value::<Vec<_>>(texts).unwrap(),
+        &serde_json::from_value::<Vec<String>>(files).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(hosted, serde_json::to_value(&own).unwrap());
+    assert_eq!(
+        hosted,
+        json!({ "written": 4, "missing": ["Steuer/UStVA/2025/fehlt.pdf", outside, foreign] })
+    );
+    assert_eq!(
+        entry_names(&archive("host.zip")),
+        entry_names(&archive("own.zip"))
+    );
+    assert_eq!(
+        entry_names(&archive("host.zip")),
+        [
+            "Inhalt.txt",
+            "Rechnungen/RE-2025-0001.pdf",
+            "Rechnungen/RE-2025-0001.xml",
+            "Steuer/UStVA/2025/protokoll.pdf",
+            "Fehlende-Dateien.txt",
+            "Pruefsummen.sha256"
+        ]
+    );
 }

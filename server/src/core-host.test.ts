@@ -10,10 +10,12 @@ import {
   checkedArguments,
   checkedDocument,
   checkedPayload,
+  HOST_ARCHIVE_ARGS,
   HOST_DOCUMENT_ARGS,
   HOST_NAME_ARGS,
   HOST_PATH_ARGS,
   HOST_READING_DOCUMENT_COMMANDS,
+  HOST_STORED_PATH_ARGS,
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
   asRemoteCall,
@@ -24,6 +26,7 @@ import {
   refusedArgument,
   rootsOf,
   useHostProcess,
+  VALIDATOR_WORK_FOLDER,
 } from "./core-host";
 import type { HostProcess } from "./zettel-host";
 
@@ -48,7 +51,7 @@ const outside = /nicht im Datenbestand/;
 
 describe("host arguments on the server", () => {
   it("are each classified as a path, a file name or a value, and nothing else is taken", () => {
-    const classified = [...HOST_PATH_ARGS, ...HOST_NAME_ARGS, ...HOST_VALUE_ARGS, ...HOST_DOCUMENT_ARGS];
+    const classified = [...HOST_PATH_ARGS, ...HOST_STORED_PATH_ARGS, ...HOST_NAME_ARGS, ...HOST_VALUE_ARGS, ...HOST_DOCUMENT_ARGS];
     const all = new Set(hostCommands.commands.flatMap((command) => command.args));
 
     expect([...all].filter((name) => !classified.includes(name))).toEqual([]);
@@ -136,6 +139,52 @@ describe("host arguments on the server", () => {
     expect(checkedPayload({ path: inside, previous: join(base, "state", "devices.json") }, roots)).toEqual({ path: inside, previous: null });
     expect(checkedPayload({ path: inside, previous: "" }, roots)).toEqual({ path: inside, previous: null });
     expect(checkedPayload({ path: inside, previous: inside }, roots)).toEqual({ path: inside, previous: inside });
+  });
+
+  it("take the stored paths of a Jahresarchiv wherever they point: relative, inside the data set or absolute from another machine", () => {
+    const stored = ["Steuer/UStVA/2025/Protokoll.pdf", "Eingangsrechnungen/Acme/Beleg 1.pdf", join(documents, "Rechnungen", "RE-1.pdf"), join(base, "state", "devices.json"), "D:/Zettel/Rechnungen/RE-0.pdf"];
+
+    expect(refusedArgument("files", stored, roots)).toBeNull();
+    expect(refusedArgument("files", [], roots)).toBeNull();
+  });
+
+  it("refuse a stored path that is empty, has a . or .. segment or is no text", () => {
+    const refused = ["", "../state/devices.json", "Steuer/../../state/devices.json", "./a.pdf", "Steuer/.", `${documents}/Rechnungen/../../state/devices.json`, 7];
+
+    for (const path of refused) expect(refusedArgument("files", ["Steuer/ok.pdf", path], roots), String(path)).toMatch(outside);
+  });
+
+  it.runIf(process.platform === "win32")("refuse a stored path that Win32 opens as something else: a share, a device, a stream, a trailing dot or space, no drive letter", () => {
+    const ambiguous = ["Steuer/NUL", "Steuer\\aux.pdf", "Steuer./a.pdf", "Steuer /a.pdf", "a.pdf:versteckt", "C:a.pdf", "\\\\203.0.113.5\\s\\a.pdf", "\\\\?\\C:\\a.pdf", "\\\\.\\C:\\a.pdf", "//203.0.113.5/s/a.pdf", "\\a.pdf", "C:\\Zettel\\a.pdf:s", "C:\\Zettel\\nul"];
+
+    for (const path of ambiguous) expect(refusedArgument("files", [path], roots), path).toMatch(outside);
+  });
+
+  it("name `files` only for the Jahresarchiv, the one command that reads stored paths", () => {
+    const withStoredPaths = hostCommands.commands.filter((command) => command.args.some((name) => HOST_STORED_PATH_ARGS.has(name))).map((command) => command.name);
+
+    expect(withStoredPaths).toEqual(["write_year_archive"]);
+  });
+
+  it("let a command write only into the archives folder where it is listed for that, and each listed one exists", () => {
+    const archives = rootsOf(join(base, "cache", "archives"));
+    const archive = (target: string) => () => checkedArguments("write_year_archive", { target, texts: [], files: [] }, rootsOf(documents, join(base, "cache")), null, archives);
+
+    expect(archive(join(base, "cache", "archives", "Jahresarchiv.zip"))).not.toThrow();
+    const refused = [
+      join(base, "cache", "Jahresarchiv.zip"),
+      join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf"),
+      join(documents, "archiv.zip"),
+      join(base, "archiv.zip"),
+      join(base, "cache", "archives"),
+      join(base, "cache", "archives", "..", "Jahresarchiv.zip"),
+      "Jahresarchiv.zip",
+    ];
+    for (const target of refused) expect(archive(target), target).toThrow(/Archiv-Ordner|nicht im Datenbestand/);
+    for (const [command, name] of HOST_ARCHIVE_ARGS) {
+      expect(hostCommands.commands.find((c) => c.name === command)?.args, command).toContain(name);
+      expect(HOST_PATH_ARGS.has(name), name).toBe(true);
+    }
   });
 
   it("take a bare file name only", () => {
@@ -312,7 +361,13 @@ describe("host.call on the server", () => {
 
   beforeEach(() => {
     forwarded.mockClear();
-    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache"), desktopUploads: join(base, "cache", "uploads") });
+    useHostProcess({ call: forwarded } as unknown as HostProcess, {
+      documents,
+      uploads: join(base, "uploads"),
+      cache: join(base, "cache"),
+      archives: join(base, "cache", "archives"),
+      desktopUploads: join(base, "cache", "uploads"),
+    });
   });
 
   afterEach(() => useHostProcess(null));
@@ -342,6 +397,59 @@ describe("host.call on the server", () => {
     expect(forwarded).not.toHaveBeenCalled();
   });
 
+  it("checks the files the validator and the Jahresarchiv name before zettel-host sees them", async () => {
+    const inside = join(documents, "Rechnungen", "RE-1.xml");
+    const state = join(base, "state", "devices.json");
+    const refused = [
+      host.call("validate_einvoice_xml", { xmlPath: state }),
+      host.call("validate_einvoice_pdf", { pdfPath: join(documents, "..", "zettel.db") }),
+      host.call("validate_einvoice_xml", { xmlPath: "Rechnungen/RE-1.xml" }),
+      host.call("write_year_archive", { target: join(base, "archiv.zip"), texts: [], files: [] }),
+      host.call("write_year_archive", { target: join(documents, "archiv.zip"), texts: [], files: [] }),
+      host.call("write_year_archive", { target: join(base, "cache", "archives", "archiv.zip"), texts: [], files: ["Steuer/../../state/devices.json"] }),
+      host.call("write_year_archive", { target: join(base, "cache", "archiv.zip"), texts: [], files: [] }),
+    ];
+
+    for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Archiv-Ordner/);
+    expect(forwarded).not.toHaveBeenCalled();
+
+    await host.call("validate_einvoice_xml", { xmlPath: inside });
+    expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside });
+  });
+
+  it("keeps the work folder of the validator and everything below it out of reach of a device, but not the rest of the cache", async () => {
+    const work = join(base, "cache", VALIDATOR_WORK_FOLDER);
+    mkdirSync(work, { recursive: true });
+    mkdirSync(join(base, "cache", "pdf-preview"));
+    symlinkSync(work, join(base, "cache", "Abkürzung"), "junction");
+    const refused = [
+      host.call("validate_einvoice_xml", { xmlPath: join(work, "run-0123456789abcdef", "rechnung.xml") }),
+      host.call("validate_einvoice_xml", { xmlPath: join(base, "cache", "Abkürzung", "rechnung.xml") }),
+      asRemoteCall(() => host.call("validate_einvoice_pdf", { pdfPath: join(work, "x.pdf") })),
+    ];
+
+    for (const call of refused) await expect(call).rejects.toThrow(outside);
+    expect(forwarded).not.toHaveBeenCalled();
+
+    const preview = join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf");
+    await host.call("extract_zugferd", { pdfPath: preview });
+    expect(forwarded).toHaveBeenCalledWith("extract_zugferd", { pdfPath: preview });
+  });
+
+  it("names the work folder of the validator as the core does", () => {
+    const core = readFileSync(resolve(import.meta.dirname, "../../src-tauri/core/src/validator.rs"), "utf8");
+
+    expect(core).toContain(`const WORK_ROOT_DIR: &str = "${VALIDATOR_WORK_FOLDER}";`);
+  });
+
+  it("sends the stored paths of a Jahresarchiv as they are, relative and foreign absolute ones included", async () => {
+    const archive = { target: join(base, "cache", "archives", "Jahresarchiv.zip"), texts: [{ name: "Inhalt.txt", content: "x" }], files: ["Steuer/UStVA/2025/Protokoll.pdf", join(documents, "Rechnungen", "RE-1.pdf"), join(base, "state", "devices.json")] };
+
+    await host.call("write_year_archive", archive);
+
+    expect(forwarded.mock.calls).toEqual([["write_year_archive", archive]]);
+  });
+
   describe("a file a desktop app uploaded", () => {
     const uploaded = (...names: string[]) => join(base, "cache", "uploads", "id", ...names);
 
@@ -359,7 +467,6 @@ describe("host.call on the server", () => {
         host.call("bundle_backup", { snapshotPath: uploaded("a.db"), targetZip: join(documents, "Backups", "b.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null }),
         host.call("bundle_backup", { snapshotPath: join(documents, "a.db"), targetZip: uploaded("b.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null }),
         host.call("write_year_archive", { target: uploaded("jahr.zip"), texts: [], files: [] }),
-        host.call("write_year_archive", { target: join(documents, "jahr.zip"), texts: [], files: [uploaded("a.pdf")] }),
         host.call("remove_inbox_file", { path: uploaded("a.pdf") }),
         host.call("restore_pdf_version", { archived: uploaded("a.pdf"), path: join(documents, "Rechnungen", "RE-1.pdf") }),
         host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: uploaded("a.pdf") }),

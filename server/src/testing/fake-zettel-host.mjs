@@ -15,7 +15,10 @@
 // where the real ones do (Eingangsrechnungen/, Vorgaenge/<year>/, Steuer/<form>/<year>/).
 // Commands in the PENDING list of the real zettel-host (pending-commands.mjs) are refused as it refuses them
 // (NOT_AVAILABLE), with { command, payload, refused } noted instead of a read; the answers below for such a
-// command (validate_*) apply once a package moves it out of PENDING.
+// command apply once a package moves it out of PENDING. validator_status answers a validator that is
+// there, write_year_archive leaves a stand-in file at its target, and validate_einvoice_xml takes 1.5 s
+// when `<xml>.slow` exists (and leaves `<xml>.received` when it starts), so that a test can look at the
+// database while a validation runs.
 // The backup commands (snapshot_db_path, auto_backup_target, bundle_backup, stage_restore,
 // discard_pending_restore) and apply-restore work on a "backup" that is the database file itself,
 // with a line "FAKE-ENC:<password>" in front when one was given: no ZIP, no PDFs, no cipher (the real
@@ -139,6 +142,19 @@ function discardPendingRestore(data) {
   return null;
 }
 
+const REPORT = { valid: true, scenario: null, findings: [] };
+/** How long a validation takes where `<xml>.slow` exists: long enough for a test to look at the database while it runs. */
+const SLOW_VALIDATION_MS = 1500;
+
+async function validateXml(ctx, { xmlPath }) {
+  readSource(ctx, xmlPath);
+  if (existsSync(`${xmlPath}.slow`)) {
+    writeFileSync(`${xmlPath}.received`, "");
+    await new Promise((done) => setTimeout(done, SLOW_VALIDATION_MS));
+  }
+  return REPORT;
+}
+
 const ANSWERS = {
   get_documents_root: ({ documents }) => documents,
   list_inbox: ({ documents }) => listInbox(documents),
@@ -155,8 +171,10 @@ const ANSWERS = {
   extract_text_pdf: reading({ success: true, found: false }),
   extract_einvoice_xml: reading({ success: true, found: false }),
   parse_bank_statement: reading({ success: true, format: "camt", bookings: [], statements: [] }),
-  validate_einvoice_xml: reading({ valid: true, scenario: null, findings: [] }),
-  validate_einvoice_pdf: reading({ valid: true, scenario: null, findings: [] }),
+  validator_status: () => ({ installed: true, validator_dir: "kosit-validator", has_java: true, java_version: "17" }),
+  validate_einvoice_xml: validateXml,
+  validate_einvoice_pdf: reading(REPORT),
+  write_year_archive: (_ctx, { target, texts }) => (writeFileSync(target, "ZIP"), { written: texts.length, missing: [] }),
   import_expense_pdf: (ctx, { srcPath, vendorSlug }) => copyInto(ctx, srcPath, join(ctx.documents, "Eingangsrechnungen", ...(vendorSlug ? [vendorSlug] : []))),
   import_transaction_document: (ctx, { srcPath, year }) => copyInto(ctx, srcPath, join(ctx.documents, "Vorgaenge", String(year))),
   import_filing_protocol: (ctx, { srcPath, form, year }) => {
@@ -172,24 +190,28 @@ const ANSWERS = {
 
 function serve(documents, data) {
   const pending = pendingHostCommands();
+  // One answer after the other, in the order of the requests, also when one of them takes a while.
+  let answered = Promise.resolve();
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, command, payload } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
-    let response;
-    const refused = pending.find(({ name }) => name === command);
-    if (refused) {
-      if (process.env.FAKE_HOST_READS) appendFileSync(process.env.FAKE_HOST_READS, `${JSON.stringify({ command, payload, refused: "NOT_AVAILABLE" })}\n`);
-      response = { id, success: false, error: { code: "NOT_AVAILABLE", message: `${command} ist im Server noch nicht verfügbar (folgt in ${refused.follows}).` } };
-    } else if (!(command in ANSWERS)) {
-      response = { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
-    } else {
-      try {
-        response = { id, success: true, result: ANSWERS[command]({ documents, data, command }, payload) };
-      } catch (e) {
-        response = { id, success: false, error: { code: "FAILED", message: e.message } };
+    answered = answered.then(async () => {
+      let response;
+      const refused = pending.find(({ name }) => name === command);
+      if (refused) {
+        if (process.env.FAKE_HOST_READS) appendFileSync(process.env.FAKE_HOST_READS, `${JSON.stringify({ command, payload, refused: "NOT_AVAILABLE" })}\n`);
+        response = { id, success: false, error: { code: "NOT_AVAILABLE", message: `${command} ist im Server noch nicht verfügbar (folgt in ${refused.follows}).` } };
+      } else if (!(command in ANSWERS)) {
+        response = { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
+      } else {
+        try {
+          response = { id, success: true, result: await ANSWERS[command]({ documents, data, command }, payload) };
+        } catch (e) {
+          response = { id, success: false, error: { code: "FAILED", message: e.message } };
+        }
       }
-    }
-    process.stdout.write(`${JSON.stringify(response)}\n`);
+      process.stdout.write(`${JSON.stringify(response)}\n`);
+    });
   });
 }
 

@@ -9,7 +9,7 @@
 //! is `<data>/zettel.db` and what the server keeps for itself (a staged restore)
 //! lies in `<data>/state`. `--documents` points elsewhere, for instance at a
 //! desktop app's documents folder. `--resources` names the folder with the bundled
-//! `sidecar/` (later also the validator and the JRE); by default it is the folder
+//! `sidecar/`, `kosit-validator/` and `jre/`; by default it is the folder
 //! `zettel-host` lies in, where the server archive and image put them.
 //!
 //! `migrate` brings a database (created if missing) to the current schema with

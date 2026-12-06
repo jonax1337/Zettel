@@ -8,7 +8,8 @@ use serde_json::Value;
 use zettel_core::backup::{self, PartialRestoreSections};
 use zettel_core::files::{self, FilingForm, PreviewKind};
 use zettel_core::sidecar::SidecarLaunch;
-use zettel_core::{exchange, inbox, Context};
+use zettel_core::year_archive::{self, ArchiveText};
+use zettel_core::{exchange, inbox, validator, Context};
 
 use crate::{code, Failure};
 
@@ -104,6 +105,18 @@ host_commands! {
         Ok(())
     };
 
+    write_year_archive(target: String, texts: Vec<ArchiveText>, files: Vec<String>) => |ctx, a| {
+        year_archive::write_year_archive(ctx, &a.target, &a.texts, &a.files)
+    };
+
+    validator_status() => |ctx, a| Ok::<_, String>(validator::validator_status(ctx));
+    validate_einvoice_xml(xml_path: String) => |ctx, a| {
+        validator::validate_einvoice_xml(ctx, &a.xml_path)
+    };
+    validate_einvoice_pdf(pdf_path: String) => |ctx, a| {
+        sidecar(ctx).and_then(|s| validator::validate_einvoice_pdf(ctx, &s, &a.pdf_path))
+    };
+
     snapshot_db_path() => |ctx, a| backup::snapshot_db_path(ctx);
     auto_backup_target(filename: String) => |ctx, a| backup::auto_backup_target(ctx, &a.filename);
     bundle_backup(
@@ -137,11 +150,4 @@ host_commands! {
 
 /// Host commands that still run only inside the desktop app, with the cut of
 /// docs/server-und-mobile.md that brings them to `zettel-host`.
-pub static PENDING: &[(&str, &str)] = &[
-    // Year archive.
-    ("write_year_archive", "5c"),
-    // KoSIT validator.
-    ("validator_status", "5c"),
-    ("validate_einvoice_xml", "5c"),
-    ("validate_einvoice_pdf", "5c"),
-];
+pub static PENDING: &[(&str, &str)] = &[];

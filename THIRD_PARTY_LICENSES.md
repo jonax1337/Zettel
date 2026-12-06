@@ -114,10 +114,14 @@ WeasyPrint nutzt diese Libraries über die Python-Bindings `cffi` / `pycairo` / 
 | Tool | Version | Lizenz | Verwendung |
 |---|---|---|---|
 | [**KoSIT-Validator**](https://github.com/itplr-kosit/validator) (`validator.jar`, standalone) | 1.6.3 (`tools/download-validator.sh`) | Apache-2.0 (Lizenztext `LICENSE.validator` im Jar) | Validierung der erzeugten E-Rechnungs-XML |
-| [**XRechnung-Prüfkonfiguration**](https://github.com/itplr-kosit/validator-configuration-xrechnung) (Scenarios, Schematron, XSD) | Konfiguration 2026-08-31, XRechnung 3.0.2 | nicht lokal geprüft — siehe Lizenzangabe im Upstream-Repository | Prüfregeln für KoSIT |
+| [**XRechnung-Prüfkonfiguration**](https://github.com/itplr-kosit/validator-configuration-xrechnung) (Scenarios, Schematron, XSD) | Konfiguration 2026-08-31, XRechnung 3.0.2 | Apache-2.0 (Lizenzangabe des Upstream-Repositorys bei GitHub, am 2026-12-06 abgefragt; das entpackte Paket enthält keine Lizenzdatei). Darin das Schematron der EN 16931 (`EN16931-CII-validation.xsl`, `EN16931-UBL-validation.xsl`): EUPL-1.2, Text `tools/licenses/EUPL-1.2.txt`, im Ordner `kosit-validator/` als `EUPL-1.2.txt` mitgeliefert | Prüfregeln für KoSIT |
 | **Java-Runtime** (per `jlink` minimiert, `tools/build-jre.sh`) | Java 17 (CI: `actions/setup-java`, Distribution Temurin) | GPL-2.0 mit Classpath-Exception (Lizenztexte in `jre/legal/`) | Laufzeit für den KoSIT-Validator, unter `jre/` mit Release-Builds gebündelt |
 
 Die gebündelte JRE wird unverändert verteilt; die Classpath-Exception erlaubt das Bundling mit Software unter beliebiger Lizenz.
+
+Die Prüfkonfiguration bringt Drittartefakte mit, die ihr README nennt: das Schematron der EN 16931, das Schematron von CIUS und Extension XRechnung sowie die XML-Schemas von UBL 2.1 und UN/CEFACT (16B). Das Schematron der EN 16931 steht unter der EUPL-1.2: Die `LICENSE.txt` seines Repositorys ([ConnectingEurope/eInvoicing-EN16931](https://github.com/ConnectingEurope/eInvoicing-EN16931), am 2026-12-06 über die GitHub-Schnittstelle abgerufen) beginnt mit „Licensed under European Union Public Licence (EUPL) version 1.2“; GitHub erkennt sie nicht als Lizenz (`NOASSERTION`), deshalb steht sie hier. Der Wortlaut liegt unverändert als `tools/licenses/EUPL-1.2.txt` im Repository; `tools/download-validator.sh` legt ihn in `tools/kosit-validator/` und damit in die Installer, `server/scripts/package.mjs` in den Ordner `kosit-validator/` des Server-Archivs und des Images. Die Lizenztexte der übrigen Drittartefakte wurden hier nicht einzeln geprüft.
+
+**Server-Bündel:** Die Archive des Zettel Servers (Windows, macOS, Linux) und das Container-Image enthalten dieselben unveränderten Teile als `kosit-validator/` und `jre/` neben `zettel-host` (`server/scripts/package.mjs`, `server/Dockerfile`); Archiv und Image enthalten dazu diese Datei und die Lizenz des Projekts (`THIRD_PARTY_LICENSES.md`, `LICENSE`, im Image unter `/opt/zettel/`) und die EUPL-1.2 im Ordner `kosit-validator/`. Die der JRE stehen unter `jre/legal/`, der des Validators als `LICENSE.validator` im Jar. Das Image bringt kein Java außer dieser JRE mit.
 
 ## Fonts
 

@@ -23,7 +23,7 @@ fn dev_project_root() -> PathBuf {
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
-fn resolve_launch(app: &AppHandle) -> Result<SidecarLaunch, String> {
+pub(crate) fn resolve_launch(app: &AppHandle) -> Result<SidecarLaunch, String> {
     if cfg!(debug_assertions) {
         return SidecarLaunch::in_repository(&dev_project_root());
     }
@@ -49,7 +49,7 @@ pub fn cli_path(app: AppHandle) -> Option<String> {
     };
     let exe = app.path().resource_dir().ok()?.join("cli").join(exe_name);
     exe.exists().then(|| {
-        crate::validator::simplify(exe)
+        zettel_core::paths::simplify(exe)
             .to_string_lossy()
             .into_owned()
     })
@@ -126,13 +126,6 @@ pub async fn extract_einvoice_xml(app: AppHandle, xml_path: String) -> Result<Va
 #[tauri::command]
 pub async fn extract_text_fields(app: AppHandle, text: String) -> Result<Value, String> {
     on_sidecar(app, move |sidecar| sidecar.extract_text_fields(&text)).await
-}
-
-/// Returns the raw Factur-X XML for a given PDF path, or `{found: false}`.
-/// Used by `validator::validate_einvoice_pdf` to feed the KoSIT validator.
-/// Blocks: call it from a blocking thread.
-pub fn extract_xml_only(app: &AppHandle, pdf_path: &str) -> Result<Value, String> {
-    resolve_launch(app)?.extract_xml_only(pdf_path)
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 # The Zettel Server as a container image, built from the Linux release archive (server/scripts/package.mjs),
-# whose sidecar/ folder holds the frozen Python sidecar that renders the PDFs:
+# whose sidecar/ folder holds the frozen Python sidecar that renders the PDFs and whose
+# kosit-validator/ and jre/ folders hold the e-invoice validator and the Java that runs it:
 #   docker build -f server/Dockerfile <unpacked zettel-server-<version>-linux-x86_64>
 # The data directory is the volume /data. Behind NAT or Docker's bridge the server cannot see the
 # address devices use, so pass it: … serve --data /data --public-url https://<host>:8420
@@ -23,9 +24,14 @@ RUN apt-get update \
  && mkdir /data \
  && chown zettel /data
 
-# zettel-host finds the sidecar in the folder beside it.
+# zettel-host finds the sidecar, the validator and the JRE in the folder beside it. The image has no
+# Java of its own: a validation that works here ran on the bundled JRE.
 COPY zettel-server zettel-host /opt/zettel/
 COPY sidecar /opt/zettel/sidecar/
+COPY kosit-validator /opt/zettel/kosit-validator/
+COPY jre /opt/zettel/jre/
+# The licence of the project and of what it ships (the EUPL text of the validator's Schematron lies in kosit-validator/).
+COPY LICENSE THIRD_PARTY_LICENSES.md /opt/zettel/
 ENV PATH=/opt/zettel:$PATH
 # The home of the user is the data volume: fontconfig's cache for a missing system cache goes elsewhere.
 ENV XDG_CACHE_HOME=/tmp/cache
