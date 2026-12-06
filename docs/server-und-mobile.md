@@ -363,7 +363,7 @@ Reihenfolge 1.1, 1.2, 1.3, dann 1.4, dann 1.5 und 1.6. Phase 1 braucht nur S1 un
 
 Die Schnitte stehen unter „Phasen im Überblick“. Fest steht die Reihenfolge 5a, 5c, 5b, 5d, 5e und dass „Verbunden“ bis zum Schluss hinter einem Entwicklerschalter bleibt. Die Zerlegung in Pakete unten ist vom 2026-12-06, nach Phase 4. Sie stützt sich auf den Stand des Codes:
 - `core/manifest.ts` listet die Kern-Module, `core/exports.ts` teilt ihre Exporte ein, `core/codec.ts` kodiert, und `testing/transport.ts` leitet in den Tests jeden Aufruf schon durch die Kodierung.
-- Von den Host-Befehlen bietet `zettel-host` die für Pfade, Eingang, Dateien und Wechselkurs an. 21 stehen in `PENDING` (`src-tauri/host/src/commands.rs`) mit Verweis auf 5c: Sidecar, Validator, Jahresarchiv, Backup.
+- Von den Host-Befehlen bietet `zettel-host` die für Pfade, Eingang, Dateien, Wechselkurs und (seit 5.4) den Sidecar an. 10 stehen in `PENDING` (`src-tauri/host/src/commands.rs`) mit Verweis auf 5c: Validator, Jahresarchiv, Backup.
 - 17 der 35 Host-Befehle nehmen einen Pfad (`HOST_COMMAND_ARGS` in `src/lib/host.ts`). Verbunden darf das nur ein Pfad sein, den der Server selbst vergeben hat.
 
 Jedes Paket prüft zu Beginn am Code, ob sein Zuschnitt noch stimmt.
