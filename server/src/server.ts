@@ -25,6 +25,7 @@ import { CHANGE_HOLD_MS, ChangeFeed, publishWrites } from "./changes";
 import { useHostProcess } from "./core-host";
 import { ServerDatabase } from "./database";
 import { prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
+import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
 import { createApi, type ApiContext } from "./http";
 import type { Log } from "./log";
@@ -59,6 +60,9 @@ export type ServerOptions = {
   log: Log;
   /** The clock for code validity, failure windows and "zuletzt gesehen"; the tests move it. */
   now?: () => number;
+  /** How much the uploads of desktop apps may take together, and how many there may be; the tests lower them. */
+  uploadsMaxBytes?: number;
+  uploadsMaxCount?: number;
   /**
    * How often the automatic backup is looked at, in milliseconds (once at the start, too). Left out, the
    * server makes none: the command line sets it, tests do not want backups on every start.
@@ -276,6 +280,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const { desktop } = options;
   const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
+  // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
+  const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
+  sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
 
   let stagedRestore: StagedRestoreOutcome = "none";
   if (desktop) checkDesktopFiles(desktop, log);
@@ -302,12 +309,20 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     database.disconnect();
   };
 
+  const stopUploadSweep = startUploadSweep(dir.desktopUploads, now, log, undefined, uploadBudget);
   let hostProcess: HostProcess | null = null;
   try {
     const pairing = { address: "", fingerprint: null as string | null };
     const ctx: ApiContext = {
       core: database.core,
       uploads: { dir: dir.uploads, inFlight: new Set() },
+      desktopUploads: {
+        dir: dir.desktopUploads,
+        budget: uploadBudget,
+        now,
+        logoDir: join(dir.documents, "Logo"),
+        logosInUse: () => (db.prepare("SELECT logo_path FROM settings WHERE logo_path IS NOT NULL").all() as { logo_path: string }[]).map((row) => row.logo_path),
+      },
       devices: DeviceStore.open(join(dir.state, "devices.json")),
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
@@ -327,7 +342,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
     if (stagedRestore === "discard") await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}));
-    useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache });
+    useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
     log(`Dokumente: ${documents}`);
     const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
     const port = await listen(server, options.port, listener.address);
@@ -359,12 +374,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         changes.release();
         await admin.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
+        stopUploadSweep();
         useHostProcess(null);
         await running.stop();
         closeDatabase();
       },
     };
   } catch (e) {
+    stopUploadSweep();
     useHostProcess(null);
     await hostProcess?.stop();
     closeDatabase();

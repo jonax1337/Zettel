@@ -12,12 +12,14 @@ vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: watch }
 import { encode } from "$lib/core/codec";
 import { connectable, isConnected, useCoreTransport } from "$lib/core/transport";
 import { NOTHING_SENT } from "$lib/device/connection-state";
+import { pathForCore, useUploadGate } from "$lib/device/upload";
 import { select, setDbDriver } from "./client";
 import { installDataSource } from "./data-source";
 
 describe("installDataSource", () => {
   afterEach(() => {
     useCoreTransport(null);
+    useUploadGate(null);
     setDbDriver(null);
     invoke.mockReset();
     listen.mockReset();
@@ -68,6 +70,15 @@ describe("installDataSource", () => {
       expect(invoke).toHaveBeenCalledWith("core_calls", { calls: [expect.objectContaining({ module: "db/queries", name: "createCustomer" })] });
       expect(createCustomer).not.toHaveBeenCalled();
     });
+  });
+
+  it("connected, sends no file to the server either while the link is not usable", async () => {
+    watch.known.mockResolvedValue({ state: "unreachable", message: "Der Zettel Server ist nicht erreichbar." });
+    installDataSource("connected");
+
+    await expect(pathForCore({ path: "C:\\Scans\\a.pdf", handle: "h1" }, "document")).rejects.toThrow(`${NOTHING_SENT} Der Zettel Server ist nicht erreichbar.`);
+
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("connected, starts watching the link to the server", () => {

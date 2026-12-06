@@ -76,7 +76,7 @@ export type HostCommands = {
 };
 
 export type HostCommand = keyof HostCommands;
-type ArgsOf<C extends HostCommand> = HostCommands[C][0];
+export type ArgsOf<C extends HostCommand> = HostCommands[C][0];
 type ResultOf<C extends HostCommand> = HostCommands[C][1];
 
 /** Argument names per command, at runtime; must list exactly the keys of the argument type. */

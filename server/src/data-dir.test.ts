@@ -26,7 +26,7 @@ describe("prepareDataDir", () => {
   it.skipIf(process.platform === "win32")("creates its folders for the server's user only", () => {
     const dir = prepareDataDir(join(parent, "daten"));
 
-    for (const path of [dir.root, dir.documents, dir.state, dir.cache]) expect(statSync(path).mode & 0o777).toBe(0o700);
+    for (const path of [dir.root, dir.documents, dir.state, dir.cache, dir.archives]) expect(statSync(path).mode & 0o777).toBe(0o700);
   });
 
   it.skipIf(process.platform !== "win32")("gives new folders on Windows only the server's user and SYSTEM", () => {

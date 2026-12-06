@@ -18,7 +18,7 @@ use zettel_core::sidecar::{dev_python, prepare_environment};
 use crate::dispatch;
 use crate::tests::Data;
 
-fn repository() -> PathBuf {
+pub(crate) fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -27,7 +27,7 @@ fn repository() -> PathBuf {
 }
 
 /// The request `name` in `sidecar/test-payloads/`: its command and payload.
-fn test_payload(name: &str) -> (String, Value) {
+pub(crate) fn test_payload(name: &str) -> (String, Value) {
     let path = repository().join("sidecar/test-payloads").join(name);
     let request: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     (
@@ -79,7 +79,7 @@ fn try_run_directly(command: &str, payload: &Value) -> Result<Value, String> {
 }
 
 /// Whether the sidecar can render here; says so when it cannot.
-fn sidecar_available(test: &str) -> bool {
+pub(crate) fn sidecar_available(test: &str) -> bool {
     let why_not = match try_run_directly("ping", &json!({})) {
         Ok(answer) if answer["pong"] == true => return true,
         Ok(answer) => format!("ping answered {answer}"),
@@ -122,13 +122,13 @@ fn declaration_of(pdf: &Path) -> (String, Vec<String>) {
     )
 }
 
-fn with_output(payload: &Value, path: &Path) -> Value {
+pub(crate) fn with_output(payload: &Value, path: &Path) -> Value {
     let mut payload = payload.clone();
     payload["outputPath"] = json!(path);
     payload
 }
 
-fn written(answer: &Value, key: &str) -> PathBuf {
+pub(crate) fn written(answer: &Value, key: &str) -> PathBuf {
     assert_eq!(answer["success"], true, "{answer}");
     PathBuf::from(answer[key].as_str().unwrap())
 }
