@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import hostCommands from "$lib/host-commands.json";
-import { HOST_NAME_ARGS, HOST_PATH_ARGS, HOST_VALUE_ARGS, refusedArgument, rootsOf } from "./core-host";
+import { checkedPayload, HOST_NAME_ARGS, HOST_PATH_ARGS, HOST_VALUE_ARGS, refusedArgument, rootsOf } from "./core-host";
 
 let base: string;
 let documents: string;
@@ -77,6 +77,43 @@ describe("host arguments on the server", () => {
     symlinkSync(join(base, "nirgends"), join(documents, "Leer"), "junction");
 
     expect(refusedArgument("targetZip", join(documents, "Leer", "neu.zip"), roots)).toMatch(outside);
+  });
+
+  it("take names that only begin with two dots", () => {
+    expect(refusedArgument("path", join(documents, "..Rechnung.pdf"), roots)).toBeNull();
+  });
+
+  it.runIf(process.platform === "win32")("refuse what Win32 would open as something else: a trailing dot or space, a stream, a device, no drive letter", () => {
+    symlinkSync(join(base, "state"), join(documents, "Abkürzung"), "junction");
+    const ambiguous = [
+      `${documents}\\Abkürzung.\\devices.json`,
+      `${documents}\\Abkürzung \\devices.json`,
+      `${documents}\\Abkürzung.`,
+      `${documents}\\a.pdf:versteckt`,
+      `${documents}\\NUL`,
+      `${documents}\\aux.pdf`,
+      `${documents}\\COM1 .txt`,
+      documents.slice(2) + "\\a.pdf",
+    ];
+
+    for (const path of ambiguous) expect(refusedArgument("srcPath", path, roots), path).toMatch(outside);
+    expect(refusedArgument("srcPath", `${documents}\\Rechnungen\\RE-1.pdf`, roots)).toBeNull();
+  });
+
+  it("leave out a previous PDF path outside the data set instead of refusing the command", () => {
+    const inside = join(documents, "Rechnungen", "RE-1.pdf");
+
+    expect(checkedPayload({ path: inside, previous: join(base, "state", "devices.json") }, roots)).toEqual({ path: inside, previous: null });
+    expect(checkedPayload({ path: inside, previous: "" }, roots)).toEqual({ path: inside, previous: null });
+    expect(checkedPayload({ path: inside, previous: inside }, roots)).toEqual({ path: inside, previous: inside });
+  });
+
+  it("hold no payload paths yet: zettel-host offers none of the commands that take a payload", () => {
+    const rust = readFileSync(resolve(import.meta.dirname, "../../src-tauri/host/src/commands.rs"), "utf8");
+    const offered = rust.slice(rust.indexOf("commands! {"), rust.indexOf("pub static PENDING"));
+
+    // Once one moves out of PENDING (5.4), its payload paths need checking here.
+    expect(offered).not.toMatch(/\bpayload\b/);
   });
 
   it("take a bare file name only", () => {

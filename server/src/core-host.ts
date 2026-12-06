@@ -10,12 +10,14 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { host as desktopHost } from "$lib/host";
 import type { HostProcess } from "./zettel-host";
 
 /** Arguments that name a file or folder of the server. `core-host.test.ts` checks the three lists against `host-commands.json`. */
 export const HOST_PATH_ARGS: ReadonlySet<string> = new Set(["archived", "files", "path", "paths", "pdfPath", "previous", "snapshotPath", "sourceZip", "srcPath", "target", "targetZip", "xmlPath"]);
+/** Path arguments that may be left out: one outside the data set is dropped, not refused. */
+export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
 export const HOST_NAME_ARGS: ReadonlySet<string> = new Set(["filename"]);
 /**
@@ -69,16 +71,30 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
 
 const below = (parent: string, path: string) => {
   const rel = relative(parent, path);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  return rel !== "" && rel.split(sep)[0] !== ".." && !isAbsolute(rel);
 };
 
-/** `\\server\share`, `\\?\…` and `\\.\…` on Windows, `//…` elsewhere: never a folder of the data set. */
-const NETWORK_OR_DEVICE = /^[\\/]{2}/;
 /** A `.` or `..` segment: the text could name one folder and the file system, after a link, another. */
 const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
+/** Device names of Win32, also with an extension (`nul.pdf`). */
+const WIN32_DEVICE = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
+
+/**
+ * Text that Win32 opens as something other than what Node checks: Node passes names as they are, Win32
+ * trims a trailing dot or space (`Link.` opens `Link`), reads `name:stream` as a data stream and
+ * `NUL` as a device, and resolves a path without drive letter (`\\server\share`, `\\?\…`, `\x`) in
+ * its own way. Such a name never comes from the data set, whose files Zettel names itself.
+ */
+function isWin32Ambiguous(path: string): boolean {
+  if (!/^[a-z]:[\\/]/i.test(path) || path.includes(":", 2)) return true;
+  return path
+    .slice(3)
+    .split(/[\\/]/)
+    .some((segment) => /[. ]$/.test(segment) || WIN32_DEVICE.test(segment));
+}
 
 function isInside(path: string, roots: Root[]): boolean {
-  if (!isAbsolute(path) || NETWORK_OR_DEVICE.test(path) || DOT_SEGMENT.test(path)) return false;
+  if (!isAbsolute(path) || DOT_SEGMENT.test(path) || (process.platform === "win32" && isWin32Ambiguous(path))) return false;
   // The text first: a path that names no folder of the data set never reaches the file system.
   const resolved = resolve(path);
   if (!roots.some((r) => below(r.given, resolved) || below(r.real, resolved))) return false;
@@ -94,7 +110,8 @@ const isBareName = (name: string) => name !== "." && name !== ".." && /^[^\\/:]+
 
 /** The message for an argument a caller may not pass; null when it is fine. */
 export function refusedArgument(name: string, value: unknown, roots: Root[]): string | null {
-  if (HOST_VALUE_ARGS.has(name) || value === null || value === undefined) return null;
+  // An optional path is never refused; `checkedPayload` leaves it out when it lies outside.
+  if (HOST_VALUE_ARGS.has(name) || HOST_OPTIONAL_PATH_ARGS.has(name) || value === null || value === undefined) return null;
   if (HOST_PATH_ARGS.has(name)) {
     const paths = Array.isArray(value) ? value : [value];
     const outside = paths.find((path) => typeof path !== "string" || !isInside(path, roots));
@@ -104,14 +121,24 @@ export function refusedArgument(name: string, value: unknown, roots: Root[]): st
   return `Unbekanntes Argument eines Host-Befehls: ${name}`;
 }
 
+/**
+ * The payload with each optional path that is not inside the data set left out: `previous` of
+ * `archive_pdf_version` is the PDF path a document stored, which may come from another machine;
+ * without it the new version is archived all the same, only an old chain is not adopted.
+ */
+export function checkedPayload(payload: Record<string, unknown>, roots: Root[]): Record<string, unknown> {
+  const optional = (name: string, value: unknown) => HOST_OPTIONAL_PATH_ARGS.has(name) && (typeof value !== "string" || !isInside(value, roots));
+  return Object.fromEntries(Object.entries(payload).map(([name, value]) => [name, optional(name, value) ? null : value]));
+}
+
 /** The roots of a test, as `useHostProcess` builds them. */
 export const rootsOf = (...paths: string[]): Root[] => paths.map(root);
 
 export const host: typeof desktopHost = {
   call(command, ...args) {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
-    const payload = (args[0] ?? {}) as Record<string, unknown>;
     const roots = remoteCall.getStore() ? connected.remote : connected.own;
+    const payload = checkedPayload((args[0] ?? {}) as Record<string, unknown>, roots);
     for (const [name, value] of Object.entries(payload)) {
       const refused = refusedArgument(name, value, roots);
       if (refused) return Promise.reject(new Error(refused));
