@@ -200,8 +200,24 @@ async fn download_into(response: Response, base: &Path, name: &str) -> Result<Pa
         discard_folder_of(&target);
         return Err(e);
     }
+    mark_as_from_the_internet(&target);
     Ok(target)
 }
+
+/// Marks a downloaded file as coming from the internet (zone 3, "Mark of the Web"), so that PDF
+/// viewers open it in protected view and SmartScreen checks it. Windows keeps the mark in an
+/// alternate data stream, which follows the file through a rename or copy. A file system without
+/// streams (FAT, exFAT) cannot carry it; the file is handed on all the same. macOS has no such
+/// mark here: `com.apple.quarantine` needs an extended-attribute crate this app does not depend on.
+#[cfg(windows)]
+fn mark_as_from_the_internet(file: &Path) {
+    let mut stream = file.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let _ = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+#[cfg(not(windows))]
+fn mark_as_from_the_internet(_file: &Path) {}
 
 /// Removes the folder a download was made in (it holds nothing else).
 fn discard_folder_of(file: &Path) {
@@ -575,6 +591,39 @@ mod tests {
             left_in(&previews).is_empty(),
             "no `.part` in the preview folder"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_download_is_marked_as_coming_from_the_internet_and_keeps_the_mark_when_moved() {
+        let dir = TempDir::new("download-motw");
+        let response = http("content-length: 9\r\n", b"%PDF-1.7\n");
+        let downloaded = async_runtime::block_on(download_into(
+            response,
+            &dir.path().join("server-files"),
+            "RE-1.pdf",
+        ))
+        .unwrap();
+        let stream = |file: &Path| {
+            let mut name = file.as_os_str().to_owned();
+            name.push(":Zone.Identifier");
+            fs::read_to_string(name)
+        };
+        assert_eq!(
+            stream(&downloaded).unwrap(),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
+
+        let moved = dir.path().join("RE-1-moved.pdf");
+        place_preview(&downloaded, &moved).unwrap();
+
+        assert!(stream(&moved).unwrap().contains("ZoneId=3"));
+        assert_eq!(fs::read(&moved).unwrap(), b"%PDF-1.7\n");
+
+        // Saving where the user chose copies the file, and the copy carries the mark as well.
+        let saved = dir.path().join("Ablage").join("RE-1.pdf");
+        place_at(&moved, &saved).unwrap();
+        assert!(stream(&saved).unwrap().contains("ZoneId=3"));
     }
 
     #[test]
