@@ -1,7 +1,14 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 /** The pairing as the app's Rust part shows it; the token stays there. */
-export type ConnectionInfo = { server: string; fingerprint: string | null; deviceId: string; serverName: string | null };
+export type ConnectionInfo = {
+  server: string;
+  fingerprint: string | null;
+  deviceId: string;
+  serverName: string | null;
+  /** Sample data on the phone in place of a server (`demo.rs`); unpairing ends it. */
+  demo: boolean;
+};
 export type ServerStatus = { name: string | null; version: string | null };
 
 /** A failed command of the app's Rust part: `code` for the app's decisions, the message to show. */
@@ -26,6 +33,9 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
   }
 }
 
+/** The phone's offset from UTC in minutes; the demo tells its today by it. */
+const utcOffsetMinutes = () => -new Date().getTimezoneOffset();
+
 type Check =
   | { state: "unchecked" }
   | { state: "checking" }
@@ -41,6 +51,8 @@ class Connection {
   async load() {
     // Outside the app shell (`pnpm dev` in a browser) there is no key store: unpaired.
     this.info = isTauri() ? await call<ConnectionInfo | null>("connection") : null;
+    // Summer time or a journey since the demo began.
+    if (this.info?.demo) await call("demo_time_zone", { utcOffsetMinutes: utcOffsetMinutes() });
     this.loaded = true;
     if (this.info) await this.verify();
   }
@@ -60,6 +72,10 @@ class Connection {
 
   async pairByHand(entry: { server: string; code: string; fingerprint: string; deviceName: string }) {
     this.paired(await call<ConnectionInfo>("pair_by_hand", { ...entry, fingerprint: entry.fingerprint || null }));
+  }
+
+  async startDemo() {
+    this.paired(await call<ConnectionInfo>("start_demo", { utcOffsetMinutes: utcOffsetMinutes() }));
   }
 
   async unpair() {

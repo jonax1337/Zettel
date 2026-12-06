@@ -8,6 +8,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import NavRow from "../components/NavRow.svelte";
   import PageTitle from "../components/PageTitle.svelte";
+  import StartDemo from "../components/StartDemo.svelte";
   import { isTimeOp } from "../api";
   import { connection } from "../connection.svelte";
   import { outbox } from "../outbox.svelte";
@@ -81,6 +82,27 @@
         <Button href="/mehr/koppeln">Koppeln</Button>
       {/if}
     </div>
+    {#if connection.loaded}
+      <div class="px-4 py-3">
+        <p class="mb-3 text-sm text-muted-foreground">Ohne Server lässt sich die App mit Beispieldaten ausprobieren.</p>
+        <StartDemo />
+      </div>
+    {/if}
+  {:else if connection.info.demo}
+    <div class="px-4 py-3">
+      <p class="font-bold">Demo</p>
+      <p class="text-sm text-muted-foreground">
+        Beispieldaten auf diesem Telefon, ohne Server. Was hier erfasst wird, bleibt auf dem Telefon und wird mit der
+        Demo gelöscht.
+      </p>
+    </div>
+    <div class="flex gap-2 px-4 py-3">
+      <Button href="/mehr/koppeln">Koppeln</Button>
+      <Button variant="outline" onclick={unpair}>Demo beenden</Button>
+    </div>
+    {#if unpairError}
+      <p class="px-4 py-3 text-sm text-destructive" role="alert">{unpairError}</p>
+    {/if}
   {:else}
     <div class="px-4 py-3">
       <p class="font-bold">{connection.info.serverName ?? "Zettel Server"}</p>

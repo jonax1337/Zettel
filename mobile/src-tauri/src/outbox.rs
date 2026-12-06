@@ -12,12 +12,13 @@ use serde_json::{json, Value};
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Runtime, State};
 
+use crate::backend::Backend;
 use crate::connection;
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
 use crate::files::{self, storage_error, write_atomically};
 use crate::receipts::{self, Receipt};
-use crate::server::{OpFailure, Server};
+use crate::server::OpFailure;
 use crate::timer::{self, TimerLock};
 
 /// `outbox.json`, with `outbox.partial` while it is written and `outbox.corrupt-*.json` set aside.
@@ -470,8 +471,7 @@ pub async fn send_outbox<R: Runtime>(
     };
     // Taken before the pairing: should both change in between, the first step below stops.
     let generation = Some(outbox.generation().await);
-    let connection = connection::require(&app).await?;
-    let server = Server::new(&connection.server, connection.fingerprint.as_deref())?;
+    let backend = Backend::open(&app).await?;
     let receipts_dir = receipts::dir(&app)?;
     outbox
         .change_within(&app, generation, |ops| {
@@ -502,18 +502,10 @@ pub async fn send_outbox<R: Runtime>(
             break;
         };
         let sent = match &op.operation {
-            Operation::TimeCreate { entry } => {
-                server
-                    .post_op(&entry.request(&op.op_id), &connection.token)
-                    .await
-            }
+            Operation::TimeCreate { entry } => backend.post_op(&entry.request(&op.op_id)).await,
             Operation::ReceiptUpload { receipt } => {
                 match receipts::read(&receipts_dir, &op.op_id, receipt) {
-                    Ok(bytes) => {
-                        server
-                            .post_receipt(&op.op_id, receipt.captured_at, bytes, &connection.token)
-                            .await
-                    }
+                    Ok(bytes) => backend.post_receipt(&op.op_id, receipt, bytes).await,
                     Err(error) => Err(OpFailure {
                         error,
                         may_have_arrived: false,
@@ -621,9 +613,9 @@ impl OnlineOp {
 #[tauri::command]
 pub async fn apply_now<R: Runtime>(app: AppHandle<R>, op: OnlineOp) -> Result<Value, AppError> {
     let request = op.request(&new_op_id())?;
-    let connection = connection::require(&app).await?;
-    Server::new(&connection.server, connection.fingerprint.as_deref())?
-        .post_op(&request, &connection.token)
+    Backend::open(&app)
+        .await?
+        .post_op(&request)
         .await
         .map_err(|failure| failure.error)
 }

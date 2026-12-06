@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { startOfWeekUnix } from "$lib/dashboard/weeks";
@@ -270,5 +270,42 @@ describe("timer", () => {
     expect((await get("/api/v1/timer")).body).toEqual({
       timer: { id, projectId: 1, projectName: "Website", customerName: "Acme GmbH", date: toIsoDate(TODAY), startedAt: NOW - 60, description: "Arbeit" },
     });
+  });
+});
+
+/** The field names of a reply, nested; an array by its first item, a value by nothing. */
+function fieldsOf(value: unknown): unknown {
+  if (Array.isArray(value)) return [fieldsOf(value[0])];
+  if (value === null || typeof value !== "object") return null;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, fieldsOf((value as Record<string, unknown>)[key])]),
+  );
+}
+
+describe("the phone app's demo", () => {
+  // The demo answers in the server's place on the phone (mobile/src-tauri/src/demo.rs); a Rust test
+  // holds its replies to this file.
+  const demoReplies: unknown = JSON.parse(
+    readFileSync(new URL("../../mobile/src-tauri/tests/fixtures/demo-replies.json", import.meta.url), "utf8"),
+  );
+
+  it("answers with the fields the server answers with", async () => {
+    seedEveryInvoiceKind();
+    seedProjects();
+    seedEntry(TODAY, 30);
+    const today = toIsoDate(TODAY);
+
+    const replies = {
+      overview: (await get("/api/v1/overview")).body,
+      customers: (await get("/api/v1/customers")).body,
+      customer: (await get("/api/v1/customers/1")).body,
+      invoices: (await get("/api/v1/invoices?filter=open")).body,
+      projects: (await get("/api/v1/projects")).body,
+      timeEntries: (await get(`/api/v1/time-entries?from=${today}&to=${today}`)).body,
+    };
+
+    expect(fieldsOf(demoReplies)).toEqual(fieldsOf(replies));
   });
 });

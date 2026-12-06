@@ -29,6 +29,8 @@
       await push("/mehr");
     } catch (e) {
       error = errorMessage(e);
+      // A pairing that failed after its first step has already ended a running demo.
+      void connection.load();
     } finally {
       working = false;
     }
@@ -63,6 +65,9 @@
 />
 
 <div class="flex flex-col gap-5">
+  {#if connection.info?.demo}
+    <p class="text-sm text-muted-foreground" role="status">Mit dem Koppeln endet die Demo; ihre Beispieldaten werden gelöscht.</p>
+  {/if}
   <Field label="Name dieses Telefons" hint="So erscheint es in der Geräteverwaltung des Servers.">
     <Input bind:value={deviceName} maxlength={60} autocomplete="off" />
   </Field>

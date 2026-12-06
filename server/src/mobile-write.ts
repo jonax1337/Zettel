@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync, renameSync, rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { basename, join } from "node:path";
+import { finished } from "node:stream";
 import { findClientOp, recordClientOp, type ClientOp } from "$lib/db/client-ops";
 import type { CallQueue } from "$lib/db/driver-node";
 import {
@@ -211,7 +212,12 @@ export function receiveFile(req: IncomingMessage, file: string): Promise<{ head:
       }
     };
     req.on("data", onData);
-    req.once("end", () => (size > MAX_RECEIPT_BYTES ? reject(tooLarge()) : out.end(() => resolve({ head, size }))));
+    req.once("end", () => {
+      if (size > MAX_RECEIPT_BYTES) return reject(tooLarge());
+      out.end();
+      // Settles with the stream's error too: a last write that failed (a full disk) is no receipt.
+      finished(out, (e) => (e ? fail(e) : resolve({ head, size })));
+    });
     // Also a phone that loses its connection mid-upload (Node reports "aborted"); the opId is freed.
     req.once("error", fail);
     req.once("close", () => {
