@@ -126,10 +126,16 @@ jobs:
       - name: Start in the simulator
         run: |
           set -euo pipefail
-          # `tauri ios build` archives; the app to install is the one inside the archive.
-          app="$(find mobile/src-tauri/gen/apple/build -path '*.xcarchive/Products/Applications/*.app' -prune | head -n1)"
+          # `tauri ios build` archives; the app comes from the archive or, failing that, its build products.
+          find mobile/src-tauri/gen/apple "$HOME/Library/Developer/Xcode/DerivedData" -name '*.app' -prune 2>/dev/null || true
+          app="$( (find mobile/src-tauri/gen/apple "$HOME/Library/Developer/Xcode/DerivedData" -path '*.xcarchive/Products/Applications/*.app' -prune 2>/dev/null; \
+            find "$HOME/Library/Developer/Xcode/DerivedData" -path '*iphonesimulator/*.app' -prune 2>/dev/null) | head -n1)"
           echo "App: $app"
           test -n "$app"
+          ls "$app"
+          plutil -p "$app/Info.plist" | grep -E 'CFBundle(Identifier|Executable|ShortVersionString|Version)|MinimumOSVersion|CFBundleSupportedPlatforms' -A1 || true
+          # Simulator apps still need a signature; an ad-hoc one does.
+          codesign --force --sign - --timestamp=none "$app"
           device="$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")).devices; const all=Object.entries(d).filter(([r])=>r.includes("iOS")).flatMap(([,v])=>v); console.log(all.find((x)=>x.name.startsWith("iPhone")).udid)')"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device"
