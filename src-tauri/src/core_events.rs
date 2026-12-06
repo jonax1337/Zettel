@@ -118,7 +118,11 @@ async fn follow<P, PF, S, SF>(
                 *cursor.lock().unwrap_or_else(PoisonError::into_inner) = after;
                 return;
             }
-            Err(PollFailure::RetryAfter(wait)) => sleep(wait).await,
+            // A busy server says how long; within the bounds of our own pauses, so neither none nor hours.
+            Err(PollFailure::RetryAfter(wait)) => {
+                sleep(wait.clamp(FIRST_RETRY, LAST_RETRY)).await;
+                failures += 1;
+            }
             Err(PollFailure::Failed) => {
                 sleep(retry_delay(failures)).await;
                 failures += 1;
@@ -243,6 +247,19 @@ mod tests {
         assert_eq!(run.waits, vec![secs(1), secs(2), secs(4), secs(1), secs(7)]);
         assert_eq!(run.afters[1..5], vec![Some("s.0".to_owned()); 4]);
         assert_eq!(run.emitted, vec![vec!["customers".to_owned()]]);
+    }
+
+    #[test]
+    fn a_busy_server_is_asked_again_after_at_least_a_second_and_at_most_a_minute() {
+        let run = run(vec![
+            Err(PollFailure::RetryAfter(Duration::ZERO)),
+            Err(PollFailure::RetryAfter(Duration::from_secs(3600))),
+            Err(PollFailure::Failed),
+            Err(PollFailure::Refused),
+        ]);
+
+        let secs = Duration::from_secs;
+        assert_eq!(run.waits, vec![secs(1), secs(60), secs(4)]);
     }
 
     #[test]
