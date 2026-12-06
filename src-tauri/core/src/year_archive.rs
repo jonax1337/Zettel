@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+use crate::paths::simplify;
 use crate::Context;
 
 const CHECKSUM_FILE: &str = "Pruefsummen.sha256";
@@ -104,11 +105,15 @@ fn write_entries(
             add(&mut zip, &name, &bytes)?;
             written += 1;
         }
-        if let Some((xml_name, xml)) = xrechnung_next_to(root, &name, &path) {
-            if belege.insert(xml_name.clone()) {
-                add(&mut zip, &xml_name, &xml)?;
-                written += 1;
+        match xrechnung_next_to(root, &name, &path) {
+            NextXml::Taken(xml_name, xml) => {
+                if belege.insert(xml_name.clone()) {
+                    add(&mut zip, &xml_name, &xml)?;
+                    written += 1;
+                }
             }
+            NextXml::Outside(xml_path) => missing.push(xml_path.to_string_lossy().into_owned()),
+            NextXml::None => {}
         }
     }
     if !missing.is_empty() {
@@ -149,19 +154,40 @@ fn below_root(root: &Path, stored: &Path) -> Option<(String, PathBuf)> {
     resolved.is_file().then_some((name, resolved))
 }
 
+/// What lies next to a PDF Beleg as its XRechnung.
+#[derive(Debug, PartialEq)]
+enum NextXml {
+    /// No XML file there, or the PDF is none.
+    None,
+    /// The archive name of the XML and its content.
+    Taken(String, Vec<u8>),
+    /// An XML file that is there but lies outside the root (a link out of it): not read, but
+    /// listed as missing, as the archive's contents note promises for every file it leaves out.
+    Outside(PathBuf),
+}
+
 /// An XRechnung is the XML file next to its PDF; Zettel stores only the PDF's path. The XML is a
 /// stored path in its own right: a link to a file outside the root is not followed.
-fn xrechnung_next_to(root: &Path, name: &str, pdf: &Path) -> Option<(String, Vec<u8>)> {
+fn xrechnung_next_to(root: &Path, name: &str, pdf: &Path) -> NextXml {
     let is_pdf = pdf
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
     if !is_pdf {
-        return None;
+        return NextXml::None;
     }
-    let (_, xml_path) = below_root(root, &pdf.with_extension("xml"))?;
-    let bytes = fs::read(xml_path).ok()?;
+    let xml = pdf.with_extension("xml");
+    let Some((_, xml_path)) = below_root(root, &xml) else {
+        return if xml.is_file() {
+            NextXml::Outside(simplify(xml))
+        } else {
+            NextXml::None
+        };
+    };
+    let Ok(bytes) = fs::read(xml_path) else {
+        return NextXml::None;
+    };
     let stem = &name[..name.len() - ".pdf".len()];
-    Some((format!("{stem}.xml"), bytes))
+    NextXml::Taken(format!("{stem}.xml"), bytes)
 }
 
 #[cfg(test)]
@@ -421,7 +447,18 @@ mod tests {
         fs::write(&pdf, b"%PDF").unwrap();
         fs::write(dir.path().join("RE-2025-0004.xml"), b"<Invoice/>").unwrap();
 
-        assert_eq!(xrechnung_next_to(&root, "RE-2025-0004.pdf", &pdf), None);
+        assert_eq!(
+            xrechnung_next_to(&root, "RE-2025-0004.pdf", &pdf),
+            NextXml::Outside(dir.path().join("RE-2025-0004.xml"))
+        );
+        assert_eq!(
+            xrechnung_next_to(
+                &root,
+                "RE-2025-0005.pdf",
+                &dir.path().join("RE-2025-0005.pdf")
+            ),
+            NextXml::None
+        );
     }
 
     #[test]
@@ -442,7 +479,16 @@ mod tests {
             write_archive(&target, &root, &[], &[pdf.to_string_lossy().into_owned()]).unwrap();
 
         assert_eq!(summary.written, 1);
+        assert_eq!(summary.missing.len(), 1);
+        assert!(
+            summary.missing[0].ends_with("RE-2025-0003.xml"),
+            "{:?}",
+            summary.missing
+        );
         let names: Vec<String> = entries(&target).into_iter().map(|(n, _)| n).collect();
-        assert_eq!(names, ["Rechnungen/RE-2025-0003.pdf", CHECKSUM_FILE]);
+        assert_eq!(
+            names,
+            ["Rechnungen/RE-2025-0003.pdf", MISSING_FILE, CHECKSUM_FILE]
+        );
     }
 }
