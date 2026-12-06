@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, Runtime, State, Webview, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::core_server::CoreServer;
+use crate::core_server::{CoreServer, NOT_PAIRED};
 
 /// What the webview hears when files are dropped: the files with their handles.
 pub const DROPPED_EVENT: &str = "zettel://files-dropped";
@@ -164,11 +164,16 @@ pub async fn pick_files<R: Runtime>(
     Ok(picked.register(&paths))
 }
 
+/// Whether a failed read of the pairing is more than "there is none".
+fn is_failure(reason: &str) -> bool {
+    reason != NOT_PAIRED
+}
+
 /// Registers the files dropped on the window and tells the webview which handles they got, when the
 /// app is paired with a server (the pairing is what makes an upload possible at all). A paired app
 /// that works locally registers its drops too: the handles are only used by an upload, expire after
-/// `PICK_TTL` and are never sent unasked. When no pairing can be read the drop is not registered, and
-/// the reason (not paired, or a key store that fails) is logged.
+/// `PICK_TTL` and are never sent unasked. Without a pairing the drop is not registered, and that is the
+/// normal case of a local app and stays quiet; any other reason (a key store that fails) is logged.
 pub fn files_dropped<R: Runtime>(webview: &Webview<R>, paths: &[PathBuf]) {
     let webview = webview.clone();
     let paths = paths.to_vec();
@@ -177,7 +182,9 @@ pub fn files_dropped<R: Runtime>(webview: &Webview<R>, paths: &[PathBuf]) {
         let paired = match app.state::<CoreServer>().client(app).await {
             Ok(_) => true,
             Err(reason) => {
-                eprintln!("[picked_files] files dropped but not registered: {reason}");
+                if is_failure(&reason) {
+                    eprintln!("[picked_files] files dropped but not registered: {reason}");
+                }
                 false
             }
         };
@@ -321,6 +328,12 @@ mod tests {
         registry.register_at(&path, start + PICK_TTL);
 
         assert_eq!(registry.entries().len(), 1);
+    }
+
+    #[test]
+    fn only_a_pairing_that_cannot_be_read_is_worth_a_log_line_not_the_lack_of_one() {
+        assert!(!is_failure(NOT_PAIRED));
+        assert!(is_failure("Der Schlüsselspeicher antwortet nicht."));
     }
 
     #[test]

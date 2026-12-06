@@ -38,7 +38,7 @@ const SHORT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The role a pairing code has to carry for the desktop app; a phone may not send core calls.
 const DESKTOP_ROLE: &str = "desktop";
 
-const NOT_PAIRED: &str = "Die Desktop-App ist mit keinem Zettel Server gekoppelt.";
+pub(crate) const NOT_PAIRED: &str = "Die Desktop-App ist mit keinem Zettel Server gekoppelt.";
 const UNREADABLE_PAIRING: &str = "Die gespeicherte Kopplung ist unlesbar. Bitte neu koppeln.";
 const UNREACHABLE: &str = "Der Zettel Server ist nicht erreichbar.";
 const NOT_PINNED: &str = "Das Zertifikat des Servers passt nicht zum Fingerabdruck der Kopplung. Hat der Server ein neues Zertifikat, bitte neu koppeln.";
