@@ -3,16 +3,19 @@
   import { push, router } from "svelte-spa-router";
   import { onMount, type Snippet } from "svelte";
   import { getCurrentWindow } from "$lib/device/window";
-  import { Database, FlaskConical } from "$lib/brand-icons";
+  import { FlaskConical } from "$lib/brand-icons";
   import { Toaster, Titlebar, CommandPalette, ConfirmDialog, toast } from "$lib/ui";
   import { isSandboxActive } from "$lib/device/data-set";
   import { isConnected } from "$lib/core/transport";
-  import { coreServerInfo, localTimeZone, timeZoneNotice } from "$lib/device/core-server";
+  import { connectionWatch } from "$lib/device/connection-watch.svelte";
+  import { localTimeZone, timeZoneNotice } from "$lib/device/core-server";
   import { loadSettings } from "$lib/db/queries";
   import { sealPendingInvoices } from "$lib/db/seals";
   import { backsUpLocally, runAutoBackup } from "./auto-backup-run";
   import { isMac } from "$lib/utils/platform";
   import { leavePage, pendingNavigation, stayOnPage } from "$lib/utils/unsaved-guard.svelte";
+  import { connectionNotice } from "./connection-notice";
+  import ConnectionGate from "./ConnectionGate.svelte";
   import OnboardingWizard from "./OnboardingWizard.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { isOnboardingDismissed } from "./onboarding-dismissal";
@@ -25,6 +28,8 @@
   let onboardingOpen = $state(false);
   let windowTitle = $state("Zettel");
   let mainEl = $state<HTMLElement | null>(null);
+  // Over the pages while the link to the server is not usable; they stay where they are, so a form keeps its input.
+  const blocked = $derived(connected && connectionNotice(connectionWatch.view) !== null);
 
   // Each page starts at the top; the scroll container outlives the route.
   $effect(() => {
@@ -60,15 +65,15 @@
     }
   }
 
-  /** A connected app follows the server's day boundaries; it says so when they are not this computer's. */
+  /**
+   * A connected app follows the server's day boundaries; it says so when they are not this computer's.
+   * When the server cannot be reached, the notice over the pages says why.
+   */
   async function checkServer() {
-    try {
-      const info = await coreServerInfo();
-      const notice = timeZoneNotice(info.timeZone, localTimeZone());
-      if (notice) toast.warning("Andere Zeitzone als dieser Rechner", notice);
-    } catch (e) {
-      toast.error("Zettel Server nicht verbunden", errorMessage(e));
-    }
+    const view = await connectionWatch.known();
+    if (view.state !== "connected") return;
+    const notice = timeZoneNotice(view.info.timeZone, localTimeZone());
+    if (notice) toast.warning("Andere Zeitzone als dieser Rechner", notice);
   }
 
   onMount(async () => {
@@ -104,22 +109,11 @@
   }
 </script>
 
-<svelte:window onkeydown={onGlobalKey} />
+<svelte:window onkeydown={onGlobalKey} onfocus={() => connected && connectionWatch.refreshIfPolling()} />
 
 <div class="flex flex-col h-full bg-background text-foreground">
   <Titlebar title={windowTitle}>
-    {#if connected}
-      <button
-        type="button"
-        onclick={() => push("/settings/advanced")}
-        class="inline-flex h-5 items-center gap-1.5 rounded-full bg-muted px-2 text-[11px] font-bold text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
-        title="Verbunden mit einem Zettel Server – öffnet die Einstellungen dazu"
-        style="-webkit-app-region: no-drag"
-      >
-        <Database class="size-3" />
-        Server
-      </button>
-    {:else if sandbox}
+    {#if sandbox}
       <button
         type="button"
         onclick={() => push("/settings/data")}
@@ -136,15 +130,18 @@
   <div class="flex flex-1 min-h-0">
     <Sidebar onOpenSearch={() => (paletteOpen = true)} />
 
-    <main bind:this={mainEl} class="min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
-      <div class="@container mx-auto max-w-[1360px] px-7 pt-7 pb-24 min-[1181px]:px-10">
-        {#key router.location}
-          <div class="animate-route">
-            {@render children?.()}
-          </div>
-        {/key}
-      </div>
-    </main>
+    <div class="relative flex min-w-0 flex-1">
+      <main bind:this={mainEl} inert={blocked} class="min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+        <div class="@container mx-auto max-w-[1360px] px-7 pt-7 pb-24 min-[1181px]:px-10">
+          {#key router.location}
+            <div class="animate-route">
+              {@render children?.()}
+            </div>
+          {/key}
+        </div>
+      </main>
+      {#if connected}<ConnectionGate />{/if}
+    </div>
   </div>
 </div>
 

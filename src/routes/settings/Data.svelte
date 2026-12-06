@@ -6,6 +6,7 @@
   import ProcedureDocSection from "./ProcedureDocSection.svelte";
   import SandboxSection from "./SandboxSection.svelte";
   import CliSection from "./CliSection.svelte";
+  import { isConnected } from "$lib/core/transport";
 </script>
 
 <SettingsShell
@@ -16,6 +17,8 @@
   <AutoBackupSection />
   <IntegritySection />
   <ProcedureDocSection />
-  <SandboxSection />
+  {#if !isConnected()}
+    <SandboxSection />
+  {/if}
   <CliSection />
 </SettingsShell>
