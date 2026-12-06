@@ -9,6 +9,8 @@ use std::path::Path;
 use rusqlite::Connection;
 use serde_json::json;
 use tauri::test::{mock_builder, mock_context, noop_assets};
+use tauri::Manager;
+use tauri_plugin_sql::{DbInstances, DbPool};
 
 use crate::build_migrations;
 use crate::testutil::TempDir;
@@ -62,14 +64,22 @@ fn open_with_plugin(db: &Path) -> tauri::Result<()> {
         .plugins
         .0
         .insert("sql".into(), json!({ "preload": [url.clone()] }));
-    mock_builder()
+    let app = mock_builder()
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations(&url, build_migrations())
                 .build(),
         )
-        .build(context)
-        .map(drop)
+        .build(context)?;
+    // The plugin closes its pools only on the exit event of a real run. Closed here, the db file
+    // is released before the test's TempDir is removed.
+    tauri::async_runtime::block_on(async {
+        for pool in app.state::<DbInstances>().0.read().await.values() {
+            let DbPool::Sqlite(pool) = pool;
+            pool.close().await;
+        }
+    });
+    Ok(())
 }
 
 fn empty_file(dir: &TempDir) -> std::path::PathBuf {
