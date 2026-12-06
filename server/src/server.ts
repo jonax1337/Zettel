@@ -13,7 +13,7 @@ import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import { useHostProcess } from "./core-host";
 import { prepareDataDir, type DesktopFiles } from "./data-dir";
-import { sweepUploads, UPLOADS_MAX_BYTES } from "./desktop-upload";
+import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES } from "./desktop-upload";
 import { DeviceStore } from "./devices";
 import { createApi, type ApiContext } from "./http";
 import type { Log } from "./log";
@@ -224,6 +224,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     db.close();
   };
 
+  const stopUploadSweep = startUploadSweep(dir.desktopUploads, now, log);
   let hostProcess: HostProcess | null = null;
   try {
     const pairing = { address: "", fingerprint: null as string | null };
@@ -277,12 +278,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       async close() {
         await admin.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
+        stopUploadSweep();
         useHostProcess(null);
         await running.stop();
         closeDatabase();
       },
     };
   } catch (e) {
+    stopUploadSweep();
     useHostProcess(null);
     await hostProcess?.stop();
     closeDatabase();

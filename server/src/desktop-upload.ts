@@ -15,8 +15,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { basename, join, resolve } from "node:path";
+import { errorMessage } from "$lib/utils/error-message";
 import { badRequest } from "./api-values";
 import { WIN32_DEVICE } from "./core-host";
+import type { Log } from "./log";
 import { RECEIPT_SIGNATURES, receiveFile, type FileSignature } from "./mobile-write";
 import { error, HttpError, type Reply } from "./reply";
 
@@ -85,6 +87,9 @@ function extensionOf(type: FileSignature, name: string): string {
   return type === TEXT && given ? given : type.ext;
 }
 
+/** How often the server looks for uploads that are too old (and at start). */
+export const UPLOAD_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+
 /** Deletes the uploads older than `UPLOAD_MAX_AGE_MS`; with `maxAgeMs` 0 all of them. */
 export function sweepUploads(dir: string, nowMs: number, maxAgeMs = UPLOAD_MAX_AGE_MS): void {
   let entries: string[];
@@ -100,6 +105,22 @@ export function sweepUploads(dir: string, nowMs: number, maxAgeMs = UPLOAD_MAX_A
     const modified = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
     if (modified !== undefined && nowMs - modified >= maxAgeMs) rmSync(path, { recursive: true, force: true });
   }
+}
+
+/**
+ * Sweeps `dir` every `intervalMs`, so that an upload ends within an hour after its day even when
+ * nobody uploads again; the timer does not keep the process alive. Returns what stops it.
+ */
+export function startUploadSweep(dir: string, now: () => number, log: Log, intervalMs = UPLOAD_SWEEP_INTERVAL_MS): () => void {
+  const timer = setInterval(() => {
+    try {
+      sweepUploads(dir, now());
+    } catch (e) {
+      log(`Hochgeladene Dateien konnten nicht aufgeräumt werden: ${errorMessage(e)}`);
+    }
+  }, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 /** The size of all files below `dir`. */

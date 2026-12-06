@@ -68,7 +68,7 @@ Beenden mit Strg+C oder `SIGTERM`.
 <daten>/state/tls/                Zertifikat und privater Schlüssel des Servers
 <daten>/state/uploads/            Belege während des Hochladens
 <daten>/cache/pdf-preview/         PDF-Vorschau einer verbundenen Desktop-App
-<daten>/cache/uploads/             Dateien, die eine verbundene Desktop-App hochlädt (24 Stunden)
+<daten>/cache/uploads/             Dateien, die eine verbundene Desktop-App hochlädt (nach 24 Stunden gelöscht)
 <daten>/documents/Logo/            das hochgeladene Firmenlogo
 ```
 

@@ -3,9 +3,9 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkedDocument, isWin32Ambiguous, refusedArgument, rootsOf } from "./core-host";
-import { storedStem, sweepUploads, UPLOAD_MAX_AGE_MS } from "./desktop-upload";
+import { startUploadSweep, storedStem, sweepUploads, UPLOAD_MAX_AGE_MS, UPLOAD_SWEEP_INTERVAL_MS } from "./desktop-upload";
 import { MAX_RECEIPT_BYTES } from "./mobile-write";
 import { LOOPBACK, startServer, type RunningServer } from "./server";
 import { apiClient } from "./testing/api-client";
@@ -211,6 +211,49 @@ describe("the logo", () => {
   });
 });
 
+describe("the sweep of the uploads", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("runs on the interval with the clock it is given, does not keep the process alive and stops when asked", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const spy = vi.spyOn(globalThis, "setInterval");
+    const dir = join(state.base, "sweep");
+    let clock = 0;
+    const seen: number[] = [];
+    const log = vi.fn();
+    mkdirSync(join(dir, "alt"), { recursive: true });
+    utimesSync(join(dir, "alt"), 1, 1);
+
+    const stop = startUploadSweep(dir, () => (seen.push(clock), clock), log, 1000);
+
+    expect((spy.mock.results[0].value as NodeJS.Timeout).hasRef()).toBe(false);
+    vi.advanceTimersByTime(999);
+    expect(seen).toEqual([]);
+    clock = UPLOAD_MAX_AGE_MS + 5000;
+    vi.advanceTimersByTime(1);
+    expect(seen).toEqual([clock]);
+    expect(existsSync(join(dir, "alt"))).toBe(false);
+    stop();
+    vi.advanceTimersByTime(5000);
+    expect(seen).toHaveLength(1);
+    spy.mockRestore();
+  });
+
+  it("says what went wrong and goes on, as a thrown error would end the server", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const notAFolder = join(state.base, "datei");
+    writeFileSync(notAFolder, "x");
+    const log = vi.fn();
+
+    const stop = startUploadSweep(notAFolder, () => 0, log, 1000);
+    vi.advanceTimersByTime(2000);
+    stop();
+
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[0][0]).toContain("konnten nicht aufgeräumt werden");
+  });
+});
+
 describe("how much the uploads may take together", () => {
   const body = Buffer.concat([PDF, Buffer.alloc(40)]);
 
@@ -285,8 +328,10 @@ describe("the stored file name", () => {
 });
 
 describe("how long an upload stays", () => {
-  const folder = (name: string, ageMs: number, now: number) => {
-    const path = join(uploadsDir(), name);
+  afterEach(() => vi.useRealTimers());
+
+  const folder = (name: string, ageMs: number, now: number, dir = uploadsDir()) => {
+    const path = join(dir, name);
     mkdirSync(path, { recursive: true });
     writeFileSync(join(path, "a.pdf"), PDF);
     utimesSync(path, (now - ageMs) / 1000, (now - ageMs) / 1000);
@@ -314,6 +359,24 @@ describe("how long an upload stays", () => {
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh.body.path!)).toBe(true);
     expect(existsSync(logo)).toBe(true);
+  });
+
+  it("is cleared every hour as well, by the server and with its clock, so that it ends although nobody uploads", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const other = join(state.base, "dritter-server");
+    let clock = Date.now();
+    const running = await start(other, { now: () => clock });
+    try {
+      const old = folder("alt", 0, clock, join(other, "cache", "uploads"));
+      clock += UPLOAD_MAX_AGE_MS + 1000;
+
+      vi.advanceTimersByTime(UPLOAD_SWEEP_INTERVAL_MS);
+
+      expect(existsSync(old)).toBe(false);
+    } finally {
+      await running.close();
+      vi.useRealTimers();
+    }
   });
 
   it("is cleared when the server starts, the logo stays", async () => {
