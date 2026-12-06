@@ -1,14 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { pipeline } from "node:stream";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
 import type { FailureLimiter } from "./attempts";
 import { coreCalls } from "./core-calls";
+import { coreFile } from "./core-files";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
 import { applyOp, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
-import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
+import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
@@ -133,6 +135,9 @@ async function newCode({ req, ctx }: Call): Promise<Reply> {
   return { status: 201, body: issueCode(ctx, role) };
 }
 
+/** The core is the server's, so a desktop app that works on its own database has nothing to ask it. */
+const companionRefusal = () => error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.");
+
 const ROUTES: Route[] = [
   {
     method: "GET",
@@ -161,10 +166,14 @@ const ROUTES: Route[] = [
     method: "POST",
     path: /^\/api\/core\/calls$/,
     access: DESKTOP,
-    handle: async ({ ctx, req }) =>
-      ctx.companion
-        ? error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.")
-        : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version),
+    handle: async ({ ctx, req }) => (ctx.companion ? companionRefusal() : coreCalls(ctx.core, await readJson(req, MAX_CORE_BODY_BYTES), ctx.server.version)),
+  },
+  {
+    // POST, so that the path of a document is not part of the URL the server logs.
+    method: "POST",
+    path: /^\/api\/core\/files$/,
+    access: DESKTOP,
+    handle: async ({ ctx, req }) => (ctx.companion ? companionRefusal() : coreFile(await readJson(req))),
   },
   { method: "GET", path: /^\/api\/v1\/overview$/, access: MOBILE, handle: ({ ctx }) => overview(ctx.core) },
   { method: "GET", path: /^\/api\/v1\/projects$/, access: MOBILE, handle: ({ ctx }) => projects(ctx.core) },
@@ -245,13 +254,26 @@ function requestUrl(target: string | undefined): URL | null {
 export const requestPath = (target: string | undefined): string | null => requestUrl(target)?.pathname ?? null;
 
 export function send(res: ServerResponse, reply: Reply): void {
+  const { file } = reply;
   res.writeHead(reply.status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
+    ...(file ? { "content-length": String(file.size) } : {}),
     ...reply.headers,
   });
-  res.end(JSON.stringify(reply.body));
+  if (file) sendFile(res, file);
+  else res.end(JSON.stringify(reply.body));
+}
+
+/** Streams exactly the bytes the handle reported; a file that changes meanwhile ends the response early instead of growing it. */
+function sendFile(res: ServerResponse, { handle, size }: ReplyFile): void {
+  if (size === 0) {
+    void handle.close();
+    res.end();
+    return;
+  }
+  pipeline(handle.createReadStream({ start: 0, end: size - 1 }), res, () => {});
 }
 
 const BUSY_RETRY_SECONDS = 2;

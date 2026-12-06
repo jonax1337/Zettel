@@ -75,6 +75,8 @@ describe("companion mode", () => {
     const reply = await client.call("POST", "/api/core/calls", { token, body: { version: "0.0.0", calls: [] } });
 
     expect(reply).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+    const files = await client.call("POST", "/api/core/files", { token, body: { path: join(desktop.documents, "a.pdf") } });
+    expect(files).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
   });
 
   it("works on the desktop app's files and keeps only its own state in the data directory", async () => {

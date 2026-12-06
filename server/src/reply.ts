@@ -1,5 +1,10 @@
-/** What a handler answers: status, JSON body and extra headers. */
-export type Reply = { status: number; body: unknown; headers?: Record<string, string> };
+import type { FileHandle } from "node:fs/promises";
+
+/** A file opened for streaming; `size` is what its handle reported, and what is sent. */
+export type ReplyFile = { handle: FileHandle; size: number };
+
+/** What a handler answers: status, JSON body and extra headers; with `file` the file's bytes go out instead of the body. */
+export type Reply = { status: number; body: unknown; headers?: Record<string, string>; file?: ReplyFile };
 
 export const error = (status: number, code: string, message: string, headers?: Record<string, string>): Reply => ({
   status,
