@@ -2,20 +2,24 @@
 //! (the certificate is pinned here, the token stays in the key store), so this polls the server's
 //! `GET /api/core/events` and hands each answer's topics to the webview as the event
 //! `core-server-changes`; the pages reload what they show of them. A failed poll is tried again
-//! after a pause that grows up to a minute. A refusal of the device (unknown or locked) ends the loop
+//! after a pause that grows up to a minute, or as soon as the webview's connection watch finds the
+//! link usable again. A refusal of the device (unknown or locked) ends the loop
 //! and hands the reason to the webview's connection watch; a feed the server does not offer this app
 //! (403, 404, 409) ends it with a line on stderr and leaves the watch alone, since the app's other
 //! requests may work; unpairing ends it at once. One loop runs at a time; the webview starts it
 //! again once the watch finds the link usable (again), and it goes on from the cursor the last one
 //! ended with.
 
-use std::future::Future;
+use std::future::{poll_fn, Future};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::async_runtime::{self, JoinHandle};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tokio::sync::Notify;
 
 use crate::core_server::{Changes, ConnectionState, CoreServer, PollFailure};
 
@@ -34,21 +38,26 @@ struct ChangesPayload {
     topics: Vec<String>,
 }
 
-/// The loop that follows the paired server's changes, while it runs, and the cursor the last one ended with.
+/// The loop that follows the paired server's changes, while it runs, the cursor the last one ended
+/// with, and the wake that ends its pause after a failure.
 #[derive(Default)]
 pub struct CoreEvents {
     task: Mutex<Option<JoinHandle<()>>>,
     cursor: Arc<Mutex<Option<String>>>,
+    wake: Arc<Notify>,
 }
 
 impl CoreEvents {
-    /// Starts the loop `spawn` gives unless one runs already.
+    /// Starts the loop `spawn` gives. One that runs already and pauses after a failure polls at once
+    /// instead: the webview asks for this when its connection watch finds the link usable again.
     pub(crate) fn start(&self, spawn: impl FnOnce() -> JoinHandle<()>) {
         let mut task = self.task();
         if task
             .as_ref()
             .is_some_and(|task| !task.inner().is_finished())
         {
+            // Only a pause that has begun: a start while the loop polls says nothing about a failure after it.
+            self.wake.notify_waiters();
             return;
         }
         *task = Some(spawn());
@@ -100,8 +109,9 @@ fn spawn_follow<R: Runtime>(app: AppHandle<R>) -> JoinHandle<()> {
                 eprintln!("[core-events] could not hand changes to the webview: {e}");
             }
         };
-        let cursor = app.state::<CoreEvents>().cursor.clone();
-        let refused = follow(&cursor, poll, emit, &Tokio).await;
+        let events = app.state::<CoreEvents>();
+        let (cursor, wake) = (events.cursor.clone(), events.wake.clone());
+        let refused = follow(&cursor, poll, emit, &Tokio, &wake).await;
         // The sidebar shows "gesperrt" (or why else) at once, without asking the server again.
         if let Some(state) = refused {
             if let Err(e) = app.emit(STATE_EVENT, &state) {
@@ -132,14 +142,16 @@ impl Clock for Tokio {
 /// Polls until the server refuses, and returns the connection state of a refused device (none when
 /// only the feed is not offered). Hands on the topics of each answer that has any and carries its
 /// cursor to the next poll. After a failure it waits (`retry_delay`, or as long as a busy server
-/// asks) and tries again with the same cursor, so changes made meanwhile still arrive; an answer is
-/// followed by the next poll at most once a second (`MIN_POLL_INTERVAL`). Starts from `cursor` and
-/// leaves its last one there, so the next loop reports what changed in between.
+/// asks, or until `wake`) and tries again with the same cursor, so changes made meanwhile still
+/// arrive; an answer is followed by the next poll at most once a second (`MIN_POLL_INTERVAL`).
+/// Starts from `cursor` and leaves its last one there, so the next loop reports what changed in
+/// between.
 async fn follow<P, PF>(
     cursor: &Mutex<Option<String>>,
     mut poll: P,
     emit: impl Fn(Vec<String>),
     clock: &impl Clock,
+    wake: &Notify,
 ) -> Option<ConnectionState>
 where
     P: FnMut(Option<String>) -> PF,
@@ -169,17 +181,38 @@ where
             }
             // A busy server says how long; within the bounds of our own pauses, so neither none nor hours.
             Err(PollFailure::RetryAfter(wait)) => {
-                clock.sleep(wait.clamp(FIRST_RETRY, LAST_RETRY)).await;
-                failures += 1;
+                let wait = wait.clamp(FIRST_RETRY, LAST_RETRY);
+                failures = after_pause(failures, pause(clock, wait, wake).await);
             }
             Err(PollFailure::Failed) => {
-                clock.sleep(retry_delay(failures)).await;
-                failures += 1;
+                failures = after_pause(failures, pause(clock, retry_delay(failures), wake).await);
             }
         }
     };
     *cursor.lock().unwrap_or_else(PoisonError::into_inner) = after;
     refused
+}
+
+/// Sleeps `wait` unless `wake` comes first; whether it did.
+async fn pause(clock: &impl Clock, wait: Duration, wake: &Notify) -> bool {
+    // Created before the sleep begins, so a wake from then on ends it.
+    let mut woken = pin!(wake.notified());
+    let mut slept = pin!(clock.sleep(wait));
+    poll_fn(|cx| match woken.as_mut().poll(cx) {
+        Poll::Ready(()) => Poll::Ready(true),
+        Poll::Pending => slept.as_mut().poll(cx).map(|()| false),
+    })
+    .await
+}
+
+/// The failures counted after a pause: a wake means the link works again, so the next failure starts
+/// the pauses anew, as in a new loop.
+fn after_pause(failures: u32, woken: bool) -> u32 {
+    if woken {
+        0
+    } else {
+        failures + 1
+    }
 }
 
 /// One second after the first failure, twice as long after each further one, at most a minute.
@@ -285,6 +318,7 @@ mod tests {
             },
             |topics| emitted.borrow_mut().push(topics),
             &clock,
+            &Notify::new(),
         ));
         Run {
             afters: afters.into_inner(),
@@ -482,6 +516,109 @@ mod tests {
         events.start(|| counting(&started, async {}));
 
         assert_eq!(started.load(Ordering::SeqCst), 2);
+    }
+
+    /// Time that stands still: a pause ends only by a wake. Counts the pauses begun, with their lengths.
+    #[derive(Clone)]
+    struct Stalled {
+        now: Instant,
+        waits: Arc<Mutex<Vec<Duration>>>,
+    }
+
+    impl Clock for Stalled {
+        fn now(&self) -> Instant {
+            self.now
+        }
+
+        fn sleep(&self, wait: Duration) -> impl Future<Output = ()> + Send {
+            self.waits.lock().unwrap().push(wait);
+            future::pending()
+        }
+    }
+
+    impl Stalled {
+        fn new() -> Self {
+            Self {
+                now: Instant::now(),
+                waits: Arc::default(),
+            }
+        }
+
+        fn waits(&self) -> Vec<Duration> {
+            self.waits.lock().unwrap().clone()
+        }
+
+        fn until_pausing(&self, pauses: usize) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while self.waits().len() < pauses && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(self.waits().len(), pauses, "pauses begun");
+        }
+    }
+
+    /// Starts a loop of `events` on the stalled clock over `answers`; `polled` runs with each poll.
+    fn start_stalled(
+        events: &CoreEvents,
+        clock: &Stalled,
+        answers: Vec<Result<Changes, PollFailure>>,
+        polled: impl Fn() + Send + Sync + 'static,
+    ) {
+        let answers = Mutex::new(VecDeque::from(answers));
+        let (cursor, wake, clock) = (events.cursor.clone(), events.wake.clone(), clock.clone());
+        events.start(|| {
+            async_runtime::spawn(async move {
+                let poll = |_| {
+                    polled();
+                    let answer = answers.lock().unwrap().pop_front();
+                    future::ready(answer.expect("one answer per poll"))
+                };
+                follow(&cursor, poll, |_| {}, &clock, &wake).await;
+            })
+        });
+    }
+
+    #[test]
+    fn a_start_ends_the_pause_of_a_running_loop_and_the_pauses_begin_anew() {
+        let events = CoreEvents::default();
+        let clock = Stalled::new();
+        let answers = vec![
+            Err(PollFailure::Failed),
+            Err(PollFailure::RetryAfter(Duration::from_secs(30))),
+            Err(PollFailure::Failed),
+            refused(),
+        ];
+        start_stalled(&events, &clock, answers, || {});
+        let task = running_task(&events);
+
+        for pauses in 1..=3 {
+            clock.until_pausing(pauses);
+            events.start(|| unreachable!("the loop still runs"));
+        }
+
+        until_ended(&task);
+        let secs = Duration::from_secs;
+        assert_eq!(clock.waits(), vec![secs(1), secs(30), secs(1)]);
+    }
+
+    #[test]
+    fn a_start_while_the_loop_polls_does_not_cut_a_later_pause() {
+        let events = Arc::new(CoreEvents::default());
+        let clock = Stalled::new();
+        let during_poll = events.clone();
+        start_stalled(
+            &events,
+            &clock,
+            vec![Err(PollFailure::Failed), refused()],
+            move || during_poll.start(|| unreachable!("the loop still runs")),
+        );
+        let task = running_task(&events);
+
+        clock.until_pausing(1);
+        std::thread::sleep(Duration::from_millis(50));
+
+        assert!(!task.is_finished(), "the pause was cut short");
+        events.stop();
     }
 
     fn mock_app(server: CoreServer, identifier: Option<String>) -> App<MockRuntime> {
