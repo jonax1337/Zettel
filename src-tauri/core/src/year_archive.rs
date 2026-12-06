@@ -462,6 +462,79 @@ mod tests {
         linked.is_ok()
     }
 
+    /// A folder link: a junction on Windows, which needs no privilege.
+    fn link_dir(link: &Path, to: &Path) -> bool {
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(to, link);
+        #[cfg(windows)]
+        let linked = {
+            // mklink wants backslashes in both paths.
+            let backslashed = |p: &Path| p.to_string_lossy().replace('/', "\\");
+            let output = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(backslashed(link))
+                .arg(backslashed(to))
+                .output();
+            output.and_then(|o| {
+                if o.status.success() {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other(
+                        String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned(),
+                    ))
+                }
+            })
+        };
+        if let Err(e) = &linked {
+            eprintln!("SKIPPED, cannot create a folder link here: {e}");
+        }
+        linked.is_ok()
+    }
+
+    #[test]
+    fn a_stored_path_through_a_linked_folder_that_leaves_the_root_is_listed_as_missing() {
+        let dir = TempDir::new("year-archive-folder-link");
+        let root = dir.path().join("Zettel");
+        fs::create_dir_all(root.join("Eingangsrechnungen")).unwrap();
+        let outside = dir.path().join("fremd");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("beleg.pdf"), b"%PDF-geheim").unwrap();
+        if !link_dir(&root.join("Eingangsrechnungen/Abkuerzung"), &outside) {
+            return;
+        }
+        let target = dir.path().join("archiv.zip");
+        let stored = ["Eingangsrechnungen/Abkuerzung/beleg.pdf".to_string()];
+
+        let summary = write_archive(&target, &root, &[], &stored).unwrap();
+
+        assert_eq!(summary.written, 0);
+        assert_eq!(summary.missing, stored);
+        let names: Vec<String> = entries(&target).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [MISSING_FILE, CHECKSUM_FILE]);
+    }
+
+    #[test]
+    fn a_stored_path_that_is_a_link_out_of_the_root_is_listed_as_missing_and_not_read() {
+        let dir = TempDir::new("year-archive-beleg-link");
+        let root = dir.path().join("Zettel");
+        fs::create_dir_all(root.join("Eingangsrechnungen")).unwrap();
+        let secret = dir.path().join("geheim.pdf");
+        fs::write(&secret, b"%PDF-geheim").unwrap();
+        let link = root.join("Eingangsrechnungen/beleg.pdf");
+        if !link_file(&link, &secret) {
+            return;
+        }
+        let target = dir.path().join("archiv.zip");
+        let stored = ["Eingangsrechnungen/beleg.pdf".to_string()];
+
+        let summary = write_archive(&target, &root, &[], &stored).unwrap();
+
+        assert_eq!(summary.written, 0);
+        assert_eq!(summary.missing, stored);
+        let names: Vec<String> = entries(&target).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, [MISSING_FILE, CHECKSUM_FILE]);
+    }
+
     #[test]
     fn an_xrechnung_that_lies_outside_the_root_is_not_taken() {
         let dir = TempDir::new("year-archive-xml-outside");
