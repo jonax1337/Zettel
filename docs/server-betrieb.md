@@ -67,7 +67,9 @@ Beenden mit Strg+C oder `SIGTERM`.
 <daten>/state/admin.json          Schlüssel der Verwaltung, bei jedem Start neu
 <daten>/state/tls/                Zertifikat und privater Schlüssel des Servers
 <daten>/state/uploads/            Belege während des Hochladens
-<daten>/cache/
+<daten>/cache/pdf-preview/         PDF-Vorschau einer verbundenen Desktop-App
+<daten>/cache/uploads/             Dateien, die eine verbundene Desktop-App hochlädt (24 Stunden)
+<daten>/documents/Logo/            das hochgeladene Firmenlogo
 ```
 
 - **Rechte:** Neue Ordner gehören nur dem Benutzer des Servers (Linux und macOS Modus `0700`, Windows nur dieser Benutzer und SYSTEM). `state/` macht der Server bei jedem Start wieder privat.
@@ -161,7 +163,7 @@ location / {
 ```
 
 - **`X-Forwarded-For`:** Der Proxy muss die Adresse des Clients anhängen (Caddy tut das von sich aus). Der Server begrenzt Fehlversuche nach dem letzten Eintrag. Fehlt er, teilen sich alle Clients beim Koppeln eine Grenze.
-- **Größe der Belege:** Belege dürfen bis 25 MB groß sein, nginx begrenzt Anfragen ohne `client_max_body_size` auf 1 MB.
+- **Größe der Belege:** Belege und Dateien, die die Desktop-App hochlädt, dürfen bis 25 MB groß sein, nginx begrenzt Anfragen ohne `client_max_body_size` auf 1 MB.
 - **Verwaltung:** Der Verwaltungsport 8421 gehört nicht in den Proxy.
 
 ### Im Internet
