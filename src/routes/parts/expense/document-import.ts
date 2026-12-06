@@ -10,6 +10,7 @@ import {
   type ExtractResult,
 } from "$lib/sidecar/extract";
 import { recognizeDocumentText } from "$lib/device/text-recognition";
+import { pickedFileOf } from "$lib/device/upload";
 import { errorMessage } from "$lib/utils/error-message";
 import { validatePdf, validateXml } from "$lib/validator";
 import { findVendorByName, findVendorByNameLoosely, findVendorByVatId } from "./vendor-match";
@@ -66,7 +67,8 @@ function textOutcome(data: ExtractedText, vendors: Vendor[], recognized: boolean
 /** A failed recognition leaves the receipt attached and the fields to the user. */
 async function readRecognizedText(path: string, vendors: Vendor[]): Promise<DocumentReadOutcome> {
   try {
-    const recognized = await recognizeDocumentText(path);
+    // The text recognition of the operating system runs here: on the file as picked, not on its copy on the server.
+    const recognized = await recognizeDocumentText(pickedFileOf(path));
     if (!recognized.supported) return { kind: "empty", noRecognition: true };
     const fields = await extractTextFields(recognized.text);
     if (!fields.success) return { kind: "extract-failed", message: fields.error.message };

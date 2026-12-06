@@ -76,7 +76,7 @@ export type HostCommands = {
 };
 
 export type HostCommand = keyof HostCommands;
-type ArgsOf<C extends HostCommand> = HostCommands[C][0];
+export type ArgsOf<C extends HostCommand> = HostCommands[C][0];
 type ResultOf<C extends HostCommand> = HostCommands[C][1];
 
 /** Argument names per command, at runtime; must list exactly the keys of the argument type. */
@@ -119,6 +119,7 @@ export const HOST_COMMAND_ARGS = {
 } as const satisfies { [C in HostCommand]: readonly (keyof ArgsOf<C>)[] };
 
 export const HOST_COMMANDS = Object.keys(HOST_COMMAND_ARGS) as HostCommand[];
+
 
 type CallArgs<C extends HostCommand> = keyof ArgsOf<C> extends never ? [] : [args: ArgsOf<C>];
 

@@ -2,6 +2,8 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
   import { open } from "$lib/device/dialog";
+  import { isConnected } from "$lib/core/transport";
+  import { pathForCore } from "$lib/device/upload";
   import { Button, toast } from "$lib/ui";
   import { cn } from "$lib/utils";
   import {
@@ -80,9 +82,10 @@
     report = null;
     activeFile = path;
     try {
+      const corePath = await pathForCore(path, "document");
       report = path.toLowerCase().endsWith(".xml")
-        ? await validateXml(path)
-        : await validatePdf(path);
+        ? await validateXml(corePath)
+        : await validatePdf(corePath);
     } catch (e) {
       toast.error("Validierung fehlgeschlagen", errorMessage(e));
     } finally {
@@ -109,7 +112,11 @@
       <FileUp class="size-6 shrink-0" />
       <div class="min-w-0 flex-1">
         <b class="text-foreground">PDF oder XML hierher ziehen.</b>
-        Die Prüfung läuft lokal gegen die offiziellen KoSIT- und XRechnung-Regeln, nichts verlässt deinen Rechner.
+        {#if isConnected()}
+          Die Prüfung läuft gegen die offiziellen KoSIT- und XRechnung-Regeln auf deinem Zettel Server; die Datei geht dorthin.
+        {:else}
+          Die Prüfung läuft lokal gegen die offiziellen KoSIT- und XRechnung-Regeln, nichts verlässt deinen Rechner.
+        {/if}
       </div>
       <Button onclick={pickAndValidate} disabled={!canValidate || loading}>Datei prüfen</Button>
     </div>

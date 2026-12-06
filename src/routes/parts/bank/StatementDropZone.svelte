@@ -2,6 +2,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
   import { open as openDialog } from "$lib/device/dialog";
+  import { pathForCore } from "$lib/device/upload";
   import { Button, toast } from "$lib/ui";
   import { Landmark, Loader2 } from "$lib/brand-icons";
   import { listenForFileDrop } from "../entity/file-drop";
@@ -11,12 +12,27 @@
     busy: string | null;
     /** Set once a statement is read: "kontoauszug.xml (CAMT.053) ist eingelesen, 5 Buchungen …". */
     loaded: { fileName: string; format: string; summary: string } | null;
+    /** A path the core can use: connected, that of the copy the server keeps. */
     onFile: (path: string) => void;
   };
-  let { busy, loaded, onFile }: Props = $props();
+  let { busy: parentBusy, loaded, onFile }: Props = $props();
 
   const EXTENSIONS = ["xml", "sta", "txt"];
   let dropHover = $state(false);
+  let uploading = $state(false);
+  const busy = $derived(parentBusy ?? (uploading ? "Kontoauszug wird hochgeladen…" : null));
+
+  /** A connected app sends the file to the server first. */
+  async function deliver(path: string) {
+    uploading = true;
+    try {
+      onFile(await pathForCore(path, "statement"));
+    } catch (e) {
+      toast.error("Kontoauszug konnte nicht hochgeladen werden", errorMessage(e));
+    } finally {
+      uploading = false;
+    }
+  }
 
   function handleDrop(paths: string[]) {
     if (busy) {
@@ -29,7 +45,7 @@
       return;
     }
     if (paths.length > 1) toast.warning("Nur ein Auszug pro Vorgang", "Weitere Dateien wurden ignoriert.");
-    onFile(statement);
+    void deliver(statement);
   }
 
   async function pickFile() {
@@ -38,7 +54,7 @@
         multiple: false,
         filters: [{ name: "Kontoauszug (CAMT / MT940)", extensions: EXTENSIONS }],
       });
-      if (typeof picked === "string") onFile(picked);
+      if (typeof picked === "string") await deliver(picked);
     } catch (e) {
       toast.error("Datei-Dialog fehlgeschlagen", errorMessage(e));
     }
