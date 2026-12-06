@@ -77,6 +77,8 @@ describe("companion mode", () => {
 
     expect(reply).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
     expect(events).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+    const files = await client.call("POST", "/api/core/files", { token, body: { path: join(desktop.documents, "a.pdf") } });
+    expect(files).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
   });
 
   it("makes and restores no backups: the desktop app does, on its own files", async () => {

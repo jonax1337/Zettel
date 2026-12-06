@@ -8,9 +8,9 @@ import type { ArgsOf, HostCommand } from "./host";
  * - `upload`: may be a file the user picked on this computer. Where it is picked, `pathForCore`
  *   (`device/upload.ts`) turns it into the path of a copy on the server when the app is connected.
  * - `pending`: a path on this computer, or one made for it, that no upload or download covers yet:
- *   the file a backup is saved to or restored from on this computer, and the year archive's target
- *   (both 5.8, downloads; 5.6 brought the backup commands to the server but not the transfer of a backup
- *   file). 5.8 moves them to `server` or `upload`.
+ *   the file a backup is saved to or restored from on this computer (5.6 brought the backup commands to the
+ *   server but not the transfer of a backup file). The year archive's target is the server's since 5.8:
+ *   `export_target` names it, and the app downloads the file from there (`writeExport`).
  *
  * Every argument that `server/src/core-host.ts` treats as a path is classified here
  * (`server/src/host-origins.test.ts`, `host-commands.test.ts`), so a new path argument cannot go unnoticed. The documents of the sidecar
@@ -36,7 +36,7 @@ export const HOST_PATH_ORIGINS = {
   archive_pdf_version: { path: "server", previous: "server" },
   restore_pdf_version: { archived: "server", path: "server" },
   list_pdf_versions: { path: "server" },
-  write_year_archive: { target: "pending", files: "server" },
+  write_year_archive: { target: "server", files: "server" },
   bundle_backup: { snapshotPath: "server", targetZip: "pending" },
   stage_restore: { sourceZip: "pending" },
   validate_einvoice_xml: { xmlPath: "upload" },

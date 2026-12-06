@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { link, router } from "svelte-spa-router";
   import { save } from "$lib/device/dialog";
+  import { writeExport } from "$lib/device/download";
   import { isSandboxActive } from "$lib/device/data-set";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
   import { EUER_KZ } from "$lib/reports/euer-form";
@@ -54,11 +55,12 @@
   const askZipTarget = (defaultPath: string) => save({ defaultPath, filters: [{ name: "ZIP", extensions: ["zip"] }] });
 
   async function saveArchive(year: number) {
-    const target = await askZipTarget(`Zettel_Jahresarchiv_${year}.zip`);
+    const filename = `Zettel_Jahresarchiv_${year}.zip`;
+    const target = await askZipTarget(filename);
     if (!target) return;
     archiving = true;
     try {
-      const summary = await writeYearArchive(target, year, new Date(), await isSandboxActive());
+      const summary = await writeExport(target, filename, async (path) => writeYearArchive(path, year, new Date(), await isSandboxActive()));
       if (summary.missing.length > 0) {
         toast.error(
           "Archiv gespeichert, aber unvollständig",
@@ -75,11 +77,12 @@
   }
 
   async function saveAuditExport(year: number) {
-    const target = await askZipTarget(`Zettel_Betriebspruefung_${year}.zip`);
+    const filename = `Zettel_Betriebspruefung_${year}.zip`;
+    const target = await askZipTarget(filename);
     if (!target) return;
     exporting = true;
     try {
-      const summary = await writeAuditExport(target, year, new Date());
+      const summary = await writeExport(target, filename, (path) => writeAuditExport(path, year, new Date()));
       toast.success("Export für die Betriebsprüfung gespeichert", `${summary.written} Dateien mit Prüfsummen, darunter index.xml.`);
     } catch (e) {
       toast.error("Export nicht gespeichert", errorMessage(e));

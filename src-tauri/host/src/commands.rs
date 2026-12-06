@@ -102,8 +102,11 @@ host_commands! {
     list_pdf_versions(path: String) => |ctx, a| files::list_pdf_versions(&a.path);
     discard_pdf_previews() => |ctx, a| {
         files::discard_pdf_previews(ctx);
+        files::clear_exports(ctx);
         Ok(())
     };
+    export_target(filename: String) => |ctx, a| files::export_target(ctx, &a.filename)
+        .map(|path| path.to_string_lossy().into_owned());
 
     write_year_archive(target: String, texts: Vec<ArchiveText>, files: Vec<String>) => |ctx, a| {
         year_archive::write_year_archive(ctx, &a.target, &a.texts, &a.files)

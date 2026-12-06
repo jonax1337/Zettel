@@ -47,6 +47,6 @@ describe("host path origins", () => {
 
   it("leave a path of this computer open only where backup (5.6) and year archive (5.8) take over", () => {
     const pending = origins.flatMap(([command, args]) => Object.entries(args).filter(([, origin]) => origin === "pending").map(([arg]) => `${command}.${arg}`));
-    expect(pending.sort()).toEqual(["bundle_backup.targetZip", "stage_restore.sourceZip", "write_year_archive.target"]);
+    expect(pending.sort()).toEqual(["bundle_backup.targetZip", "stage_restore.sourceZip"]);
   });
 });

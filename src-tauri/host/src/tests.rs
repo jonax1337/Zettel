@@ -399,6 +399,60 @@ fn the_sidecar_commands_refuse_arguments_they_cannot_read_before_any_sidecar_sta
 }
 
 #[test]
+fn an_export_is_written_below_the_cache_and_removed_when_the_session_ends() {
+    let data = Data::new("exports");
+    let ctx = data.ctx();
+    let exports = data.root.join("cache").join("archives");
+    fs::create_dir_all(&exports).unwrap();
+    fs::write(exports.join("left-over.zip"), b"PK").unwrap();
+
+    let mut output = Vec::new();
+    let input = format!(
+        "{}\n",
+        request(
+            1,
+            "export_target",
+            json!({ "filename": "Jahresarchiv_2025.zip" })
+        )
+    );
+    serve(&ctx, input.as_bytes(), &mut output).unwrap();
+
+    let answer: Value = serde_json::from_slice(&output).unwrap();
+    let target = PathBuf::from(answer["result"].as_str().unwrap());
+    assert_eq!(target.file_name().unwrap(), "Jahresarchiv_2025.zip");
+    assert_eq!(target.parent().unwrap().parent().unwrap(), exports);
+    assert!(
+        !exports.join("left-over.zip").exists(),
+        "left over from an earlier session"
+    );
+}
+
+#[test]
+fn discarding_the_previews_discards_the_exports_too() {
+    let data = Data::new("discard-exports");
+    let ctx = data.ctx();
+    let export = data.root.join("cache/archives/1-1/Jahresarchiv_2025.zip");
+    let preview = data.root.join("cache/pdf-preview/Vorschau-Rechnung-1.pdf");
+    let other = data.root.join("cache/other/keep.txt");
+    for file in [&export, &preview, &other] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"x").unwrap();
+    }
+
+    assert_eq!(
+        dispatch(&ctx, "discard_pdf_previews", json!({})),
+        Ok(Value::Null)
+    );
+
+    assert!(
+        !export.exists(),
+        "the year's documents are not to stay in the cache"
+    );
+    assert!(!preview.exists());
+    assert!(other.exists(), "only previews and exports go");
+}
+
+#[test]
 fn previews_are_removed_when_a_session_starts_and_when_it_ends() {
     let data = Data::new("previews");
     let ctx = data.ctx();

@@ -2,7 +2,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { untrack } from "svelte";
   import { link, push } from "svelte-spa-router";
-  import { openPath, revealItemInDir } from "$lib/device/opener";
+  import { openStoredFile, revealStoredFile } from "$lib/device/download";
   import {
     cancelInvoice,
     createCreditNoteFromInvoice,
@@ -542,14 +542,14 @@
 
   async function revealXrechnung(xmlPath: string) {
     try {
-      await revealItemInDir(xmlPath);
+      await revealStoredFile(xmlPath);
     } catch (e) {
       toast.error("Ordner konnte nicht geöffnet werden", errorMessage(e));
     }
   }
 
   function announcePdfCreated(pdfPath: string, report: ValidationReport | null | undefined) {
-    const openAction = { label: "Öffnen", onClick: () => openPath(pdfPath) };
+    const openAction = { label: "Öffnen", onClick: () => actions.usePdfFile(pdfPath, openStoredFile) };
     if (report && !report.valid) {
       toast.action(`PDF erstellt · ${report.findings.length} KoSIT-Meldungen`, openAction, {
         description: "Versand erst nach Korrektur empfohlen.",
@@ -669,8 +669,8 @@
             generating={actions.generating}
             {revalidating}
             onGenerate={() => requestPdf()}
-            onOpen={() => actions.usePdfFile(lastPdfPath, openPath)}
-            onReveal={() => actions.usePdfFile(lastPdfPath, revealItemInDir)}
+            onOpen={() => actions.usePdfFile(lastPdfPath, openStoredFile)}
+            onReveal={() => actions.usePdfFile(lastPdfPath, revealStoredFile)}
             {onRevalidate}
           />
         {:else if id === "edit"}
