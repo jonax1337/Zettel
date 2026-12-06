@@ -84,6 +84,7 @@ zettel-server pair --data <Datenverzeichnis>
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
 - **Koppeln:** In der Handy-App unter Mehr → Koppeln den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
 - **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen.
+- **Desktop-App (Entwicklerfunktion):** Einstellungen → Gefahrenbereich → Zettel Server. Dort koppelt sie sich mit dem Link aus `pair --role desktop`; verbunden zeigt die Seitenleiste den Server mit seinem Zustand (Verbunden, Nicht erreichbar, Gesperrt, Nicht gekoppelt), und dieselben Einstellungen listen die Geräte des Servers mit Rolle und letztem Zugriff und sperren oder entsperren sie. Das eigene Gerät lässt sich dort nicht sperren; am Server geht es mit `devices --lock`.
 
 Gekoppelte Geräte anzeigen und ein verlorenes Gerät sperren (sein Token gilt dann sofort nicht mehr):
 
@@ -96,6 +97,8 @@ zettel-server devices --data <Datenverzeichnis> --unlock <Kennung>
 `zettel-server admin --data <Datenverzeichnis>` gibt die Adresse der Verwaltungsseite aus. Sie läuft nur auf `127.0.0.1` derselben Maschine und kann dasselbe im Browser: Geräte sehen, sperren, Kopplungscodes erzeugen.
 
 **Fehlversuche:** Falsche Codes oder Tokens sind auf zehn je Adresse in 15 Minuten begrenzt, danach antwortet der Server eine Weile mit 429. Gekoppelte Geräte mit gültigem Token sind davon nicht betroffen.
+
+**Gesperrte Desktop-App:** Die verbundene Desktop-App erreicht ihren Server dann nicht mehr und sagt das mit einem Hinweis über den Seiten (nichts wird gespeichert oder geöffnet). Sie fragt nicht von selbst nach, weil jede Anfrage eines gesperrten Geräts als Fehlversuch zählt; „Erneut prüfen“ fragt einmal. Mit `devices --unlock` geht sie ohne weiteres wieder; mit einem neuen Code kann sie auch neu koppeln. Ist der Server nur nicht erreichbar, versucht die App es alle paar Sekunden von selbst.
 
 ## Wie das Handy den Server erreicht
 
