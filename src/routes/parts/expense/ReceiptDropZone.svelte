@@ -1,8 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { open as openDialog } from "$lib/device/dialog";
-  import { pathsForCore } from "$lib/device/upload";
+  import { pathsForCore, pickFiles, type PickedFile } from "$lib/device/upload";
   import { Button, toast } from "$lib/ui";
   import { FileUp, Loader2 } from "$lib/brand-icons";
   import { RECEIPT_FILE_FILTER, splitDroppedReceipts } from "$lib/expense-documents";
@@ -34,14 +33,14 @@
   let uploading = $state(false);
 
   /** A connected app sends the files to the server first; the parent gets the paths the core can use. */
-  async function deliver(paths: string[]) {
+  async function deliver(files: PickedFile[]) {
     if (uploading) {
       toast.warning("Bitte warte kurz", "Die vorigen Belege werden noch hochgeladen.");
       return;
     }
     uploading = true;
     try {
-      onFiles(await pathsForCore(paths, "document"));
+      onFiles(await pathsForCore(files, "document"));
     } catch (e) {
       toast.error("Beleg konnte nicht hochgeladen werden", errorMessage(e));
     } finally {
@@ -49,22 +48,21 @@
     }
   }
 
-  function handleDrop(paths: string[]) {
-    const { receipts, unsupportedCount } = splitDroppedReceipts(paths);
+  function handleDrop(files: PickedFile[]) {
+    const { receipts, unsupportedCount } = splitDroppedReceipts(files.map((file) => file.path));
     if (unsupportedCount > 0) {
       toast.warning(
         `${unsupportedCount} ${pluralize(unsupportedCount, "Datei", "Dateien")} übersprungen`,
         "Belege sind PDFs, E-Rechnungen als XML oder Bilder (JPG, PNG, HEIC, TIFF, WebP).",
       );
     }
-    if (receipts.length > 0) void deliver(receipts);
+    if (receipts.length > 0) void deliver(files.filter((file) => receipts.includes(file.path)));
   }
 
-  async function pickFiles() {
+  async function chooseFiles() {
     try {
-      const selected = await openDialog({ multiple, directory: false, filters: [RECEIPT_FILE_FILTER] });
-      const paths = typeof selected === "string" ? [selected] : (selected ?? []);
-      if (paths.length > 0) await deliver(paths);
+      const picked = await pickFiles({ multiple, filters: [RECEIPT_FILE_FILTER] });
+      if (picked.length > 0) await deliver(picked);
     } catch (e) {
       toast.error("Datei-Dialog fehlgeschlagen", errorMessage(e));
     }
@@ -87,6 +85,6 @@
       <span class="font-semibold text-foreground">{title}</span>
       {hint}
     </div>
-    <Button type="button" variant="outline" class="ml-auto" onclick={pickFiles}>Datei wählen</Button>
+    <Button type="button" variant="outline" class="ml-auto" onclick={chooseFiles}>Datei wählen</Button>
   {/if}
 </div>

@@ -1,8 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { open as openDialog } from "$lib/device/dialog";
-  import { pathForCore } from "$lib/device/upload";
+  import { pathForCore, pickFile as pickOne, type PickedFile } from "$lib/device/upload";
   import { Button, toast } from "$lib/ui";
   import { Landmark, Loader2 } from "$lib/brand-icons";
   import { listenForFileDrop } from "../entity/file-drop";
@@ -23,10 +22,10 @@
   const busy = $derived(parentBusy ?? (uploading ? "Kontoauszug wird hochgeladen…" : null));
 
   /** A connected app sends the file to the server first. */
-  async function deliver(path: string) {
+  async function deliver(file: PickedFile) {
     uploading = true;
     try {
-      onFile(await pathForCore(path, "statement"));
+      onFile(await pathForCore(file, "statement"));
     } catch (e) {
       toast.error("Kontoauszug konnte nicht hochgeladen werden", errorMessage(e));
     } finally {
@@ -34,27 +33,24 @@
     }
   }
 
-  function handleDrop(paths: string[]) {
+  function handleDrop(files: PickedFile[]) {
     if (busy) {
       toast.warning("Bitte warte kurz", `${busy} Lege die Datei danach ab.`);
       return;
     }
-    const statement = paths.find((p) => EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? ""));
+    const statement = files.find((file) => EXTENSIONS.includes(file.path.split(".").pop()?.toLowerCase() ?? ""));
     if (!statement) {
-      if (paths.length > 0) toast.warning("Nur CAMT.053 (.xml) und MT940 (.sta, .txt) werden unterstützt.");
+      if (files.length > 0) toast.warning("Nur CAMT.053 (.xml) und MT940 (.sta, .txt) werden unterstützt.");
       return;
     }
-    if (paths.length > 1) toast.warning("Nur ein Auszug pro Vorgang", "Weitere Dateien wurden ignoriert.");
+    if (files.length > 1) toast.warning("Nur ein Auszug pro Vorgang", "Weitere Dateien wurden ignoriert.");
     void deliver(statement);
   }
 
   async function pickFile() {
     try {
-      const picked = await openDialog({
-        multiple: false,
-        filters: [{ name: "Kontoauszug (CAMT / MT940)", extensions: EXTENSIONS }],
-      });
-      if (typeof picked === "string") await deliver(picked);
+      const picked = await pickOne({ filters: [{ name: "Kontoauszug (CAMT / MT940)", extensions: EXTENSIONS }] });
+      if (picked) await deliver(picked);
     } catch (e) {
       toast.error("Datei-Dialog fehlgeschlagen", errorMessage(e));
     }

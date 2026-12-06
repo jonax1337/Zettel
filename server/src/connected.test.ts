@@ -5,8 +5,8 @@
  * has no database: whatever the wrappers do not send fails instead of reaching one.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,7 +17,7 @@ import { LOCAL_ONLY_MESSAGE, useCoreTransport, type CoreSend } from "$lib/core/t
 import { writeDatabaseCopy } from "$lib/db/database-copy";
 import { listYears } from "$lib/db/doc-queries";
 import { cancelInvoice, getInvoiceYears } from "$lib/db/invoices";
-import { pathForCore, type UploadPurpose } from "$lib/device/upload";
+import { pathForCore, pickFiles, type PickedFile, type UploadPurpose } from "$lib/device/upload";
 import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import { addToInbox, inboxContains } from "$lib/inbox";
 import { importFilingProtocol } from "$lib/documents";
@@ -29,12 +29,20 @@ import { createCustomer, listCustomers } from "$lib/db/queries";
 import { version } from "../package.json";
 import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
 
-/** What the Rust command `upload_to_server` does, as a request from this process (set up in `beforeAll`). */
-const rust = vi.hoisted(() => ({ upload: null as null | ((args: { path: string; purpose: string }) => Promise<unknown>) }));
+/**
+ * What the Rust commands `pick_files` and `upload_to_server` do, as seen from this process (set up in
+ * `beforeAll`): the dialog returns what the test lets the user choose, each file gets a handle, and a
+ * handle sends its file once; a path is never taken.
+ */
+const rust = vi.hoisted(() => ({
+  chosen: [] as string[],
+  pick: null as null | (() => Promise<unknown>),
+  upload: null as null | ((args: { handle: string; purpose: string }) => Promise<unknown>),
+}));
 vi.mock("$lib/device/commands", () => ({
   device: {
-    call: (command: string, args: { path: string; purpose: string }) =>
-      command === "upload_to_server" ? rust.upload!(args) : Promise.reject(new Error(`Kein Geräte-Befehl im Test: ${command}`)),
+    call: (command: string, args: { handle: string; purpose: string }) =>
+      command === "pick_files" ? rust.pick!() : command === "upload_to_server" ? rust.upload!(args) : Promise.reject(new Error(`Kein Geräte-Befehl im Test: ${command}`)),
   },
 }));
 
@@ -64,7 +72,17 @@ async function startServerProcess(): Promise<{ port: number; token: string }> {
 beforeAll(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "zettel-connected-"));
   const { port, token } = await startServerProcess();
-  rust.upload = async ({ path, purpose }) => {
+  const handles = new Map<string, string>();
+  rust.pick = async () =>
+    rust.chosen.map((path) => {
+      const handle = randomBytes(16).toString("hex");
+      handles.set(handle, path);
+      return { handle, path, name: basename(path) };
+    });
+  rust.upload = async ({ handle, purpose }) => {
+    const path = handles.get(handle);
+    if (!path) throw new Error("Diese Auswahl gibt es nicht mehr; bitte die Datei noch einmal wählen.");
+    handles.delete(handle);
     const query = new URLSearchParams({ purpose, name: basename(path) });
     const res = await fetch(`http://127.0.0.1:${port}/api/desktop/uploads?${query}`, {
       method: "POST",
@@ -187,6 +205,13 @@ const hostReads = () =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { command: string; path: string; size: number; sha256: string });
 
+/** The user chooses a file in the dialog of Rust. */
+async function pick(path: string): Promise<PickedFile> {
+  rust.chosen = [path];
+  const [file] = await pickFiles({});
+  return file;
+}
+
 /** A file on "this computer": outside everything the server holds. */
 function fileOnThisComputer(name: string, content: Buffer): string {
   const dir = join(tempDir, "computer");
@@ -209,7 +234,7 @@ describe("a connected desktop app with files of its own computer", () => {
     useCoreTransport(send);
     const local = fileOnThisComputer(place.file, place.content);
 
-    const corePath = await pathForCore(local, place.purpose);
+    const corePath = await pathForCore(await pick(local), place.purpose);
     const result = await place.run(corePath);
 
     expect(corePath).not.toBe(local);
@@ -229,11 +254,27 @@ describe("a connected desktop app with files of its own computer", () => {
     expect(hostReads()).toHaveLength(before);
   });
 
+  it("sends only what was picked, and a picked file once", async () => {
+    useCoreTransport(send);
+    const local = fileOnThisComputer("Rechnung.pdf", PDF("einmal"));
+    const uploads = () => (existsSync(join(tempDir, "daten", "cache", "uploads")) ? readdirSync(join(tempDir, "daten", "cache", "uploads")).length : 0);
+    const before = uploads();
+
+    const forged: PickedFile = { path: local, handle: "0123456789abcdef0123456789abcdef" };
+    await expect(pathForCore(forged, "document")).rejects.toThrow("Diese Auswahl gibt es nicht mehr");
+    expect(uploads()).toBe(before);
+
+    const file = await pick(local);
+    await pathForCore(file, "document");
+    await expect(pathForCore(file, "document")).rejects.toThrow("Diese Auswahl gibt es nicht mehr");
+    expect(uploads()).toBe(before + 1);
+  });
+
   it("keeps the logo below the documents, where the sidecar reads it for every PDF", async () => {
     useCoreTransport(send);
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
 
-    const corePath = await pathForCore(fileOnThisComputer("firmenlogo.png", png), "logo");
+    const corePath = await pathForCore(await pick(fileOnThisComputer("firmenlogo.png", png)), "logo");
 
     expect(corePath.startsWith(join(documents(), "Logo"))).toBe(true);
     expect(readFileSync(corePath)).toEqual(png);

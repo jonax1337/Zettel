@@ -1,8 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { isConnected } from "$lib/core/transport";
-  import { open } from "$lib/device/dialog";
-  import { pathForCore } from "$lib/device/upload";
+  import { pathForCore, pickFile } from "$lib/device/upload";
   import { Button, Input, Label, toast } from "$lib/ui";
   import { Image, X } from "$lib/brand-icons";
 
@@ -15,11 +14,8 @@
 
   async function pickLogo() {
     try {
-      const picked = await open({
-        multiple: false,
-        filters: [{ name: "Bilder", extensions: ["png", "jpg", "jpeg", "svg"] }],
-      });
-      if (typeof picked !== "string") return;
+      const picked = await pickFile({ filters: [{ name: "Bilder", extensions: ["png", "jpg", "jpeg", "svg"] }] });
+      if (!picked) return;
       uploading = true;
       path = await pathForCore(picked, "logo");
     } catch (e) {
