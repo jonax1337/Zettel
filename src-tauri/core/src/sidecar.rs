@@ -35,6 +35,12 @@ const BUNDLE_DIR: &str = "sidecar";
 pub const SIDECAR_ENV: &str = "ZETTEL_SIDECAR";
 const PYTHON_ENV: &str = "ZETTEL_PYTHON";
 
+/// Where dyld looks for a library that is loaded by name when no path matches.
+const MACOS_LIBRARY_PATH_ENV: &str = "DYLD_FALLBACK_LIBRARY_PATH";
+/// Homebrew's prefix on Apple Silicon and on Intel, then the system's own, which dyld searches by
+/// default and which replacing the variable would otherwise drop.
+const MACOS_LIBRARY_FALLBACK: &str = "/opt/homebrew/lib:/usr/local/lib:/usr/lib";
+
 fn bundled_executable() -> &'static str {
     if cfg!(windows) {
         "zettel-sidecar.exe"
@@ -127,6 +133,11 @@ impl SidecarLaunch {
         let mut cmd = background_command(&self.program);
         if let Some(script) = &self.script {
             cmd.arg(script);
+        }
+        if cfg!(target_os = "macos") {
+            if let Some(path) = macos_library_path(std::env::var_os(MACOS_LIBRARY_PATH_ENV)) {
+                cmd.env(MACOS_LIBRARY_PATH_ENV, path);
+            }
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -232,6 +243,16 @@ impl SidecarLaunch {
             Some(json!({ "path": path, "format": format })),
         )
     }
+}
+
+/// The `DYLD_FALLBACK_LIBRARY_PATH` a sidecar on macOS is started with, or None where the
+/// environment sets one already. WeasyPrint loads Pango, Cairo and gdk-pixbuf by name at run time,
+/// which PyInstaller does not bundle, and dyld does not search Homebrew's folder by itself: from a
+/// launchd job or a Finder-started app (the desktop app uses this launcher too) the load fails with
+/// "cannot load library 'libgobject-2.0-0'".
+fn macos_library_path(current: Option<OsString>) -> Option<&'static str> {
+    let already_set = current.is_some_and(|path| !path.is_empty());
+    (!already_set).then_some(MACOS_LIBRARY_FALLBACK)
 }
 
 fn dev_python(project_root: &Path) -> PathBuf {
@@ -552,6 +573,19 @@ mod tests {
 
         assert!(err.contains("Bundled sidecar not found at"), "{err}");
         assert!(err.contains(bundled_executable()), "{err}");
+    }
+
+    #[test]
+    fn a_sidecar_on_macos_finds_homebrews_libraries_unless_the_environment_says_otherwise() {
+        assert_eq!(
+            macos_library_path(None),
+            Some("/opt/homebrew/lib:/usr/local/lib:/usr/lib")
+        );
+        assert_eq!(
+            macos_library_path(Some(OsString::new())),
+            Some(MACOS_LIBRARY_FALLBACK)
+        );
+        assert_eq!(macos_library_path(Some("/custom/lib".into())), None);
     }
 
     #[test]
