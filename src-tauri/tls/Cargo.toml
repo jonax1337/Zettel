@@ -1,0 +1,19 @@
+[package]
+name = "zettel-tls"
+version = "0.29.0-rc.3"
+description = "TLS of the apps that talk to a Zettel Server: the pairing's pinned certificate, or the public roots"
+authors = ["Jonas Laux"]
+edition = "2021"
+rust-version = "1.77"
+publish = false
+
+# Each app brings its crypto provider: ring on the desktop, aws-lc-rs on the phone.
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+webpki-roots = "1"
+sha2 = "0.10"
+hex = "0.4"
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = "0.14"
