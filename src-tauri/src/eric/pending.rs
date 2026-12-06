@@ -9,6 +9,7 @@
 //! The webview never names a file here: it names a send by its id, and the protocol it is sent
 //! to the server with is the one this module kept for that id.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ const FILING_FILE: &str = "filing.json";
 const PROTOCOL_EXTENSION: &str = "pdf";
 const DEFAULT_PROTOCOL_STEM: &str = "Protokoll";
 /// A send is first written to a folder with this prefix and then renamed, so a folder named by an
-/// id is always complete.
+/// id is always complete. `list` finishes one whose `filing.json` is complete (`adopt`).
 const UNFINISHED_PREFIX: &str = ".";
 const ID_BYTES: usize = 16;
 /// Held in a send's folder while one round records it (`claim`).
@@ -98,7 +99,7 @@ pub fn keep(dir: &Path, sent: &Sent, receipt: &Receipt) -> Result<PendingFiling,
     let unfinished = dir.join(format!("{UNFINISHED_PREFIX}{id}"));
     fs::create_dir_all(&unfinished).map_err(|e| e.to_string())?;
     let written = write_entry(&unfinished, sent, receipt).and_then(|stored| {
-        fs::rename(&unfinished, dir.join(&id)).map_err(|e| e.to_string())?;
+        finish(&unfinished, &dir.join(&id))?;
         Ok(stored)
     });
     let stored = match written {
@@ -166,6 +167,7 @@ pub fn list(dir: &Path) -> Result<Kept, String> {
         Err(e) => return Err(e.to_string()),
     };
     let mut kept = Kept::default();
+    let mut ids = BTreeSet::new();
     for entry in entries {
         let name = match entry {
             Ok(entry) => entry.file_name(),
@@ -174,9 +176,18 @@ pub fn list(dir: &Path) -> Result<Kept, String> {
                 continue;
             }
         };
-        let Some(id) = name.to_str().filter(|name| is_id(name)) else {
+        let Some(name) = name.to_str() else {
             continue;
         };
+        if is_id(name) {
+            ids.insert(name.to_owned());
+        } else if let Some(id) = name.strip_prefix(UNFINISHED_PREFIX).filter(|id| is_id(id)) {
+            if adopt(dir, id) {
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+    for id in &ids {
         match read_entry(dir, id) {
             Ok(Some(stored)) => kept.filings.push(pending(dir, id.to_owned(), stored)),
             // Forgotten, but its folder could not go (a viewer holds the protocol open): try again.
@@ -185,6 +196,26 @@ pub fn list(dir: &Path) -> Result<Kept, String> {
         }
     }
     Ok(kept)
+}
+
+/// Finishes a send whose folder was written but not renamed (`keep` stopped between the two, a
+/// crash): its `filing.json` parses, so everything ELSTER confirmed is in it. A folder whose
+/// `filing.json` is missing or does not parse is still being written, or holds no accepted send.
+fn adopt(dir: &Path, id: &str) -> bool {
+    let unfinished = dir.join(format!("{UNFINISHED_PREFIX}{id}"));
+    let complete = fs::read(unfinished.join(FILING_FILE))
+        .ok()
+        .is_some_and(|json| serde_json::from_slice::<Stored>(&json).is_ok());
+    complete && finish(&unfinished, &dir.join(id)).is_ok()
+}
+
+/// Gives a written send its id as folder name; one that `list` or `keep` finished first is done.
+fn finish(unfinished: &Path, folder: &Path) -> Result<(), String> {
+    match fs::rename(unfinished, folder) {
+        Ok(()) => Ok(()),
+        Err(_) if folder.join(FILING_FILE).is_file() => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn unreadable(folder: &Path, error: String) -> Unreadable {
@@ -562,6 +593,40 @@ mod tests {
             corrupt.join(FILING_FILE).is_file(),
             "an unreadable send stays"
         );
+    }
+
+    #[test]
+    fn a_send_whose_folder_was_written_but_not_renamed_is_listed() {
+        let dir = TempDir::new("eric-pending-adopt");
+        let id = new_id();
+        let unfinished = dir.path().join(format!("{UNFINISHED_PREFIX}{id}"));
+        fs::create_dir_all(&unfinished).unwrap();
+        // What `keep` leaves when it stops after writing and before renaming.
+        write_entry(&unfinished, &sent("x"), &receipt(Some(b"%PDF"))).unwrap();
+
+        let listed = list(dir.path()).unwrap();
+
+        assert_eq!(listed.filings.len(), 1, "{listed:?}");
+        assert_eq!(listed.filings[0].id.as_deref(), Some(id.as_str()));
+        assert_eq!(listed.filings[0].transfer_ticket, TICKET);
+        assert!(!unfinished.exists());
+        assert_eq!(
+            protocol_of(dir.path(), &id).unwrap(),
+            Some(dir.path().join(&id).join("x.pdf"))
+        );
+        // `keep` finishing the same folder after `list` adopted it is done, not failed.
+        assert_eq!(finish(&unfinished, &dir.path().join(&id)), Ok(()));
+    }
+
+    #[test]
+    fn a_folder_still_being_written_is_left_alone() {
+        let dir = TempDir::new("eric-pending-writing");
+        let unfinished = dir.path().join(format!("{UNFINISHED_PREFIX}{}", new_id()));
+        fs::create_dir_all(&unfinished).unwrap();
+        fs::write(unfinished.join(FILING_FILE), r#"{"dataSet":"server:"#).unwrap();
+
+        assert_eq!(list(dir.path()).unwrap(), Kept::default());
+        assert!(unfinished.join(FILING_FILE).is_file());
     }
 
     #[test]
