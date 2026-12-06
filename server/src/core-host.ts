@@ -25,10 +25,16 @@ export const HOST_PATH_ARGS: ReadonlySet<string> = new Set(["archived", "path", 
  */
 export const HOST_STORED_PATH_ARGS: ReadonlySet<string> = new Set(["files"]);
 /**
- * Commands whose output may only go to the cache folder, with the argument that names it: the server's own
+ * Commands whose output may only go to the archives folder (`cache/archives/`), with the argument that names
+ * it: a device cannot replace a PDF preview or the file of another device in the cache, and the server's own
  * files do not move to where a caller points (5.8 gives them an export folder of their own).
  */
-export const HOST_CACHE_ONLY_ARGS: ReadonlyMap<string, string> = new Map([["write_year_archive", "target"]]);
+export const HOST_ARCHIVE_ARGS: ReadonlyMap<string, string> = new Map([["write_year_archive", "target"]]);
+/**
+ * The folder in the cache where `zettel-host` works on a validation (`WORK_ROOT_DIR` in `core/src/validator.rs`):
+ * it holds the invoice XML of a customer for the length of a run and is no place a device may name.
+ */
+export const VALIDATOR_WORK_FOLDER = "zettel-validator";
 /** Path arguments that may be left out: one outside the data set is dropped, not refused. */
 export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
@@ -63,10 +69,11 @@ export const isPathLikeField = (name: string): boolean => {
 };
 
 /** The folders of the server that host paths may lie in. */
-export type HostFolders = { documents: string; uploads: string; cache: string };
-type Root = { given: string; real: string };
+export type HostFolders = { documents: string; uploads: string; cache: string; archives: string };
+/** A folder paths may lie in, without the folders of it listed in `except`. */
+type Root = { given: string; real: string; except?: Root[] };
 
-let connected: { process: HostProcess; own: Root[]; remote: Root[]; cache: Root[] } | null = null;
+let connected: { process: HostProcess; own: Root[]; remote: Root[]; archives: Root[] } | null = null;
 const remoteCall = new AsyncLocalStorage<true>();
 
 /** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
@@ -87,9 +94,9 @@ function realPath(path: string): string {
   return realpathSync.native(path);
 }
 
-function root(path: string): Root {
+function root(path: string, except: string[] = []): Root {
   const given = resolve(path);
-  return { given, real: realPath(given) };
+  return { given, real: realPath(given), except: except.map((folder) => root(folder)) };
 }
 
 /**
@@ -101,8 +108,9 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     connected = null;
     return;
   }
-  const [documents, uploads, cache] = [folders.documents, folders.uploads, folders.cache].map(root);
-  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], cache: [cache] };
+  const [documents, uploads] = [folders.documents, folders.uploads].map((folder) => root(folder));
+  const cache = root(folders.cache, [join(folders.cache, VALIDATOR_WORK_FOLDER)]);
+  connected = { process: next, own: [documents, uploads, cache], remote: [documents, cache], archives: [root(folders.archives)] };
 }
 
 const below = (parent: string, path: string) => {
@@ -135,7 +143,7 @@ function isInside(path: string, roots: Root[]): boolean {
   if (!roots.some((r) => below(r.given, resolved) || below(r.real, resolved))) return false;
   try {
     const real = realPath(resolved);
-    return roots.some((r) => below(r.real, real));
+    return roots.some((r) => below(r.real, real) && !r.except?.some((folder) => below(folder.real, real)));
   } catch {
     return false;
   }
@@ -231,15 +239,15 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
  * lie outside, every argument classified and checked, the document of a sidecar command cleaned.
  * Throws the refusal's message.
  */
-export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[], cache: Root[]): Record<string, unknown> {
+export function checkedArguments(command: string, args: Record<string, unknown>, roots: Root[], archives: Root[]): Record<string, unknown> {
   const payload = checkedPayload(args, roots);
   for (const [name, value] of Object.entries(payload)) {
     const refused = refusedArgument(name, value, roots);
     if (refused) throw new Error(refused);
   }
-  const cacheOnly = HOST_CACHE_ONLY_ARGS.get(command);
-  if (cacheOnly !== undefined && !(typeof payload[cacheOnly] === "string" && isInside(payload[cacheOnly], cache))) {
-    throw new Error(`Der Pfad ${String(payload[cacheOnly])} liegt nicht im Cache-Ordner des Servers, wohin ${command} schreibt.`);
+  const archiveArg = HOST_ARCHIVE_ARGS.get(command);
+  if (archiveArg !== undefined && !(typeof payload[archiveArg] === "string" && isInside(payload[archiveArg], archives))) {
+    throw new Error(`Der Pfad ${String(payload[archiveArg])} liegt nicht im Archiv-Ordner des Servers, wohin ${command} schreibt.`);
   }
   for (const name of HOST_DOCUMENT_ARGS) {
     if (name in payload) payload[name] = checkedDocument(command, payload[name], roots);
@@ -248,14 +256,14 @@ export function checkedArguments(command: string, args: Record<string, unknown>,
 }
 
 /** The roots of a test, as `useHostProcess` builds them. */
-export const rootsOf = (...paths: string[]): Root[] => paths.map(root);
+export const rootsOf = (...paths: string[]): Root[] => paths.map((path) => root(path));
 
 export const host: typeof desktopHost = {
   call(command, ...args) {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
     const roots = remoteCall.getStore() ? connected.remote : connected.own;
     try {
-      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots, connected.cache)) as never;
+      return connected.process.call(command, checkedArguments(command, (args[0] ?? {}) as Record<string, unknown>, roots, connected.archives)) as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

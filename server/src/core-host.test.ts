@@ -10,7 +10,7 @@ import {
   checkedArguments,
   checkedDocument,
   checkedPayload,
-  HOST_CACHE_ONLY_ARGS,
+  HOST_ARCHIVE_ARGS,
   HOST_DOCUMENT_ARGS,
   HOST_NAME_ARGS,
   HOST_PATH_ARGS,
@@ -18,12 +18,14 @@ import {
   HOST_STORED_PATH_ARGS,
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
+  asRemoteCall,
   host,
   isPathLikeField,
   isWin32Ambiguous,
   refusedArgument,
   rootsOf,
   useHostProcess,
+  VALIDATOR_WORK_FOLDER,
 } from "./core-host";
 import type { HostProcess } from "./zettel-host";
 
@@ -163,15 +165,22 @@ describe("host arguments on the server", () => {
     expect(withStoredPaths).toEqual(["write_year_archive"]);
   });
 
-  it("let a command write only into the cache folder where it is listed for that, and each listed one exists", () => {
-    const cache = rootsOf(join(base, "cache"));
-    const archive = (target: string) => () => checkedArguments("write_year_archive", { target, texts: [], files: [] }, rootsOf(documents, join(base, "cache")), cache);
+  it("let a command write only into the archives folder where it is listed for that, and each listed one exists", () => {
+    const archives = rootsOf(join(base, "cache", "archives"));
+    const archive = (target: string) => () => checkedArguments("write_year_archive", { target, texts: [], files: [] }, rootsOf(documents, join(base, "cache")), archives);
 
-    expect(archive(join(base, "cache", "Jahresarchiv.zip"))).not.toThrow();
-    for (const target of [join(documents, "archiv.zip"), join(base, "archiv.zip"), join(base, "cache"), join(base, "cache", "..", "archiv.zip"), "Jahresarchiv.zip"]) {
-      expect(archive(target), target).toThrow(/Cache-Ordner|nicht im Datenbestand/);
-    }
-    for (const [command, name] of HOST_CACHE_ONLY_ARGS) {
+    expect(archive(join(base, "cache", "archives", "Jahresarchiv.zip"))).not.toThrow();
+    const refused = [
+      join(base, "cache", "Jahresarchiv.zip"),
+      join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf"),
+      join(documents, "archiv.zip"),
+      join(base, "archiv.zip"),
+      join(base, "cache", "archives"),
+      join(base, "cache", "archives", "..", "Jahresarchiv.zip"),
+      "Jahresarchiv.zip",
+    ];
+    for (const target of refused) expect(archive(target), target).toThrow(/Archiv-Ordner|nicht im Datenbestand/);
+    for (const [command, name] of HOST_ARCHIVE_ARGS) {
       expect(hostCommands.commands.find((c) => c.name === command)?.args, command).toContain(name);
       expect(HOST_PATH_ARGS.has(name), name).toBe(true);
     }
@@ -328,7 +337,7 @@ describe("host.call on the server", () => {
 
   beforeEach(() => {
     forwarded.mockClear();
-    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache") });
+    useHostProcess({ call: forwarded } as unknown as HostProcess, { documents, uploads: join(base, "uploads"), cache: join(base, "cache"), archives: join(base, "cache", "archives") });
   });
 
   afterEach(() => useHostProcess(null));
@@ -367,18 +376,44 @@ describe("host.call on the server", () => {
       host.call("validate_einvoice_xml", { xmlPath: "Rechnungen/RE-1.xml" }),
       host.call("write_year_archive", { target: join(base, "archiv.zip"), texts: [], files: [] }),
       host.call("write_year_archive", { target: join(documents, "archiv.zip"), texts: [], files: [] }),
-      host.call("write_year_archive", { target: join(base, "cache", "archiv.zip"), texts: [], files: ["Steuer/../../state/devices.json"] }),
+      host.call("write_year_archive", { target: join(base, "cache", "archives", "archiv.zip"), texts: [], files: ["Steuer/../../state/devices.json"] }),
+      host.call("write_year_archive", { target: join(base, "cache", "archiv.zip"), texts: [], files: [] }),
     ];
 
-    for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Cache-Ordner/);
+    for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand|Archiv-Ordner/);
     expect(forwarded).not.toHaveBeenCalled();
 
     await host.call("validate_einvoice_xml", { xmlPath: inside });
     expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside });
   });
 
+  it("keeps the work folder of the validator and everything below it out of reach of a device, but not the rest of the cache", async () => {
+    const work = join(base, "cache", VALIDATOR_WORK_FOLDER);
+    mkdirSync(work, { recursive: true });
+    mkdirSync(join(base, "cache", "pdf-preview"));
+    symlinkSync(work, join(base, "cache", "Abkürzung"), "junction");
+    const refused = [
+      host.call("validate_einvoice_xml", { xmlPath: join(work, "run-0123456789abcdef", "rechnung.xml") }),
+      host.call("validate_einvoice_xml", { xmlPath: join(base, "cache", "Abkürzung", "rechnung.xml") }),
+      asRemoteCall(() => host.call("validate_einvoice_pdf", { pdfPath: join(work, "x.pdf") })),
+    ];
+
+    for (const call of refused) await expect(call).rejects.toThrow(outside);
+    expect(forwarded).not.toHaveBeenCalled();
+
+    const preview = join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf");
+    await host.call("extract_zugferd", { pdfPath: preview });
+    expect(forwarded).toHaveBeenCalledWith("extract_zugferd", { pdfPath: preview });
+  });
+
+  it("names the work folder of the validator as the core does", () => {
+    const core = readFileSync(resolve(import.meta.dirname, "../../src-tauri/core/src/validator.rs"), "utf8");
+
+    expect(core).toContain(`const WORK_ROOT_DIR: &str = "${VALIDATOR_WORK_FOLDER}";`);
+  });
+
   it("sends the stored paths of a Jahresarchiv as they are, relative and foreign absolute ones included", async () => {
-    const archive = { target: join(base, "cache", "Jahresarchiv.zip"), texts: [{ name: "Inhalt.txt", content: "x" }], files: ["Steuer/UStVA/2025/Protokoll.pdf", join(documents, "Rechnungen", "RE-1.pdf"), join(base, "state", "devices.json")] };
+    const archive = { target: join(base, "cache", "archives", "Jahresarchiv.zip"), texts: [{ name: "Inhalt.txt", content: "x" }], files: ["Steuer/UStVA/2025/Protokoll.pdf", join(documents, "Rechnungen", "RE-1.pdf"), join(base, "state", "devices.json")] };
 
     await host.call("write_year_archive", archive);
 
