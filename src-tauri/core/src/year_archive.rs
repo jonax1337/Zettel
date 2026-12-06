@@ -129,12 +129,16 @@ fn write_entries(
 
 /// A generated entry's name: relative, with forward slashes and no `..`.
 fn entry_name(name: &str) -> Result<String, String> {
-    let path = Path::new(name);
-    let normal = path.components().all(|c| matches!(c, Component::Normal(_)));
-    if name.is_empty() || !normal {
+    // Checked as it is written to the ZIP: on Unix a backslash is no separator, so `a\..\b` would
+    // pass as one name and still become `a/../b`.
+    let entry = name.replace('\\', "/");
+    let normal = Path::new(&entry)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)));
+    if entry.is_empty() || !normal {
         return Err(format!("Ungültiger Name im Archiv: {name}"));
     }
-    Ok(name.replace('\\', "/"))
+    Ok(entry)
 }
 
 /// The file's name relative to the root and its resolved path; None when it is
@@ -367,6 +371,26 @@ mod tests {
 
         assert_eq!(summary.written, 1);
         assert_eq!(summary.missing, ["Steuer/EUER/2025/p.pdf"]);
+    }
+
+    #[test]
+    fn a_generated_name_is_checked_as_it_is_written_into_the_zip() {
+        for leaving in [
+            "a\\..\\b",
+            "..\\x.csv",
+            "\\x.csv",
+            "a/..\\b",
+            "../x.csv",
+            "/x.csv",
+            "",
+        ] {
+            assert!(entry_name(leaving).is_err(), "{leaving}");
+        }
+        assert_eq!(
+            entry_name("UStVA\\2025\\a.csv").unwrap(),
+            "UStVA/2025/a.csv"
+        );
+        assert_eq!(entry_name("UStVA/a.csv").unwrap(), "UStVA/a.csv");
     }
 
     #[test]
