@@ -15,6 +15,8 @@ Verwaltungsseite (Geräte, Kopplungscodes):
 
   zettel-server admin --data <Verzeichnis>
 
-zettel-host muss neben zettel-server liegen. Betrieb, Autostart, Heimnetz,
+zettel-host muss neben zettel-server liegen, der Ordner sidecar neben zettel-host
+(er erzeugt die PDFs; unter Linux und macOS braucht er Pango, Cairo und
+gdk-pixbuf des Systems). Betrieb, Autostart, Heimnetz,
 VPN, Reverse Proxy und Backup: docs/server-betrieb.md im Repository
 https://github.com/jonax1337/Zettel

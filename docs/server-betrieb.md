@@ -5,7 +5,7 @@ Der Zettel Server hält den Datenbestand von Zettel auf einem Rechner, den du se
 Stand dieser Fassung (Release 0.30):
 
 - Der Server hat einen Mandanten, keine Sandbox.
-- Er erzeugt keine PDFs und macht keine automatischen Backups. Beides kommt mit dem Umbau der Desktop-App zum Client (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)).
+- Er kann PDFs und E-Rechnungs-XML erzeugen (der Python-Sidecar liegt im Archiv und im Image), aber nichts im Server stößt das von sich aus an: Es geschieht erst, wenn die Desktop-App als Client verbunden ist (Phase 5 in [`server-und-mobile.md`](./server-und-mobile.md)). Automatische Backups macht er nicht; sie kommen mit demselben Umbau.
 - Die Handy-App (Android als APK am Release, iOS über Apple) liest Übersicht, Kunden, Rechnungen, Projekte und Zeiten, erfasst Zeiten und lädt Belege hoch; was sie ohne Verbindung erfasst, sendet sie beim nächsten Kontakt.
 - Der **Begleitbetrieb** auf den Dateien einer vorhandenen Desktop-App ist eine **Vorschau** (unten).
 
@@ -23,8 +23,11 @@ Jedes Release auf GitHub hat neben den Installern der Desktop-App den Server in 
 Das Archiv enthält:
 
 - `zettel-server`: Node.js mit dem Server als eine Datei; ein installiertes Node braucht es nicht.
-- `zettel-host`: Datenbank-Migrationen, Dateien und Zertifikat. Es muss neben `zettel-server` liegen.
+- `zettel-host`: Datenbank-Migrationen, Dateien, Zertifikat und die Befehle, die der Python-Sidecar ausführt (PDF und E-Rechnung erzeugen, PDFs auslesen, Kontoauszüge lesen). Es muss neben `zettel-server` liegen.
+- `sidecar/`: der Python-Sidecar als fertiger Ordner (WeasyPrint, `factur-x`). `zettel-host` sucht ihn neben sich; `--resources <Ordner>` (dann `<Ordner>/sidecar/`) oder die Umgebungsvariable `ZETTEL_SIDECAR` (Pfad der Sidecar-Programmdatei) nennen einen anderen Ort. Der Ordner muss neben `zettel-host` bleiben, wenn du das Archiv verschiebst.
 - `LIESMICH.txt` und die Lizenz.
+
+WeasyPrint im Sidecar lädt beim Erzeugen eines PDFs Pango, Cairo und gdk-pixbuf des Systems. Unter Windows liegen sie im Ordner `sidecar/`. Unter Linux brauchst du `libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 libcairo2 libgdk-pixbuf-2.0-0` und eine Schrift (`fonts-liberation`), unter macOS `brew install pango cairo gdk-pixbuf`. Das Image bringt alles mit. Ein PDF braucht je nach Rechner einige Sekunden, in denen der Server nicht schreibt (die Schreibsperre bleibt für die Dauer des Aufrufs gehalten, siehe Plan 5.1).
 
 Server und Desktop-App müssen aus demselben Release stammen, sobald sie dieselbe Datenbank sehen (Begleitbetrieb). Der Server lehnt ein anderes Schema beim Start ab.
 

@@ -1,7 +1,8 @@
 name: Server
 
 # The Zettel Server as release artifacts (plan 3.7): per system one archive with the server as a single
-# executable and zettel-host, and the container image as a docker-save archive. build.yml calls this
+# executable, zettel-host and the frozen Python sidecar (plan 5.4), and the container image as a
+# docker-save archive. build.yml calls this
 # for tags and puts the files into the draft release; server-image.yml pushes the image only once the
 # release is published. Pull requests that touch the server or zettel-host build them as a check.
 on:
@@ -13,6 +14,7 @@ on:
       - 'server/**'
       - 'src-tauri/core/**'
       - 'src-tauri/host/**'
+      - 'sidecar/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/server.yml'
 
@@ -33,9 +35,46 @@ jobs:
           - os: ubuntu-22.04
             platform: linux-x86_64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+
+      # What WeasyPrint loads at run time; the same packages as in build.yml. The bundle needs them
+      # on the machine that runs it (Windows ships its GTK libraries inside the sidecar folder).
+      - name: Install Linux WeasyPrint deps
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libffi-dev pkg-config
+
+      - name: Install macOS WeasyPrint deps
+        if: startsWith(matrix.os, 'macos')
+        run: brew install pango gdk-pixbuf libffi cairo
+
+      - name: Install GTK3 runtime (Windows)
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $url = "https://github.com/tschoonj/GTK-for-Windows-Runtime-Environment-Installer/releases/download/2022-01-04/gtk3-runtime-3.24.31-2022-01-04-ts-win64.exe"
+          $exe = "$env:RUNNER_TEMP\gtk-runtime.exe"
+          # A per-attempt timeout and retries: a bare Invoke-WebRequest can stall forever (see build.yml).
+          $ok = $false
+          for ($i = 1; $i -le 4; $i++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
+              if ((Test-Path $exe) -and (Get-Item $exe).Length -gt 1MB) { $ok = $true; break }
+            } catch { Write-Host "GTK download attempt $i failed: $_" }
+            Start-Sleep -Seconds 10
+          }
+          if (-not $ok) { throw "GTK runtime download failed after 4 attempts" }
+          $p = Start-Process -FilePath $exe -ArgumentList "/S" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "GTK installer timed out" }
+          echo "C:\Program Files\GTK3-Runtime Win64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
 
       - uses: pnpm/action-setup@v6
         with:
@@ -59,13 +98,22 @@ jobs:
         working-directory: src-tauri
         run: cargo build -p zettel-host --release --locked
 
+      # The same pin and build as the installer's (build.yml).
+      - name: Build sidecar (PyInstaller)
+        working-directory: sidecar
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.22.3
+          python build.py
+
       - name: Package
         shell: bash
         run: |
           ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
-          node server/scripts/package.mjs --zettel-host "src-tauri/target/release/zettel-host$ext" --out "$RUNNER_TEMP/server"
+          node server/scripts/package.mjs --zettel-host "src-tauri/target/release/zettel-host$ext" --sidecar sidecar/dist/zettel-sidecar --out "$RUNNER_TEMP/server"
 
-      # The unpacked archive, as a user gets it, with no Node on the PATH.
+      # The unpacked archive, as a user gets it, with no Node on the PATH; it also creates an invoice
+      # with the sidecar in the archive (server/scripts/smoke-invoice.mjs).
       - name: Smoke test
         shell: bash
         run: |
@@ -111,7 +159,8 @@ jobs:
           docker build -f server/Dockerfile -t "zettel-server:$version" archive/zettel-server-*-linux-x86_64
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # Starts, answers over TLS without a token, pairs through docker exec and stops on SIGTERM.
+      # Starts, answers over TLS without a token, pairs through docker exec, creates an invoice with
+      # the sidecar in the image (a PDF/A-3 with its XML, read back) and stops on SIGTERM.
       - name: Smoke test
         env:
           VERSION: ${{ steps.build.outputs.version }}
@@ -124,6 +173,9 @@ jobs:
           docker logs zettel-smoke
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18420/api/v1/overview)" = 401
           docker exec zettel-smoke zettel-server pair --data /data | grep -E "Code {11}[A-Z0-9]{4,}"
+          node server/scripts/smoke-invoice.mjs request /data/documents/Rechnungen/RE-SMOKE.pdf \
+            | docker exec -i zettel-smoke zettel-host serve --data /data \
+            | node server/scripts/smoke-invoice.mjs verify
           docker stop -t 10 zettel-smoke
           test "$(docker inspect -f '{{.State.ExitCode}}' zettel-smoke)" = 0
 
