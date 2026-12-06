@@ -185,7 +185,7 @@ Die Betriebsart „Verbunden“ wird erst freigegeben, wenn 5a bis 5e stehen; ei
 - Handy: PDF teilen, Zahlung vermerken, Fahrten und Pauschalen, mehrseitige Belege, Beleg fertig erfassen mit Texterkennung des Handys.
 - Server: Dienst-Installation und eigener Updater, mehrere Mandanten, Sandbox, Prüfung auf `updated_at`, CLI als API-Client.
 
-**Zuordnung zu Versionen:** 0.30 trägt Phase 0 bis 4 (Server als Vorschau, Handy-App v1), 0.31 Phase 5. Phase 1 und 2 können früher in einem eigenen Release landen, weil sie nichts Sichtbares ändern.
+**Zuordnung zu Versionen:** 0.30 trägt Phase 0 bis 4 (Server als Vorschau, Handy-App v1). Phase 5 entsteht ebenfalls auf `release/v0.30` (entschieden am 2026-12-06; vorher war ein eigener Zweig für 0.31 vorgesehen). Bis 5.13 bleibt „Verbunden“ hinter dem Entwicklerschalter, Zwischenstände ändern für Nutzer also nichts. Phase 1 und 2 können früher in einem eigenen Release landen, weil sie nichts Sichtbares ändern.
 
 **Doku, die mitzieht:** `PRIVACY.md`, `SECURITY.md` (Bedrohungsmodell: Netzwerkdienst, Kopplung, Token, öffentlicher Betrieb), `README.md`, `COMPLIANCE.md`, `docs/verfahrensdokumentation.md` (Systembeschreibung, Server als Speicherort, mobiles Erfassen als Eingangsweg), `cli/README.md`, eine neue Betriebsanleitung für den Server. Mit Phase 3 für den Server, mit Phase 5 für die verbundene Desktop-App.
 
@@ -361,7 +361,28 @@ Reihenfolge 1.1, 1.2, 1.3, dann 1.4, dann 1.5 und 1.6. Phase 1 braucht nur S1 un
 
 ### Phase 5: Desktop-App als Client
 
-Die Schnitte stehen unter „Phasen im Überblick“ und werden nach Phase 3 in Pakete zerlegt, mit dem, was Server und Handy-App bis dahin gelehrt haben. Fest steht die Reihenfolge 5a, 5c, 5b, 5d, 5e und dass „Verbunden“ bis zum Schluss hinter einem Entwicklerschalter bleibt.
+Die Schnitte stehen unter „Phasen im Überblick“. Fest steht die Reihenfolge 5a, 5c, 5b, 5d, 5e und dass „Verbunden“ bis zum Schluss hinter einem Entwicklerschalter bleibt. Die Zerlegung in Pakete unten ist vom 2026-12-06, nach Phase 4. Sie stützt sich auf den Stand des Codes:
+- `core/manifest.ts` listet die Kern-Module, `core/exports.ts` teilt ihre Exporte ein, `core/codec.ts` kodiert, und `testing/transport.ts` leitet in den Tests jeden Aufruf schon durch die Kodierung.
+- Von den Host-Befehlen bietet `zettel-host` die für Pfade, Eingang, Dateien und Wechselkurs an. 21 stehen in `PENDING` (`src-tauri/host/src/commands.rs`) mit Verweis auf 5c: Sidecar, Validator, Jahresarchiv, Backup.
+- 17 der 35 Host-Befehle nehmen einen Pfad (`HOST_COMMAND_ARGS` in `src/lib/host.ts`). Verbunden darf das nur ein Pfad sein, den der Server selbst vergeben hat.
+
+Jedes Paket prüft zu Beginn am Code, ob sein Zuschnitt noch stimmt.
+
+| Nr. | Inhalt | Fertig, wenn |
+|---|---|---|
+| 5.1 | **5a: Kern-Aufruf im Server.** Eine Route für die Rolle „Desktop“ nimmt Modul, Export und Argumente (kodiert wie `core/codec.ts`) und ruft den Kern über `createCallQueue` auf, wie die Mobile-API. Die Aufruftabelle kommt aus `CORE_MODULES` und der Einteilung in `core/exports.ts`: nur gesendete Exporte, keine synchronen. Fehler kommen als Text zurück. | HTTP-Tests gegen echtes SQLite: Die Handy-Rolle wird abgewiesen; ein unbekanntes Modul, ein unbekannter Export und ein synchroner Export werden abgelehnt; `Date`, `BigInt` und `Map` kommen unverändert zurück; der deutsche Fehlertext des Kerns kommt an. Ein Test hält die Tabelle mit `CORE_MODULES` vollständig. |
+| 5.2 | **5a: Transport in der Desktop-App.** Erzeugte Hüllen leiten jeden Import eines Kern-Moduls von außerhalb des Kerns um (wie `testing/transport.ts` in den Tests). Lokal rufen sie direkt, verbunden schicken sie über Rust an den Server. Rust prüft dabei den gepinnten Fingerabdruck wie die Handy-App und hält das Token im Schlüsselspeicher des Betriebssystems; der Webview sieht es nie. Aufrufe aus einem Takt gehen gebündelt in einer Anfrage. | Die Vitest-Suite läuft im Projekt „transport“ gegen einen echten Serverprozess grün. Übersicht und Rechnungsliste sind lokal und verbunden gemessen, die Zahlen stehen im PR. |
+| 5.3 | **5a: Entwicklerschalter.** Hinter einem Schalter im Gefahrenbereich: Koppeln der Desktop-App mit der Rolle „Desktop“ (Link aus `zettel-server pair --role desktop`) und Betriebsart lokal oder verbunden, wirksam nach Neustart. | Ohne Schalter ist die App unverändert (bestehende Suite). Mit Schalter startet sie verbunden und zeigt auf allen Seiten ohne Dateizugriff die Daten des Servers. |
+| 5.4 | **5c: Sidecar über `zettel-host`.** Start und Aufruf des Sidecars (`sidecar.rs`) ziehen nach `zettel-core`. Die elf Sidecar-Befehle aus `PENDING` laufen im Server. Archive und Image des Servers bündeln den Sidecar. | Eine Rechnung über `zettel-host serve` hat dieselbe XML wie aus der App, und das PDF besteht die PDF/A-Prüfung. Der Rauchtest von Archiv und Image erzeugt eine Rechnung. |
+| 5.5 | **5c: Validator und Jahresarchiv.** KoSIT-Validator und JRE im Server-Bündel; `validator_status`, `validate_einvoice_*` und `write_year_archive` über `zettel-host`. | Der Rauchtest prüft eine XRechnung. Das Jahresarchiv eines Testjahres enthält dieselben Dateien wie lokal. |
+| 5.6 | **5c: Backup und Restore.** `backup.rs` zieht nach `zettel-core`. Der Server macht Auto-Backups im Datenverzeichnis, ein Restore läuft als Server-Befehl und öffnet die Datenbank danach neu. | Ein Backup der App lässt sich auf dem Server zurückspielen und umgekehrt. Der Restore ist auf HTTP-Ebene getestet, das Auto-Backup mit eingespeister Uhr. |
+| 5.7 | **5b: Hochladen statt Pfad.** Verbunden schickt jede Stelle den Inhalt statt eines Pfads: Ausgaben-PDF, Belege an Vorgängen, Kontoauszüge, Abgabeprotokolle, Logo, Eingang hinzufügen, Belege auslesen. | Ein Test über `HOST_COMMAND_ARGS` stellt sicher, dass kein Host-Befehl mehr einen Pfad des Rechners nimmt. Jede Importstelle ist verbunden getestet. |
+| 5.8 | **5b: Herunterladen statt Pfad.** PDF ansehen, mailen, Versionen, Exporte (DATEV, Betriebsprüfung, CSV), Jahresarchiv und „E-Rechnung prüfen“: Der Server liefert den Inhalt, die Desktop-App legt ihn in ihren Cache-Ordner und öffnet ihn oder hängt ihn an. | Verbunden öffnet jede Stelle die Datei vom Server. Die No-Write-Garantie der PDF-Vorschau bleibt, `pdf-preview.test.ts` läuft auch verbunden. |
+| 5.9 | **5d: Verbinden und Zustand.** Koppeln aus den Einstellungen, Verbindungszustand in der Seitenleiste, Geräteverwaltung (Liste, Sperren) für die Rolle „Desktop“. Ohne Verbindung sperrt die App Schreibaktionen mit Hinweis statt halb zu arbeiten. Mandanten und Sandbox sind verbunden ausgeblendet. | Tests: Ohne Verbindung schreibt keine Aktion, und der Hinweis nennt den Grund. Ein gesperrtes Gerät landet wieder beim Koppeln. |
+| 5.10 | **5d: Ereignisstrom.** Der Server meldet Änderungen anderer Geräte, die App lädt die betroffenen Daten neu (Überfällig-Zähler, Eingang, offene Listen). | Ein Beleg vom Handy erscheint ohne Seitenwechsel als „zu erfassen“, und der Überfällig-Zähler folgt einer Zahlung von einem zweiten Rechner. |
+| 5.11 | **5d: Umzug.** Von lokal zum Server (Datenbank und Dokumente) und zurück, jeweils mit Prüfung von Schema und Siegeln. | Umzug in beide Richtungen im Test, die Integritätsprüfung danach ohne Befund. |
+| 5.12 | **5e: Geräteteil verbunden.** Die Texterkennung des Rechners bekommt die Datei vom Server. ERiC sendet mit Daten vom Server, und Abgabevermerk und Protokoll gehen zum Server. | Beide Wege sind verbunden getestet, ERiC gegen das Testfinanzamt. |
+| 5.13 | **5e: Freigabe „Verbunden“.** Der Entwicklerschalter fällt. Die Doku zieht mit (`PRIVACY.md`, `SECURITY.md`, `README.md`, `COMPLIANCE.md`, Verfahrensdokumentation, `cli/README.md`). Prüfung unter Windows und macOS. | Die Desktop-App läuft verbunden auf beiden Systemen mit allen Seiten; die Doku beschreibt beide Betriebsarten. |
 
 ## Risiken
 
@@ -374,7 +395,7 @@ Die Schnitte stehen unter „Phasen im Überblick“ und werden nach Phase 3 in 
 | Seiten laden verbunden spürbar langsamer | Bündeln, einzelne Sammel-Funktionen im Kern | 5a, Messung an Übersicht und Rechnungsliste |
 | Apple lehnt eine App ab, die einen eigenen Server braucht | Demo-Modus nachschärfen | 4.6, erste TestFlight-Prüfung |
 | Zwei Schreiber im Begleitbetrieb | Wartezeiten bis einige Sekunden; unter Dauerlast eines Prozesses „database is locked“ beim anderen (SQLite teilt die Sperre nicht gerecht zu). Der Server zieht in v1 keine Nummern | S1, Regel in 3.6 |
-| Umfang von Phase 5 | „Verbunden“ rutscht hinter 0.31 | Zerlegung nach Phase 3 |
+| Umfang von Phase 5 | „Verbunden“ ist nicht fertig, wenn 0.30 erscheinen soll | Zerlegung in 5.1 bis 5.13; bis 5.13 bleibt alles hinter dem Entwicklerschalter |
 
 ## Spike-Ergebnisse
 
