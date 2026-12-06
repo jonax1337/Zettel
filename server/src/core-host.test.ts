@@ -209,6 +209,24 @@ describe("the document a sidecar command renders", () => {
     }
   });
 
+  it("is refused with a path-like field in any spelling", () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+
+    for (const name of ["logoURL", "logo_URL", "LOGO_PATH", "logo-path", "logopath", "logoPathname", "attachmentFileName", "Source-Dir"]) {
+      expect(() => checkedDocument("generate_invoice", { ...documentOf(output), customer: { [name]: "file:///etc/passwd" } }, roots), name).toThrow(/Unbekanntes Pfadfeld/);
+    }
+    expect(() => checkedDocument("generate_invoice", { ...documentOf(output), customer: { profile: "en16931", zugferdProfile: "basic" } }, roots)).not.toThrow();
+  });
+
+  it("is refused where the company is not an object, which the sidecar would copy into a dict with a logo of its own", () => {
+    const output = join(documents, "Rechnungen", "RE-1.pdf");
+    const outsideLogo = join(base, "state", "devices.json");
+
+    for (const company of [[["logoPath", outsideLogo]], [{ logoPath: outsideLogo }], "logoPath", null, 7]) {
+      expect(() => checkedDocument("generate_invoice", { invoice: {}, company, outputPath: output }, roots), JSON.stringify(company)).toThrow(/Firmendaten.*müssen ein Objekt sein/);
+    }
+  });
+
   it("is refused when it is no object, or when the command takes no document", () => {
     for (const document of [null, "x", [1], undefined]) {
       expect(() => checkedDocument("generate_invoice", document, roots)).toThrow(/müssen ein Objekt sein/);
@@ -247,6 +265,20 @@ describe("the document a sidecar command renders", () => {
     // fields of the document; logoDataUri the sidecar sets itself (a caller's is refused as unknown).
     // A new name here needs a decision in core-host.ts first.
     expect([...keys].sort()).toEqual(["logoDataUri", "logoPath", "outputPath", "path", "pdfPath", "xmlPath"]);
+  });
+});
+
+describe("isPathLikeField", () => {
+  it("takes a name that ends in a path word, whatever its case or separator", () => {
+    for (const name of ["path", "logoPath", "xml_file", "LOGO_PATH", "logo-path", "logopath", "logoURL", "logo_URL", "logoPathname", "pathName", "fileName", "sourceDir", "outputDirectory", "folder", "logoHref", "imgSrc", "logoDataUri"]) {
+      expect(isPathLikeField(name), name).toBe(true);
+    }
+  });
+
+  it("leaves a name alone that only ends like one", () => {
+    for (const name of ["profile", "zugferdProfile", "ZUGFERD_PROFILE", "number", "companyName", "iban"]) {
+      expect(isPathLikeField(name), name).toBe(false);
+    }
   });
 });
 

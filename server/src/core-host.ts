@@ -35,10 +35,19 @@ export const HOST_READING_DOCUMENT_COMMANDS: ReadonlySet<string> = new Set(["gen
 /** The fields of a document that name a file; any other field whose name ends in a path-like word is refused. */
 const DOCUMENT_OUTPUT_PATH = "outputPath";
 const DOCUMENT_LOGO_PATH = "company.logoPath";
-const PATH_LIKE_WORDS: ReadonlySet<string> = new Set(["path", "file", "filename", "dir", "directory", "folder", "uri", "url", "href", "src"]);
+const PATH_LIKE_ENDINGS = ["path", "pathname", "file", "filename", "dir", "directory", "folder", "uri", "url", "href", "src"];
+/** Words that end like a path word and are none: a field named after them is no path. */
+const NOT_PATH_LIKE_ENDINGS = ["profile"];
 
-/** Whether the last word of a field name (`logoPath`, `xml_file`; not `profile`) says path, file, folder or address. */
-export const isPathLikeField = (name: string): boolean => PATH_LIKE_WORDS.has(name.split(/(?=[A-Z])|_/).pop()!.toLowerCase());
+/**
+ * Whether a field name ends in a word that says path, file, folder or address, in any spelling a
+ * reader of the document might accept: `logoPath`, `LOGO_PATH`, `logo-path`, `logopath`, `logoURL`,
+ * `xml_file`, `logoPathname`; not `profile`.
+ */
+export const isPathLikeField = (name: string): boolean => {
+  const lower = name.toLowerCase();
+  return !NOT_PATH_LIKE_ENDINGS.some((ending) => lower.endsWith(ending)) && PATH_LIKE_ENDINGS.some((ending) => lower.endsWith(ending));
+};
 
 /** The folders of the server that host paths may lie in. */
 export type HostFolders = { documents: string; uploads: string; cache: string };
@@ -164,6 +173,8 @@ function pathLikeFields(value: unknown, parent = ""): string[] {
  *   command that writes nowhere of the caller's choosing it is left out;
  * - a logo outside the data set is left out, as the sidecar leaves out a logo it cannot read: the
  *   PDF comes without it (the path stored in the settings may be a path of another machine);
+ * - `company` must be an object: the sidecar copies it into a dict, and a list of pairs would carry a
+ *   `logoPath` that this check never saw;
  * - any other field named like a path is refused, so a field the sidecar learns to read later does
  *   not pass unchecked (`core-host.test.ts` reads the sidecar's sources for such names).
  */
@@ -183,6 +194,7 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
     throw new Error(`${command} ist kein Befehl mit Dokument-Nutzdaten.`);
   }
   const { company } = rest;
+  if ("company" in rest && !isRecord(company)) throw new Error(`Die Firmendaten in den Nutzdaten von ${command} müssen ein Objekt sein.`);
   if (isRecord(company)) {
     const logo = company.logoPath;
     rest.company = { ...company, logoPath: typeof logo === "string" && isInside(logo, roots) ? logo : null };
