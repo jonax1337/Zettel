@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# ML Kit, which the barcode scanner plugin reads QR codes with, finds its parts by reflection; minified,
+# the scanner crashed as soon as the camera delivered its first frame.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_** { *; }

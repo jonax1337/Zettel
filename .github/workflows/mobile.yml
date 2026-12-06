@@ -126,6 +126,15 @@ jobs:
         working-directory: mobile
         run: pnpm tauri ios init --ci
 
+      # The Xcode project's asset catalog comes from the template; Zettel's icons replace it (opaque, as the
+      # App Store requires).
+      - name: App icons
+        run: |
+          set -euo pipefail
+          icons=mobile/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
+          test -d "$icons"
+          cp mobile/src-tauri/icons/ios/*.png "$icons/"
+
       # A simulator build needs no signing. The Xcode project's build phase asks the running Tauri CLI
       # for its options, so the build goes through `tauri ios build`, not xcodebuild alone.
       - name: Build for the simulator
