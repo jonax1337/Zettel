@@ -141,7 +141,7 @@ Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Rei
 - Kein SMTP; Versand nur per Übergabe an das Mail-Programm (`mail.rs`).
 - Die DTD des Beschreibungsstandards (`gdpdu-01-09-2004.dtd`) nie committen oder in den Export legen.
 - Inhalt einer geshippten Migration niemals nachträglich ändern.
-- Keine Ressourcen des Servers in `tauri.conf.json` oder `tauri.windows.conf.json` (Tauri liest die zweite auch im Dev-Build, derselbe `rerun-if-changed`-Absturz wie bei `sidecar/dist`): nur das Overlay `tauri.bundle-windows.conf.json`. Im Installer keine `zettel-server.exe` mit Konsole (ein Fenster bei jedem Start der Aufgabe) und keinen Server-Start durch die Hooks außer über `start --setup-file`.
+- Keine Ressourcen des Servers in `tauri.conf.json` oder `tauri.windows.conf.json` (Tauri liest die zweite auch im Dev-Build, derselbe `rerun-if-changed`-Absturz wie bei `sidecar/dist`): nur das Overlay `tauri.bundle-windows.conf.json`. Im Installer keine `zettel-server.exe` mit Konsole (ein Fenster bei jedem Start der Aufgabe) und keinen Server-Start durch die Hooks außer über `start --setup-file`. Der Server kommt nur mit dem NSIS-Installer, nie in die MSI: `build.yml` baut beide in getrennten `tauri build`-Läufen (`--bundles nsis` mit dem Overlay, `--bundles msi` ohne).
 - Niemals ein neues `WebviewWindow` für Formulare öffnen.
 
 ## Further reading

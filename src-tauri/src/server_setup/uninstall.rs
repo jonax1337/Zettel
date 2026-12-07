@@ -48,8 +48,9 @@ pub fn remove_server(
     flow::remove(&place(app_data_dir, app_folder, system), run_elevated).map(|_| ())
 }
 
-/// The switch of the app: the exit code. The error goes to the error output, which no one sees when the hook runs it,
-/// but a terminal does.
+/// The switch of the app: the exit code, which is all the hook reads. The error goes to the error output; the app is a
+/// program without a console (`windows_subsystem = "windows"`), so that output goes nowhere unless the caller redirects
+/// it (`zettel.exe --remove-server 2> fehler.txt`), a terminal does not show it either.
 pub fn run(identifier: &str) -> i32 {
     let run = || -> Result<(), String> {
         let app_data_dir = zettel_core::paths::app_data_dir_of(identifier)
