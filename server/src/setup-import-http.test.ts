@@ -1,0 +1,354 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer, type ServerOptions } from "./server";
+import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "./setup-import";
+import { apiClient } from "./testing/api-client";
+import { fakeZettelHost } from "./testing/fake-host";
+import { setupClient } from "./testing/setup-client";
+import { migrateDatabase } from "./zettel-host";
+
+/** The backup upload of the setup page (plan 6.3) with the stand-in for zettel-host; the real one is in setup-import-real-host.test.ts. */
+
+const T0 = Date.UTC(2026, 11, 7, 12);
+const ZIP_MAGIC = Buffer.from("PK\x03\x04", "latin1");
+const FIRST_NAME = "import-2026-12-07_12-00-00.zip";
+/** What the volume has free, for the server under test; the tests that look at the space set it. */
+let freeBytes = Number.MAX_SAFE_INTEGER;
+
+let root: string;
+let dataDir: string;
+let server: RunningServer;
+let logged: string[];
+
+const folder = () => join(dataDir, "documents", "Backups");
+const filesInFolder = () => (existsSync(folder()) ? readdirSync(folder()).sort() : []);
+const client = setupClient(() => server, () => logged);
+const { admin, pairDevice } = apiClient(() => server, () => join(dataDir, "state"));
+
+const start = (options: Partial<ServerOptions> = {}) =>
+  startServer({
+    dataDir,
+    port: 0,
+    adminPort: 0,
+    transport: { kind: "proxy" },
+    publicUrl: "https://zettel.example.test",
+    zettelHost: fakeZettelHost(),
+    log: (line) => logged.push(line),
+    now: () => T0,
+    freeBytes: async () => freeBytes,
+    ...options,
+  });
+
+async function until(condition: () => boolean): Promise<void> {
+  for (let waited = 0; !condition(); waited += 20) {
+    if (waited > 5000) throw new Error("Die Bedingung trat nicht ein.");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** An empty database at the current schema, made once: migrating takes the stand-in a process of its own. */
+let migrated: Promise<Buffer> | undefined;
+function migratedDatabase(): Promise<Buffer> {
+  migrated ??= (async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "zettel-setup-import-template-"));
+    try {
+      await migrateDatabase(fakeZettelHost(), join(scratch, "zettel.db"));
+      return readFileSync(join(scratch, "zettel.db"));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  })();
+  return migrated;
+}
+
+/** A backup in the form the stand-in reads: a database with one customer, behind the signature of a ZIP file. */
+async function backupWith(customer: string, prefix: Buffer = ZIP_MAGIC): Promise<Buffer> {
+  const path = join(root, `backup-${customer}.db`);
+  writeFileSync(path, await migratedDatabase());
+  const db = new DatabaseSync(path);
+  db.prepare("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', ?)").run(customer);
+  db.close();
+  return Buffer.concat([prefix, readFileSync(path)]);
+}
+
+const customerNames = () => {
+  const db = new DatabaseSync(join(dataDir, "zettel.db"), { readOnly: true });
+  try {
+    return (db.prepare("SELECT name FROM customers ORDER BY id").all() as { name: string }[]).map((c) => c.name);
+  } finally {
+    db.close();
+  }
+};
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "zettel-setup-import-"));
+  dataDir = join(root, "daten");
+  logged = [];
+  freeBytes = Number.MAX_SAFE_INTEGER;
+  server = await start();
+  await client.openSession();
+});
+
+afterEach(async () => {
+  await server.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("the upload", () => {
+  it("stores the file as import-<time>.zip and says its name and size, with no .part left", async () => {
+    const body = Buffer.concat([ZIP_MAGIC, Buffer.from("ein Backup")]);
+
+    expect(await client.upload(body)).toMatchObject({ status: 201, body: { name: FIRST_NAME, size: body.length } });
+
+    expect(filesInFolder()).toEqual([FIRST_NAME]);
+    expect(readFileSync(join(folder(), FIRST_NAME))).toEqual(body);
+  });
+
+  it("takes an encrypted backup by its signature", async () => {
+    expect((await client.upload(Buffer.from("ZETTEL-ENC-1 und der Rest"))).status).toBe(201);
+  });
+
+  it("is replaced by the next upload, which gives the first one's room back", async () => {
+    await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("erstes")]));
+    const second = Buffer.concat([ZIP_MAGIC, Buffer.from("zweites")]);
+
+    expect((await client.upload(second)).body.name).toBe(FIRST_NAME);
+
+    expect(filesInFolder()).toEqual([FIRST_NAME]);
+    expect(readFileSync(join(folder(), FIRST_NAME))).toEqual(second);
+  });
+
+  it("is a file of the Backup folder like any other, listed as an import", async () => {
+    await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("x")]));
+
+    expect((await admin("GET", "/api/backups")).body.backups).toMatchObject([{ name: FIRST_NAME, kind: "import" }]);
+  });
+
+  it("takes a file of exactly the limit through the size check, and refuses one byte more", async () => {
+    // No free space, so that the answer comes before any byte: 507 says the size check was passed.
+    freeBytes = 0;
+
+    for (const [size, status] of [
+      [MAX_BACKUP_UPLOAD_BYTES, 507],
+      [MAX_BACKUP_UPLOAD_BYTES + 1, 413],
+    ] as const) {
+      const upload = client.beginUpload({ "content-length": String(size) });
+      expect((await upload.answer).status, String(size)).toBe(status);
+      upload.req.destroy();
+    }
+    expect(filesInFolder()).toEqual([]);
+  });
+});
+
+describe("a refusal from the headers", () => {
+  /** Sends the headers only and takes the answer: a server that read the body first would wait for it for good. */
+  async function refusedUnread(headers: Record<string, string>) {
+    const upload = client.beginUpload(headers);
+    const answer = await upload.answer;
+    upload.req.destroy();
+    return answer;
+  }
+
+  it("is 413 for a file over 8 GB, with the connection closed and no byte read", async () => {
+    const answer = await refusedUnread({ "content-length": String(MAX_BACKUP_UPLOAD_BYTES + 1) });
+
+    expect(answer).toMatchObject({ status: 413, body: { error: { code: "PAYLOAD_TOO_LARGE" } } });
+    expect(answer.headers.connection).toBe("close");
+    expect(filesInFolder()).toEqual([]);
+  });
+
+  it("is 411 for a body of no announced size", async () => {
+    const answer = await refusedUnread({ "transfer-encoding": "chunked" });
+
+    expect(answer).toMatchObject({ status: 411, body: { error: { code: "LENGTH_REQUIRED" } } });
+    expect(filesInFolder()).toEqual([]);
+  });
+
+  it("is 400 for an empty file", async () => {
+    expect((await refusedUnread({ "content-length": "0" })).status).toBe(400);
+  });
+
+  describe("for lack of space", () => {
+    const SIZE = 100;
+
+    it("is 507 when less than twice the size plus 1 GB is free, with no byte read", async () => {
+      freeBytes = requiredFreeBytes(SIZE) - 1;
+
+      const answer = await refusedUnread({ "content-length": String(SIZE) });
+
+      expect(answer).toMatchObject({ status: 507, body: { error: { code: "INSUFFICIENT_STORAGE" } } });
+      expect(answer.headers.connection).toBe("close");
+      expect(filesInFolder()).toEqual([]);
+    });
+
+    it("takes the upload when exactly that much is free", async () => {
+      freeBytes = 2 * SIZE + FREE_SPACE_RESERVE_BYTES;
+
+      expect((await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.alloc(SIZE - ZIP_MAGIC.length)]))).status).toBe(201);
+    });
+
+    it("deletes the upload that waited before it looks at the space, whose room that gives back", async () => {
+      await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("wartet")]));
+      freeBytes = 0;
+
+      expect((await refusedUnread({ "content-length": String(SIZE) })).status).toBe(507);
+      expect(filesInFolder()).toEqual([]);
+    });
+  });
+
+  it("is 409 once a phone is paired, for the upload and the restore, and writes nothing", async () => {
+    await pairDevice("phone");
+
+    const upload = await refusedUnread({ "content-length": "10" });
+    const restore = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect(upload).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED" } } });
+    expect(restore).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED" } } });
+    expect(filesInFolder()).toEqual([]);
+  });
+
+  it("tells the page that the import is locked and what it may send", async () => {
+    expect((await client.call("GET", "/api/setup")).body).toMatchObject({ setupLink: { import: true }, backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES });
+    await pairDevice("phone");
+
+    expect((await client.call("GET", "/api/setup")).body).toMatchObject({ setupLink: { import: false } });
+  });
+});
+
+describe("a file that is no backup", () => {
+  it("is 415 when it starts with neither a ZIP signature nor ZETTEL-ENC-1, and leaves no file", async () => {
+    const answer = await client.upload(Buffer.from("%PDF-1.7 ein Beleg"));
+
+    expect(answer).toMatchObject({ status: 415, body: { error: { code: "UNSUPPORTED_FILE" } } });
+    expect(filesInFolder()).toEqual([]);
+  });
+
+  it("is judged by its first bytes only, so a signature that is cut short is no backup either", async () => {
+    expect((await client.upload(Buffer.from("PK\x03"))).status).toBe(415);
+  });
+});
+
+describe("an upload that does not arrive whole", () => {
+  it("leaves no file when the client breaks it off, and the next upload goes through", async () => {
+    const broken = client.beginUpload({ "content-length": "1000" });
+    broken.req.write(Buffer.concat([ZIP_MAGIC, Buffer.from("angefangen")]));
+    await until(() => filesInFolder().length === 1);
+    expect(filesInFolder()[0]).toMatch(/\.zip\.part$/);
+
+    broken.req.destroy();
+    await until(() => filesInFolder().length === 0);
+
+    expect((await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("ganz")]))).status).toBe(201);
+    expect(filesInFolder()).toEqual([FIRST_NAME]);
+  });
+
+  it("is the only one at a time: a second answers 409 at once and the first still arrives", async () => {
+    const first = client.beginUpload({ "content-length": "20" });
+    first.req.write(Buffer.concat([ZIP_MAGIC, Buffer.from("zehn")]));
+    await until(() => filesInFolder().length === 1);
+
+    const second = await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("zweiter")]));
+    first.req.end(Buffer.alloc(20 - ZIP_MAGIC.length - 4));
+
+    expect(second).toMatchObject({ status: 409, body: { error: { code: "IMPORT_BUSY" } } });
+    expect((await first.answer).status).toBe(201);
+    expect(filesInFolder()).toEqual([FIRST_NAME]);
+  });
+});
+
+describe("the restore", () => {
+  it("replaces the data with the backup's and leaves the setup open for the codes", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+
+    const restored = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect(restored).toMatchObject({
+      status: 200,
+      body: { restored: FIRST_NAME, kept: FIRST_NAME, warnings: [], integrity: { problems: [] }, text: expect.stringContaining(`Wiederhergestellt: ${FIRST_NAME}`) },
+    });
+    expect(customerNames()).toEqual(["Acme GmbH"]);
+    expect(filesInFolder()).toEqual([FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
+    expect(await client.call("GET", "/api/setup")).toMatchObject({ status: 200, body: { state: "open", setupLink: { import: true } } });
+    expect((await client.call("POST", "/api/setup/codes", { role: "phone" })).status).toBe(201);
+  });
+
+  it("keeps an earlier import where it lies and names the next one apart from it", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect((await client.upload(await backupWith("Beta KG"))).body.name).toBe("import-2026-12-07_12-00-00-2.zip");
+
+    expect(filesInFolder()).toEqual(["import-2026-12-07_12-00-00-2.zip", FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
+  });
+
+  it("is 422 for a backup the host refuses, and the file is gone", async () => {
+    await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("kein Backup, nur der Anfang")]));
+
+    const restored = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect(restored).toMatchObject({ status: 422, body: { error: { code: "BACKUP_REJECTED" } } });
+    expect(filesInFolder()).toEqual([]);
+    expect(customerNames()).toEqual([]);
+  });
+
+  it("is 422 for the wrong password of an encrypted backup, and the file is gone", async () => {
+    await client.upload(await backupWith("Acme GmbH", Buffer.concat([ZIP_MAGIC, Buffer.from("FAKE-ENC:richtig\n")])));
+
+    const restored = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME, password: "falsch" });
+
+    expect(restored).toMatchObject({ status: 422, body: { error: { code: "BACKUP_REJECTED" } } });
+    expect(filesInFolder()).toEqual([]);
+    expect(customerNames()).toEqual([]);
+  });
+
+  it("is 409 for a name nobody uploaded, also for a backup that lies in the folder, and removes nothing", async () => {
+    mkdirSync(folder(), { recursive: true });
+    writeFileSync(join(folder(), "manual-2026-01-01_00-00-00.zip"), await backupWith("Acme GmbH"));
+
+    for (const name of ["manual-2026-01-01_00-00-00.zip", FIRST_NAME, "../zettel.db", join(folder(), "manual-2026-01-01_00-00-00.zip")]) {
+      expect(await client.call("POST", "/api/setup/restore", { name }), name).toMatchObject({ status: 409, body: { error: { code: "NOT_UPLOADED" } } });
+    }
+    expect(filesInFolder()).toEqual(["manual-2026-01-01_00-00-00.zip"]);
+  });
+
+  it("asks for a name, and takes a password that is text or none", async () => {
+    expect((await client.call("POST", "/api/setup/restore", {})).status).toBe(400);
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME, password: 5 })).status).toBe(400);
+  });
+
+  it("is also 409 once the file was restored: the name is good for one restore", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(409);
+  });
+});
+
+describe("at the start", () => {
+  it("deletes the import files that were left half received, and nothing else", async () => {
+    await server.close();
+    mkdirSync(folder(), { recursive: true });
+    const kept = ["manual-2026-01-01_00-00-00.zip", "import-2026-01-01_00-00-00.zip", "andere.zip.part", "import-notizen.txt"];
+    for (const name of [...kept, "import-2026-12-06_10-00-00.zip.part", "import-2026-12-06_10-00-00-2.zip.part"]) writeFileSync(join(folder(), name), "x");
+
+    server = await start();
+
+    expect(filesInFolder()).toEqual([...kept].sort());
+    expect(logged).toContain("Nicht vollständig hochgeladene Backups gelöscht: import-2026-12-06_10-00-00-2.zip.part, import-2026-12-06_10-00-00.zip.part");
+  });
+
+  it("does not touch the folder of a companion's desktop app", async () => {
+    await server.close();
+    const desktop = { database: join(root, "app", "zettel.db"), documents: join(root, "app", "documents") };
+    mkdirSync(join(desktop.documents, "Backups"), { recursive: true });
+    await migrateDatabase(fakeZettelHost(), desktop.database);
+    writeFileSync(join(desktop.documents, "Backups", "import-2026-12-06_10-00-00.zip.part"), "x");
+
+    server = await start({ desktop });
+
+    expect(readdirSync(join(desktop.documents, "Backups"))).toEqual(["import-2026-12-06_10-00-00.zip.part"]);
+  });
+});

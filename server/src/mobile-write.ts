@@ -180,19 +180,26 @@ export const RECEIPT_SIGNATURES: FileSignature[] = [
 ];
 const SIGNATURE_BYTES = 16;
 
-const tooLarge = (headers?: Record<string, string>) =>
-  new HttpError(error(413, "PAYLOAD_TOO_LARGE", `Ein Beleg darf höchstens ${MAX_RECEIPT_BYTES / 1024 / 1024} MB groß sein.`, headers));
+const MEGABYTE = 1024 * 1024;
+const GIGABYTE = 1024 * MEGABYTE;
+
+/** A size as the 413, the log and the page name it: kilobytes up to a megabyte, megabytes up to a gigabyte, then gigabytes with one decimal. */
+export const sizeText = (bytes: number) =>
+  bytes >= GIGABYTE ? `${+(bytes / GIGABYTE).toFixed(1)} GB` : bytes >= MEGABYTE ? `${Math.round(bytes / MEGABYTE)} MB` : `${Math.round(bytes / 1024)} KB`;
+
+export const tooLarge = (limit: number, headers?: Record<string, string>) =>
+  new HttpError(error(413, "PAYLOAD_TOO_LARGE", `Die Datei darf höchstens ${sizeText(limit)} groß sein.`, headers));
 
 /**
- * Streams the body into `file`, at most MAX_RECEIPT_BYTES; returns its first bytes. A body announced
+ * Streams the body into `file`, at most `limit` bytes; returns its first bytes. A body announced
  * as too large is not read (the connection closes after the 413). One that only turns out too large
  * while streaming is read to its end and dropped, so that the client, still sending, gets the 413
  * instead of a reset connection.
  */
-export function receiveFile(req: IncomingMessage, file: string): Promise<{ head: Buffer; size: number }> {
-  if (Number(req.headers["content-length"] ?? 0) > MAX_RECEIPT_BYTES) {
+export function receiveFile(req: IncomingMessage, file: string, limit: number): Promise<{ head: Buffer; size: number }> {
+  if (Number(req.headers["content-length"] ?? 0) > limit) {
     req.pause();
-    return Promise.reject(tooLarge({ connection: "close" }));
+    return Promise.reject(tooLarge(limit, { connection: "close" }));
   }
   // Broken off while the server looked the opId up: no further event would come.
   if (req.destroyed) return Promise.reject(new Error("aborted"));
@@ -208,7 +215,7 @@ export function receiveFile(req: IncomingMessage, file: string): Promise<{ head:
     };
     const onData = (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_RECEIPT_BYTES) {
+      if (size > limit) {
         if (!out.destroyed) out.destroy();
         return;
       }
@@ -220,7 +227,7 @@ export function receiveFile(req: IncomingMessage, file: string): Promise<{ head:
     };
     req.on("data", onData);
     req.once("end", () => {
-      if (size > MAX_RECEIPT_BYTES) return reject(tooLarge());
+      if (size > limit) return reject(tooLarge(limit));
       out.end();
       // Settles with the stream's error too: a last write that failed (a full disk) is no receipt.
       finished(out, (e) => (e ? fail(e) : resolve({ head, size })));
@@ -281,7 +288,7 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
     }
     mkdirSync(dir, { recursive: true });
     const received = join(dir, "upload");
-    const { head, size } = await receiveFile(req, received);
+    const { head, size } = await receiveFile(req, received, MAX_RECEIPT_BYTES);
     if (size === 0) return error(400, "BAD_REQUEST", "Der Beleg ist leer.");
     const type = RECEIPT_SIGNATURES.find((signature) => signature.matches(head));
     if (!type) return error(415, "UNSUPPORTED_FILE", "Als Beleg gehen PDF, JPEG, PNG, HEIC, WebP, TIFF und E-Rechnungen (XML).");

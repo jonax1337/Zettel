@@ -16,6 +16,7 @@ import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile
 import { displayCode, type PairingCodes } from "./pairing";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
 import { describeSetup, parseSetupChange, type SetupStore } from "./setup";
+import { MAX_BACKUP_UPLOAD_BYTES, refuseUnread, type SetupImport } from "./setup-import";
 import { SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER, type SetupLink } from "./setup-link";
 import { SETUP_CSS, SETUP_JS, SETUP_PAGE } from "./setup-page";
 
@@ -38,6 +39,8 @@ export type ApiContext = {
   setup: SetupStore;
   /** The link of this start while the setup is open (plan 6.2); null for a server that was set up before, and in companion mode. */
   setupLink: SetupLink | null;
+  /** The backup upload of the setup page (plan 6.3); null in companion mode, where there is no setup link either. */
+  setupImport: SetupImport | null;
   codes: PairingCodes;
   limiter: FailureLimiter;
   now: () => number;
@@ -259,7 +262,7 @@ async function exchangeSetupToken({ req, ctx }: Call): Promise<Reply> {
 /** What the setup page shows: what the admin API shows, the certificate's fingerprint and the fixed address. */
 const setupInfo = (ctx: ApiContext): Reply => ({
   status: 200,
-  body: { ...describedSetup(ctx), publicUrl: ctx.pairing.publicUrl, fingerprint: ctx.pairing.fingerprint },
+  body: { ...describedSetup(ctx), publicUrl: ctx.pairing.publicUrl, fingerprint: ctx.pairing.fingerprint, backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES },
 });
 
 async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
@@ -269,6 +272,31 @@ async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   }
   changeSetup(ctx, body);
   return setupInfo(ctx);
+}
+
+/** The refusal of an import once a device is paired: what the owner would set up was set up by then. */
+function refuseLockedImport(ctx: ApiContext, req: IncomingMessage): void {
+  if (ctx.setup.linkRights(ctx.devices.list().length).import) return;
+  refuseUnread(req, error(409, "SETUP_LOCKED", "Ein Gerät ist schon gekoppelt: Ein Backup lässt sich hier nicht mehr einspielen, nur mit `zettel-server restore`."));
+}
+
+/** The backup as body; see `SetupImport.upload`. The refusal of a locked import comes before anything of the body is read. */
+async function uploadBackupOverLink({ req, ctx }: Call): Promise<Reply> {
+  refuseLockedImport(ctx, req);
+  return ctx.setupImport!.upload(req);
+}
+
+/**
+ * Unlike a restore through the admin API this leaves the setup open: the server has no device after it (they are
+ * not part of a backup), and the page's last step is the codes that pair the first ones. What the link could do
+ * before (pair a desktop app, which reads and replaces everything) it still can, nothing more.
+ */
+async function restoreBackupOverLink({ req, ctx }: Call): Promise<Reply> {
+  refuseLockedImport(ctx, req);
+  const { name, password } = await readJson(req);
+  if (typeof name !== "string" || name === "") return error(400, "BAD_REQUEST", "name fehlt: der Name, unter dem der Server das Backup abgelegt hat.");
+  if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
+  return ctx.setupImport!.restore(name, password ?? null);
 }
 
 /** One log line per code, with its role and never the code: the log is the trail of who got into the setup. */
@@ -379,6 +407,8 @@ const ROUTES: Route[] = [
   { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
   { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
   { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
+  { method: "POST", path: /^\/api\/setup\/backup$/, access: "setup", handle: uploadBackupOverLink },
+  { method: "POST", path: /^\/api\/setup\/restore$/, access: "setup", handle: restoreBackupOverLink },
 ];
 
 /**

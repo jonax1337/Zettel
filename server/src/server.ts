@@ -13,6 +13,7 @@ import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import {
   BackupService,
+  backupFolder,
   checkIntegrity,
   describeIntegrity,
   forgetRestoreRequest,
@@ -32,12 +33,19 @@ import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
+import { freeBytesOf, removeLeftoverUploads, SetupImport, type FreeBytes } from "./setup-import";
 import { SetupLink, setupLinkLines } from "./setup-link";
 import { loadCertificate } from "./tls";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
 /** Where the server listens behind a reverse proxy: plain HTTP never reaches the network (plan, "TLS immer"). */
 export const LOOPBACK = "127.0.0.1";
+
+/**
+ * How long a request may take to arrive, as a whole. Node's default of 300 s would cut a backup of several gigabytes
+ * over a slow link (plan 6.3); an hour is 19 Mbit/s for the largest upload the setup page takes.
+ */
+export const REQUEST_TIMEOUT_MS = 60 * 60 * 1000;
 
 /**
  * How the server is reached: HTTPS with its own certificate on `listen`, or plain HTTP on the
@@ -72,6 +80,8 @@ export type ServerOptions = {
   autoBackupEveryMs?: number;
   /** How long a poll for changes waits when nothing changed (`CHANGE_HOLD_MS`); the tests shorten it. */
   changeHoldMs?: number;
+  /** The free space of a volume, which a backup upload needs twice over (`freeBytesOf`); the tests name one. */
+  freeBytes?: FreeBytes;
 };
 
 export type RunningServer = {
@@ -254,13 +264,13 @@ type Listener = { server: Server; address: string; url: (port: number) => string
 async function createListener(options: ServerOptions, tlsDir: string, handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<Listener> {
   const { transport, log } = options;
   if (transport.kind === "proxy") {
-    return { server: createHttpServer(handler), address: LOOPBACK, url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`, fingerprint: null };
+    return { server: createHttpServer({ requestTimeout: REQUEST_TIMEOUT_MS }, handler), address: LOOPBACK, url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`, fingerprint: null };
   }
   const { certificate, created } = await loadCertificate(options.zettelHost, tlsDir);
   if (created) log(`Zertifikat erzeugt: ${tlsDir}`);
   log(`Zertifikat (SHA-256): ${certificate.fingerprint}`);
   return {
-    server: createHttpsServer({ cert: certificate.cert, key: certificate.key }, handler),
+    server: createHttpsServer({ cert: certificate.cert, key: certificate.key, requestTimeout: REQUEST_TIMEOUT_MS }, handler),
     address: transport.listen,
     url: (port) => `https://${urlHost(transport.listen)}:${port}`,
     fingerprint: certificate.fingerprint,
@@ -343,6 +353,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       devices,
       setup,
       setupLink,
+      setupImport: null,
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
       now,
@@ -365,6 +376,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
     log(`Dokumente: ${documents}`);
     const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
+    if (backups) {
+      // Before the first request: an upload that was half received when the last run ended is no backup.
+      const leftovers = removeLeftoverUploads(backupFolder(documents));
+      if (leftovers.length > 0) log(`Nicht vollständig hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
+      if (setupLink) ctx.setupImport = new SetupImport({ backups, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf });
+    }
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
     listeningUrl = listening.url;

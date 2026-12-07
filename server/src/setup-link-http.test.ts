@@ -8,6 +8,7 @@ import { PAGE_HEADERS } from "./admin-page";
 import { MAX_FAILURES } from "./attempts";
 import { routeAccess } from "./http";
 import { LOOPBACK, startServer, type RunningServer, type ServerOptions } from "./server";
+import { MAX_BACKUP_UPLOAD_BYTES } from "./setup-import";
 import { SETUP_LINK_VALIDITY_MS } from "./setup-link";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
@@ -234,6 +235,8 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       "PUT ^\\/api\\/setup$": { method: "PUT", path: "/api/setup", body: { name: "Büro" } },
       "POST ^\\/api\\/setup\\/codes$": { method: "POST", path: "/api/setup/codes", body: { role: "phone" } },
       "POST ^\\/api\\/setup\\/done$": { method: "POST", path: "/api/setup/done", body: {} },
+      "POST ^\\/api\\/setup\\/backup$": { method: "POST", path: "/api/setup/backup", body: {} },
+      "POST ^\\/api\\/setup\\/restore$": { method: "POST", path: "/api/setup/restore", body: {} },
     };
     const ENTRY_CALLS = [
       { method: "GET", path: "/setup" },
@@ -292,6 +295,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
         setupLink: { import: true, address: true },
         publicUrl: mode.publicUrl ?? null,
         fingerprint: server.fingerprint,
+        backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,
       });
     });
 
@@ -379,6 +383,8 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
         { method: "DELETE", path: "/api/setup" },
         { method: "POST", path: "/api/setup/codes", body: { role: "phone" } },
         { method: "POST", path: "/api/setup/done", body: {} },
+        { method: "POST", path: "/api/setup/backup", body: {} },
+        { method: "POST", path: "/api/setup/restore", body: {} },
       ];
       for (const { method, path, body, headers } of calls) {
         const answer = await web(method, path, { body, headers: { ...asSession(key), ...headers } });
