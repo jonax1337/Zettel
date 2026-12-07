@@ -11,6 +11,8 @@
 # Port: "8420:8420" lässt Docker den Port auf allen Netzwerkkarten des Hosts veröffentlichen, auf einem
 # gemieteten Server also im Internet, und das umgeht ufw und firewalld. Im Heimnetz die Adresse des Hosts
 # davorsetzen ("192.168.1.10:8420:8420").
+name: zettel
+
 services:
   zettel:
     image: ghcr.io/jonax1337/zettel-server:VERSION
@@ -22,3 +24,4 @@ services:
 
 volumes:
   zettel-daten:
+    name: zettel-daten

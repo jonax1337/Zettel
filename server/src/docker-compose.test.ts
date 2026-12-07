@@ -19,6 +19,11 @@ describe("server/docker-compose.yml", () => {
     expect(keys).toContain("restart: unless-stopped");
   });
 
+  it("is the project zettel with the volume zettel-daten from any folder, the one of the docker run example", () => {
+    expect(lines).toContain("name: zettel");
+    expect(lines).toContain("    name: zettel-daten");
+  });
+
   it("has no command and no address: the server asks the setup page for it", () => {
     expect(keys.filter((key) => /^(command|entrypoint|environment):/.test(key))).toEqual([]);
     expect(lines.join("\n")).not.toContain("--public-url");

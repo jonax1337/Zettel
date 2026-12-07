@@ -231,7 +231,6 @@ jobs:
       - name: Compose and setup in the browser
         env:
           VERSION: ${{ steps.build.outputs.version }}
-          COMPOSE_PROJECT_NAME: zettel-compose
           PORT: 8420
           INVOICE: /data/documents/Rechnungen/RE-SMOKE.pdf
         run: |
@@ -260,6 +259,8 @@ jobs:
 
           # The second, by Compose: the link and the fingerprint from its log.
           docker compose up -d --pull never
+          # Whatever the folder is called, the file names project and volume.
+          docker volume inspect zettel-daten > /dev/null
           ready sh -c 'docker compose logs --no-log-prefix | grep -qF "mit der Warnung des Browsers"'
           docker compose logs --no-log-prefix > "$RUNNER_TEMP/start.log"
           cat "$RUNNER_TEMP/start.log"
@@ -286,7 +287,6 @@ jobs:
         if: always()
         env:
           VERSION: ${{ steps.build.outputs.version }}
-          COMPOSE_PROJECT_NAME: zettel-compose
         run: |
           if cd "$RUNNER_TEMP/zettel"; then
             docker compose logs --no-log-prefix || true
