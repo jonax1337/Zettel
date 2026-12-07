@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ADMIN_PORT } from "./admin";
-import { DEFAULT_LISTEN, DEFAULT_PORT, parseCommand, USAGE } from "./args";
+import { DEFAULT_LISTEN, DEFAULT_PORT, logFileOf, parseCommand, USAGE } from "./args";
 
 describe("parseCommand", () => {
   it("serves HTTPS on all interfaces, port 8420 and the admin page on 8421 by default", () => {
@@ -100,5 +100,20 @@ describe("parseCommand", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
     expect(() => parseCommand(["launch", "--data", "d"])).toThrow(USAGE);
     expect(() => parseCommand(["serve", "--data", "d", "--port", "70000"])).toThrow("Ungültiger Port: 70000");
+  });
+});
+
+describe("logFileOf", () => {
+  it("finds the log file of serve, also in a command line that parseCommand rejects", () => {
+    expect(logFileOf(["serve", "--data", "d", "--log-file", "/var/log/z.log"])).toBe("/var/log/z.log");
+    expect(logFileOf(["serve", "--log-file=/var/log/z.log", "--unbekannt", "--port", "x"])).toBe("/var/log/z.log");
+    expect(() => parseCommand(["serve", "--unbekannt", "--log-file", "/var/log/z.log"])).toThrow();
+  });
+
+  it("is none without the file, without its value and for any other command", () => {
+    expect(logFileOf(["serve", "--data", "d"])).toBeUndefined();
+    expect(logFileOf(["serve", "--data", "d", "--log-file"])).toBeUndefined();
+    expect(logFileOf(["stop", "--data", "d", "--log-file", "z.log"])).toBeUndefined();
+    expect(logFileOf([])).toBeUndefined();
   });
 });

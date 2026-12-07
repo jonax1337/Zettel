@@ -11,17 +11,22 @@
  */
 import { dirname, join } from "node:path";
 import { adminPageUrl, readAdminAccess } from "./admin";
-import { parseCommand, type StartArgs, type StopArgs } from "./args";
+import { logFileOf, parseCommand, type StartArgs, type StopArgs } from "./args";
 import { dataDirAt } from "./data-dir";
-import { logTo, stdoutLog, type Log } from "./log";
+import { fileLog, logFatalErrors, stdoutLog } from "./log";
 import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatRestore, listBackups, listDevices, requestPairingCode, restoreBackup, stopServer } from "./admin-client";
 import { restoreExitCode } from "./backups";
 import { serve } from "./serve";
 import { readServerSetupFile } from "./setup-file";
 import { startTask } from "./task";
 
-/** The log of `serve`, which also takes the error that stops it. */
-let serveLog: Log = stdoutLog;
+/**
+ * The log file of `serve`, made before the arguments are parsed: a bad argument, an error on the way up and an error
+ * that nothing catches are written to it too, because the server of the Windows installer has no console to show them.
+ */
+const logFile = logFileOf(process.argv.slice(2));
+const fileOfServe = logFile === undefined ? undefined : fileLog(logFile);
+if (fileOfServe) logFatalErrors(fileOfServe);
 
 function defaultZettelHost(): string {
   return join(dirname(process.execPath), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
@@ -58,8 +63,7 @@ async function start({ setupFile }: StartArgs): Promise<void> {
 async function main(): Promise<void> {
   const args = parseCommand(process.argv.slice(2));
   if (args.command === "serve") {
-    serveLog = logTo(args.logFile);
-    return serve(args, { command: args.zettelHost ?? defaultZettelHost() }, serveLog);
+    return serve(args, { command: args.zettelHost ?? defaultZettelHost() }, fileOfServe ?? stdoutLog);
   }
   if (args.command === "stop") return stop(args);
   if (args.command === "start") return start(args);
@@ -84,7 +88,7 @@ async function main(): Promise<void> {
 
 main().catch((e: unknown) => {
   const message = e instanceof Error ? e.message : String(e);
-  if (process.argv[2] === "serve") serveLog(`Start fehlgeschlagen: ${message}`);
+  if (fileOfServe) fileOfServe(`Start fehlgeschlagen: ${message}`);
   else console.error(message);
   process.exit(1);
 });

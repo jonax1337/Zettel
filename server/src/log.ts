@@ -13,6 +13,18 @@ export const stdoutLog: Log = (line) => {
 /** The log `--log-file` asks for: that file, or stdout when there is none. */
 export const logTo = (logFile: string | undefined): Log => (logFile === undefined ? stdoutLog : fileLog(logFile));
 
+/**
+ * Writes the error that ends the process to `log`, before Node ends it. Node reports it on stderr, which a program
+ * without a console (the server of the Windows installer) does not have, so nothing would say why it stopped.
+ * `uncaughtExceptionMonitor` also sees an unhandled promise rejection (origin `unhandledRejection`) and does not
+ * stop Node's own handling; the log is written synchronously, so the line is in the file when the process ends.
+ */
+export function logFatalErrors(log: Log, emitter: Pick<NodeJS.Process, "on"> = process): void {
+  emitter.on("uncaughtExceptionMonitor", (error, origin) => {
+    log(`Nicht abgefangener Fehler (${origin}): ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  });
+}
+
 /** A log file never grows past this: the next line starts a new file and the full one stays as `<name>.1`. */
 export const LOG_FILE_MAX_BYTES = 1_048_576;
 

@@ -7,6 +7,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { build } from "vite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -165,6 +166,60 @@ describe("zettel-server start", () => {
     expect(start.code).toBe(1);
     expect(start.output).toMatch(process.platform === "win32" ? /schtasks/ : /nur unter Windows/);
   });
+});
+
+/** The bundle of main.ts with its output kept apart, and `env`/`nodeArgs` for the process. */
+function runCliOn(args: string[], { nodeArgs = [], env = {} }: { nodeArgs?: string[]; env?: Record<string, string> } = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [...nodeArgs, cliBundle, ...args], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.once("close", (code) => done({ code, stdout, stderr }));
+  });
+}
+
+describe("zettel-server serve errors without a console", () => {
+  const STAMPED = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z /;
+
+  it("writes an error in the arguments to the log file when there is one, and nothing to the console", async () => {
+    const logFile = join(tempDir, "args-error", "server.log");
+    mkdirSync(join(tempDir, "args-error"));
+
+    const run = await runCliOn(["serve", "--data", join(tempDir, "args-error", "daten"), "--port", "kein-port", "--log-file", logFile]);
+
+    expect(run).toMatchObject({ code: 1, stdout: "", stderr: "" });
+    expect(readFileSync(logFile, "utf8")).toMatch(new RegExp(`^${STAMPED.source}Start fehlgeschlagen: .*Port`, "m"));
+  });
+
+  it("writes it to stderr without a log file", async () => {
+    const run = await runCliOn(["serve", "--data", join(tempDir, "args-error-console"), "--port", "kein-port"]);
+
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("Port");
+  });
+
+  it.each([
+    ["throw", "uncaughtException", "Error: geworfen von außen"],
+    ["reject", "unhandledRejection", "Error: abgelehnt von außen"],
+  ])("writes an error that nothing catches (%s) to the log file before the process ends", async (mode, origin, message) => {
+    const folder = join(tempDir, `crash-${mode}`);
+    mkdirSync(folder);
+    const logFile = join(folder, "server.log");
+
+    const run = await runCliOn(
+      ["serve", "--data", join(folder, "daten"), "--behind-proxy", "--public-url", "https://zettel.example.test", "--port", "0", "--admin-port", "0", "--no-auto-backup", "--zettel-host", process.execPath, "--log-file", logFile],
+      { nodeArgs: ["--import", pathToFileURL(resolve(here, "testing/crash-after-start.mjs")).href], env: { CRASH_MODE: mode } },
+    );
+
+    // Node's own report on stderr stays (a console shows it); the log file is what a program without one has.
+    expect(run.stdout).toBe("");
+    expect(run.code).not.toBe(0);
+    const text = readFileSync(logFile, "utf8");
+    expect(text).toMatch(new RegExp(`^${STAMPED.source}Nicht abgefangener Fehler \\(${origin}\\): ${message}\\n\\s+at `, "m"));
+  }, 60_000);
 });
 
 describe("zettel-server serve --log-file", () => {

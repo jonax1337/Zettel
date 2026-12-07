@@ -60,6 +60,16 @@ function parsePort(value: string | undefined, fallback: number): number {
   return port;
 }
 
+/**
+ * The `--log-file` of a `serve` command line, found without checking the rest of it: an error in the other
+ * arguments has to reach the log file too, and `parseCommand` has thrown by then. Not `serve`, or no value: none.
+ */
+export function logFileOf(argv: string[]): string | undefined {
+  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, strict: false, options: { "log-file": { type: "string" } } });
+  const logFile = values["log-file"];
+  return positionals[0] === "serve" && typeof logFile === "string" ? logFile : undefined;
+}
+
 function stopArgs(dataDir: string | undefined, setupFile: string | undefined): StopArgs {
   if (dataDir !== undefined && setupFile !== undefined) throw new Error("--data und --setup-file schließen sich aus.");
   if (dataDir !== undefined) return { command: "stop", target: { dataDir } };

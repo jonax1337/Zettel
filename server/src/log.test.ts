@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fileLog, LOG_FILE_MAX_BYTES, logTo, stdoutLog } from "./log";
+import { EventEmitter } from "node:events";
+import { fileLog, LOG_FILE_MAX_BYTES, logFatalErrors, logTo, stdoutLog } from "./log";
 
 let dir: string;
 
@@ -103,5 +104,23 @@ describe("logTo", () => {
     logTo(path)("zeile");
 
     expect(readFileSync(path, "utf8")).toMatch(/ zeile\n$/);
+  });
+});
+
+describe("logFatalErrors", () => {
+  const TIMESTAMPED = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z Nicht abgefangener Fehler \(/;
+
+  it("writes the error that ends the process, with its stack and where it came from", () => {
+    const path = join(dir, "server.log");
+    const process = new EventEmitter();
+    logFatalErrors(fileLog(path), process);
+
+    process.emit("uncaughtExceptionMonitor", new Error("kaputt"), "uncaughtException");
+    process.emit("uncaughtExceptionMonitor", "kein Error-Objekt", "unhandledRejection");
+
+    const text = readFileSync(path, "utf8");
+    expect(text.split("\n")[0]).toMatch(TIMESTAMPED);
+    expect(text).toContain("(uncaughtException): Error: kaputt\n    at ");
+    expect(text).toContain("(unhandledRejection): kein Error-Objekt\n");
   });
 });
