@@ -294,13 +294,14 @@ pub enum Claim {
 
 /// Claims the send `id` for one round of recording. Two app instances share this folder, and each
 /// would record the send and send its protocol; the claim is a file created only if it does not exist,
-/// which the file system decides for both. A claim left by a crash goes stale and is taken over; should
+/// which the file system decides for both. It names the process holding it, so the claim of one that
+/// no longer runs (a crash) is taken over at once, and any claim once it is old (`take_over`); should
 /// two rounds still meet, the filing's insert records the ticket once.
 pub fn claim(dir: &Path, id: &str) -> Result<Claim, String> {
-    claim_at(dir, id, SystemTime::now())
+    claim_as(dir, id, SystemTime::now(), &Owner::this_round())
 }
 
-fn claim_at(dir: &Path, id: &str, now: SystemTime) -> Result<Claim, String> {
+fn claim_as(dir: &Path, id: &str, now: SystemTime, me: &Owner) -> Result<Claim, String> {
     if !is_id(id) {
         return Err(UNKNOWN_ID.to_owned());
     }
@@ -309,31 +310,154 @@ fn claim_at(dir: &Path, id: &str, now: SystemTime) -> Result<Claim, String> {
         return Ok(Claim::Gone);
     }
     let file = folder.join(CLAIM_FILE);
-    match create_claim(&file)? {
-        Claim::Held if is_stale(&file, now) => {
-            remove_claim(&file)?;
-            create_claim(&file)
+    if create_claim(&file, me)? != Claim::Held {
+        return Ok(Claim::Claimed);
+    }
+    let held = match fs::read_to_string(&file) {
+        Ok(held) => held,
+        // Released meanwhile.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return create_claim(&file, me),
+        Err(e) => return Err(e.to_string()),
+    };
+    if is_stale(&file, &held, now) {
+        take_over(&file, &held, me)
+    } else {
+        Ok(Claim::Held)
+    }
+}
+
+/// Who holds a claim: the process, by its id and when it started (an id the system gave to a new
+/// process since is no owner), and a number of the round, so that two claims never read the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Owner {
+    pid: u32,
+    /// None where this system tells no start time; the claim's age decides then.
+    started: Option<u64>,
+    round: u64,
+}
+
+impl Owner {
+    fn this_round() -> Self {
+        let pid = std::process::id();
+        Owner {
+            pid,
+            started: process_start(pid),
+            round: rand::rng().next_u64(),
         }
-        claim => Ok(claim),
+    }
+
+    fn text(&self) -> String {
+        let started = self
+            .started
+            .map_or("-".to_owned(), |started| started.to_string());
+        format!("{} {started} {}\n", self.pid, self.round)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split_whitespace();
+        let pid = parts.next()?.parse().ok()?;
+        let started = match parts.next()? {
+            "-" => None,
+            started => Some(started.parse().ok()?),
+        };
+        let round = parts.next()?.parse().ok()?;
+        Some(Owner {
+            pid,
+            started,
+            round,
+        })
+    }
+
+    fn runs(&self) -> bool {
+        self.started
+            .is_none_or(|started| process_start(self.pid) == Some(started))
     }
 }
 
-fn create_claim(file: &Path) -> Result<Claim, String> {
-    match File::create_new(file) {
-        Ok(_) => Ok(Claim::Claimed),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(Claim::Held),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Claim::Gone),
-        Err(e) => Err(e.to_string()),
-    }
+fn create_claim(file: &Path, me: &Owner) -> Result<Claim, String> {
+    let mut claim = match File::create_new(file) {
+        Ok(claim) => claim,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(Claim::Held),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Claim::Gone),
+        Err(e) => return Err(e.to_string()),
+    };
+    claim
+        .write_all(me.text().as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(Claim::Claimed)
 }
 
-/// A claim whose age cannot be read counts as stale: kept forever, it would block the send for good.
-fn is_stale(file: &Path, now: SystemTime) -> bool {
-    fs::metadata(file)
+/// A claim is stale once its process no longer runs or once it is old. One whose owner cannot be read
+/// is young while it is being written; one whose age cannot be read counts as stale: kept forever, it
+/// would block the send for good.
+fn is_stale(file: &Path, held: &str, now: SystemTime) -> bool {
+    let old = fs::metadata(file)
         .and_then(|meta| meta.modified())
         .map_or(true, |made| {
             now.duration_since(made).unwrap_or_default() > CLAIM_STALE_AFTER
-        })
+        });
+    old || Owner::parse(held).is_some_and(|owner| !owner.runs())
+}
+
+/// Takes over the stale claim `held`: moves it aside under a name of this round's own, which only one
+/// round can do with that file, and claims anew. Moved aside, a claim that is not the one judged stale
+/// is another round's that took it over first: it goes back, and this round leaves the send to it.
+fn take_over(file: &Path, held: &str, me: &Owner) -> Result<Claim, String> {
+    let aside = file.with_file_name(format!("{CLAIM_FILE}.{}", me.round));
+    match fs::rename(file, &aside) {
+        Ok(()) => {}
+        // Another round moved it first.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return create_claim(file, me),
+        Err(e) => return Err(e.to_string()),
+    }
+    let moved = fs::read_to_string(&aside).unwrap_or_default();
+    if moved != held {
+        // A link creates the claim only where none is: a round that claimed meanwhile keeps its own.
+        if let Err(e) = fs::hard_link(&aside, file) {
+            eprintln!("[eric] a claim taken over meanwhile could not be put back: {e}");
+        }
+        remove_claim(&aside)?;
+        return Ok(Claim::Held);
+    }
+    remove_claim(&aside)?;
+    create_claim(file, me)
+}
+
+/// When the process `pid` started, if it runs; None if it does not or this system does not tell.
+#[cfg(windows)]
+fn process_start(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: the handle is opened here, used only with these calls and closed before returning.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut exit_code = 0u32;
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        let runs = GetExitCodeProcess(process, &mut exit_code).is_ok()
+            && exit_code == STILL_ACTIVE.0 as u32;
+        let timed =
+            GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user).is_ok();
+        let _ = CloseHandle(process);
+        (runs && timed)
+            .then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+}
+
+/// The start time in clock ticks since boot (field 22 of `/proc/<pid>/stat`, after the command name,
+/// which may itself hold spaces and parentheses).
+#[cfg(target_os = "linux")]
+fn process_start(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_name = &stat[stat.rfind(')')? + 1..];
+    after_name.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn process_start(_pid: u32) -> Option<u64> {
+    None
 }
 
 /// Ends a round that did not record the send, so the next one can.
@@ -586,10 +710,51 @@ mod tests {
 
         let soon = made + CLAIM_STALE_AFTER - Duration::from_secs(1);
         let later = made + CLAIM_STALE_AFTER + Duration::from_secs(1);
-        assert_eq!(claim_at(dir.path(), id, soon), Ok(Claim::Held));
-        assert_eq!(claim_at(dir.path(), id, later), Ok(Claim::Claimed));
+        let me = Owner::this_round();
+        assert_eq!(claim_as(dir.path(), id, soon, &me), Ok(Claim::Held));
+        assert_eq!(claim_as(dir.path(), id, later, &me), Ok(Claim::Claimed));
         // The round that took it over holds a fresh claim.
         assert_eq!(claim(dir.path(), id), Ok(Claim::Held));
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn the_claim_of_a_process_that_no_longer_runs_is_taken_over_at_once() {
+        let dir = TempDir::new("eric-pending-dead");
+        let kept = keep(dir.path(), &sent("x"), &receipt(None)).unwrap();
+        let id = kept.id.as_deref().unwrap();
+        let file = dir.path().join(id).join(CLAIM_FILE);
+        let alive = Owner::this_round();
+        assert!(alive.started.is_some() && alive.runs());
+        // This process's id with another start: a process that ended, its id given out again.
+        let ended = Owner {
+            started: alive.started.map(|started| started + 1),
+            ..alive.clone()
+        };
+
+        fs::write(&file, alive.text()).unwrap();
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Held));
+        fs::write(&file, ended.text()).unwrap();
+        assert_eq!(claim(dir.path(), id), Ok(Claim::Claimed));
+        assert_ne!(fs::read_to_string(&file).unwrap(), ended.text());
+    }
+
+    #[test]
+    fn of_two_rounds_that_find_a_claim_stale_only_one_takes_it_over() {
+        let dir = TempDir::new("eric-pending-takeover");
+        let kept = keep(dir.path(), &sent("x"), &receipt(None)).unwrap();
+        let id = kept.id.as_deref().unwrap();
+        let file = dir.path().join(id).join(CLAIM_FILE);
+        let stale = "1 - 1\n";
+        fs::write(&file, stale).unwrap();
+        let first = Owner::this_round();
+        let second = Owner::this_round();
+
+        // Both read the same stale claim; the first takes it over before the second moves it.
+        assert_eq!(take_over(&file, stale, &first), Ok(Claim::Claimed));
+        assert_eq!(take_over(&file, stale, &second), Ok(Claim::Held));
+        assert_eq!(fs::read_to_string(&file).unwrap(), first.text());
+        assert_eq!(fs::read_dir(dir.path().join(id)).unwrap().count(), 2);
     }
 
     #[test]
