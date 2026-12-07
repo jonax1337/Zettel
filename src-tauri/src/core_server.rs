@@ -463,6 +463,11 @@ async fn unpair(
 }
 
 impl CoreServer {
+    /// Whether this app made a client for its pairing since it started (it stays until `forget`).
+    pub(crate) async fn holds_client(&self) -> bool {
+        self.0.lock().await.is_some()
+    }
+
     pub(crate) async fn client<R: Runtime>(
         &self,
         app: &AppHandle<R>,

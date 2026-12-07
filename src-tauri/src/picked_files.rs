@@ -16,8 +16,7 @@ use tauri::{Emitter, Manager, Runtime, State, Webview, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use zettel_core::files;
 
-use crate::core_server::{CoreServer, NOT_PAIRED};
-use crate::local_reads::reaches_beyond;
+use crate::local_reads::{paired, reaches_beyond};
 
 /// What the webview hears when files are dropped: the files with their handles.
 pub const DROPPED_EVENT: &str = "zettel://files-dropped";
@@ -224,30 +223,17 @@ pub async fn pick_files<R: Runtime>(
     Ok(picked.register(&paths))
 }
 
-/// Whether a failed read of the pairing is more than "there is none".
-fn is_failure(reason: &str) -> bool {
-    reason != NOT_PAIRED
-}
-
 /// Registers the files dropped on the window and tells the webview which handles they got, when the
 /// app is paired with a server (the pairing is what makes an upload possible at all). A paired app
 /// that works locally registers its drops too: the handles are only used by an upload, expire after
-/// `PICK_TTL` and are never sent unasked. Without a pairing the drop is not registered, and that is the
-/// normal case of a local app and stays quiet; any other reason (a key store that fails) is logged.
+/// `PICK_TTL` and are never sent unasked. Without a pairing (`local_reads::paired`, the same rule
+/// that decides what a paired app reads) the drop is not registered.
 pub fn files_dropped<R: Runtime>(webview: &Webview<R>, paths: &[PathBuf]) {
     let webview = webview.clone();
     let paths = paths.to_vec();
     tauri::async_runtime::spawn(async move {
         let app = webview.app_handle();
-        let paired = match app.state::<CoreServer>().client(app).await {
-            Ok(_) => true,
-            Err(reason) => {
-                if is_failure(&reason) {
-                    eprintln!("[picked_files] files dropped but not registered: {reason}");
-                }
-                false
-            }
-        };
+        let paired = paired(app).await;
         let files = app.state::<PickedFiles>().register_drop(paired, &paths);
         if !files.is_empty() {
             let _ = webview.emit_to(webview.label().to_owned(), DROPPED_EVENT, files);
@@ -388,12 +374,6 @@ mod tests {
         registry.register_at(&path, start + PICK_TTL);
 
         assert_eq!(registry.entries().len(), 1);
-    }
-
-    #[test]
-    fn only_a_pairing_that_cannot_be_read_is_worth_a_log_line_not_the_lack_of_one() {
-        assert!(!is_failure(NOT_PAIRED));
-        assert!(is_failure("Der Schlüsselspeicher antwortet nicht."));
     }
 
     #[test]

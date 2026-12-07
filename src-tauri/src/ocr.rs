@@ -47,12 +47,8 @@ pub async fn recognize_document_text(
     picked: State<'_, PickedFiles>,
     path: String,
 ) -> Result<RecognizedText, String> {
-    // Where the system has no text recognition, nothing of the file is read (`recognize` only checks
-    // that it exists), so no rule applies. A key store that cannot be read (Linux without Secret
-    // Service) would otherwise count as paired and refuse every dropped scan.
-    if SUPPORTED {
-        allow_read(&app, &picked, &path).await?;
-    }
+    // Also where the system has no text recognition: `recognize` would still tell whether the file exists.
+    allow_read(&app, &picked, &path).await?;
     run_blocking(move || recognize(&path)).await
 }
 

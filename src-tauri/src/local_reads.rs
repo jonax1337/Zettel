@@ -10,11 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, Runtime};
 use zettel_core::files;
 
 use crate::core_download::downloads_dir;
-use crate::core_server::core_server_address;
+use crate::core_server::{core_server_address, CoreServer};
 use crate::paths::context;
 use crate::picked_files::PickedFiles;
 
@@ -40,12 +40,23 @@ pub(crate) async fn allow_read(
     readable_when_paired(Path::new(path), picked, &folders).map_err(str::to_owned)
 }
 
-/// Whether the app is paired with a server; a key store that cannot be read counts as paired, so the
-/// stricter rule applies.
-pub(crate) async fn paired(app: &AppHandle) -> bool {
-    core_server_address(app.clone())
-        .await
-        .map_or(true, |address| address.is_some())
+/// Whether the app is paired with a server: it holds a client for one, or the key store has a pairing.
+/// A key store that cannot be read (Linux without Secret Service) gives no token, so such an app
+/// reaches no server and its webview shows no server's data; it counts as unpaired, or every file
+/// dropped on it would be refused. A client made before the key store failed still counts.
+pub(crate) async fn paired<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.state::<CoreServer>().holds_client().await
+        || paired_by(core_server_address(app.clone()).await)
+}
+
+fn paired_by(stored: Result<Option<String>, String>) -> bool {
+    match stored {
+        Ok(address) => address.is_some(),
+        Err(reason) => {
+            eprintln!("[local_reads] the key store cannot be read, so the app counts as unpaired: {reason}");
+            false
+        }
+    }
 }
 
 /// What a paired app reads: a file picked or dropped here, or one inside `folders` (links and `..`
@@ -119,6 +130,27 @@ mod tests {
             readable(&documents.join("..").join("Privat").join("geheim.pdf")),
             Err(NOT_PICKED)
         );
+    }
+
+    #[test]
+    fn only_a_pairing_in_the_key_store_makes_the_app_paired() {
+        assert!(paired_by(Ok(Some("https://zettel.local:8420/".to_owned()))));
+        assert!(!paired_by(Ok(None)));
+        assert!(!paired_by(Err(
+            "Der Schlüsselspeicher antwortet nicht.".to_owned()
+        )));
+    }
+
+    #[test]
+    fn an_app_that_made_a_client_is_paired_whatever_the_key_store_says_now() {
+        use crate::core_server::tests::{json_response, server_answering};
+
+        assert!(!tauri::async_runtime::block_on(
+            CoreServer::default().holds_client()
+        ));
+        assert!(tauri::async_runtime::block_on(
+            server_answering(json_response("200 OK", "{}")).holds_client()
+        ));
     }
 
     /// The host commands whose path argument `src/lib/host-path-origins.ts` marks as `upload`: run
