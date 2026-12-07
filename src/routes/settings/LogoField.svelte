@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { untrack } from "svelte";
   import { errorMessage } from "$lib/utils/error-message";
   import { keptLogo, pickFile } from "$lib/device/upload";
   import { Button, Input, Label, toast } from "$lib/ui";
@@ -8,8 +7,6 @@
   type Props = { path: string | null };
   let { path = $bindable() }: Props = $props();
 
-  // The logo the settings hold now; a new pick keeps it until the settings are saved.
-  const saved = untrack(() => path);
   let uploading = $state(false);
 
   async function pickLogo() {
@@ -17,7 +14,7 @@
       const picked = await pickFile({ filters: [{ name: "Bilder", extensions: ["png", "jpg", "jpeg", "svg"] }] });
       if (!picked) return;
       uploading = true;
-      path = await keptLogo(picked, saved);
+      path = await keptLogo(picked);
     } catch (e) {
       toast.error("Logo konnte nicht gewählt werden", errorMessage(e));
     } finally {

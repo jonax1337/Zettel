@@ -9,14 +9,14 @@
 //! `capabilities/default.json`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, PdfVersion};
 pub(crate) use zettel_core::files::{FilingForm, PreviewKind};
 
-use crate::local_reads::{allow_read, allow_resolve, allow_write};
+use crate::local_reads::{allow_read, allow_resolve, allow_write, reaches_beyond};
 use crate::paths::context;
 use crate::picked_files::{PickedFiles, SaveTargets};
 
@@ -90,6 +90,8 @@ pub async fn import_logo(
     keep: Option<String>,
 ) -> Result<String, String> {
     allow_read(&app, &picked, &[&src_path]).await?;
+    // Only its name counts (`files::import_logo`); a share or device path names no logo kept here.
+    let keep = keep.filter(|keep| !reaches_beyond(Path::new(keep)));
     files::import_logo(&context(&app)?, &src_path, keep.as_deref())
 }
 

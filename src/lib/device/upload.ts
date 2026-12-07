@@ -15,6 +15,7 @@
  * PDF) is the server's already and never goes through this.
  */
 import { isConnected } from "$lib/core/transport";
+import { loadSettings } from "$lib/db/queries";
 import { device } from "./commands";
 
 /** What the file is for; the server decides by it what it takes (`PURPOSES` in `server/src/desktop-upload.ts`). */
@@ -57,11 +58,13 @@ export async function linkUsable(): Promise<void> {
 
 /**
  * The logo the settings keep for `picked`: a copy Zettel holds in `Logo/` below the documents, on the server when
- * connected, so the sidecar reads no file elsewhere for it. `saved`, the logo the settings hold now, stays until
- * they are saved.
+ * connected, so the sidecar reads no file elsewhere for it. The logo the stored settings name stays until other
+ * settings are saved; read at the pick, so a save since the page opened counts.
  */
-export async function keptLogo(picked: PickedFile, saved: string | null): Promise<string> {
-  return isConnected() ? pathForCore(picked, "logo") : device.call("import_logo", { srcPath: picked.path, keep: saved });
+export async function keptLogo(picked: PickedFile): Promise<string> {
+  if (isConnected()) return pathForCore(picked, "logo");
+  const { logoPath } = await loadSettings();
+  return device.call("import_logo", { srcPath: picked.path, keep: logoPath });
 }
 
 /** The path the core takes for the file: its own path, or connected the one of its copy on the server. */
