@@ -344,8 +344,9 @@ fn state_of(resolved: &Path) -> Result<FolderState, FolderProblem> {
     }
 }
 
-/// Whether `root`/`parts` is a file whose folders and itself are no links: a link `state` that leads to
-/// the folder of a server does not make this the folder of one.
+/// Whether `root`/`parts` is a file whose folders are folders and itself a file, judged without following
+/// a link (`symlink_metadata` reports a link as neither): a link `state` that leads to the folder of a
+/// server does not make this the folder of one.
 fn is_plain_file(root: &Path, parts: &[&str]) -> bool {
     let mut path = root.to_owned();
     for (index, part) in parts.iter().enumerate() {
@@ -354,10 +355,7 @@ fn is_plain_file(root: &Path, parts: &[&str]) -> bool {
             return false;
         };
         let is_last = index + 1 == parts.len();
-        if is_link(&metadata)
-            || (is_last && !metadata.is_file())
-            || (!is_last && !metadata.is_dir())
-        {
+        if (is_last && !metadata.is_file()) || (!is_last && !metadata.is_dir()) {
             return false;
         }
     }
