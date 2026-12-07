@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { errorMessage } from "$lib/utils/error-message";
-  import { Button, CheckField, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
+  import { Button, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
   import PairingForm from "$lib/components/PairingForm.svelte";
   import ServerDevices from "./ServerDevices.svelte";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
@@ -25,8 +25,6 @@
     cancelRestart,
     infoFromWatch,
     openingState,
-    restartTarget,
-    switchDeveloper,
     unpaired,
   } from "./server-section-state";
 
@@ -54,9 +52,7 @@
         : undefined,
   );
 
-  onMount(() => {
-    if (section.developer) loadPairing();
-  });
+  onMount(loadPairing);
 
   async function loadPairing() {
     try {
@@ -87,11 +83,6 @@
 
   /** The user's own check: asks the server now. */
   const checkServer = () => (connected ? connectionWatch.refresh() : loadInfo());
-
-  function toggleDeveloper(on: boolean) {
-    section = switchDeveloper(section, on);
-    if (on) loadPairing();
-  }
 
   async function paired(result: ServerInfo) {
     address = result.address;
@@ -134,63 +125,54 @@
 <FormSection
   level={3}
   title="Zettel Server (in Entwicklung)"
-  description="Entwicklerfunktion: Die App arbeitet dann mit den Daten eines Zettel Servers statt mit denen auf diesem Rechner. Was Dateien liest oder schreibt (PDF, Belege, Backups, Exporte), geht verbunden noch nicht."
+  description="Die App arbeitet dann mit den Daten eines Zettel Servers statt mit denen auf diesem Rechner. Was Dateien liest oder schreibt (PDF, Belege, Backups, Exporte), geht verbunden noch nicht."
 >
-  <CheckField
-    bind:checked={section.developer}
-    label="Verbindung zu einem Zettel Server erlauben"
-    hint="Ohne diesen Schalter arbeitet Zettel wie bisher nur mit den Daten auf diesem Rechner. Ausschalten behält die Kopplung: Sie bleibt bis zum Entkoppeln gespeichert."
-    onCheckedChange={toggleDeveloper}
-  />
-
-  {#if section.developer}
-    {#if section.paired}
-      <div class="mt-4 space-y-1 text-sm">
-        <p>Gekoppelt mit <code>{address}</code></p>
-        {#if info}
-          <p class="text-muted-foreground">
-            {info.name ?? "Server"}, Version {info.version ?? "unbekannt"}, Zeitzone {info.timeZone ?? "unbekannt"}
-          </p>
-        {:else if infoError}
-          <p class="text-destructive">{infoError}</p>
-        {/if}
-        {#if notice}<p class="text-muted-foreground">{notice}</p>{/if}
-      </div>
-      <div class="mt-3 flex gap-2">
-        <Button type="button" variant="outline" disabled={busy} onclick={checkServer}>Server prüfen</Button>
-        <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
-      </div>
-    {:else if canPair(section)}
-      <div class="mt-4">
-        <PairingForm onPaired={paired} />
-      </div>
-    {:else}
-      <p class="mt-4 text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
-    {/if}
-
-    <div class="mt-5 space-y-2">
-      <Field label="Betriebsart" hint={modeHint}>
-        <Segmented
-          bind:value={() => section.chosenMode, (mode) => (section.chosenMode = mode as ConnectionMode)}
-          items={modes}
-          ariaLabel="Betriebsart"
-        />
-      </Field>
-      {#if canRestart(section)}
-        <Button type="button" variant="outline" onclick={() => (section = askRestart(section))}>Neu starten</Button>
+  {#if section.paired}
+    <div class="mt-4 space-y-1 text-sm">
+      <p>Gekoppelt mit <code>{address}</code></p>
+      {#if info}
+        <p class="text-muted-foreground">
+          {info.name ?? "Server"}, Version {info.version ?? "unbekannt"}, Zeitzone {info.timeZone ?? "unbekannt"}
+        </p>
+      {:else if infoError}
+        <p class="text-destructive">{infoError}</p>
       {/if}
+      {#if notice}<p class="text-muted-foreground">{notice}</p>{/if}
     </div>
+    <div class="mt-3 flex gap-2">
+      <Button type="button" variant="outline" disabled={busy} onclick={checkServer}>Server prüfen</Button>
+      <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
+    </div>
+  {:else if canPair(section)}
+    <div class="mt-4">
+      <PairingForm onPaired={paired} />
+    </div>
+  {:else}
+    <p class="mt-4 text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
   {/if}
+
+  <div class="mt-5 space-y-2">
+    <Field label="Betriebsart" hint={modeHint}>
+      <Segmented
+        bind:value={() => section.chosenMode, (mode) => (section.chosenMode = mode as ConnectionMode)}
+        items={modes}
+        ariaLabel="Betriebsart"
+      />
+    </Field>
+    {#if canRestart(section)}
+      <Button type="button" variant="outline" onclick={() => (section = askRestart(section))}>Neu starten</Button>
+    {/if}
+  </div>
 </FormSection>
 
-{#if section.developer && section.paired && info}
+{#if section.paired && info}
   <ServerDevices ownId={info.deviceId} />
 {/if}
 
 <ConfirmDialog
   bind:open={section.restartOpen}
   title="Zettel neu starten?"
-  description={restartTarget(section) === "local"
+  description={section.chosenMode === "local"
     ? "Zettel startet neu und arbeitet dann wieder mit den Daten auf diesem Rechner."
     : "Zettel startet neu und arbeitet dann mit den Daten des Zettel Servers."}
   confirmLabel="Neu starten"
