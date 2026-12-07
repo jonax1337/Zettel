@@ -251,13 +251,14 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       expect((await web("GET", "/api/v1/meta")).status).toBe(200);
     });
 
-    it("is wrong, which is no session either, and counts like a wrong token", async () => {
+    it("is wrong, which is no session either, and is not counted: a stale tab does not lock out pairing a phone", async () => {
       await openSession();
-      for (let i = 0; i < MAX_FAILURES; i++) {
+      for (let i = 0; i < 2 * MAX_FAILURES; i++) {
         expect((await web("GET", "/api/setup", { headers: asSession("W".repeat(43)) })).status).toBe(401);
       }
 
-      expect((await web("GET", "/api/setup", { headers: asSession("W".repeat(43)) })).status).toBe(429);
+      expect((await web("GET", "/api/v1/meta")).status).toBe(200);
+      await pair("phone");
     });
 
     it("takes the token for no session, and the session key for no token", async () => {

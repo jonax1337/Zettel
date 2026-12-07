@@ -234,8 +234,8 @@ function setupSessionRefused(ctx: ApiContext, req: IncomingMessage): Reply | nul
   const check = given === undefined ? "missing" : ctx.setupLink!.checkSession(given, ctx.now());
   if (check === "ok") return null;
   if (check === "expired") return setupExpired();
-  const refusal = error(401, "SETUP_SESSION_INVALID", "Die Sitzung der Einrichtung fehlt oder ist ungültig. Den Link aus dem Protokoll des Servers öffnen.");
-  return setupCredentialRefused(ctx, req, check === "wrong", refusal);
+  // Not counted: a key of 256 bits is not guessed, and a stale tab that keeps asking must not lock its address out of pairing a phone.
+  return error(401, "SETUP_SESSION_INVALID", "Die Sitzung der Einrichtung fehlt oder ist ungültig. Den Link aus dem Protokoll des Servers öffnen.");
 }
 
 /** The first use of the link's token gives the page its session key; the token is not good for anything else. */
