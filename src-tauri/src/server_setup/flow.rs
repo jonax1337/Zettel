@@ -220,38 +220,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::server_setup::adapters::RawAdapter;
-    use crate::server_setup::folder::DriveKind;
+    use crate::server_setup::platform::Fake;
     use crate::testutil::TempDir;
 
-    const USER: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
-
-    /// A system that answers with the facts it is given: no disk but a fixed one, no adapters.
-    struct Fake {
-        facts: String,
-    }
-
-    impl System for Fake {
-        fn drive_kind(&self, _: &Path) -> DriveKind {
-            DriveKind::Fixed
-        }
-
-        fn user_sid(&self) -> Result<String, String> {
-            Ok(USER.to_owned())
-        }
-
-        fn read_script(&self, _: &str) -> Result<String, String> {
-            Ok(STANDARD.encode(&self.facts))
-        }
-
-        fn raw_adapters(&self) -> Result<Vec<RawAdapter>, String> {
-            Ok(vec![])
-        }
-
-        fn stop_server(&self, _: &Path, _: &Path) -> Result<(), String> {
-            Ok(())
-        }
-    }
+    const USER: &str = Fake::USER;
 
     /// What `read.ps1` answers: a task that runs `action` as `user` and/or a rule.
     fn facts(task: Option<(&str, &str)>, rule: bool) -> String {
@@ -282,7 +254,7 @@ mod tests {
                 app_folders: vec![dir.path().join("appdata")],
                 synced_roots: vec![],
             },
-            system: Box::new(Fake { facts }),
+            system: Box::new(Fake::with_facts(facts)),
         }
     }
 
@@ -303,9 +275,10 @@ mod tests {
             };
             (action, user.to_owned())
         });
-        place.system = Box::new(Fake {
-            facts: facts(task.as_ref().map(|(a, u)| (a.as_str(), u.as_str())), rule),
-        });
+        place.system = Box::new(Fake::with_facts(facts(
+            task.as_ref().map(|(a, u)| (a.as_str(), u.as_str())),
+            rule,
+        )));
         place
     }
 

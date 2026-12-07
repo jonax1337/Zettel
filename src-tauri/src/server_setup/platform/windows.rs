@@ -8,8 +8,8 @@ use std::process::{Command, Stdio};
 
 use windows::core::{w, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, LocalFree, ERROR_BUFFER_OVERFLOW, ERROR_CANCELLED, ERROR_SUCCESS, HANDLE, HLOCAL,
-    WAIT_TIMEOUT,
+    CloseHandle, LocalFree, ERROR_BUFFER_OVERFLOW, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND,
+    ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE, HLOCAL, WAIT_TIMEOUT,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
@@ -25,6 +25,10 @@ use windows::Win32::Security::{
     GetTokenInformation, TokenUser, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
 };
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+    KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, RRF_RT_REG_SZ,
+};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
@@ -47,6 +51,12 @@ const ELEVATED_TIMEOUT_MS: u32 = 5 * 60 * 1000;
 const FIRST_ADAPTER_BUFFER: u32 = 16 * 1024;
 const ADAPTER_ATTEMPTS: usize = 4;
 const SYSTEM_DIRECTORY_CAPACITY: usize = 260;
+/// Where OneDrive lists what it syncs, in the registry of the user: one key for each account and each
+/// synchronized library of SharePoint or Teams, with the folder it is mounted at in `MountPoint`.
+const ONEDRIVE_PROVIDERS_KEY: &str = r"Software\SyncEngines\Providers\OneDrive";
+const MOUNT_POINT_VALUE: &str = "MountPoint";
+/// A name of a registry key has at most 255 characters.
+const KEY_NAME_CAPACITY: usize = 256;
 
 pub const CANCELLED: &str =
     "Die Bestätigung der Benutzerkontensteuerung wurde abgebrochen. Es wurde nichts geändert.";
@@ -179,6 +189,109 @@ pub fn drive_kind(path: &Path) -> DriveKind {
         DRIVE_REMOTE => DriveKind::Remote,
         _ => DriveKind::Other,
     }
+}
+
+/// A key of the registry, closed on drop.
+struct Key(HKEY);
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
+}
+
+/// The folders OneDrive has mounted for this user (personal, business, synchronized libraries of
+/// SharePoint and Teams). No key is no OneDrive.
+pub fn sync_roots() -> Result<Vec<PathBuf>, String> {
+    mount_points_below(HKEY_CURRENT_USER, ONEDRIVE_PROVIDERS_KEY)
+}
+
+/// `MountPoint` of every key below `parent`.
+fn mount_points_below(root: HKEY, parent: &str) -> Result<Vec<PathBuf>, String> {
+    let parent = wide(std::ffi::OsStr::new(parent));
+    let mut opened = HKEY::default();
+    let code = unsafe {
+        RegOpenKeyExW(
+            root,
+            PCWSTR(parent.as_ptr()),
+            None,
+            KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE,
+            &mut opened,
+        )
+    };
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    registry_result("Die Ordner von OneDrive sind nicht zu lesen", code)?;
+    let key = Key(opened);
+    let mut mount_points = Vec::new();
+    for index in 0.. {
+        let mut name = [0u16; KEY_NAME_CAPACITY];
+        let mut length = name.len() as u32;
+        let code = unsafe {
+            RegEnumKeyExW(
+                key.0,
+                index,
+                Some(PWSTR(name.as_mut_ptr())),
+                &mut length,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if code == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        registry_result("Die Ordner von OneDrive sind nicht zu lesen", code)?;
+        mount_points.extend(mount_point_of(&key, &name[..length as usize])?);
+    }
+    Ok(mount_points)
+}
+
+fn registry_result(
+    what: &str,
+    code: windows::Win32::Foundation::WIN32_ERROR,
+) -> Result<(), String> {
+    if code == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(format!("{what} (Fehler {}).", code.0))
+    }
+}
+
+/// `MountPoint` of the key `name` below `key`; none when it has none or an empty one.
+fn mount_point_of(key: &Key, name: &[u16]) -> Result<Option<PathBuf>, String> {
+    let subkey: Vec<u16> = name.iter().copied().chain(Some(0)).collect();
+    let value = wide(std::ffi::OsStr::new(MOUNT_POINT_VALUE));
+    let read = |data: Option<*mut c_void>, size: &mut u32| unsafe {
+        RegGetValueW(
+            key.0,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            data,
+            Some(size),
+        )
+    };
+    let mut size = 0u32;
+    let code = read(None, &mut size);
+    if code == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    registry_result("Die Ordner von OneDrive sind nicht zu lesen", code)?;
+    let mut buffer = vec![0u16; (size as usize).div_ceil(size_of::<u16>())];
+    registry_result(
+        "Die Ordner von OneDrive sind nicht zu lesen",
+        read(Some(buffer.as_mut_ptr().cast::<c_void>()), &mut size),
+    )?;
+    let units = buffer
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(buffer.len());
+    Ok(Some(PathBuf::from(OsString::from_wide(&buffer[..units])))
+        .filter(|path| !path.as_os_str().is_empty()))
 }
 
 /// A handle the system gave out, closed on drop: the token of this process, or a process we started.
@@ -348,6 +461,69 @@ mod tests {
         assert!(adapters.iter().all(|adapter| !adapter.name.is_empty()));
         assert!(adapters.iter().all(|adapter| adapter.if_index > 0));
         assert!(adapters.iter().any(|adapter| !adapter.ipv4.is_empty()));
+    }
+
+    /// A key of its own below HKCU that looks like the one of OneDrive, removed again at the end.
+    struct TestKey(String);
+
+    impl TestKey {
+        fn new() -> Self {
+            Self(format!(r"Software\Zettel-Test-{}", std::process::id()))
+        }
+
+        fn add(&self, below: &str, value: Option<&str>) {
+            let mut command = Command::new("reg");
+            command.arg("add").arg(format!(r"HKCU\{}\{below}", self.0));
+            if let Some(value) = value {
+                command.args(["/v", MOUNT_POINT_VALUE, "/t", "REG_SZ", "/d", value]);
+            }
+            assert!(command.arg("/f").output().unwrap().status.success());
+        }
+    }
+
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            let _ = Command::new("reg")
+                .args(["delete", &format!(r"HKCU\{}", self.0), "/f"])
+                .output();
+        }
+    }
+
+    #[test]
+    fn the_mount_points_of_the_providers_are_read_and_those_without_one_are_left_out() {
+        let key = TestKey::new();
+        key.add(r"OneDrive\Personal", Some(r"C:\Users\Jonas\OneDrive"));
+        key.add(
+            r"OneDrive\Business1",
+            Some(r"C:\Users\Jonas\OneDrive - Müller GmbH"),
+        );
+        key.add(r"OneDrive\TeamSite", Some("D:\\Sync\\Team \u{4e2d}"));
+        key.add(r"OneDrive\NoMountPoint", None);
+        key.add(r"OneDrive\Empty", Some(""));
+
+        let mut found =
+            mount_points_below(HKEY_CURRENT_USER, &format!(r"{}\OneDrive", key.0)).unwrap();
+        found.sort();
+
+        assert_eq!(
+            found,
+            [
+                PathBuf::from(r"C:\Users\Jonas\OneDrive"),
+                PathBuf::from(r"C:\Users\Jonas\OneDrive - Müller GmbH"),
+                PathBuf::from("D:\\Sync\\Team \u{4e2d}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_key_is_no_mount_point_and_this_pcs_own_key_reads_without_an_error() {
+        let key = TestKey::new();
+
+        assert_eq!(
+            mount_points_below(HKEY_CURRENT_USER, &format!(r"{}\OneDrive", key.0)),
+            Ok(vec![])
+        );
+        sync_roots().unwrap();
     }
 
     #[test]

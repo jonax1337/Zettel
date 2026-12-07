@@ -235,6 +235,10 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// Whether `path` is `root` or lies below it. Windows compares names without regard to case.
 fn is_inside(path: &Path, root: &Path) -> bool {
+    // A root that names nothing (an empty variable, a key without a value) is no folder everything is in.
+    if root.as_os_str().is_empty() {
+        return false;
+    }
     let mut parts = path.components();
     root.components().all(|expected| {
         parts.next().is_some_and(|part| {
@@ -358,6 +362,22 @@ mod tests {
 
         assert_eq!(check(&file), Err(FolderProblem::NotAFolder));
         assert_eq!(check(&file.join("unter")), Err(FolderProblem::NotCreatable));
+    }
+
+    #[test]
+    fn a_synchronized_root_that_names_nothing_refuses_nothing() {
+        let dir = TempDir::new("folder-empty-root");
+        let around = Surroundings {
+            app_folders: vec![PathBuf::new()],
+            synced_roots: vec![PathBuf::new()],
+        };
+
+        assert!(check_folder(
+            &dir.path().join("Server").to_string_lossy(),
+            &around,
+            &fixed
+        )
+        .is_ok());
     }
 
     #[test]

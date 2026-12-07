@@ -2,7 +2,7 @@
 //! prompt of the User Account Control. On a system other than Windows every function answers
 //! [UNSUPPORTED].
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::adapters::RawAdapter;
 use super::folder::DriveKind;
@@ -27,6 +27,8 @@ pub trait System: Send + Sync {
     /// Runs a PowerShell command without elevation and returns what it printed.
     fn read_script(&self, script: &str) -> Result<String, String>;
     fn raw_adapters(&self) -> Result<Vec<RawAdapter>, String>;
+    /// The folders the sync clients of the user have mounted (OneDrive, SharePoint, Teams).
+    fn sync_roots(&self) -> Result<Vec<PathBuf>, String>;
     /// Asks the running server to end and waits until it has.
     fn stop_server(&self, executable: &Path, setup_file: &Path) -> Result<(), String>;
 }
@@ -50,6 +52,10 @@ impl System for Real {
         raw_adapters()
     }
 
+    fn sync_roots(&self) -> Result<Vec<PathBuf>, String> {
+        sync_roots()
+    }
+
     fn stop_server(&self, executable: &Path, setup_file: &Path) -> Result<(), String> {
         stop_server(executable, setup_file)
     }
@@ -64,3 +70,53 @@ pub use windows::*;
 mod other;
 #[cfg(not(windows))]
 pub use other::*;
+
+/// A system that answers from what it is given: fixed disks, this SID, the facts PowerShell would
+/// print, no adapters.
+#[cfg(test)]
+pub struct Fake {
+    pub facts: String,
+    pub sync_roots: Vec<PathBuf>,
+}
+
+#[cfg(test)]
+impl Fake {
+    pub const USER: &'static str = "S-1-5-21-1004336348-1177238915-682003330-1001";
+
+    pub fn with_facts(facts: String) -> Self {
+        Self {
+            facts,
+            sync_roots: vec![],
+        }
+    }
+}
+
+#[cfg(test)]
+impl System for Fake {
+    fn drive_kind(&self, _: &Path) -> DriveKind {
+        DriveKind::Fixed
+    }
+
+    fn user_sid(&self) -> Result<String, String> {
+        Ok(Self::USER.to_owned())
+    }
+
+    fn read_script(&self, _: &str) -> Result<String, String> {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine;
+
+        Ok(STANDARD.encode(&self.facts))
+    }
+
+    fn raw_adapters(&self) -> Result<Vec<RawAdapter>, String> {
+        Ok(vec![])
+    }
+
+    fn sync_roots(&self) -> Result<Vec<PathBuf>, String> {
+        Ok(self.sync_roots.clone())
+    }
+
+    fn stop_server(&self, _: &Path, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}

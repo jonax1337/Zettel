@@ -26,6 +26,7 @@ use crate::tenants::documents_root_of_run;
 use adapters::Adapter;
 use flow::{FolderCheck, Place};
 use folder::Surroundings;
+use platform::System;
 use state::SetupState;
 
 /// The server among the resources of the app (installed by plan 6.6).
@@ -55,6 +56,18 @@ fn tenant_database_folders(tenants: &TenantConfig) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The folders of OneDrive: the ones its environment variables name and the ones it registered
+/// (every account, and every library of SharePoint and Teams it syncs).
+fn synced_roots(system: &dyn System) -> Result<Vec<PathBuf>, String> {
+    let mut roots: Vec<PathBuf> = ONEDRIVE_VARIABLES
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    roots.extend(system.sync_roots()?);
+    Ok(roots)
+}
+
 fn place(app: &AppHandle) -> Result<Place, String> {
     let documents = documents_dir();
     let data_dir = app_data_dir(app)?;
@@ -79,11 +92,7 @@ fn place(app: &AppHandle) -> Result<Place, String> {
             .fold(resources, |path, part| path.join(part)),
         surroundings: Surroundings {
             app_folders,
-            synced_roots: ONEDRIVE_VARIABLES
-                .iter()
-                .filter_map(std::env::var_os)
-                .map(PathBuf::from)
-                .collect(),
+            synced_roots: synced_roots(&platform::Real)?,
         },
         system: Box::new(platform::Real),
     })
@@ -152,6 +161,7 @@ mod tests {
     use zettel_core::tenants::Tenant;
 
     use super::*;
+    use platform::Fake;
 
     fn tenant(path: &str) -> Tenant {
         Tenant {
@@ -187,6 +197,22 @@ mod tests {
             vec![PathBuf::from("/kunden/a"), PathBuf::from("/cloud")]
         };
         assert_eq!(folders, expected);
+    }
+
+    #[test]
+    fn the_synchronized_roots_are_the_environment_and_what_the_registry_names() {
+        let mut system = Fake::with_facts(String::new());
+        system.sync_roots = vec![
+            PathBuf::from(r"C:\Users\x\OneDrive - Firma"),
+            PathBuf::from(r"D:\Teams\Projekt"),
+        ];
+
+        let roots = synced_roots(&system).unwrap();
+
+        assert!(roots.ends_with(&system.sync_roots));
+        for variable in ONEDRIVE_VARIABLES.iter().filter_map(std::env::var_os) {
+            assert!(roots.contains(&PathBuf::from(variable)));
+        }
     }
 
     #[test]
