@@ -288,13 +288,16 @@ Danach `systemctl enable --now zettel-server`. Das Protokoll zeigt `journalctl -
 
 ```
 $action = New-ScheduledTaskAction -Execute "C:\Zettel-Server\zettel-server.exe" -Argument 'serve --data "C:\Zettel-Daten" --public-url https://192.168.1.10:8420'
-$trigger = New-ScheduledTaskTrigger -AtStartup
+$boot = New-ScheduledTaskTrigger -AtStartup
+$restart = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(-1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName "Zettel Server" -Action $action -Trigger $trigger -Principal $principal -Settings $settings
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskPath '\Zettel\' -TaskName 'Zettel Server' -Action $action -Trigger @($boot, $restart) -Principal $principal -Settings $settings
 ```
 
-`S4U` speichert kein Kennwort. Die Aufgabe erreicht damit keine Netzlaufwerke, das Datenverzeichnis liegt deshalb auf einer lokalen Platte. `-ExecutionTimeLimit 0` hebt die Vorgabe auf, nach der Windows eine Aufgabe nach drei Tagen beendet; die beiden Akku-Schalter lassen den Server auch auf einem Notebook ohne Netzteil laufen.
+`S4U` speichert kein Kennwort. Die Aufgabe erreicht damit keine Netzlaufwerke, das Datenverzeichnis liegt deshalb auf einer lokalen Platte. `-ExecutionTimeLimit ([TimeSpan]::Zero)` hebt die Vorgabe auf, nach der Windows eine Aufgabe nach drei Tagen beendet; die beiden Akku-Schalter lassen den Server auch auf einem Notebook ohne Netzteil laufen. Der zweite Auslöser startet die Aufgabe jede Minute (`PT1M`) und `-MultipleInstances IgnoreNew` macht daraus keinen zweiten Server, solange einer läuft: So kommt ein beendeter Server wieder, was die Wiederholungsversuche der Einstellungen (`-RestartCount`) nicht leisten. Der Ordner `\Zettel\` trennt die Aufgabe von anderen.
+
+Der Assistent der Desktop-App unter Windows legt seine Aufgabe als `\Zettel\Server <SID>` an (die SID deines Benutzers, so heißt auch die Firewall-Regel `ZettelServer-<SID>`) und fasst nur sie an. Eine Aufgabe von Hand, wie die oben, heißt anders und bleibt unberührt; sie startet allerdings denselben Server auf demselben Port, entferne sie deshalb, bevor du den Assistenten benutzt. Die Aufgabe und die Regel gehören dem Assistenten, wenn sie eine `zettel-server.exe` starten (die Datei, in welchem Ordner auch immer: Wurde Zettel an anderer Stelle neu installiert, ersetzt der Assistent, was die Installation davor angelegt hat) und die Aufgabe als dein Benutzer läuft. Liegt am Ort der Aufgabe (`\Zettel\Server <SID>`) eine Aufgabe, die etwas anderes startet, oder unter dem Namen der Regel (`ZettelServer-<SID>`) eine Regel für ein anderes Programm, bricht der Assistent beim Einrichten mit einer Meldung ab und ändert und entfernt nichts; das Entfernen fasst eine solche Aufgabe oder Regel nicht an und fragt dann auch nicht nach der Benutzerkontensteuerung. Bleibt von einer Einrichtung, die mittendrin scheiterte, nur die eigene Firewall-Regel übrig, entfernt der Assistent sie beim Entfernen; ein fehlgeschlagener erhöhter Schritt nimmt außerdem selbst zurück, was er angelegt hat.
 
 **macOS (launchd)**, `~/Library/LaunchAgents/de.zettel.server.plist`, läuft, solange du angemeldet bist:
 

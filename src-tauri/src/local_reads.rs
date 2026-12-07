@@ -68,6 +68,47 @@ pub(crate) async fn allow_read(
         .map_err(str::to_owned)
 }
 
+/// The backup a restore sends the server to read, with the rights of the server's user: always a file of
+/// this computer's drives, never a share or device path (Windows would answer a share with the user's
+/// NTLM credentials), whether the app is paired or not, and only a file the user picked here or one
+/// inside Zettel's folders. `path` is trimmed here, once; what comes back is the resolved path that was
+/// checked, and that is the one to send.
+pub(crate) async fn allow_restore(
+    app: &AppHandle,
+    picked: &PickedFiles,
+    path: &str,
+) -> Result<PathBuf, String> {
+    restore_source(path, picked, &zettel_folders(app)?).map_err(str::to_owned)
+}
+
+fn restore_source(
+    path: &str,
+    picked: &PickedFiles,
+    folders: &[PathBuf],
+) -> Result<PathBuf, &'static str> {
+    restorable(Path::new(path.trim()), picked, folders)
+}
+
+pub(crate) const NOT_RESTORABLE: &str = "Ein Backup auf einer Netzwerkfreigabe oder hinter einem Gerätepfad spielt Zettel nicht ein. Bitte kopiere es auf diesen PC und wähle es dort aus.";
+
+fn restorable(
+    path: &Path,
+    picked: &PickedFiles,
+    folders: &[PathBuf],
+) -> Result<PathBuf, &'static str> {
+    if reaches_beyond(path) {
+        return Err(NOT_RESTORABLE);
+    }
+    checked_inside(path, folders)
+        .or_else(|| {
+            picked
+                .holds(path)
+                .then(|| files::resolved_checked(path))
+                .flatten()
+        })
+        .ok_or(NOT_PICKED)
+}
+
 /// For commands whose core confines their paths to a folder of Zettel's by resolving them: resolving
 /// a share already contacts it, so a paired app refuses such a path by its text first, unless it lies
 /// inside one of Zettel's folders by its text (a documents folder on a share).
@@ -241,6 +282,92 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_takes_a_picked_file_or_one_in_zettels_folders_and_sends_the_checked_path() {
+        let dir = TempDir::new("restore-source");
+        let documents = dir.path().join("Zettel");
+        let elsewhere = dir.path().join("Privat");
+        for folder in [&documents, &elsewhere] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let picked_file = elsewhere.join("zettel.zip");
+        let other = elsewhere.join("anderes.zip");
+        let inside = documents.join("zettel.zip");
+        for file in [&picked_file, &other, &inside] {
+            fs::write(file, b"x").unwrap();
+        }
+        let picked = PickedFiles::default();
+        picked.register(std::slice::from_ref(&picked_file));
+        let folders = [documents.clone()];
+        let restorable = |path: &Path| restorable(path, &picked, &folders);
+
+        assert_eq!(restorable(&picked_file), Ok(files::resolved(&picked_file)));
+        assert_eq!(restorable(&inside), Ok(files::resolved(&inside)));
+        assert_eq!(restorable(&other), Err(NOT_PICKED));
+        assert_eq!(
+            restorable(&documents.join("..").join("Privat").join("anderes.zip")),
+            Err(NOT_PICKED)
+        );
+        assert_eq!(restorable(Path::new("zettel.zip")), Err(NOT_PICKED));
+    }
+
+    #[test]
+    fn a_restore_checks_and_sends_the_trimmed_path_once() {
+        let dir = TempDir::new("restore-trim");
+        let file = dir.path().join("zettel.zip");
+        fs::write(&file, b"x").unwrap();
+        let picked = PickedFiles::default();
+        picked.register(std::slice::from_ref(&file));
+        let padded = format!("  {} \n", file.display());
+
+        let sent = restore_source(&padded, &picked, &[]).unwrap();
+
+        assert_eq!(sent, files::resolved(&file));
+        assert_eq!(sent.to_str(), Some(file.to_str().unwrap()));
+        // The untrimmed text is no pick, so a check on one string and a use of another cannot happen.
+        assert_eq!(
+            restorable(Path::new(&padded), &picked, &[]),
+            Err(NOT_PICKED)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_picked_file_is_sent_as_the_path_that_resolves_not_as_it_was_typed() {
+        let dir = TempDir::new("restore-resolved");
+        let file = dir.path().join("zettel.zip");
+        fs::write(&file, b"x").unwrap();
+        let picked = PickedFiles::default();
+        picked.register(std::slice::from_ref(&file));
+        let shouted = PathBuf::from(file.to_string_lossy().to_uppercase());
+
+        let sent = restorable(&shouted, &picked, &[]).unwrap();
+
+        assert_eq!(sent, files::resolved(&file));
+        assert_ne!(sent, shouted);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_restore_refuses_a_share_even_inside_a_folder_of_zettels() {
+        let picked = PickedFiles::default();
+        let folders = [PathBuf::from(r"\\zettel-nas\belege")];
+
+        for path in [
+            r"\\zettel-nas\belege\zettel.zip",
+            r"\\attacker\x\zettel.zip",
+            "//attacker/x/zettel.zip",
+            r"\\?\C:\Users\x\zettel.zip",
+            r"\\.\PhysicalDrive0",
+        ] {
+            assert_eq!(
+                restorable(Path::new(path), &picked, &folders),
+                Err(NOT_RESTORABLE),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn only_a_pairing_in_the_key_store_makes_the_app_paired() {
         assert!(paired_by(Ok(Some("https://zettel.local:8420/".to_owned()))));
         assert!(!paired_by(Ok(None)));
@@ -266,6 +393,8 @@ mod tests {
     enum Rule {
         /// `allow_read` before the argument is used.
         Read,
+        /// `allow_restore` before it is used: the backup a restore hands the server, in every mode.
+        Restore,
         /// `allow_resolve` or `unresolvable` before it is used: the core confines it by resolving it,
         /// which would contact a share.
         Resolve,
@@ -284,6 +413,7 @@ mod tests {
         fn gates(self) -> &'static [&'static str] {
             match self {
                 Rule::Read => &["allow_read("],
+                Rule::Restore => &["allow_restore("],
                 Rule::Resolve => &["allow_resolve(", "unresolvable("],
                 Rule::Write => &["allow_write(", "will_allow_write("],
                 Rule::Document => &["checked_document("],
@@ -297,6 +427,9 @@ mod tests {
     const SERVER_PATH: Rule =
         Rule::NoPath("a path of the server, fetched over the link into this app's downloads");
     const KEPT_SEND: Rule = Rule::NoPath("the id of a kept send (is_id); the folder is Rust's");
+    const SERVER_FOLDER: Rule = Rule::NoPath(
+        "the data folder of the server: server_setup::folder judges it (a folder of a local fixed disk outside the app's and synchronized folders, empty or a server's); Rust lists it for emptiness and creates it, no file is read, and the elevated step still needs a prompt",
+    );
 
     /// Every argument of a command that is or holds text, with its rule. A new command or argument
     /// fails `every_path_argument_of_every_command_has_a_rule` until it is listed here.
@@ -413,6 +546,16 @@ mod tests {
             "file_name",
             Rule::NoPath("a file name the save dialog suggests; only its last part is used"),
         ),
+        ("server_setup_check_folder", "path", SERVER_FOLDER),
+        ("server_setup_install", "data_dir", SERVER_FOLDER),
+        (
+            "server_admin_change_setup",
+            "change",
+            Rule::NoPath("the name and the address of the server, text for its admin API"),
+        ),
+        ("server_admin_restore", "path", Rule::Restore),
+        ("server_admin_restore", "password", TEXT),
+        ("server_admin_pair_this_app", "device_name", TEXT),
         ("add_tenant", "label", TEXT),
         ("add_tenant", "path", Rule::Chosen),
         ("set_active_tenant", "id", TEXT),
@@ -438,6 +581,7 @@ mod tests {
         "MailRequest",
         "Submission",
         "ArchiveText",
+        "SetupChange",
     ];
     /// Before its gate, an argument may only be bound to another name, not used.
     const USES: &[&str] = &[

@@ -5,6 +5,7 @@
  * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle, and `choose_save_target`, the save dialog whose choice is the only place a paired app writes to; the token stays in this computer's key store)
  * and the files it downloads from there (`download_server_*`, `open_server_file`, `save_server_file`).
  * The mode of the next start (`next_connection_mode`, `set_connection_mode`, `carry_over_connection_mode`) is the device's too.
+ * So are the steps of setting up a server on this PC (`server_setup_*`: adapters, data folder, the elevated step, state, removal) and its administration from the app (`server_admin_*`: setup, restore, a phone's code, pairing this app; Rust holds the admin key); outside Windows they answer that this system is not supported yet.
  * Local-only commands (sandbox, tenants, the CLI, `open_database`) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
  *
@@ -20,6 +21,16 @@ import type { EricFilingRecord } from "$lib/db/eric-filings";
 import type { EricClaim, EricResult, EricStatus, EricSubmission, KeptEricFilings } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
+import type {
+  FolderCheck,
+  ServerLocalPairing,
+  ServerPairingCode,
+  ServerRestoreReport,
+  ServerSetupChange,
+  ServerSetupInfo,
+  SetupAdapter,
+  SetupState,
+} from "./server-setup";
 import type { UpdateChannel, UpdateMetadata } from "./updater";
 import type { FileFilter, PickedByRust, UploadedFile, UploadPurpose } from "./upload";
 
@@ -87,6 +98,18 @@ export type DeviceCommands = {
   next_connection_mode: [NoArgs, ConnectionMode];
   set_connection_mode: [{ mode: ConnectionMode }, void];
   carry_over_connection_mode: [{ mode: ConnectionMode }, boolean];
+  server_setup_adapters: [NoArgs, SetupAdapter[]];
+  server_setup_default_folder: [NoArgs, string];
+  server_setup_check_folder: [{ path: string }, FolderCheck];
+  server_setup_state: [NoArgs, SetupState];
+  server_setup_install: [{ dataDir: string; port: number }, SetupState];
+  server_setup_remove: [NoArgs, SetupState];
+  server_admin_setup: [NoArgs, ServerSetupInfo];
+  server_admin_change_setup: [{ change: ServerSetupChange }, ServerSetupInfo];
+  server_admin_finish_setup: [NoArgs, ServerSetupInfo];
+  server_admin_restore: [{ path: string; password: string | null }, ServerRestoreReport];
+  server_admin_phone_code: [NoArgs, ServerPairingCode];
+  server_admin_pair_this_app: [{ deviceName: string }, ServerLocalPairing];
 };
 
 export type LocalOnlyCommands = {
@@ -154,6 +177,18 @@ export const DEVICE_COMMAND_ARGS = {
   next_connection_mode: [],
   set_connection_mode: ["mode"],
   carry_over_connection_mode: ["mode"],
+  server_setup_adapters: [],
+  server_setup_default_folder: [],
+  server_setup_check_folder: ["path"],
+  server_setup_state: [],
+  server_setup_install: ["dataDir", "port"],
+  server_setup_remove: [],
+  server_admin_setup: [],
+  server_admin_change_setup: ["change"],
+  server_admin_finish_setup: [],
+  server_admin_restore: ["path", "password"],
+  server_admin_phone_code: [],
+  server_admin_pair_this_app: ["deviceName"],
 } as const satisfies ArgNames<DeviceCommands>;
 
 export const LOCAL_ONLY_COMMAND_ARGS = {

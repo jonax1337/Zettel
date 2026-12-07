@@ -7109,6 +7109,7 @@ dependencies = [
 name = "zettel"
 version = "0.30.0-rc.1"
 dependencies = [
+ "base64 0.22.1",
  "keyring",
  "libloading 0.9.1",
  "libsqlite3-sys",

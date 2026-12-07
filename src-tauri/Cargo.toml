@@ -50,6 +50,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 keyring = "4.2"
 url = "2"
+# The scripts of the server setup (src/server_setup) carry paths as base64 so that no path is ever code.
+base64 = "0.22"
 # The pause between polls of a Zettel Server's change feed and the wake that ends it; the runtime
 # Tauri already brings.
 tokio = { version = "1", features = ["time", "sync"] }
@@ -70,6 +72,17 @@ windows = { version = "0.62", features = [
   "Storage",
   "Storage_Streams",
   "Win32_System_WinRT",
+  # The server setup (src/server_setup): adapters, the kind of drive, the user's token, the UAC prompt.
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [profile.release]
