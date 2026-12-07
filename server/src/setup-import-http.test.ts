@@ -32,7 +32,7 @@ const importedFlag = () => JSON.parse(readFileSync(join(dataDir, "state", "setup
 const folder = () => join(dataDir, "documents", "Backups");
 const filesInFolder = () => (existsSync(folder()) ? readdirSync(folder()).sort() : []);
 const client = setupClient(() => server, () => logged);
-const { admin, pairDevice } = apiClient(() => server, () => join(dataDir, "state"));
+const { admin, call, newCode, pairDevice } = apiClient(() => server, () => join(dataDir, "state"));
 
 const start = (options: Partial<ServerOptions> = {}) =>
   startServer({
@@ -217,6 +217,44 @@ describe("a refusal from the headers", () => {
     expect(upload).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED" } } });
     expect(restore).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED" } } });
     expect(filesInFolder()).toEqual([]);
+  });
+
+  it("is 409 at the end of an upload during which a device was paired, and writes nothing", async () => {
+    const code = await newCode("phone");
+    const upload = client.beginUpload({ "content-length": "100" });
+    upload.req.write(Buffer.concat([ZIP_MAGIC, Buffer.from("angefangen")]));
+    await until(() => filesInFolder().length === 1);
+
+    expect((await call("POST", "/api/v1/pair", { body: { code, deviceName: "Handy", platform: "android" } })).status).toBe(201);
+    upload.req.end(Buffer.alloc(100 - ZIP_MAGIC.length - 10));
+
+    expect(await upload.answer).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED" } } });
+    expect(filesInFolder()).toEqual([]);
+  });
+
+  it("is 409 for the restore of an upload that waited when a device was paired meanwhile, and deletes it", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    await pairDevice("phone");
+
+    expect(await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED", removed: true } } });
+
+    expect(filesInFolder()).toEqual([]);
+    expect(customerNames()).toEqual([]);
+  });
+
+  it("makes no pairing code while an upload runs, over the link or in the admin API, and makes them again after it", async () => {
+    const upload = client.beginUpload({ "content-length": "20" });
+    upload.req.write(Buffer.concat([ZIP_MAGIC, Buffer.from("zehn")]));
+    await until(() => filesInFolder().length === 1);
+
+    const overLink = await client.call("POST", "/api/setup/codes", { role: "phone" });
+    const inAdmin = await admin("POST", "/api/codes", { role: "phone" });
+    upload.req.end(Buffer.alloc(20 - ZIP_MAGIC.length - 4));
+    await upload.answer;
+
+    expect(overLink).toMatchObject({ status: 409, body: { error: { code: "IMPORT_BUSY" } } });
+    expect(inAdmin).toMatchObject({ status: 409, body: { error: { code: "IMPORT_BUSY" } } });
+    expect((await client.call("POST", "/api/setup/codes", { role: "phone" })).status).toBe(201);
   });
 
   it("tells the page that the import is locked and what it may send", async () => {

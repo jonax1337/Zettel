@@ -80,18 +80,35 @@ function saying(reply: Reply, { removed }: { removed: boolean }): Reply {
   return { ...reply, body: { error: { ...failure, removed } } };
 }
 
-export type SetupImportDeps = { backups: BackupService; setup: SetupStore; folder: string; now: () => number; log: Log; freeBytes: FreeBytes };
+/** The refusal once a device is paired: what the owner would set up was set up by then. */
+export const lockedImport = (): Reply => error(409, "SETUP_LOCKED", "Ein Gerät ist schon gekoppelt: Ein Backup lässt sich hier nicht mehr einspielen, nur mit `zettel-server restore`.");
+
+export type SetupImportDeps = {
+  backups: BackupService;
+  setup: SetupStore;
+  folder: string;
+  now: () => number;
+  log: Log;
+  freeBytes: FreeBytes;
+  /** Whether the setup link may still import: asked again after the body arrived and when the restore starts, since a device can be paired meanwhile. */
+  importOpen: () => boolean;
+};
 
 export class SetupImport {
   /** The name of the uploaded backup that waits for `restore`; the next upload replaces it. */
   private stored: string | null = null;
   /** An upload or a restore is running: there is one at a time. */
-  private busy = false;
+  private inProgress = false;
 
   constructor(private readonly deps: SetupImportDeps) {}
 
   private path(name: string) {
     return join(this.deps.folder, name);
+  }
+
+  /** An upload or a restore is running. */
+  get busy(): boolean {
+    return this.inProgress;
   }
 
   /** Where the upload stored as `name` waits for the restore. */
@@ -102,8 +119,8 @@ export class SetupImport {
   /** `POST /api/setup/backup`: the file as body, stored as `import-<time>.zip.upload` and called `import-<time>.zip`. */
   async upload(req: IncomingMessage): Promise<Reply> {
     const size = announcedSize(req);
-    if (this.busy) refuseUnread(req, error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen."));
-    this.busy = true;
+    if (this.inProgress) refuseUnread(req, error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen."));
+    this.inProgress = true;
     try {
       // The new upload replaces the one that waited, which also gives its room back.
       if (this.stored !== null) rmSync(this.waiting(this.stored), { force: true });
@@ -122,7 +139,7 @@ export class SetupImport {
       }
       return await this.receive(req);
     } finally {
-      this.busy = false;
+      this.inProgress = false;
     }
   }
 
@@ -134,6 +151,8 @@ export class SetupImport {
       if (!isBackup(head)) {
         return error(415, "UNSUPPORTED_FILE", "Das ist kein Zettel-Backup: Erwartet wird die ZIP-Datei eines Backups, auch verschlüsselt.");
       }
+      // A device may have been paired while the body arrived (a code issued before is good for ten minutes).
+      if (!this.deps.importOpen()) return lockedImport();
       renameSync(part, this.waiting(name));
       this.stored = name;
       this.deps.log(`Backup über den Einrichtungslink hochgeladen: ${name} (${sizeText(size)}).`);
@@ -149,9 +168,10 @@ export class SetupImport {
    * wrong too: nothing stays of it. The upload gets its `.zip` name only now, when the restore starts.
    */
   async restore(name: string, password: string | null): Promise<Reply> {
-    if (this.busy) return error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen.");
+    if (this.inProgress) return error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen.");
+    if (!this.deps.importOpen()) return this.refuseLocked();
     if (name !== this.stored) return error(409, "NOT_UPLOADED", "Dieses Backup ist nicht hochgeladen worden. Zuerst die Datei hochladen.");
-    this.busy = true;
+    this.inProgress = true;
     const importedBefore = this.deps.setup.imported;
     let replaced = false;
     let file = name;
@@ -174,7 +194,7 @@ export class SetupImport {
       }
       throw e instanceof HttpError ? new HttpError(saying(e.reply, { removed: this.isGone(name, file) })) : e;
     } finally {
-      this.busy = false;
+      this.inProgress = false;
     }
   }
 
@@ -183,6 +203,14 @@ export class SetupImport {
     const file = existsSync(this.path(name)) ? freeName(this.deps.folder, name.slice(0, -".zip".length)) : name;
     renameSync(this.waiting(name), this.path(file));
     return file;
+  }
+
+  /** The lock came with a device that was paired after the upload: what waits is deleted, since nothing will restore it. */
+  private refuseLocked(): Reply {
+    const had = this.stored !== null;
+    if (this.stored !== null) rmSync(this.waiting(this.stored), { force: true });
+    this.stored = null;
+    return saying(lockedImport(), { removed: had });
   }
 
   /** Neither the waiting upload nor the backup made of it exists any more. */

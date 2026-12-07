@@ -16,7 +16,7 @@ import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile
 import { displayCode, type PairingCodes } from "./pairing";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
 import { describeSetup, parseSetupChange, type SetupStore } from "./setup";
-import { MAX_BACKUP_UPLOAD_BYTES, refuseUnread, type SetupImport } from "./setup-import";
+import { lockedImport, MAX_BACKUP_UPLOAD_BYTES, refuseUnread, type SetupImport } from "./setup-import";
 import { SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER, type SetupLink } from "./setup-link";
 import { SETUP_CSS, SETUP_JS, SETUP_PAGE } from "./setup-page";
 
@@ -87,6 +87,8 @@ const tooManyAttempts = (wait: number) =>
 
 /** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
 export function issueCode(ctx: ApiContext, role: Role) {
+  // A device paired while a backup arrives or is restored would make the import something it must not be (see `importOpen`).
+  if (ctx.setupImport?.busy) throw new HttpError(error(409, "IMPORT_BUSY", "Ein Backup wird gerade hochgeladen oder eingespielt. Danach lässt sich ein Code erzeugen."));
   const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
   const address = ctx.pairing.address();
   const { fingerprint } = ctx.pairing;
@@ -274,25 +276,21 @@ async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   return setupInfo(ctx);
 }
 
-/** The refusal of an import once a device is paired: what the owner would set up was set up by then. */
-function refuseLockedImport(ctx: ApiContext, req: IncomingMessage): void {
-  if (ctx.setup.linkRights(ctx.devices.list().length).import) return;
-  refuseUnread(req, error(409, "SETUP_LOCKED", "Ein Gerät ist schon gekoppelt: Ein Backup lässt sich hier nicht mehr einspielen, nur mit `zettel-server restore`."));
-}
+/** Whether the setup link may still import: no device is paired and the setup is open. */
+export const importOpen = (ctx: ApiContext) => ctx.setup.linkRights(ctx.devices.list().length).import;
 
 /** The backup as body; see `SetupImport.upload`. The refusal of a locked import comes before anything of the body is read. */
 async function uploadBackupOverLink({ req, ctx }: Call): Promise<Reply> {
-  refuseLockedImport(ctx, req);
+  if (!importOpen(ctx)) refuseUnread(req, lockedImport());
   return ctx.setupImport!.upload(req);
 }
 
 /**
- * Unlike a restore through the admin API this leaves the setup open: the server has no device after it (they are
- * not part of a backup), and the page's last step is the codes that pair the first ones. What the link could do
- * before (pair a desktop app, which reads and replaces everything) it still can, nothing more.
+ * Unlike a restore through the admin API this leaves the running setup open: the server has no device after it (they
+ * are not part of a backup), and the page's last step is the codes that pair the first ones. A restart then gives no
+ * link any more (`SetupStore.imported`). The lock is checked inside `SetupImport.restore`, under its busy flag.
  */
 async function restoreBackupOverLink({ req, ctx }: Call): Promise<Reply> {
-  refuseLockedImport(ctx, req);
   const { name, password } = await readJson(req);
   if (typeof name !== "string" || name === "") return error(400, "BAD_REQUEST", "name fehlt: der Name, unter dem der Server das Backup abgelegt hat.");
   if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");

@@ -28,7 +28,7 @@ import { ServerDatabase } from "./database";
 import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
-import { createApi, finishSetupOrLog, type ApiContext } from "./http";
+import { createApi, finishSetupOrLog, importOpen, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
@@ -383,7 +383,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Before the first request: an upload that was half received when the last run ended is no backup.
       const leftovers = removeLeftoverUploads(backupFolder(documents));
       if (leftovers.length > 0) log(`Nicht eingespielte hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
-      if (setupLink) ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf });
+      if (setupLink) {
+        ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf, importOpen: () => importOpen(ctx) });
+      }
     }
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
