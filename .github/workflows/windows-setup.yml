@@ -93,6 +93,31 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib --locked server_setup
 
+      # What this elevated runner can and cannot prove. It can: the rights that come out (protected, exactly the
+      # three, nothing inherited from C:\, where the authenticated users get "Modify"), the owner checks (it holds
+      # the privilege to give a file to another account), and a junction in a folder that inherits that grant. It
+      # cannot: a user who owns a folder but may not change its rights (the runner is an administrator and may
+      # change anything), the prompt, and a PC with a second account. The refusal for rights the user may not
+      # change is covered by a unit test that takes the right away from the owner (Unit tests above).
+      #
+      # The server closes the data directory of an older setup, which took its rights from the folder above, when
+      # it starts: its own tests run here, on Windows, where the folder rights exist.
+      - name: The server closes an old data directory
+        shell: pwsh
+        run: pnpm exec vitest run server/src/data-dir.test.ts
+
+      # A junction (or symbolic link) inside a data folder refuses the folder, and nothing is changed: the rights
+      # of what it leads to stay as they were. The folders are made below C:\ and take the grant of the
+      # authenticated users in, so a change that followed the junction would show. 1 passed: a filter that matches
+      # no test also exits 0.
+      - name: A junction in an open folder is refused
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --lib --locked -- --ignored below_the_drive_root --nocapture 2>&1 | tee "$RUNNER_TEMP/junction.log"
+          grep -q 'test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/junction.log"
+
       # The owner check of the files the app reads from the data folder (admin.json, cert.pem): a file given to
       # another account is refused, and so is a data folder with such a file in it. Giving a file to somebody else
       # needs the privilege to restore, which this elevated runner has and a developer's shell has not.
@@ -300,8 +325,9 @@ jobs:
 
       # The data folder was made below the root of C:, which gives every authenticated user "Modify" on what it
       # inherits. After the install it has rights of its own (protected, nothing from C:) for the user, the system
-      # and the administrators, and nothing the server made in it has an entry for anyone else (the server narrows its
-      # own subfolders further, to the user and SYSTEM). The control is a folder made the plain way next to it: it must
+      # and the administrators, and nothing in it has an entry for anyone else (the server narrows state/,
+      # documents/ and cache/ further, to the user and SYSTEM, only where it makes them itself: the data folder
+      # is made by the app first, with the three, and the server leaves it as it is). The control is a folder made the plain way next to it: it must
       # fail the same tests, or they could not fail at all. Compared by SID, not by name.
       - name: The data folder is closed to everyone else
         shell: pwsh

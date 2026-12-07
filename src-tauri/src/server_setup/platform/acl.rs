@@ -1010,4 +1010,44 @@ mod tests {
         assert!(error.contains(EVERYONE), "{error}");
         assert_eq!(snapshot(&paths), before, "a refusal changes nothing");
     }
+
+    /// Made on the runner of windows-setup.yml, whose C:\ grants "Modify" to the authenticated users: a
+    /// folder below it takes that in, as the data folder of a PC does. What the junction inside it leads to
+    /// shares that grant, so a change that followed the link would show.
+    #[test]
+    #[ignore = "makes a folder below the root of C:, which grants the authenticated users access; run by windows-setup.yml"]
+    fn a_junction_in_an_open_folder_below_the_drive_root_is_refused_and_nothing_changes() {
+        let user = me();
+        let root = PathBuf::from(r"C:\Zettel Junction CI");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let (data, outside) = (root.join("data"), root.join("outside"));
+        fs::create_dir(&data).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), b"x").unwrap();
+        fs::write(data.join("zettel.db"), b"x").unwrap();
+        let link = data.join("link");
+        junction(&link, &outside);
+        let (db, secret) = (data.join("zettel.db"), outside.join("secret.txt"));
+        let paths = [
+            data.as_path(),
+            db.as_path(),
+            outside.as_path(),
+            secret.as_path(),
+        ];
+        let before = snapshot(&paths);
+        assert!(
+            before.iter().all(|rights| rights.grants_to_others(&user)),
+            "control: everything below C:\\ takes the grant of the authenticated users in: {before:?}"
+        );
+
+        let result = restrict_folder(&data, &user);
+
+        let after = snapshot(&paths);
+        let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&root);
+        let error = result.unwrap_err();
+        assert!(error.contains("Verknüpfung"), "{error}");
+        assert_eq!(after, before, "a refusal changes nothing");
+    }
 }
