@@ -203,9 +203,9 @@
     <div class="space-y-3 text-sm">
       <p>
         Zettel sendet über ERiC, die Schnittstelle der Steuerverwaltung. Dabei übermittelt ERiC neben der {noun} Angaben
-        zu deinem Betriebssystem an die Steuerverwaltung und legt Protokolldateien auf diesem Rechner an{#if status.logDir}&nbsp;(<span
-            class="break-all">{status.logDir}</span
-          >){/if}. Sichere deine Daten regelmäßig, etwa mit dem Backup unter Einstellungen › Daten und Backup.
+        zu deinem Betriebssystem an die Steuerverwaltung und legt Protokolldateien auf diesem Rechner an{#if status.logDir}
+          (<span class="break-all">{status.logDir}</span>){/if}. Sichere deine Daten regelmäßig, etwa mit dem Backup unter
+        Einstellungen › Daten und Backup.
       </p>
       <Button variant="outline" size="sm" onclick={openPrivacyNotice}>Datenschutzhinweise der Steuerverwaltung öffnen</Button>
       <CheckField
