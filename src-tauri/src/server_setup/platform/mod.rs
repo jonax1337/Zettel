@@ -9,8 +9,10 @@ use super::folder::DriveKind;
 
 pub const UNSUPPORTED: &str = "Auf diesem System richtet Zettel den Server noch nicht ein.";
 
-/// How an elevated command ended.
+/// How an elevated command ended. Only the Windows part makes one; elsewhere the commands answer
+/// [UNSUPPORTED] before any is asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Elevated {
     /// The exit code of the command.
     Exited(u32),
