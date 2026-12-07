@@ -92,12 +92,6 @@ pub async fn import_logo(
     files::import_logo(&context(&app)?, &src_path)
 }
 
-/// Deletes the logo a save of the settings replaced; see `zettel_core::files::remove_replaced_logo`.
-#[tauri::command]
-pub async fn remove_replaced_logo(app: AppHandle, replaced: String) -> Result<(), String> {
-    files::remove_replaced_logo(&context(&app)?, &replaced)
-}
-
 /// Copy the receipt of a Vorgang into `Vorgaenge/<year>/`. Never overwrites.
 #[tauri::command]
 pub async fn import_transaction_document(

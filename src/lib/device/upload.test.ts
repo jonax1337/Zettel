@@ -4,7 +4,7 @@ import { useCoreTransport } from "$lib/core/transport";
 const call = vi.hoisted(() => vi.fn());
 vi.mock("./commands", () => ({ device: { call } }));
 
-import { keptLogo, pathForCore, removeReplacedLogo, pathsForCore, pickFile, pickFiles, UPLOAD_PURPOSES, useUploadGate, type PickedFile } from "./upload";
+import { keptLogo, pathForCore, pathsForCore, pickFile, pickFiles, UPLOAD_PURPOSES, useUploadGate, type PickedFile } from "./upload";
 
 const connect = () => useCoreTransport(async () => []);
 const picked = (path: string, handle: string | null = null): PickedFile => ({ path, handle });
@@ -126,20 +126,4 @@ describe("the logo", () => {
     expect(call).toHaveBeenCalledWith("upload_to_server", { handle: "h1", purpose: "logo" });
   });
 
-  it("goes, once a save replaced it, by the path the settings named before; Rust decides whether Zettel made it", async () => {
-    await removeReplacedLogo("\\\\srv\\home\\Documents\\Zettel\\Logo\\Logo-00000000000000aa.png", null);
-
-    expect(call.mock.calls).toEqual([
-      ["remove_replaced_logo", { replaced: "\\\\srv\\home\\Documents\\Zettel\\Logo\\Logo-00000000000000aa.png" }],
-    ]);
-  });
-
-  it("stays when the save kept it, when there was none, and on the server", async () => {
-    await removeReplacedLogo("C:\\Logo\\Logo-00000000000000aa.png", "C:\\Logo\\Logo-00000000000000aa.png");
-    await removeReplacedLogo(null, "C:\\Logo\\Logo-00000000000000aa.png");
-    connect();
-    await removeReplacedLogo("/srv/documents/Logo/Logo-00000000000000aa.png", null);
-
-    expect(call).not.toHaveBeenCalled();
-  });
 });
