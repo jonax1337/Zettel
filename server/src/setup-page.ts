@@ -87,7 +87,8 @@ button:disabled { opacity: .5; cursor: default; }
 export const SETUP_JS = `"use strict";
 const SESSION_STORE = "zettel-setup-session";
 const token = new URLSearchParams(location.hash.slice(1)).get("token");
-// Before anything else: the token must not stay in the address bar or the history.
+// Before anything else: this takes the token out of the address bar and of this tab's history entry. The browser's own
+// history (also a synced one) and every copy of the link may still hold it: that is why the token works only once.
 if (location.hash) history.replaceState(null, "", location.pathname);
 let session = sessionStorage.getItem(SESSION_STORE);
 let confirmed = false;
