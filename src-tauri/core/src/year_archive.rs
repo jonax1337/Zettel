@@ -41,7 +41,25 @@ pub fn write_year_archive(
     texts: &[ArchiveText],
     files: &[String],
 ) -> Result<ArchiveSummary, String> {
-    write_archive(Path::new(target), &ctx.documents_root()?, texts, files)
+    write_year_archive_leaving_out(ctx, target, texts, files, &[])
+}
+
+/// `write_year_archive`, with `unread`: stored paths the caller may not read, listed as missing
+/// without being touched.
+pub fn write_year_archive_leaving_out(
+    ctx: &Context,
+    target: &str,
+    texts: &[ArchiveText],
+    files: &[String],
+    unread: &[String],
+) -> Result<ArchiveSummary, String> {
+    write_archive(
+        Path::new(target),
+        &ctx.documents_root()?,
+        texts,
+        files,
+        unread,
+    )
 }
 
 fn write_archive(
@@ -49,9 +67,10 @@ fn write_archive(
     documents_root: &Path,
     texts: &[ArchiveText],
     files: &[String],
+    unread: &[String],
 ) -> Result<ArchiveSummary, String> {
     let partial = PathBuf::from(format!("{}{PARTIAL_SUFFIX}", target.display()));
-    let result = write_entries(&partial, documents_root, texts, files);
+    let result = write_entries(&partial, documents_root, texts, files, unread);
     match result {
         Ok(summary) => {
             fs::rename(&partial, target).map_err(|e| e.to_string())?;
@@ -69,6 +88,7 @@ fn write_entries(
     documents_root: &Path,
     texts: &[ArchiveText],
     files: &[String],
+    unread: &[String],
 ) -> Result<ArchiveSummary, String> {
     let mut zip = ZipWriter::new(File::create(partial).map_err(|e| e.to_string())?);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -85,7 +105,7 @@ fn write_entries(
     }
     // A documents root that does not exist yet holds no Belege; the generated files still go in.
     let root = documents_root.canonicalize().ok();
-    let mut missing = Vec::new();
+    let mut missing = unread.to_vec();
     let mut written = texts.len();
     // A Beleg stored as XML may also be the XRechnung next to a PDF; a ZIP holds each name once.
     let mut belege = HashSet::new();
@@ -239,6 +259,7 @@ mod tests {
                 invoice.to_string_lossy().into_owned(),
                 "Steuer/EUER/2025/protokoll.pdf".to_string(),
             ],
+            &[],
         )
         .unwrap();
 
@@ -287,6 +308,7 @@ mod tests {
                 pdf.to_string_lossy().into_owned(),
                 xml.to_string_lossy().into_owned(),
             ],
+            &[],
         )
         .unwrap();
 
@@ -300,6 +322,20 @@ mod tests {
                 CHECKSUM_FILE
             ]
         );
+    }
+
+    #[test]
+    fn a_path_left_out_by_the_caller_is_listed_as_missing_and_not_read() {
+        let dir = TempDir::new("year-archive-unread");
+        let root = dir.path().join("Zettel");
+        fs::create_dir_all(&root).unwrap();
+        let target = dir.path().join("archiv.zip");
+        let unread = [r"\\attacker\x\a.pdf".to_owned()];
+
+        let summary = write_archive(&target, &root, &[], &[], &unread).unwrap();
+
+        assert_eq!(summary.missing, unread);
+        assert_eq!(summary.written, 0);
     }
 
     #[test]
@@ -322,6 +358,7 @@ mod tests {
                 escaping.clone(),
                 gone.clone(),
             ],
+            &[],
         )
         .unwrap();
 
@@ -341,8 +378,14 @@ mod tests {
         fs::write(root.join("Rechnungen/RE-2025-0002.xml"), b"<Invoice/>").unwrap();
         let target = dir.path().join("archiv.zip");
 
-        let summary =
-            write_archive(&target, &root, &[], &[pdf.to_string_lossy().into_owned()]).unwrap();
+        let summary = write_archive(
+            &target,
+            &root,
+            &[],
+            &[pdf.to_string_lossy().into_owned()],
+            &[],
+        )
+        .unwrap();
 
         assert_eq!(summary.written, 2);
         let names: Vec<String> = entries(&target).into_iter().map(|(n, _)| n).collect();
@@ -366,6 +409,7 @@ mod tests {
             &dir.path().join("fehlt"),
             &[text("Inhalt.txt", "x")],
             &["Steuer/EUER/2025/p.pdf".to_string()],
+            &[],
         )
         .unwrap();
 
@@ -398,7 +442,8 @@ mod tests {
         let dir = TempDir::new("year-archive-name");
         let target = dir.path().join("archiv.zip");
 
-        let err = write_archive(&target, dir.path(), &[text("../x.csv", "")], &[]).unwrap_err();
+        let err =
+            write_archive(&target, dir.path(), &[text("../x.csv", "")], &[], &[]).unwrap_err();
 
         assert!(err.contains("Ungültiger Name"), "{err}");
         assert!(!target.exists());
@@ -506,7 +551,7 @@ mod tests {
         let target = dir.path().join("archiv.zip");
         let stored = ["Eingangsrechnungen/Abkuerzung/beleg.pdf".to_string()];
 
-        let summary = write_archive(&target, &root, &[], &stored).unwrap();
+        let summary = write_archive(&target, &root, &[], &stored, &[]).unwrap();
 
         assert_eq!(summary.written, 0);
         assert_eq!(summary.missing, stored);
@@ -528,7 +573,7 @@ mod tests {
         let target = dir.path().join("archiv.zip");
         let stored = ["Eingangsrechnungen/beleg.pdf".to_string()];
 
-        let summary = write_archive(&target, &root, &[], &stored).unwrap();
+        let summary = write_archive(&target, &root, &[], &stored, &[]).unwrap();
 
         assert_eq!(summary.written, 0);
         assert_eq!(summary.missing, stored);
@@ -573,8 +618,14 @@ mod tests {
         }
         let target = dir.path().join("archiv.zip");
 
-        let summary =
-            write_archive(&target, &root, &[], &[pdf.to_string_lossy().into_owned()]).unwrap();
+        let summary = write_archive(
+            &target,
+            &root,
+            &[],
+            &[pdf.to_string_lossy().into_owned()],
+            &[],
+        )
+        .unwrap();
 
         assert_eq!(summary.written, 1);
         assert_eq!(summary.missing.len(), 1);

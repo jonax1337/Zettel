@@ -15,7 +15,7 @@ use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, sanitize_segment};
 
 use crate::core_server::CoreServer;
-use crate::local_reads::{allow_resolve, allow_write};
+use crate::local_reads::{allow_resolve, allow_write, will_allow_write};
 use crate::paths::context;
 use crate::picked_files::SaveTargets;
 
@@ -200,9 +200,10 @@ pub async fn save_server_file(
     path: String,
     target: String,
 ) -> Result<String, String> {
-    allow_write(&targets, &target)?;
+    will_allow_write(&targets, &target)?;
     let file = fetch(&app, &server, &path, SAVED_FILE_NAME).await?;
-    let saved = place_at(&file, Path::new(&target));
+    // Used up once there is something to save: a failed download leaves the choice for a retry.
+    let saved = allow_write(&targets, &target).and_then(|()| place_at(&file, Path::new(&target)));
     discard_folder_of(&file);
     saved?;
     Ok(target)

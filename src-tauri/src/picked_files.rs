@@ -309,6 +309,14 @@ impl SaveTargets {
         true
     }
 
+    /// Whether the user chose `path` in the dialog, without using the choice up.
+    pub fn holds(&self, path: &Path) -> bool {
+        let now = Instant::now();
+        let mut entries = self.entries();
+        entries.retain(|(_, chosen_at)| !expired(*chosen_at, now));
+        entries.iter().any(|(target, _)| target == path)
+    }
+
     /// Forgets every choice; a pairing or unpairing changes what the webview shows.
     pub fn forget(&self) {
         self.entries().clear();

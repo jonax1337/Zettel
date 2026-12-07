@@ -40,6 +40,16 @@ pub(crate) fn allow_write(targets: &SaveTargets, path: &str) -> Result<(), Strin
     }
 }
 
+/// `allow_write` without using the choice up: for a command that has work to do before it writes,
+/// which calls `allow_write` once that work succeeded.
+pub(crate) fn will_allow_write(targets: &SaveTargets, path: &str) -> Result<(), String> {
+    if targets.holds(Path::new(path)) {
+        Ok(())
+    } else {
+        Err(NOT_CHOSEN.to_owned())
+    }
+}
+
 /// Fails with the reason when the app is paired and one of `paths` is neither a pick of the user's
 /// nor a file inside Zettel's folders (the documents, the downloads from the server, the kept ERiC
 /// sends). The pairing is looked up once for all of them.
@@ -62,20 +72,33 @@ pub(crate) async fn allow_read(
 /// a share already contacts it, so a paired app refuses such a path by its text first, unless it lies
 /// inside one of Zettel's folders by its text (a documents folder on a share).
 pub(crate) async fn allow_resolve(app: &AppHandle, paths: &[&str]) -> Result<(), String> {
-    let beyond: Vec<&Path> = paths
-        .iter()
-        .map(Path::new)
-        .filter(|path| reaches_beyond(path))
-        .collect();
-    if beyond.is_empty() || !paired(app).await {
-        return Ok(());
-    }
-    let folders = zettel_folders(app)?;
-    if beyond.iter().all(|path| inside_by_text(path, &folders)) {
+    if unresolvable(app, paths).await?.is_empty() {
         Ok(())
     } else {
         Err(NOT_LOCAL.to_owned())
     }
+}
+
+/// The paths of `paths` that `allow_resolve` refuses, for a command that leaves them out instead.
+pub(crate) async fn unresolvable<'a>(
+    app: &AppHandle,
+    paths: &[&'a str],
+) -> Result<Vec<&'a str>, String> {
+    if !paths.iter().any(|path| reaches_beyond(Path::new(path))) || !paired(app).await {
+        return Ok(Vec::new());
+    }
+    Ok(beyond_folders(paths, &zettel_folders(app)?))
+}
+
+fn beyond_folders<'a>(paths: &[&'a str], folders: &[PathBuf]) -> Vec<&'a str> {
+    paths
+        .iter()
+        .copied()
+        .filter(|path| {
+            let path = Path::new(path);
+            reaches_beyond(path) && !inside_by_text(path, folders)
+        })
+        .collect()
 }
 
 /// The documents, the downloads from the server and the kept ERiC sends.
@@ -341,7 +364,7 @@ mod tests {
             let body = &sources[start..];
             let body = &body[..body.find("\n}\n").unwrap()];
             assert!(
-                body.contains("allow_resolve("),
+                body.contains("allow_resolve(") || body.contains("unresolvable("),
                 "{command} resolves a share"
             );
         }
@@ -387,6 +410,37 @@ mod tests {
         assert_eq!(
             allow_write(&targets, r"\\zettel-nas\x\EUER_2025.csv"),
             Err(NOT_CHOSEN.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_write_can_be_looked_up_before_the_work_and_used_up_after_it() {
+        let targets = SaveTargets::default();
+        targets.register(PathBuf::from("C:/Users/x/Archiv.zip"));
+
+        assert_eq!(will_allow_write(&targets, "C:/Users/x/Archiv.zip"), Ok(()));
+        assert_eq!(will_allow_write(&targets, "C:/Users/x/Archiv.zip"), Ok(()));
+        assert_eq!(allow_write(&targets, "C:/Users/x/Archiv.zip"), Ok(()));
+        assert_eq!(
+            will_allow_write(&targets, "C:/Users/x/Archiv.zip"),
+            Err(NOT_CHOSEN.to_owned())
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_the_paths_beyond_this_computer_outside_zettels_folders_are_left_out() {
+        let folders = [PathBuf::from(r"\\zettel-nas\belege")];
+        let paths = [
+            r"C:\Users\x\Zettel\a.pdf",
+            r"\\zettel-nas\belege\b.pdf",
+            r"\\attacker\x\c.pdf",
+            r"\\?\C:\Windows\d.pdf",
+        ];
+
+        assert_eq!(
+            beyond_folders(&paths, &folders),
+            [r"\\attacker\x\c.pdf", r"\\?\C:\Windows\d.pdf"]
         );
     }
 
