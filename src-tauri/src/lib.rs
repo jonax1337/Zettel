@@ -4,6 +4,7 @@ use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime};
 use tauri_plugin_window_state::StateFlags;
 
 use connection_mode::ConnectionMode;
+use local_db::DatabaseOfRun;
 
 mod backup;
 mod connection_mode;
@@ -36,10 +37,13 @@ mod year_archive;
 fn with_data_source<R: Runtime>(
     builder: tauri::Builder<R>,
     mode: ConnectionMode,
+    database: DatabaseOfRun,
 ) -> tauri::Builder<R> {
     let builder = builder.plugin(connection_mode::plugin(mode));
     match mode {
-        ConnectionMode::Local => builder.plugin(tauri_plugin_sql::Builder::default().build()),
+        ConnectionMode::Local => builder
+            .plugin(tauri_plugin_sql::Builder::default().build())
+            .manage(database),
         ConnectionMode::Connected => builder,
     }
 }
@@ -85,8 +89,10 @@ pub fn run() {
     backup::apply_pending_restore_blocking();
 
     let context = tauri::generate_context!();
-    let mode = connection_mode::at_start(&context.config().identifier);
-    with_data_source(tauri::Builder::default(), mode)
+    let identifier = &context.config().identifier;
+    let mode = connection_mode::at_start(identifier);
+    let database = DatabaseOfRun::at_start(identifier);
+    with_data_source(tauri::Builder::default(), mode, database)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(window_state_plugin())
@@ -214,9 +220,14 @@ mod tests {
     use tauri_plugin_sql::DbInstances;
 
     fn started(mode: ConnectionMode) -> tauri::App<MockRuntime> {
-        with_data_source(mock_builder(), mode)
-            .build(mock_context(noop_assets()))
-            .unwrap()
+        let data = crate::testutil::TempDir::new("started");
+        with_data_source(
+            mock_builder(),
+            mode,
+            DatabaseOfRun::resolved_in(data.path()),
+        )
+        .build(mock_context(noop_assets()))
+        .unwrap()
     }
 
     #[test]

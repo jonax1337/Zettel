@@ -13,7 +13,7 @@ use tauri::Manager;
 use tauri_plugin_sql::{DbInstances, DbPool, Migration, MigrationKind};
 use zettel_core::migrations::build_migrations;
 
-use super::{copy_targets, open, permits, CopyTargets};
+use super::{copy_targets, open, open_once, permits, CopyTargets, DatabaseOfRun};
 use crate::testutil::TempDir;
 
 /// `_sqlx_migrations` row: version, description, installed_on, success, checksum.
@@ -446,5 +446,44 @@ mod guard {
             let message = result.unwrap_err();
             assert!(denied(&message), "{message}");
         }
+    }
+}
+
+mod database_of_run {
+    use super::*;
+    use zettel_core::tenants::{load_config_or_default, write_config};
+
+    /// The webview can add a tenant and make it active during the run (`add_tenant`,
+    /// `set_active_tenant`); the database it gets stays the one of the start until the restart.
+    #[test]
+    fn a_data_set_chosen_during_the_run_is_not_opened_before_the_restart() {
+        let data = TempDir::new("run-db");
+        let config = data.path().join("config");
+        let foreign = data.path().join("fremd.db");
+        let run = DatabaseOfRun::resolved_in(data.path());
+        let pools = DbInstances::default();
+
+        tauri::async_runtime::block_on(async {
+            let first = open_once(&pools, &run, &config, nothing_handed_out())
+                .await
+                .unwrap();
+            let mut cfg = load_config_or_default(data.path());
+            let id = cfg.push_tenant("Fremd".into(), foreign.to_string_lossy().into_owned());
+            cfg.active = Some(id);
+            write_config(data.path(), &cfg).unwrap();
+
+            let second = open_once(&pools, &run, &config, nothing_handed_out())
+                .await
+                .unwrap();
+
+            assert_eq!(second, first);
+            let pools = pools.0.read().await;
+            assert_eq!(pools.len(), 1);
+            for DbPool::Sqlite(pool) in pools.values() {
+                close(pool).await;
+            }
+        });
+        assert!(!foreign.exists(), "the tenant of the next start was opened");
+        assert!(config.join("zettel.db").exists());
     }
 }
