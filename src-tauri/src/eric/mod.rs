@@ -264,6 +264,7 @@ pub async fn eric_send(
     data_set: String,
     record: Value,
 ) -> Result<EricResult, String> {
+    crate::local_reads::allow_resolve(&app, &[&certificate_path]).await?;
     let pin = Zeroizing::new(pin);
     let sent = Sent {
         data_set,

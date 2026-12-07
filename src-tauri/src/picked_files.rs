@@ -18,6 +18,7 @@ use tauri_plugin_dialog::DialogExt;
 use zettel_core::files;
 
 use crate::local_reads::{paired, reaches_beyond};
+use crate::paths::context;
 
 /// What the webview hears when files are dropped: the files with their handles.
 pub const DROPPED_EVENT: &str = "zettel://files-dropped";
@@ -369,18 +370,30 @@ pub async fn pick_files<R: Runtime>(
     Ok(picked.register(&paths))
 }
 
+/// The folder the save dialog opens in: the one `default` names, unless that is a share or device
+/// path (the dialog would contact it), then the documents folder.
+fn dialog_directory(default: &Path, documents: Option<PathBuf>) -> Option<PathBuf> {
+    let dir = default.parent().filter(|dir| !dir.as_os_str().is_empty())?;
+    if reaches_beyond(dir) {
+        documents
+    } else {
+        Some(dir.to_path_buf())
+    }
+}
+
 /// Opens the save dialog of the operating system and returns the place the user chose (`None` when
 /// the dialog is closed); it is kept in `SaveTargets`, so a paired app writes only there.
 #[tauri::command]
-pub async fn choose_save_target<R: Runtime>(
-    window: WebviewWindow<R>,
+pub async fn choose_save_target(
+    window: WebviewWindow,
     targets: State<'_, SaveTargets>,
     default_path: String,
     filters: Vec<DialogFilter>,
 ) -> Result<Option<String>, String> {
     let mut dialog = window.dialog().file().set_parent(&window);
     let default = Path::new(&default_path);
-    if let Some(dir) = default.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+    let documents = context(window.app_handle()).and_then(|ctx| ctx.documents_root());
+    if let Some(dir) = dialog_directory(default, documents.ok()) {
         dialog = dialog.set_directory(dir);
     }
     if let Some(name) = default.file_name() {
@@ -629,6 +642,32 @@ mod tests {
 
         assert!(!registry.holds(&paths[0]));
         assert!(registry.take(&picked[0].handle).is_some());
+    }
+
+    #[test]
+    fn the_save_dialog_opens_no_share_it_was_not_chosen_from() {
+        let documents = PathBuf::from("C:/Users/x/Documents/Zettel");
+
+        assert_eq!(
+            dialog_directory(Path::new("EUER_2025.csv"), Some(documents.clone())),
+            None
+        );
+        assert_eq!(
+            dialog_directory(
+                Path::new("C:/Export/EUER_2025.csv"),
+                Some(documents.clone())
+            ),
+            Some(PathBuf::from("C:/Export"))
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                dialog_directory(
+                    Path::new(r"\\attacker\x\EUER_2025.csv"),
+                    Some(documents.clone())
+                ),
+                Some(documents)
+            );
+        }
     }
 
     #[test]

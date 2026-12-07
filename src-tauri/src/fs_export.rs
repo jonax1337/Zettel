@@ -16,7 +16,7 @@ use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, PdfVersion};
 pub(crate) use zettel_core::files::{FilingForm, PreviewKind};
 
-use crate::local_reads::{allow_read, allow_write};
+use crate::local_reads::{allow_read, allow_resolve, allow_write};
 use crate::paths::context;
 use crate::picked_files::{PickedFiles, SaveTargets};
 
@@ -175,6 +175,7 @@ pub async fn export_target(app: AppHandle, filename: String) -> Result<String, S
 /// reaches the documents folders, so this one opens previews and nothing else.
 #[tauri::command]
 pub async fn open_pdf_preview(app: AppHandle, path: String) -> Result<(), String> {
+    allow_resolve(&app, &[&path]).await?;
     let file = files::preview_file(&context(&app)?, &path)?;
     app.opener()
         .open_path(file.to_string_lossy(), None::<&str>)

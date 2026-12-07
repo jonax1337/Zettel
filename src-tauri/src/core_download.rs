@@ -15,7 +15,7 @@ use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, sanitize_segment};
 
 use crate::core_server::CoreServer;
-use crate::local_reads::allow_write;
+use crate::local_reads::{allow_resolve, allow_write};
 use crate::paths::context;
 use crate::picked_files::SaveTargets;
 
@@ -183,6 +183,7 @@ pub async fn reveal_server_file(
 /// opener plugin's scope does not cover the cache, and the webview must not name any other file.
 #[tauri::command]
 pub async fn reveal_download(app: AppHandle, path: String) -> Result<(), String> {
+    allow_resolve(&app, &[&path]).await?;
     let file = downloaded_file(&downloads_dir(&app)?, Path::new(&path))?;
     app.opener()
         .reveal_item_in_dir(&file)
