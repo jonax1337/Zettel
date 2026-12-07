@@ -23,8 +23,6 @@ pub const TAX_FILINGS_DIR: &str = "Steuer";
 pub const LOGO_DIR: &str = "Logo";
 const LOGO_STEM: &str = "Logo";
 const LOGO_HASH_DIGITS: usize = 16;
-/// A logo this young may belong to settings that are not saved yet.
-const LOGO_GRACE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 const SVG_SNIFF_BYTES: usize = 1024;
 const VAT_RETURNS_DIR: &str = "UStVA";
 const EUER_RETURNS_DIR: &str = "EUER";
@@ -375,9 +373,9 @@ pub fn file_mtime(path: &Path) -> u64 {
 
 /// Copies the logo the user picked to `Logo/Logo-<hash>.<ext>` below the documents root and returns
 /// that path, as a server does with an uploaded logo: the settings then name a file Zettel keeps, and
-/// the sidecar is never handed a path elsewhere for it. Only a PNG, JPEG or SVG by its content. The
-/// logos made here before go, except `keep` (the saved settings' logo) and those younger than an hour.
-pub fn import_logo(ctx: &Context, src_path: &str, keep: Option<&str>) -> Result<String, String> {
+/// the sidecar is never handed a path elsewhere for it. Only a PNG, JPEG or SVG by its content. No
+/// other logo goes here: until the settings are saved, the logo they name is still the one in use.
+pub fn import_logo(ctx: &Context, src_path: &str) -> Result<String, String> {
     let data = fs::read(src_path).map_err(|e| format!("Logo nicht lesbar: {src_path}: {e}"))?;
     let ext = logo_extension(&data).ok_or("Das Logo ist kein PNG-, JPG- oder SVG-Bild.")?;
     let dir = ctx.documents_root()?.join(LOGO_DIR);
@@ -387,7 +385,6 @@ pub fn import_logo(ctx: &Context, src_path: &str, keep: Option<&str>) -> Result<
     if !logo.is_file() {
         fs::write(&logo, &data).map_err(|e| format!("Logo nicht gespeichert: {e}"))?;
     }
-    remove_old_logos(&dir, &logo, keep.map(Path::new), SystemTime::now());
     Ok(path_string(&logo))
 }
 
@@ -401,31 +398,6 @@ fn logo_extension(data: &[u8]) -> Option<&'static str> {
     let head = String::from_utf8_lossy(&data[..data.len().min(SVG_SNIFF_BYTES)]);
     let markup = head.trim_start_matches('\u{feff}').trim_start();
     (markup.starts_with('<') && markup.contains("<svg")).then_some("svg")
-}
-
-fn remove_old_logos(dir: &Path, current: &Path, keep: Option<&Path>, now: SystemTime) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    // The caller names `keep`: compared by its file name only, it is never resolved or opened.
-    let kept = keep.and_then(Path::file_name);
-    for path in entries.flatten().map(|entry| entry.path()) {
-        let made_here = file_stem(&path)
-            .and_then(|stem| stem.strip_prefix(&format!("{LOGO_STEM}-")))
-            .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()));
-        let old = path
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .is_ok_and(|modified| {
-                now.duration_since(modified)
-                    .is_ok_and(|age| age >= LOGO_GRACE)
-            });
-        if made_here && old && path != current && path.file_name() != kept {
-            if let Err(e) = fs::remove_file(&path) {
-                eprintln!("[files] an old logo stays: {}: {e}", path.display());
-            }
-        }
-    }
 }
 
 /// `<dir>/<base>.<ext>`, or `<dir>/<base>-<n>.<ext>` for the first free `n >= 2`.
@@ -746,13 +718,13 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
 
-    fn aged(path: &Path) {
-        let an_hour_ago = SystemTime::now() - LOGO_GRACE;
+    fn a_day_old(path: &Path) {
+        let a_day_ago = SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
         fs::File::options()
             .write(true)
             .open(path)
             .unwrap()
-            .set_modified(an_hour_ago)
+            .set_modified(a_day_ago)
             .unwrap();
     }
 
@@ -764,7 +736,7 @@ mod tests {
         fs::create_dir_all(picked.parent().unwrap()).unwrap();
         fs::write(&picked, PNG).unwrap();
 
-        let logo = PathBuf::from(import_logo(&ctx, &picked.to_string_lossy(), None).unwrap());
+        let logo = PathBuf::from(import_logo(&ctx, &picked.to_string_lossy()).unwrap());
 
         assert_eq!(
             logo.parent(),
@@ -772,7 +744,7 @@ mod tests {
         );
         assert_eq!(logo.extension().unwrap(), "png");
         assert_eq!(fs::read(&logo).unwrap(), PNG);
-        let again = import_logo(&ctx, &picked.to_string_lossy(), None).unwrap();
+        let again = import_logo(&ctx, &picked.to_string_lossy()).unwrap();
         assert_eq!(PathBuf::from(again), logo);
     }
 
@@ -783,7 +755,7 @@ mod tests {
         let text = dir.path().join("geheim.png");
         fs::write(&text, "Passwort hunter2").unwrap();
 
-        assert!(import_logo(&ctx, &text.to_string_lossy(), None).is_err());
+        assert!(import_logo(&ctx, &text.to_string_lossy()).is_err());
         assert!(!ctx
             .documents_root()
             .unwrap()
@@ -796,63 +768,32 @@ mod tests {
             "\u{feff}\n<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
         )
         .unwrap();
-        assert!(import_logo(&ctx, &svg.to_string_lossy(), None)
+        assert!(import_logo(&ctx, &svg.to_string_lossy())
             .unwrap()
             .ends_with(".svg"));
     }
 
     #[test]
-    fn only_the_new_logo_the_saved_one_and_young_ones_stay() {
-        let dir = TempDir::new("logo-import-old");
+    fn a_picked_logo_deletes_no_other_logo() {
+        let dir = TempDir::new("logo-import-others");
         let ctx = context(&dir);
         let logos = ctx.documents_root().unwrap().join(LOGO_DIR);
         fs::create_dir_all(&logos).unwrap();
+        // The saved settings' logo, one a second machine syncing this folder uses, and the user's own file.
         let saved = logos.join("Logo-00000000000000aa.png");
-        let old = logos.join("Logo-00000000000000bb.png");
-        let young = logos.join("Logo-00000000000000cc.png");
+        let other_machine = logos.join("Logo-00000000000000bb.png");
         let own = logos.join("Firmenlogo.png");
-        for path in [&saved, &old, &young, &own] {
+        for path in [&saved, &other_machine, &own] {
             fs::write(path, PNG).unwrap();
-        }
-        for path in [&saved, &old, &own] {
-            aged(path);
+            a_day_old(path);
         }
         let picked = dir.path().join("neu.png");
         fs::write(&picked, b"\x89PNG\r\n\x1a\nneu").unwrap();
 
-        let logo = import_logo(
-            &ctx,
-            &picked.to_string_lossy(),
-            Some(&saved.to_string_lossy()),
-        )
-        .unwrap();
+        let logo = import_logo(&ctx, &picked.to_string_lossy()).unwrap();
 
         assert!(Path::new(&logo).is_file());
-        assert!(saved.is_file() && young.is_file() && own.is_file());
-        assert!(!old.exists());
-    }
-
-    #[test]
-    fn the_saved_logo_is_known_by_its_name_alone() {
-        let dir = TempDir::new("logo-import-keep");
-        let ctx = context(&dir);
-        let logos = ctx.documents_root().unwrap().join(LOGO_DIR);
-        fs::create_dir_all(&logos).unwrap();
-        let saved = logos.join("Logo-00000000000000aa.png");
-        fs::write(&saved, PNG).unwrap();
-        aged(&saved);
-        let picked = dir.path().join("neu.png");
-        fs::write(&picked, b"\x89PNG\r\n\x1a\nneu").unwrap();
-
-        // A share path is never resolved or opened here (that would contact the share): its name counts.
-        import_logo(
-            &ctx,
-            &picked.to_string_lossy(),
-            Some(r"\\nas\zettel\Logo\Logo-00000000000000aa.png"),
-        )
-        .unwrap();
-
-        assert!(saved.is_file());
+        assert!(saved.is_file() && other_machine.is_file() && own.is_file());
     }
 
     #[test]

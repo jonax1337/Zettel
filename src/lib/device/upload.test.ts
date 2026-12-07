@@ -4,7 +4,7 @@ import { useCoreTransport } from "$lib/core/transport";
 const call = vi.hoisted(() => vi.fn());
 vi.mock("./commands", () => ({ device: { call } }));
 
-import { pathForCore, pathsForCore, pickFile, pickFiles, UPLOAD_PURPOSES, useUploadGate, type PickedFile } from "./upload";
+import { keptLogo, pathForCore, pathsForCore, pickFile, pickFiles, UPLOAD_PURPOSES, useUploadGate, type PickedFile } from "./upload";
 
 const connect = () => useCoreTransport(async () => []);
 const picked = (path: string, handle: string | null = null): PickedFile => ({ path, handle });
@@ -107,5 +107,22 @@ describe("pathForCore", () => {
 
     await expect(pathsForCore([picked("a", "ha"), picked("b", "hb"), picked("c", "hc")], "document")).rejects.toBe("Diese Datei ist hier nicht zulässig.");
     expect(call).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the logo", () => {
+  it("is copied to Logo/ by the picked file alone: picking it names no other logo, so none goes", async () => {
+    call.mockResolvedValue("C:\\Docs\\Zettel\\Logo\\Logo-00000000000000aa.png");
+
+    expect(await keptLogo(picked("C:\\Bilder\\logo.png", "h1"))).toBe("C:\\Docs\\Zettel\\Logo\\Logo-00000000000000aa.png");
+    expect(call.mock.calls).toEqual([["import_logo", { srcPath: "C:\\Bilder\\logo.png" }]]);
+  });
+
+  it("goes to the server when connected", async () => {
+    connect();
+    call.mockResolvedValue({ path: "/srv/documents/Logo/Logo-00000000000000aa.png", name: "logo.png" });
+
+    expect(await keptLogo(picked("C:\\Bilder\\logo.png", "h1"))).toBe("/srv/documents/Logo/Logo-00000000000000aa.png");
+    expect(call).toHaveBeenCalledWith("upload_to_server", { handle: "h1", purpose: "logo" });
   });
 });
