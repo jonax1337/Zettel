@@ -81,7 +81,7 @@ impl FolderProblem {
             Self::NotAbsolute => {
                 "Bitte gib den vollständigen Pfad eines Ordners an, zum Beispiel C:\\Zettel-Server."
             }
-            Self::Unclean => "Der Pfad enthält Zeichen oder Teile, die Windows nicht als Ordnername nimmt (.. , . , Sonderzeichen oder einen Namen, der mit Punkt oder Leerzeichen endet).",
+            Self::Unclean => "Der Pfad enthält Zeichen oder Teile, die Windows nicht als Ordnername nimmt (.. , . , Sonderzeichen wie % : * ?, reservierte Namen wie CON, NUL oder COM1 oder einen Namen, der mit Punkt oder Leerzeichen endet).",
             Self::DriveRoot => "Bitte wähle einen Ordner auf der Platte, nicht die Platte selbst.",
             Self::NotOnLocalDisk => "Der Server läuft ohne gespeichertes Kennwort und erreicht Netzlaufwerke und Freigaben nicht. Bitte wähle einen Ordner auf einer lokalen Festplatte.",
             Self::NotOnFixedDisk => "Bitte wähle einen Ordner auf einer fest eingebauten Platte: Ein Wechseldatenträger kann beim Start des Rechners fehlen.",
@@ -202,12 +202,43 @@ fn plain_path(text: &str) -> Result<PathBuf, FolderProblem> {
 }
 
 /// A name Windows takes for a folder: none of the characters it forbids (also the colon of an NTFS
-/// stream) and no dot or space at the end.
+/// stream), no `%` (the Task Scheduler and `cmd` expand a variable between two), no dot or space at
+/// the end and no name of a device.
 fn is_plain_name(name: &str) -> bool {
     !name
         .chars()
-        .any(|c| c.is_control() || "<>:\"|?*".contains(c))
+        .any(|c| c.is_control() || "<>:\"|?*%".contains(c))
         && !name.ends_with(['.', ' '])
+        && !is_device_name(name)
+}
+
+/// Names Win32 opens as a device whatever the folder (`CON`, `NUL`, `COM1`), also with an extension
+/// (`nul.txt`) and spaces before it. The rule of `is_win32_device` in `zettel-host` (`path_rules.rs`),
+/// which the app does not depend on.
+fn is_device_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let stem = lower.split('.').next().unwrap_or_default().trim_end();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix).is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{b9}"
+                    | "\u{b2}"
+                    | "\u{b3}"
+            )
+        })
+    };
+    matches!(stem, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        || numbered("com")
+        || numbered("lpt")
 }
 
 /// `path` with the nearest folder that exists replaced by its real place.
@@ -498,6 +529,62 @@ mod tests {
                 Err(FolderProblem::Unclean),
                 "{name:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_percent_sign_and_the_names_of_devices_are_refused() {
+        let dir = TempDir::new("folder-devices");
+        for name in [
+            "%",
+            "100%",
+            "%TEMP%",
+            "CON",
+            "nul",
+            "Aux",
+            "PRN",
+            "Aux.txt",
+            "COM1",
+            "com9.x",
+            "LPT3",
+            "lpt1 .dir",
+            "CONIN$",
+            "conout$",
+            "COM\u{b9}",
+            "LPT\u{b3}",
+        ] {
+            let text = format!(
+                "{0}{1}{name}{1}sub",
+                dir.path().display(),
+                std::path::MAIN_SEPARATOR
+            );
+
+            assert_eq!(
+                check_folder(&text, &nothing_around(), &fixed),
+                Err(FolderProblem::Unclean),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_that_only_look_like_a_device_are_taken() {
+        let dir = TempDir::new("folder-lookalikes");
+        for name in [
+            "COM0",
+            "COM10",
+            "CONSOLE",
+            "Auxiliary",
+            "LPT",
+            "nulled",
+            "com",
+            "COMx",
+            "Zettel Server",
+            "Server 5",
+        ] {
+            let path = dir.path().join(name);
+
+            assert!(check(&path).is_ok(), "{name:?}");
         }
     }
 
