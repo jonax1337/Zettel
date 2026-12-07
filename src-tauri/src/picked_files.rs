@@ -613,6 +613,8 @@ mod tests {
         let start = Instant::now();
         let paths = files(&dir, &["a.pdf", "anderer.pdf", "neu.pdf"]);
         let picked = registry.register_at(&paths[..1], start);
+        // Through a folder that exists: Linux walks `x` before `..`, Windows drops both by their text.
+        fs::create_dir(dir.path().join("x")).unwrap();
 
         assert!(registry.holds_at(&paths[0], start));
         assert!(registry.holds_at(&dir.path().join("x").join("..").join("a.pdf"), start));
