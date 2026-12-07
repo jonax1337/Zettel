@@ -150,7 +150,7 @@ Vorgebaute Installer für Windows, macOS und Linux: [latest release](https://git
 
 | Plattform | Format | Hinweis |
 |---|---|---|
-| Windows 10/11 | `.msi`, `.exe` (NSIS) | Beim ersten Start: SmartScreen → *Weitere Informationen → Trotzdem ausführen* |
+| Windows 10/11 | `.exe` (NSIS), `.msi` | Der Zettel Server (Einstellungen → Zettel Server) kommt nur mit der `.exe`, nicht mit der `.msi`. Beim ersten Start: SmartScreen → *Weitere Informationen → Trotzdem ausführen* |
 | macOS (Apple Silicon) | `.dmg` | Nicht notarisiert — Rechtsklick → *Öffnen*. Intel-Build pausiert (CI-Capacity) |
 | Linux (Ubuntu 22.04+) | `.deb` | System-Pango/Cairo nötig (siehe unten) |
 

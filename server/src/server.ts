@@ -63,6 +63,10 @@ export type ServerOptions = {
   /** The https address devices use: required behind a proxy, otherwise taken from the listen address. */
   publicUrl?: string;
   zettelHost: HostLauncher;
+  /** The folder with the sidecar, the validator and the JRE for `zettel-host serve`; left out, `zettel-host` takes its own folder. */
+  resources?: string;
+  /** Takes the error output of `zettel-host` (a server without a console puts it in its log); left out, it is the server's own. */
+  hostStderr?: Log;
   /**
    * Companion mode (preview, plan 3.6): the database and documents of a desktop app on this machine.
    * The server does not migrate them, and it leaves the file free between its calls.
@@ -385,7 +389,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const { server } = listener;
     pairing.fingerprint = listener.fingerprint;
 
-    hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
+    hostProcess = HostProcess.start(options.zettelHost, dir.root, { documents: desktop?.documents, resources: options.resources, stderr: options.hostStderr });
     if (stagedRestore === "discard") await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}, "server"));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });

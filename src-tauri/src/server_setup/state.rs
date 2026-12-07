@@ -113,12 +113,14 @@ fn is_server(program: &str) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(SERVER_EXECUTABLE_NAME))
 }
 
-/// The data folder and the port of `serve --data "<folder>" --port <port>`, the arguments `install.ps1`
-/// gives the task. A folder name has no quote (the folder check refuses it), so the first one ends it.
+/// The data folder and the port of `serve --data "<folder>" --port <port> …`, the arguments `install.ps1`
+/// gives the task (more options follow: the resources and the log file). A folder name has no quote
+/// (the folder check refuses it), so the first one ends it.
 fn parse_arguments(arguments: &str) -> Option<(&str, u16)> {
-    let (data, port) = arguments
+    let (data, rest) = arguments
         .strip_prefix(r#"serve --data ""#)?
         .split_once(r#"" --port "#)?;
+    let port = rest.split(' ').next()?;
     Some((data, port.parse().ok()?))
 }
 
@@ -329,12 +331,17 @@ mod tests {
             .finished_install(&user())
         };
         let ours = r#""serve --data \"D:\\Zettel Server\" --port 8420""#;
+        // What `install.ps1` gives the task: the resources and the log file follow the port.
+        let with_options = r#""serve --data \"D:\\Zettel Server\" --port 8420 --resources \"C:\\Program Files\\Zettel\" --log-file \"D:\\Zettel Server\\state\\server.log\"""#;
         let server = "C:\\\\Zettel\\\\zettel-server.exe";
 
-        assert_eq!(
-            facts(ours, "8420", USER, server),
-            Some((r"D:\Zettel Server".to_owned(), 8420))
-        );
+        for arguments in [ours, with_options] {
+            assert_eq!(
+                facts(arguments, "8420", USER, server),
+                Some((r"D:\Zettel Server".to_owned(), 8420)),
+                "{arguments}"
+            );
+        }
         // The rule and the task must agree, and both be ours.
         assert_eq!(facts(ours, "8421", USER, server), None);
         assert_eq!(facts(ours, "Any", USER, server), None);
@@ -344,6 +351,7 @@ mod tests {
             r#""serve --data \"D:\\Zettel Server\"""#,
             r#""serve --data D:\\Server --port 8420""#,
             r#""serve --data \"D:\\Server\" --port 99999""#,
+            r#""serve --data \"D:\\Server\" --port 8420x --resources \"C:\\Z\"""#,
             r#""stop --data \"D:\\Server\" --port 8420""#,
             r#""""#,
         ] {

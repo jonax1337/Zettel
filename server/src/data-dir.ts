@@ -37,14 +37,14 @@ export function dataDirAt(root: string): DataDir {
 }
 
 /** A tool of Windows by full path: a `whoami` of Git or MSYS may come first on the PATH. */
-const windowsTool = (name: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
+export const windowsTool = (name: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
 
 let userSid: string | undefined;
 
 /** SID of the user the server runs as (`whoami /user` prints `"name","S-1-5-…"`). */
 function currentUserSid(): string {
   if (userSid === undefined) {
-    const line = execFileSync(windowsTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).trim();
+    const line = execFileSync(windowsTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).trim();
     userSid = line.slice(line.lastIndexOf(",") + 1).replaceAll('"', "");
   }
   return userSid;
@@ -57,7 +57,7 @@ function currentUserSid(): string {
 function restrictToUser(path: string): void {
   if (process.platform !== "win32") return;
   const grant = (sid: string) => ["/grant:r", `*${sid}:(OI)(CI)F`];
-  execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...grant(currentUserSid()), ...grant("S-1-5-18")], { stdio: "ignore" });
+  execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...grant(currentUserSid()), ...grant("S-1-5-18")], { stdio: "ignore", windowsHide: true });
 }
 
 /**
