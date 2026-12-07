@@ -87,12 +87,14 @@ fn zettel_folders(app: &AppHandle) -> Result<[PathBuf; 3], String> {
     ])
 }
 
-/// Whether `path` lies inside one of `folders` by its text alone, with no `..` to leave it.
+/// Whether `path` lies inside one of `folders` by its text alone, with no `.` or `..` in it.
 fn inside_by_text(path: &Path, folders: &[PathBuf]) -> bool {
-    !path
-        .components()
-        .any(|part| matches!(part, std::path::Component::ParentDir))
-        && folders.iter().any(|folder| path.starts_with(folder))
+    !path.components().any(|part| {
+        matches!(
+            part,
+            std::path::Component::ParentDir | std::path::Component::CurDir
+        )
+    }) && folders.iter().any(|folder| path.starts_with(folder))
 }
 
 /// Whether the app is paired with a server: it holds a client for one, or the key store has a pairing.
@@ -146,17 +148,24 @@ pub(crate) fn readable_when_paired(
     }
 }
 
-/// Whether `path` lies inside one of `folders` (links and `..` resolved). A path beyond this
-/// computer is judged by its text alone, since resolving it would contact the share; one inside a
-/// folder of Zettel's by its text is a documents folder that lies on a share anyway.
+/// Whether `path` lies inside one of `folders`; see `checked_inside`.
 pub(crate) fn inside_folders(path: &Path, folders: &[PathBuf]) -> bool {
+    checked_inside(path, folders).is_some()
+}
+
+/// The path to use when `path` lies inside one of `folders`: resolved through links as far as it
+/// exists (`files::resolved_checked`; a relative path or one with `.` or `..` is refused). A path
+/// beyond this computer is judged by its text alone, since resolving it would contact the share; one
+/// inside a folder of Zettel's by its text is a documents folder that lies on a share anyway.
+pub(crate) fn checked_inside(path: &Path, folders: &[PathBuf]) -> Option<PathBuf> {
     if reaches_beyond(path) {
-        return inside_by_text(path, folders);
+        return inside_by_text(path, folders).then(|| path.to_path_buf());
     }
-    let file = files::resolved(path);
+    let file = files::resolved_checked(path)?;
     folders
         .iter()
         .any(|folder| file.starts_with(files::resolved(folder)))
+        .then_some(file)
 }
 
 /// Whether `path`, by its text alone, names a share of another machine, a device or a raw Win32 or

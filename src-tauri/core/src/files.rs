@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -407,7 +407,8 @@ fn remove_old_logos(dir: &Path, current: &Path, keep: Option<&Path>, now: System
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let kept = keep.map(resolved);
+    // The caller names `keep`: compared by its file name only, it is never resolved or opened.
+    let kept = keep.and_then(Path::file_name);
     for path in entries.flatten().map(|entry| entry.path()) {
         let made_here = file_stem(&path)
             .and_then(|stem| stem.strip_prefix(&format!("{LOGO_STEM}-")))
@@ -419,8 +420,7 @@ fn remove_old_logos(dir: &Path, current: &Path, keep: Option<&Path>, now: System
                 now.duration_since(modified)
                     .is_ok_and(|age| age >= LOGO_GRACE)
             });
-        if made_here && old && path != current && kept.as_deref() != Some(resolved(&path).as_path())
-        {
+        if made_here && old && path != current && path.file_name() != kept {
             if let Err(e) = fs::remove_file(&path) {
                 eprintln!("[files] an old logo stays: {}: {e}", path.display());
             }
@@ -516,6 +516,32 @@ pub fn cache_subdir(
         ));
     }
     Ok(dir)
+}
+
+/// `resolved` for a check whose answer decides where something is read or written: `None` for a
+/// path that is relative or has `.` or `..` in it (in a part that does not exist yet they would stay
+/// as written and only be applied by whoever uses the path), or of which nothing exists. What it
+/// returns is the path to use, so the check and the use see the same one.
+pub fn resolved_checked(path: &Path) -> Option<PathBuf> {
+    let plain = path.is_absolute()
+        && !path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir));
+    if !plain {
+        return None;
+    }
+    let mut missing = Vec::new();
+    let mut existing = path;
+    let base = loop {
+        match fs::canonicalize(existing) {
+            Ok(canonical) => break simplify(canonical),
+            Err(_) => {
+                missing.push(existing.file_name()?);
+                existing = existing.parent()?;
+            }
+        }
+    };
+    Some(missing.iter().rev().fold(base, |acc, name| acc.join(name)))
 }
 
 /// `path` with symlinks and `..` resolved as far as it exists; the rest is kept as written.
@@ -804,6 +830,63 @@ mod tests {
         assert!(Path::new(&logo).is_file());
         assert!(saved.is_file() && young.is_file() && own.is_file());
         assert!(!old.exists());
+    }
+
+    #[test]
+    fn the_saved_logo_is_known_by_its_name_alone() {
+        let dir = TempDir::new("logo-import-keep");
+        let ctx = context(&dir);
+        let logos = ctx.documents_root().unwrap().join(LOGO_DIR);
+        fs::create_dir_all(&logos).unwrap();
+        let saved = logos.join("Logo-00000000000000aa.png");
+        fs::write(&saved, PNG).unwrap();
+        aged(&saved);
+        let picked = dir.path().join("neu.png");
+        fs::write(&picked, b"\x89PNG\r\n\x1a\nneu").unwrap();
+
+        // A share path is never resolved or opened here (that would contact the share): its name counts.
+        import_logo(
+            &ctx,
+            &picked.to_string_lossy(),
+            Some(r"\\nas\zettel\Logo\Logo-00000000000000aa.png"),
+        )
+        .unwrap();
+
+        assert!(saved.is_file());
+    }
+
+    #[test]
+    fn a_checked_path_has_no_dots_and_is_resolved_through_what_exists() {
+        let dir = TempDir::new("resolved-checked");
+        let documents = dir.path().join("Zettel");
+        fs::create_dir_all(&documents).unwrap();
+        let real = resolved(&documents);
+
+        assert_eq!(
+            resolved_checked(&documents.join("Rechnungen").join("2026").join("a.pdf")),
+            Some(real.join("Rechnungen").join("2026").join("a.pdf"))
+        );
+        // A `.` inside a path is no component in Rust; what comes back, and is used, has none.
+        assert_eq!(
+            resolved_checked(&documents.join(".").join("a.pdf")),
+            Some(real.join("a.pdf"))
+        );
+        for unchecked in [
+            documents
+                .join("fehlt")
+                .join("..")
+                .join("..")
+                .join("evil.bat"),
+            PathBuf::from("Zettel/a.pdf"),
+            PathBuf::from("./Zettel/a.pdf"),
+        ] {
+            assert_eq!(
+                resolved_checked(&unchecked),
+                None,
+                "{}",
+                unchecked.display()
+            );
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager, State};
 use zettel_core::sidecar::SidecarLaunch;
 
 use crate::fs_export::PreviewKind;
-use crate::local_reads::{allow_read, inside_folders};
+use crate::local_reads::{allow_read, checked_inside};
 use crate::paths::context;
 use crate::picked_files::PickedFiles;
 use crate::process::run_blocking;
@@ -57,55 +57,158 @@ pub fn cli_path(app: AppHandle) -> Option<String> {
     })
 }
 
-/// The document as the sidecar may take it: the logo it names stays only where this app may read it
-/// (`local_reads`), or the document goes without one; a logo picked before the pairing may lie
-/// anywhere, and a missing logo must not stop a PDF. The sidecar reads the logo and returns it in the
-/// sheet, so a path the webview made up would otherwise come back as the file's content.
-async fn with_readable_logo(app: &AppHandle, picked: &PickedFiles, payload: Value) -> Value {
-    let Some(logo) = payload
-        .pointer(LOGO_PATH)
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
-        return payload;
-    };
-    let readable = allow_read(app, picked, &[&logo]).await.is_ok();
-    logo_kept(payload, readable)
+/// How a sidecar command treats the `outputPath` of its document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Output {
+    /// It writes the PDF or XML there.
+    Written,
+    /// It writes nowhere the document names (a preview goes where `zettel-core` decides).
+    Ignored,
 }
 
+const OUTPUT_FIELD: &str = "outputPath";
+const COMPANY_FIELD: &str = "company";
+const LOGO_FIELD: &str = "logoPath";
 const LOGO_PATH: &str = "/company/logoPath";
-const OUTPUT_PATH: &str = "outputPath";
+/// The fields of a document that may name a file; any other field named like a path is refused.
+const PATH_FIELDS: &[&str] = &["outputPath", "company.logoPath"];
+const PATH_LIKE_ENDINGS: &[&str] = &[
+    "path",
+    "pathname",
+    "file",
+    "filename",
+    "dir",
+    "directory",
+    "folder",
+    "uri",
+    "url",
+    "href",
+    "src",
+];
+/// Words that end like a path word and are none.
+const NOT_PATH_LIKE_ENDINGS: &[&str] = &["profile"];
 
-/// Where a document command may write the file its document names: below the documents folder or the
-/// app's cache, in every mode (the webview names the path). A share or device path is judged by its
-/// text before anything touches it.
-fn confined_output(app: &AppHandle, payload: &Value) -> Result<(), String> {
+/// The document as the sidecar may take it, by the rule the server's `checkedDocument` applies:
+/// - `outputPath` of a command that writes must lie below the documents folder or the app's cache,
+///   in every mode; of one that writes nowhere it is left out;
+/// - the logo stays only where this app may read it (`local_reads`), else the document goes without
+///   one (a logo picked before the pairing may lie anywhere; a missing logo must not stop a PDF);
+/// - `company` must be an object and its `logoPath` text or null, and no other field may be named
+///   like a path, so nothing the sidecar might read passes unchecked.
+async fn checked_document(
+    app: &AppHandle,
+    picked: &PickedFiles,
+    output: Output,
+    payload: Value,
+) -> Result<Value, String> {
+    let logo_readable = match payload.pointer(LOGO_PATH).and_then(Value::as_str) {
+        Some(logo) => allow_read(app, picked, &[logo]).await.is_ok(),
+        None => true,
+    };
     let ctx = context(app)?;
-    let output = payload
-        .get(OUTPUT_PATH)
-        .and_then(Value::as_str)
-        .ok_or("Dem Beleg fehlt der Zielpfad (outputPath).")?;
-    output_allowed(Path::new(output), &[ctx.documents_root()?, ctx.cache_dir])
+    checked_payload(
+        payload,
+        output,
+        &[ctx.documents_root()?, ctx.cache_dir],
+        logo_readable,
+    )
 }
 
-fn output_allowed(output: &Path, folders: &[PathBuf]) -> Result<(), String> {
-    if inside_folders(output, folders) {
-        Ok(())
-    } else {
-        Err(format!(
-            "Zettel schreibt Belege nur in den Dokumente-Ordner, nicht nach {}.",
-            output.display()
-        ))
+fn checked_payload(
+    mut payload: Value,
+    output: Output,
+    folders: &[PathBuf],
+    logo_readable: bool,
+) -> Result<Value, String> {
+    if let Some(stray) = path_like_fields(&payload, "")
+        .into_iter()
+        .find(|field| !PATH_FIELDS.contains(&field.as_str()))
+    {
+        return Err(format!("Unbekanntes Pfadfeld in den Nutzdaten: {stray}"));
     }
-}
-
-fn logo_kept(mut payload: Value, readable: bool) -> Value {
-    if !readable {
-        if let Some(logo) = payload.pointer_mut(LOGO_PATH) {
-            *logo = Value::Null;
+    let Value::Object(fields) = &mut payload else {
+        return Err("Die Nutzdaten des Belegs müssen ein Objekt sein.".to_owned());
+    };
+    match output {
+        Output::Written => {
+            let path = fields
+                .get(OUTPUT_FIELD)
+                .and_then(Value::as_str)
+                .ok_or("Dem Beleg fehlt der Zielpfad (outputPath).")?;
+            let checked = output_allowed(Path::new(path), folders)?;
+            // The sidecar writes exactly the path that was checked.
+            fields.insert(
+                OUTPUT_FIELD.to_owned(),
+                Value::String(checked.to_string_lossy().into_owned()),
+            );
+        }
+        Output::Ignored => {
+            fields.remove(OUTPUT_FIELD);
         }
     }
-    payload
+    match fields.get_mut(COMPANY_FIELD) {
+        None => {}
+        Some(Value::Object(company)) => match company.get_mut(LOGO_FIELD) {
+            None | Some(Value::Null) => {}
+            Some(logo @ Value::String(_)) => {
+                if !logo_readable {
+                    *logo = Value::Null;
+                }
+            }
+            Some(_) => return Err("Der Logo-Pfad in den Nutzdaten muss Text sein.".to_owned()),
+        },
+        Some(_) => {
+            return Err("Die Firmendaten in den Nutzdaten müssen ein Objekt sein.".to_owned())
+        }
+    }
+    Ok(payload)
+}
+
+/// The dotted names of the fields of `value` (in objects and lists) whose name says path or file.
+fn path_like_fields(value: &Value, parent: &str) -> Vec<String> {
+    let children: Vec<(String, &Value)> = match value {
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, child)| (name.clone(), child))
+            .collect(),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(i, child)| (i.to_string(), child))
+            .collect(),
+        _ => return Vec::new(),
+    };
+    children
+        .into_iter()
+        .flat_map(|(name, child)| {
+            let dotted = if parent.is_empty() {
+                name.clone()
+            } else {
+                format!("{parent}.{name}")
+            };
+            let own = is_path_like(&name).then(|| dotted.clone());
+            own.into_iter().chain(path_like_fields(child, &dotted))
+        })
+        .collect()
+}
+
+fn is_path_like(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    !NOT_PATH_LIKE_ENDINGS
+        .iter()
+        .any(|ending| lower.ends_with(ending))
+        && PATH_LIKE_ENDINGS
+            .iter()
+            .any(|ending| lower.ends_with(ending))
+}
+
+fn output_allowed(output: &Path, folders: &[PathBuf]) -> Result<PathBuf, String> {
+    checked_inside(output, folders).ok_or_else(|| {
+        format!(
+            "Zettel schreibt Belege nur in den Dokumente-Ordner, nicht nach {}.",
+            output.display()
+        )
+    })
 }
 
 /// Runs a sidecar request on a blocking thread: the sidecar takes seconds.
@@ -122,8 +225,7 @@ pub async fn generate_invoice(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
-    confined_output(&app, &payload)?;
-    let payload = with_readable_logo(&app, &picked, payload).await;
+    let payload = checked_document(&app, &picked, Output::Written, payload).await?;
     on_sidecar(app, |sidecar| sidecar.generate_invoice(payload)).await
 }
 
@@ -133,8 +235,7 @@ pub async fn generate_offer(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
-    confined_output(&app, &payload)?;
-    let payload = with_readable_logo(&app, &picked, payload).await;
+    let payload = checked_document(&app, &picked, Output::Written, payload).await?;
     on_sidecar(app, |sidecar| sidecar.generate_offer(payload)).await
 }
 
@@ -144,8 +245,7 @@ pub async fn generate_reminder(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
-    confined_output(&app, &payload)?;
-    let payload = with_readable_logo(&app, &picked, payload).await;
+    let payload = checked_document(&app, &picked, Output::Written, payload).await?;
     on_sidecar(app, |sidecar| sidecar.generate_reminder(payload)).await
 }
 
@@ -160,7 +260,7 @@ pub async fn generate_pdf_preview(
     id: i64,
     payload: Value,
 ) -> Result<Value, String> {
-    let payload = with_readable_logo(&app, &picked, payload).await;
+    let payload = checked_document(&app, &picked, Output::Ignored, payload).await?;
     let ctx = context(&app)?;
     on_sidecar(app, move |sidecar| {
         sidecar.generate_pdf_preview(&ctx, kind, id, payload)
@@ -175,7 +275,7 @@ pub async fn render_document_html(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
-    let payload = with_readable_logo(&app, &picked, payload).await;
+    let payload = checked_document(&app, &picked, Output::Ignored, payload).await?;
     on_sidecar(app, |sidecar| sidecar.render_document_html(payload)).await
 }
 
@@ -185,8 +285,7 @@ pub async fn generate_xrechnung(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
-    confined_output(&app, &payload)?;
-    let payload = with_readable_logo(&app, &picked, payload).await;
+    let payload = checked_document(&app, &picked, Output::Written, payload).await?;
     on_sidecar(app, |sidecar| sidecar.generate_xrechnung(payload)).await
 }
 
@@ -266,12 +365,81 @@ mod tests {
         let document = |path: &Path| {
             let payload = json!({ "company": { "name": "Firma", "logoPath": path } });
             let readable = readable_when_paired(path, &picked, &folders).is_ok();
-            logo_kept(payload, readable)
+            checked_payload(payload, Output::Ignored, &folders, readable).unwrap()
         };
 
         assert_eq!(document(&logo).pointer(LOGO_PATH), Some(&json!(logo)));
         assert_eq!(document(&secret).pointer(LOGO_PATH), Some(&Value::Null));
         assert_eq!(document(&secret)["company"]["name"], "Firma");
+    }
+
+    #[test]
+    fn a_document_whose_paths_hide_in_other_shapes_or_fields_is_refused() {
+        let folders = [PathBuf::from("C:/Zettel")];
+        let refused =
+            |payload: Value| checked_payload(payload, Output::Ignored, &folders, true).is_err();
+
+        assert!(refused(json!(["C:/geheim.txt"])));
+        assert!(refused(
+            json!({ "company": [["logoPath", "C:/geheim.txt"]] })
+        ));
+        assert!(refused(json!({ "company": { "logoPath": 1 } })));
+        assert!(refused(
+            json!({ "company": { "logoPath": ["C:/geheim.txt"] } })
+        ));
+        assert!(refused(
+            json!({ "company": { "logoPath": { "path": "C:/geheim.txt" } } })
+        ));
+        assert!(refused(
+            json!({ "invoice": { "attachmentFile": "C:/geheim.txt" } })
+        ));
+        assert!(refused(
+            json!({ "items": [{ "imageUrl": "file:///C:/geheim.png" }] })
+        ));
+        assert!(!refused(
+            json!({ "company": { "logoPath": null }, "settings": { "pdf_profile": "x" } })
+        ));
+    }
+
+    #[test]
+    fn the_sidecar_writes_exactly_the_path_that_was_checked() {
+        let dir = TempDir::new("sidecar-output-checked");
+        let documents = dir.path().join("Zettel");
+        fs::create_dir_all(&documents).unwrap();
+        let folders = [documents.clone()];
+        // Written as the webview might, with a `.` the checked path no longer has.
+        let wanted = documents
+            .join(".")
+            .join("Rechnungen")
+            .join("RE-2026-0001.pdf");
+
+        let checked = checked_payload(
+            json!({ "outputPath": wanted }),
+            Output::Written,
+            &folders,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(
+            checked[OUTPUT_FIELD],
+            json!(zettel_core::files::resolved(&documents)
+                .join("Rechnungen")
+                .join("RE-2026-0001.pdf"))
+        );
+    }
+
+    #[test]
+    fn only_a_writing_command_keeps_the_output_path() {
+        let folders = [PathBuf::from("C:/Zettel")];
+        let document = json!({ "outputPath": "C:/Windows/evil.bat", "invoice": {} });
+
+        let read = checked_payload(document.clone(), Output::Ignored, &folders, true).unwrap();
+        assert_eq!(read.get(OUTPUT_FIELD), None);
+        assert!(checked_payload(document, Output::Written, &folders, true).is_err());
+        assert!(
+            checked_payload(json!({ "invoice": {} }), Output::Written, &folders, true).is_err()
+        );
     }
 
     #[test]
@@ -285,15 +453,19 @@ mod tests {
             documents.join("Rechnungen").join("RE-2026-0001.pdf"),
             cache.join("pdf-preview").join("Vorschau-Rechnung-1.pdf"),
         ] {
-            assert_eq!(
-                output_allowed(&inside, &folders),
-                Ok(()),
+            assert!(
+                output_allowed(&inside, &folders).is_ok(),
                 "{}",
                 inside.display()
             );
         }
         for outside in [
             documents.join("..").join("evil.bat"),
+            documents
+                .join("fehlt")
+                .join("..")
+                .join("..")
+                .join("evil.bat"),
             dir.path().join("Autostart").join("evil.bat"),
             PathBuf::from("relative.pdf"),
         ] {
@@ -313,10 +485,7 @@ mod tests {
             PathBuf::from(r"C:\cache"),
         ];
 
-        assert_eq!(
-            output_allowed(Path::new(r"\\nas\home\Zettel\Rechnungen\a.pdf"), &folders),
-            Ok(())
-        );
+        assert!(output_allowed(Path::new(r"\\nas\home\Zettel\Rechnungen\a.pdf"), &folders).is_ok());
         for outside in [
             r"\\attacker\x\a.pdf",
             r"\\?\C:\Windows\evil.bat",
