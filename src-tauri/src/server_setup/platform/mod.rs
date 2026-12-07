@@ -3,6 +3,8 @@
 //! [UNSUPPORTED].
 
 use std::path::{Path, PathBuf};
+#[cfg(any(windows, test))]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::adapters::RawAdapter;
 use super::folder::DriveKind;
@@ -21,6 +23,33 @@ pub enum Elevated {
     /// The command was started, but the wait for it or its exit code could not be had (the text says why).
     /// It may be running or done: what it did is not known.
     Lost(String),
+}
+
+/// What the assistant says when an elevated step is asked for while another one has not ended.
+#[cfg(any(windows, test))]
+pub const ALREADY_RUNNING: &str = "Ein erhöhter Schritt der Einrichtung läuft noch. Bitte warte, bis er fertig ist, und lies danach den Zustand der Einrichtung neu.";
+
+/// The right to run an elevated step: one at a time, as long as the step lives. It is held from before the
+/// prompt until the process has ended, also when the app stopped waiting for it, so that a second prompt
+/// cannot start a second command over a first that is still at work.
+#[cfg(any(windows, test))]
+#[derive(Debug)]
+pub struct InFlight(&'static AtomicBool);
+
+#[cfg(any(windows, test))]
+impl InFlight {
+    pub fn take(flag: &'static AtomicBool) -> Result<Self, String> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map(|_| Self(flag))
+            .map_err(|_| ALREADY_RUNNING.to_owned())
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// What the setup asks of the system. [Real] answers from Windows; the tests of the flow bring their
@@ -126,5 +155,22 @@ impl System for Fake {
 
     fn stop_server(&self, _: &Path, _: &Path) -> Result<(), String> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_elevated_step_at_a_time_and_the_next_when_the_first_has_ended() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+
+        let first = InFlight::take(&FLAG).unwrap();
+        assert_eq!(InFlight::take(&FLAG).unwrap_err(), ALREADY_RUNNING);
+        assert_eq!(InFlight::take(&FLAG).unwrap_err(), ALREADY_RUNNING);
+        drop(first);
+
+        assert!(InFlight::take(&FLAG).is_ok());
     }
 }

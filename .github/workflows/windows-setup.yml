@@ -152,11 +152,15 @@ jobs:
           if (Test-Path -LiteralPath $env:SETUP_DATA) { throw 'the refused install made the data folder' }
           Write-Host 'ok: the foreign rule was refused and left as it was'
 
-      # The longest command line the install can have (260 CJK characters for the data folder and the
-      # executable, the longest SID) through ShellExecute with the verb runas, on this elevated runner.
+      # The longest command line the install can have (200 CJK characters for the data folder, 260 for the
+      # executable, the longest SID) through ShellExecute with the verb runas, on this elevated runner; and the
+      # lock that lets only one elevated step run at a time.
       - name: The longest command line goes through runas
         working-directory: src-tauri
-        run: cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::the_longest_install_command_line_runs_through_runas --nocapture
+        run: |
+          cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::the_longest_install_command_line_runs_through_runas --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::a_second_elevated_step_is_refused_while_one_runs --nocapture
 
       # A failure in the middle of the install (injected: the start of the task throws) takes back the rule and
       # the task the run made: no rule that opens the port and no task is left.

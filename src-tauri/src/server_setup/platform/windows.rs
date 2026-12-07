@@ -5,11 +5,13 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
 
 use windows::core::{w, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, LocalFree, ERROR_BUFFER_OVERFLOW, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND,
-    ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE, HLOCAL, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, DuplicateHandle, LocalFree, DUPLICATE_SAME_ACCESS, ERROR_BUFFER_OVERFLOW,
+    ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE, HLOCAL,
+    WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
@@ -31,7 +33,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject, INFINITE,
 };
 use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOTE, DRIVE_REMOVABLE};
 use windows::Win32::UI::Shell::{
@@ -39,12 +41,14 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-use super::Elevated;
+use super::{Elevated, InFlight};
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
 use crate::server_setup::script;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Whether an elevated step is at work: from before its prompt until its process has ended.
+static ELEVATED_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 /// How long an elevated command is waited for once it runs. `ShellExecuteExW` does not return before the
 /// prompt is answered, so the time the user takes at the prompt does not count.
 const ELEVATED_TIMEOUT_MS: u32 = 5 * 60 * 1000;
@@ -297,6 +301,10 @@ fn mount_point_of(key: &Key, name: &[u16]) -> Result<Option<PathBuf>, String> {
 /// A handle the system gave out, closed on drop: the token of this process, or a process we started.
 struct Handle(HANDLE);
 
+// SAFETY: a handle of the kernel names an object of the system, not memory of a thread, and may be used and
+// closed from another one (the wait for a step that outran its time runs on a thread of its own).
+unsafe impl Send for Handle {}
+
 impl Handle {
     fn of_this_process_token() -> Result<Self, String> {
         let mut handle = HANDLE::default();
@@ -359,6 +367,7 @@ fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
 /// cancelled ([CANCELLED]); a command that takes longer than [ELEVATED_TIMEOUT_MS] after the prompt
 /// is [Elevated::Unfinished]: it is not stopped and may still finish.
 pub fn run_elevated(script: &str) -> Result<Elevated, String> {
+    let in_flight = InFlight::take(&ELEVATED_IN_FLIGHT)?;
     let file = wide(powershell_path()?.as_os_str());
     let parameters = wide(std::ffi::OsStr::new(&script::command_line(script)));
     let mut info = SHELLEXECUTEINFOW {
@@ -379,17 +388,26 @@ pub fn run_elevated(script: &str) -> Result<Elevated, String> {
     })?;
     let process = Handle(info.hProcess);
     let waited = unsafe { WaitForSingleObject(process.0, ELEVATED_TIMEOUT_MS) };
-    Ok(elevated_after_wait(
-        waited,
-        windows::core::Error::from_thread,
-        || {
-            let mut code = 0u32;
-            unsafe { GetExitCodeProcess(process.0, &mut code) }.map_err(|e| {
-                windows_error("Das Ergebnis des erhöhten Schritts ist nicht lesbar", &e)
-            })?;
-            Ok(code)
-        },
-    ))
+    let outcome = elevated_after_wait(waited, windows::core::Error::from_thread, || {
+        let mut code = 0u32;
+        unsafe { GetExitCodeProcess(process.0, &mut code) }.map_err(|e| {
+            windows_error("Das Ergebnis des erhöhten Schritts ist nicht lesbar", &e)
+        })?;
+        Ok(code)
+    });
+    if outcome == Elevated::Unfinished {
+        hold_until_it_ends(process, in_flight);
+    }
+    Ok(outcome)
+}
+
+/// Keeps `in_flight` until `process` has ended: the app stopped waiting for it, it did not stop it.
+fn hold_until_it_ends(process: Handle, in_flight: InFlight) {
+    std::thread::spawn(move || {
+        unsafe { WaitForSingleObject(process.0, INFINITE) };
+        drop(process);
+        drop(in_flight);
+    });
 }
 
 /// How the elevated command stands after `WaitForSingleObject`: only a signalled process has an exit code
@@ -585,6 +603,49 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_outran_its_time_keeps_the_lock_until_its_process_has_ended() {
+        use std::os::windows::io::AsRawHandle;
+
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        let mut child = Command::new(powershell_path().unwrap())
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 2",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let mut duplicate = HANDLE::default();
+        unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                HANDLE(child.as_raw_handle()),
+                GetCurrentProcess(),
+                &mut duplicate,
+                0,
+                false,
+                DUPLICATE_SAME_ACCESS,
+            )
+        }
+        .unwrap();
+
+        hold_until_it_ends(Handle(duplicate), InFlight::take(&FLAG).unwrap());
+
+        assert!(InFlight::take(&FLAG).is_err(), "the process still runs");
+        child.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while InFlight::take(&FLAG).is_err() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the lock is never let go"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[test]
     fn the_user_is_a_sid_the_script_accepts() {
         script::Sid::parse(&current_user_sid().unwrap()).unwrap();
     }
@@ -643,6 +704,21 @@ mod tests {
         unsafe { GetExitCodeProcess(process.0, &mut code) }.unwrap();
 
         assert_eq!(code, 7);
+    }
+
+    /// Two elevated steps do not run side by side: the second is refused while the first is at work (on
+    /// the runner, which already is elevated, no prompt appears). Run by windows-setup.yml.
+    #[test]
+    #[ignore = "starts an elevated process; run by windows-setup.yml"]
+    fn a_second_elevated_step_is_refused_while_one_runs() {
+        let first = std::thread::spawn(|| run_elevated("Start-Sleep -Seconds 6; exit 5"));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+
+        let second = run_elevated("exit 6");
+
+        assert_eq!(second, Err(super::super::ALREADY_RUNNING.to_owned()));
+        assert_eq!(first.join().unwrap(), Ok(Elevated::Exited(5)));
+        assert_eq!(run_elevated("exit 7"), Ok(Elevated::Exited(7)));
     }
 
     /// The same length through the real elevated path ("runas"): on the runner, which already is
