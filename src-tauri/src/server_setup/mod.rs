@@ -13,11 +13,11 @@ mod script;
 mod setup_file;
 mod state;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 use zettel_core::paths::{documents_dir, DOCUMENTS_SUBDIR};
-use zettel_core::tenants::SANDBOX_DOCUMENTS_SUBDIR;
+use zettel_core::tenants::{load_config, TenantConfig, SANDBOX_DOCUMENTS_SUBDIR};
 
 use crate::paths::{app_config_dir, app_data_dir};
 use crate::process::run_blocking;
@@ -43,10 +43,27 @@ fn supported() -> Result<(), String> {
     }
 }
 
+/// The folders of the databases of all tenants (`tenants.json`): the folder of a database is the app's,
+/// whichever tenant is open.
+fn tenant_database_folders(tenants: &TenantConfig) -> Vec<PathBuf> {
+    tenants
+        .tenants
+        .iter()
+        .filter_map(|tenant| Path::new(&tenant.path).parent())
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .map(Path::to_owned)
+        .collect()
+}
+
 fn place(app: &AppHandle) -> Result<Place, String> {
     let documents = documents_dir();
-    let mut app_folders = vec![app_data_dir(app)?, app_config_dir(app)?];
-    app_folders.extend(documents_root_of_run(app));
+    let data_dir = app_data_dir(app)?;
+    let mut app_folders = vec![
+        data_dir.clone(),
+        app_config_dir(app)?,
+        documents_root_of_run(app)?,
+    ];
+    app_folders.extend(tenant_database_folders(&load_config(&data_dir)?));
     if let Some(documents) = documents {
         app_folders.push(documents.join(DOCUMENTS_SUBDIR));
         app_folders.push(documents.join(SANDBOX_DOCUMENTS_SUBDIR));
@@ -56,7 +73,7 @@ fn place(app: &AppHandle) -> Result<Place, String> {
         .resource_dir()
         .map_err(|e| format!("Der Ressourcenordner der App ist nicht zu ermitteln: {e}"))?;
     Ok(Place {
-        app_data_dir: app_data_dir(app)?,
+        app_data_dir: data_dir,
         server_executable: SERVER_RESOURCE
             .iter()
             .fold(resources, |path, part| path.join(part)),
@@ -128,4 +145,57 @@ pub async fn server_setup_remove(app: AppHandle) -> Result<SetupState, String> {
     supported()?;
     let place = place(&app)?;
     run_blocking(move || flow::remove(&place, &platform::run_elevated)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use zettel_core::tenants::Tenant;
+
+    use super::*;
+
+    fn tenant(path: &str) -> Tenant {
+        Tenant {
+            id: "t1".to_owned(),
+            label: "Kunde".to_owned(),
+            path: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_folders_of_all_tenant_databases_are_the_apps() {
+        let config = TenantConfig {
+            active: None,
+            tenants: vec![
+                tenant(if cfg!(windows) {
+                    r"D:\Kunden\A\zettel.db"
+                } else {
+                    "/kunden/a/zettel.db"
+                }),
+                tenant(if cfg!(windows) {
+                    r"E:\Cloud\b.db"
+                } else {
+                    "/cloud/b.db"
+                }),
+            ],
+        };
+
+        let folders = tenant_database_folders(&config);
+
+        let expected: Vec<PathBuf> = if cfg!(windows) {
+            vec![PathBuf::from(r"D:\Kunden\A"), PathBuf::from(r"E:\Cloud")]
+        } else {
+            vec![PathBuf::from("/kunden/a"), PathBuf::from("/cloud")]
+        };
+        assert_eq!(folders, expected);
+    }
+
+    #[test]
+    fn a_tenant_without_a_usable_path_names_no_folder() {
+        let config = TenantConfig {
+            active: None,
+            tenants: vec![tenant(""), tenant("zettel.db")],
+        };
+
+        assert_eq!(tenant_database_folders(&config), Vec::<PathBuf>::new());
+    }
 }

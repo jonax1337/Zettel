@@ -11,8 +11,10 @@ use zettel_core::paths::simplify;
 
 use crate::local_reads::reaches_beyond;
 
-const SERVER_DATABASE: &str = "zettel.db";
-const SERVER_DEVICES_FILE: [&str; 2] = ["state", "devices.json"];
+/// What only a server writes into its data folder: files of its `state/` folder (`setup.json` of a
+/// start that made the database, `devices.json` of older ones). A `zettel.db` alone proves nothing: the
+/// desktop app's databases are called the same, and a folder with one is not for the server.
+const SERVER_MARKERS: [[&str; 2]; 2] = [["state", "setup.json"], ["state", "devices.json"]];
 /// Folder names of the sync clients that matter to home users, compared in lower case.
 const SYNCED_PREFIXES: [&str; 7] = [
     "onedrive",
@@ -239,12 +241,13 @@ fn state_of(resolved: &Path) -> Result<FolderState, FolderProblem> {
     if entries.next().is_none() {
         return Ok(FolderState::Empty);
     }
-    let has_database = resolved.join(SERVER_DATABASE).is_file();
-    let has_devices = SERVER_DEVICES_FILE
-        .iter()
-        .fold(resolved.to_owned(), |path, part| path.join(part))
-        .is_file();
-    if has_database || has_devices {
+    let has_marker = SERVER_MARKERS.iter().any(|marker| {
+        marker
+            .iter()
+            .fold(resolved.to_owned(), |path, part| path.join(part))
+            .is_file()
+    });
+    if has_marker {
         Ok(FolderState::ExistingServerData)
     } else {
         Err(FolderProblem::NotEmpty)
@@ -288,23 +291,30 @@ mod tests {
     }
 
     #[test]
-    fn the_data_folder_of_a_server_is_taken_by_its_database_or_its_device_list() {
-        let with_database = TempDir::new("folder-db");
-        fs::write(with_database.path().join("zettel.db"), b"x").unwrap();
-        let with_devices = TempDir::new("folder-devices");
-        fs::create_dir(with_devices.path().join("state")).unwrap();
-        fs::write(
-            with_devices.path().join("state").join("devices.json"),
-            b"{}",
-        )
-        .unwrap();
+    fn the_data_folder_of_a_server_is_known_by_its_state_folder() {
+        for marker in ["setup.json", "devices.json"] {
+            let dir = TempDir::new("folder-marker");
+            fs::create_dir(dir.path().join("state")).unwrap();
+            fs::write(dir.path().join("state").join(marker), b"{}").unwrap();
 
-        for dir in [&with_database, &with_devices] {
             assert_eq!(
                 check(dir.path()).unwrap().state(),
-                FolderState::ExistingServerData
+                FolderState::ExistingServerData,
+                "{marker}"
             );
         }
+    }
+
+    #[test]
+    fn a_database_alone_does_not_make_a_folder_a_server_folder() {
+        let dir = TempDir::new("folder-db-alone");
+        fs::write(dir.path().join("zettel.db"), b"x").unwrap();
+        let in_state = TempDir::new("folder-state-without-marker");
+        fs::create_dir(in_state.path().join("state")).unwrap();
+        fs::write(in_state.path().join("state").join("admin.json"), b"{}").unwrap();
+
+        assert_eq!(check(dir.path()), Err(FolderProblem::NotEmpty));
+        assert_eq!(check(in_state.path()), Err(FolderProblem::NotEmpty));
     }
 
     #[test]
