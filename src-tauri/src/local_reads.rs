@@ -273,6 +273,9 @@ mod tests {
         Write,
         /// `checked_document` before it is used: `outputPath` and `company.logoPath` (`sidecar.rs`).
         Document,
+        /// `chosen_database` before it is used: a database chosen in Rust's dialogs, never a share
+        /// or device path (`tenants.rs`).
+        Chosen,
         /// Nothing the webview could aim at a file of this computer, for the reason given.
         NoPath(&'static str),
     }
@@ -284,6 +287,7 @@ mod tests {
                 Rule::Resolve => &["allow_resolve(", "unresolvable("],
                 Rule::Write => &["allow_write(", "will_allow_write("],
                 Rule::Document => &["checked_document("],
+                Rule::Chosen => &["chosen_database("],
                 Rule::NoPath(_) => &[],
             }
         }
@@ -405,7 +409,7 @@ mod tests {
         ("parse_bank_statement", "path", Rule::Read),
         ("parse_bank_statement", "format", TEXT),
         ("add_tenant", "label", TEXT),
-        ("add_tenant", "path", Rule::Resolve),
+        ("add_tenant", "path", Rule::Chosen),
         ("set_active_tenant", "id", TEXT),
         ("relocate_active_tenant", "path", Rule::Resolve),
         ("relocate_active_tenant", "label", TEXT),
