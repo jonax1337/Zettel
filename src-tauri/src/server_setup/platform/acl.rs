@@ -1063,7 +1063,8 @@ mod tests {
         let error = restrict_folder(&data, &user).unwrap_err();
 
         assert!(error.contains("Hardlink"), "{error}");
-        assert!(error.contains(&name.display().to_string()), "{error}");
+        // Named by the place the system reports, which may spell the folders above it in full (no 8.3 names).
+        assert!(error.contains("data\\h.txt"), "{error}");
         assert_eq!(snapshot(&paths), before);
     }
 
@@ -1396,7 +1397,8 @@ mod tests {
         let error = restrict_folder(&data, &user).unwrap_err();
 
         assert!(error.contains("Verknüpfung"), "{error}");
-        assert!(error.contains(&link.display().to_string()), "{error}");
+        // Named by the place the system reports, which may spell the folders above it in full (no 8.3 names).
+        assert!(error.contains("data\\link"), "{error}");
         assert_eq!(snapshot(&paths), before);
         // The junction is removed as itself; its target stays.
         fs::remove_dir(&link).unwrap();
