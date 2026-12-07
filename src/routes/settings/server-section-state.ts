@@ -1,15 +1,13 @@
 /**
  * What the settings page for the Zettel Server decides: when a restart applies the chosen mode,
  * what unpairing while connected asks for, and what a cancelled restart keeps. The component holds
- * the state and shows it; storage goes through the same store `device/connection-mode.ts` uses.
+ * the state and shows it; the mode of the next start is kept in Rust (`device/connection-mode.ts`).
  */
 import type { ConnectionView } from "$lib/device/connection-state";
 import type { ServerInfo } from "$lib/device/server-types";
 import {
   setConnectionMode,
-  storedConnectionMode,
   type ConnectionMode,
-  type Store,
 } from "$lib/device/connection-mode";
 
 export type ServerSectionState = {
@@ -34,14 +32,14 @@ export function infoFromWatch(view: ConnectionView): { info: ServerInfo | null; 
   return { info: null, error: view.state === "checking" ? null : view.message };
 }
 
-export function openingState(
-  runningMode: ConnectionMode,
-  store: Store = localStorage,
-): ServerSectionState {
+/**
+ * Until the mode of the next start is read (`nextConnectionMode`), the running one stands for it.
+ */
+export function openingState(runningMode: ConnectionMode): ServerSectionState {
   return {
     runningMode,
     paired: false,
-    chosenMode: storedConnectionMode(store),
+    chosenMode: runningMode,
     restartOpen: false,
     pairingAfterRestart: false,
   };
@@ -71,9 +69,8 @@ export function cancelRestart(state: ServerSectionState): ServerSectionState {
   return { ...state, restartOpen: false };
 }
 
-/** After unpairing the next start is local; while connected it still needs the restart. */
-export function unpaired(state: ServerSectionState, store: Store = localStorage): ServerSectionState {
-  setConnectionMode("local", store);
+/** After unpairing the next start is local (Rust stored that with the unpairing); while connected it still needs the restart. */
+export function unpaired(state: ServerSectionState): ServerSectionState {
   const connected = state.runningMode === "connected";
   return {
     ...state,
@@ -85,6 +82,6 @@ export function unpaired(state: ServerSectionState, store: Store = localStorage)
 }
 
 /** Stores the chosen mode, which the restart applies. */
-export function applyRestart(state: ServerSectionState, store: Store = localStorage): void {
-  setConnectionMode(state.chosenMode, store);
+export async function applyRestart(state: ServerSectionState): Promise<void> {
+  await setConnectionMode(state.chosenMode);
 }

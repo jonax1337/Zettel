@@ -25,7 +25,7 @@
 
   async function backToLocal() {
     try {
-      setConnectionMode("local");
+      await setConnectionMode("local");
       await relaunchApp();
     } catch (e) {
       toast.error("Zettel konnte nicht neu starten", errorMessage(e));

@@ -8,6 +8,7 @@
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { isConnected } from "$lib/core/transport";
+  import { nextConnectionMode, type ConnectionMode } from "$lib/device/connection-mode";
   import {
     coreServerAddress,
     coreServerInfo,
@@ -16,7 +17,6 @@
     unpairCoreServer,
     type ServerInfo,
   } from "$lib/device/core-server";
-  import type { ConnectionMode } from "$lib/device/connection-mode";
   import {
     applyRestart,
     askRestart,
@@ -55,7 +55,18 @@
         : undefined,
   );
 
-  onMount(loadPairing);
+  onMount(() => {
+    loadNextMode();
+    loadPairing();
+  });
+
+  async function loadNextMode() {
+    try {
+      section.chosenMode = await nextConnectionMode();
+    } catch (e) {
+      toast.error("Betriebsart konnte nicht gelesen werden", errorMessage(e));
+    }
+  }
 
   async function loadPairing() {
     try {
@@ -119,7 +130,7 @@
 
   async function restart() {
     try {
-      applyRestart(section);
+      await applyRestart(section);
       await relaunchApp();
     } catch (e) {
       toast.error("Zettel konnte nicht neu starten", errorMessage(e));
@@ -162,7 +173,7 @@
   <FormSection
     level={3}
     title="Lokal oder verbunden"
-    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder, nur ihre Struktur zieht ein Programm-Update nach. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von docs/server-betrieb.md)."
+    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von docs/server-betrieb.md)."
   >
     <div class="space-y-2">
       <Field label="Betriebsart" hint={modeHint}>

@@ -12,7 +12,12 @@ const FALLBACK_DOCUMENTS_DIR: &str = "Documents";
 
 /// The desktop app's data dir, as Tauri's `app_data_dir` resolves it.
 pub fn app_data_dir_static() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join(APP_IDENTIFIER))
+    app_data_dir_of(APP_IDENTIFIER)
+}
+
+/// The data dir Tauri's `app_data_dir` resolves for an app with `identifier`.
+pub fn app_data_dir_of(identifier: &str) -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join(identifier))
 }
 
 /// The desktop app's config dir, as Tauri's `app_config_dir` resolves it.

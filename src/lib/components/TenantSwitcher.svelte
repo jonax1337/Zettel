@@ -1,7 +1,8 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { open, save } from "$lib/device/dialog";
+  import { chooseSaveTarget } from "$lib/device/dialog";
+  import { pickFile } from "$lib/device/upload";
   import { writeDatabaseCopy } from "$lib/db/database-copy";
   import {
     addTenant,
@@ -106,23 +107,20 @@
     await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () => setActiveTenant(id));
   }
 
+  // Both dialogs are Rust's: `add_tenant` takes only a database the user chose in one of them.
   async function pickNew() {
-    const p = await save({
-      title: "Neue Datenbank anlegen",
-      defaultPath: `${slugify(newLabel || companyName)}.db`,
-      filters: [{ name: "SQLite-Datenbank", extensions: ["db"] }],
-    });
+    const p = await chooseSaveTarget(`${slugify(newLabel || companyName)}.db`, [
+      { name: "SQLite-Datenbank", extensions: ["db"] },
+    ]);
     if (p) newPath = p;
   }
 
   async function pickExisting() {
-    const p = await open({
-      multiple: false,
-      directory: false,
+    const picked = await pickFile({
       title: "Vorhandene Datenbank wählen",
       filters: [{ name: "SQLite-Datenbank", extensions: ["db", "sqlite"] }],
     });
-    if (typeof p === "string") newPath = p;
+    if (picked) newPath = picked.path;
   }
 
   async function addAndSwitch() {
@@ -135,15 +133,12 @@
 
   // Move the *active* DB to a new location (e.g. a cloud folder). Uses
   // VACUUM INTO for a consistent copy of the open DB; the old local file
-  // stays behind as a backup.
+  // stays behind as a backup. The copy goes only to a place chosen in Rust's
+  // save dialog (`local_db.rs`).
   async function moveToCloud(t: TenantEntry) {
     if (actionsLocked || !t.current) return;
     const label = tenantDisplayName(t);
-    const dest = await save({
-      title: "Datenbank verschieben",
-      defaultPath: `${slugify(label)}.db`,
-      filters: [{ name: "SQLite-Datenbank", extensions: ["db"] }],
-    });
+    const dest = await chooseSaveTarget(`${slugify(label)}.db`, [{ name: "SQLite-Datenbank", extensions: ["db"] }]);
     if (!dest) return;
     await changeTenantAndRelaunch("Verschieben fehlgeschlagen", async () => {
       await writeDatabaseCopy(dest);

@@ -1,10 +1,13 @@
 use std::time::Duration;
 
 use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime};
-use tauri_plugin_sql::{Migration, MigrationKind, PluginConfig};
 use tauri_plugin_window_state::StateFlags;
 
+use connection_mode::ConnectionMode;
+use local_db::DatabaseOfRun;
+
 mod backup;
+mod connection_mode;
 mod core_download;
 mod core_events;
 mod core_server;
@@ -13,13 +16,12 @@ mod eric;
 mod exchange;
 mod fs_export;
 mod inbox;
+mod local_db;
 mod local_reads;
 mod mail;
 mod ocr;
 mod paths;
 mod picked_files;
-#[cfg(test)]
-mod plugin_migrations_test;
 mod process;
 mod sandbox;
 mod sidecar;
@@ -30,30 +32,20 @@ mod updates;
 mod validator;
 mod year_archive;
 
-/// The registry of `zettel-core`, in the plugin's type. Registered for every
-/// database URL in `sql_plugin`; `zettel-host migrate` applies the same list.
-fn build_migrations() -> Vec<Migration> {
-    zettel_core::migrations::build_migrations()
-        .into_iter()
-        .map(|m| Migration {
-            version: m.version,
-            description: m.description,
-            sql: m.sql,
-            kind: MigrationKind::Up,
-        })
-        .collect()
-}
-
-fn sql_plugin<R: Runtime>() -> TauriPlugin<R, Option<PluginConfig>> {
-    let mut sql = tauri_plugin_sql::Builder::default()
-        .add_migrations(tenants::DEFAULT_DB_URL, build_migrations())
-        .add_migrations(tenants::SANDBOX_DB_URL, build_migrations());
-    // The active custom-tenant DB needs its migrations registered under its
-    // exact URL string (read from config before startup).
-    if let Some(url) = tenants::active_custom_db_url_static() {
-        sql = sql.add_migrations(&url, build_migrations());
+/// Locally the webview works on this computer's database through the SQL plugin, which Rust opens and
+/// migrates for it (`local_db.rs`); connected, the plugin is not there, so the webview has no SQL.
+fn with_data_source<R: Runtime>(
+    builder: tauri::Builder<R>,
+    mode: ConnectionMode,
+    database: DatabaseOfRun,
+) -> tauri::Builder<R> {
+    let builder = builder.plugin(connection_mode::plugin(mode));
+    match mode {
+        ConnectionMode::Local => builder
+            .plugin(tauri_plugin_sql::Builder::default().build())
+            .manage(database),
+        ConnectionMode::Connected => builder,
     }
-    sql.build()
 }
 
 const MAIN_WINDOW: &str = "main";
@@ -96,13 +88,16 @@ pub fn run() {
     // Apply any pending restore BEFORE the SQL plugin opens the DB.
     backup::apply_pending_restore_blocking();
 
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let identifier = &context.config().identifier;
+    let mode = connection_mode::at_start(identifier);
+    let database = DatabaseOfRun::at_start(identifier);
+    with_data_source(tauri::Builder::default(), mode, database)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(window_state_plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
         .manage(picked_files::PickedFiles::default())
         .manage(picked_files::SaveTargets::default())
@@ -165,6 +160,9 @@ pub fn run() {
             sandbox::is_sandbox,
             sandbox::set_sandbox,
             tenants::get_active_db_url,
+            local_db::open_database,
+            connection_mode::next_connection_mode,
+            connection_mode::set_connection_mode,
             tenants::get_documents_root,
             tenants::list_tenants,
             tenants::add_tenant,
@@ -205,7 +203,7 @@ pub fn run() {
             picked_files::choose_save_target,
             core_events::watch_core_server,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
@@ -218,21 +216,64 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
+    use tauri_plugin_sql::DbInstances;
 
-    /// Contiguity, `user_version` per file and the backup schema are checked in
-    /// `zettel-core`; the app must register every migration of the core.
+    fn started(mode: ConnectionMode) -> tauri::App<MockRuntime> {
+        let data = crate::testutil::TempDir::new("started");
+        with_data_source(
+            mock_builder(),
+            mode,
+            DatabaseOfRun::resolved_in(data.path()),
+        )
+        .build(mock_context(noop_assets()))
+        .unwrap()
+    }
+
     #[test]
-    fn the_app_registers_every_migration_of_the_core() {
+    fn a_connected_start_has_no_sql() {
+        let app = started(ConnectionMode::Connected);
+
+        assert!(app.try_state::<DbInstances>().is_none());
         assert_eq!(
-            build_migrations().len(),
-            zettel_core::migrations::build_migrations().len()
+            local_db::webview_pools(app.handle()).err().as_deref(),
+            Some(local_db::NO_LOCAL_DATABASE)
+        );
+    }
+
+    #[test]
+    fn control_a_local_start_has_the_sql_plugin() {
+        let app = started(ConnectionMode::Local);
+
+        assert!(local_db::webview_pools(app.handle()).is_ok());
+    }
+
+    /// The webview runs SQL on the database Rust opened for it, and opens none itself.
+    #[test]
+    fn the_webview_may_select_and_execute_but_not_load_or_close() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let sql: Vec<&str> = capability["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|permission| permission.as_str())
+            .filter(|permission| permission.starts_with("sql:"))
+            .collect();
+        assert_eq!(sql, ["sql:allow-execute", "sql:allow-select"]);
+
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(
+            config["plugins"].get("sql").is_none(),
+            "the plugin would open a database on its own"
         );
     }
 
     mod lifecycle_migration {
-        use super::*;
         use crate::testutil::TempDir;
         use rusqlite::Connection;
+        use zettel_core::migrations::build_migrations;
 
         const LIFECYCLE_VERSION: i64 = 28;
 

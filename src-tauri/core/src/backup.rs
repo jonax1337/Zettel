@@ -386,9 +386,8 @@ fn backup_path_in(dir: &Path, filename: &str) -> PathBuf {
 /// The frontend issues `VACUUM INTO ?` against the live SQLite connection to
 /// produce a consistent snapshot at the returned path, which must not exist.
 pub fn snapshot_db_path(ctx: &Context) -> Result<String, String> {
-    let snapshot_dir = &ctx.snapshot_dir;
-    fs::create_dir_all(snapshot_dir).map_err(|e| e.to_string())?;
-    let snapshot = snapshot_dir.join(SNAPSHOT_FILE);
+    fs::create_dir_all(&ctx.snapshot_dir).map_err(|e| e.to_string())?;
+    let snapshot = snapshot_file(ctx);
     match fs::remove_file(&snapshot) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
             return Err(format!("Alter Snapshot nicht löschbar: {e}"));
@@ -396,6 +395,11 @@ pub fn snapshot_db_path(ctx: &Context) -> Result<String, String> {
         _ => {}
     }
     Ok(path_string(&snapshot))
+}
+
+/// Where `snapshot_db_path` puts the snapshot; the only file of the snapshot folder a copy goes to.
+pub fn snapshot_file(ctx: &Context) -> PathBuf {
+    ctx.snapshot_dir.join(SNAPSHOT_FILE)
 }
 
 pub fn bundle_backup(

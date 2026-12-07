@@ -1,20 +1,72 @@
 /**
- * Whether the app keeps its data itself or works on a paired Zettel Server (plan 5.3). The mode is
- * read once at start (`db/use-data-source.ts`), so a change takes effect after a restart.
+ * Whether the app keeps its data itself or works on a paired Zettel Server (plan 5.3). Rust decides the
+ * mode of a run at its start and builds the app for it, connected without any SQL for the webview
+ * (`src-tauri/src/connection_mode.rs`); the webview reads that mode and chooses the one of the next
+ * start, which takes effect after a restart.
  */
+import { device } from "./commands";
+import { relaunchApp } from "./relaunch";
+
 export type ConnectionMode = "local" | "connected";
 
-const MODE_KEY = "zettel.connection_mode";
+/** Where the webview kept the mode before Rust did; read once, to carry the choice over. */
+const STORED_MODE_KEY = "zettel.connection_mode";
 const CONNECTED: ConnectionMode = "connected";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** The mode the next start uses; local until a mode is chosen, which needs a pairing. */
-export function storedConnectionMode(store: Store = localStorage): ConnectionMode {
-  return store.getItem(MODE_KEY) === CONNECTED ? "connected" : "local";
+declare global {
+  /** Set by Rust before the first script of the page runs. */
+  var __ZETTEL_CONNECTION_MODE__: ConnectionMode | undefined;
 }
 
-export function setConnectionMode(mode: ConnectionMode, store: Store = localStorage): void {
-  if (mode === CONNECTED) store.setItem(MODE_KEY, CONNECTED);
-  else store.removeItem(MODE_KEY);
+/** The mode Rust started this run with; local outside the desktop app. */
+export function runningConnectionMode(): ConnectionMode {
+  return globalThis.__ZETTEL_CONNECTION_MODE__ === CONNECTED ? CONNECTED : "local";
+}
+
+/** The mode the next start uses. */
+export function nextConnectionMode(): Promise<ConnectionMode> {
+  return device.call("next_connection_mode");
+}
+
+/** Takes effect at the next start; Rust refuses connected without a pairing. */
+export function setConnectionMode(mode: ConnectionMode): Promise<void> {
+  return device.call("set_connection_mode", { mode });
+}
+
+/**
+ * Hands a mode the webview stored itself before Rust kept it over to Rust, once. True when this run
+ * started in the other mode and has to restart into it.
+ */
+export async function carryOverStoredMode(store: Store = localStorage): Promise<boolean> {
+  const stored = store.getItem(STORED_MODE_KEY);
+  if (stored === null) return false;
+  const mode: ConnectionMode = stored === CONNECTED ? CONNECTED : "local";
+  try {
+    await setConnectionMode(mode);
+  } catch (e) {
+    console.error(`The stored connection mode "${stored}" was not carried over`, e);
+    store.removeItem(STORED_MODE_KEY);
+    return false;
+  }
+  store.removeItem(STORED_MODE_KEY);
+  return mode !== runningConnectionMode();
+}
+
+/**
+ * Runs `start` (mounting the app) unless this run first has to restart into the mode carried over: a
+ * run in the other mode would do its start-up work (auto-backup, sealing, onboarding) on data the next
+ * run does not use. When the restart fails, this run starts after all.
+ */
+export async function startAfterCarryOver(start: () => void, store: Store = localStorage): Promise<void> {
+  if (await carryOverStoredMode(store)) {
+    try {
+      await relaunchApp();
+      return;
+    } catch (e) {
+      console.error("Restarting into the carried-over connection mode failed", e);
+    }
+  }
+  start();
 }

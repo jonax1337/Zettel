@@ -4,10 +4,6 @@ import { coreServerAddress } from "./core-server";
 
 export type { TenantEntry };
 
-// Must match a migration registration in lib.rs byte-for-byte.
-export const PRODUCTION_DB_URL = "sqlite:zettel.db";
-export const SANDBOX_DB_URL = "sqlite:zettel-sandbox.db";
-
 let sandboxPromise: Promise<boolean> | null = null;
 
 /** Whether this computer works on the sandbox data set; a connected app works on the server's data, which is none. */
@@ -15,16 +11,6 @@ export function isSandboxActive(): Promise<boolean> {
   if (isConnected()) return Promise.resolve(false);
   sandboxPromise ??= device.call("is_sandbox").catch(() => false);
   return sandboxPromise;
-}
-
-/** The database the desktop app opens: the active tenant's URL honors sandbox precedence; the sandbox flag is the fallback. */
-export async function activeDbUrl(): Promise<string> {
-  try {
-    return await device.call("get_active_db_url");
-  } catch (e) {
-    console.warn("get_active_db_url fehlgeschlagen, falle auf Sandbox-Flag zurück:", e);
-    return (await isSandboxActive()) ? SANDBOX_DB_URL : PRODUCTION_DB_URL;
-  }
 }
 
 /**

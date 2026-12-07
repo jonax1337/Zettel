@@ -4,10 +4,9 @@
 //! `zettel-sandbox.db` zu schalten, kann der aktive Tenant auf eine beliebige
 //! `.db`-Datei zeigen (z. B. in OneDrive für Geräte-Unabhängigkeit).
 //!
-//! Die Migrations-Registry des SQL-Plugins ordnet Migrationen per **exaktem
-//! URL-String** zu. Darum wird der aktive Custom-Pfad beim Start gelesen und
-//! seine URL in `lib.rs` mitregistriert — `client.ts` lädt dieselbe URL via
-//! `get_active_db_url`. Sandbox hat Vorrang vor dem aktiven Tenant.
+//! Die Datenbank des aktiven Tenants öffnet und migriert Rust für den Webview
+//! (`local_db.rs`, über `resolve_active_url`); ein Wechsel gilt nach dem
+//! Neustart. Sandbox hat Vorrang vor dem aktiven Tenant.
 //!
 //! Die Auflösung (aktive DB, Dokumente-Ordner) liegt in `zettel_core::tenants`;
 //! hier stehen die Commands und die Verwaltung der Tenants.
@@ -15,29 +14,38 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use tauri::AppHandle;
-pub use zettel_core::tenants::{active_documents_root, DEFAULT_DB_URL, SANDBOX_DB_URL};
+use tauri::{AppHandle, State};
+pub use zettel_core::tenants::active_documents_root;
 use zettel_core::tenants::{
-    db_url_for_path, load_config, load_config_or_default, resolve_active_url, sandbox_active,
-    write_config, TenantConfig, DEFAULT_ID,
+    load_config, load_config_or_default, resolve_active_url, sandbox_active, write_config,
+    TenantConfig, DEFAULT_ID,
 };
 
 use crate::eric::pending;
-use crate::local_reads::allow_resolve;
-use crate::paths::{app_data_dir, app_data_dir_static, documents_dir};
+use crate::local_reads::{allow_resolve, allow_write, reaches_beyond, NOT_CHOSEN};
+use crate::paths::{app_data_dir, documents_dir};
+use crate::picked_files::{PickedFiles, SaveTargets};
 
 const DEFAULT_LABEL: &str = "Standard";
 const RELOCATED_DEFAULT_LABEL: &str = "Cloud-DB";
+
+pub(crate) const SHARED_DATABASE: &str = "Eine Datenbank auf einer Netzwerkfreigabe oder hinter einem Gerätepfad nimmt Zettel nicht als Mandant. Bitte wähle sie über einen Laufwerksbuchstaben.";
 
 /// Lädt die Konfiguration, wendet `change` an und speichert sie nur bei Erfolg.
 fn update_config<T>(
     app: &AppHandle,
     change: impl FnOnce(&mut TenantConfig) -> Result<T, String>,
 ) -> Result<T, String> {
-    let dir = app_data_dir(app)?;
-    let mut cfg = load_config(&dir)?;
+    update_config_in(&app_data_dir(app)?, change)
+}
+
+fn update_config_in<T>(
+    dir: &Path,
+    change: impl FnOnce(&mut TenantConfig) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut cfg = load_config(dir)?;
     let result = change(&mut cfg)?;
-    write_config(&dir, &cfg)?;
+    write_config(dir, &cfg)?;
     Ok(result)
 }
 
@@ -53,16 +61,6 @@ pub async fn get_documents_root(app: AppHandle) -> Result<String, String> {
     Ok(active_documents_root_for(&app)?
         .to_string_lossy()
         .into_owned())
-}
-
-/// Custom-Tenant-URL, für die beim Start zusätzlich Migrationen registriert
-/// werden müssen (Default + Sandbox sind in `lib.rs` ohnehin registriert).
-/// `None`, wenn der aktive Tenant der eingebaute Standard ist.
-pub fn active_custom_db_url_static() -> Option<String> {
-    let dir = app_data_dir_static()?;
-    load_config_or_default(&dir)
-        .active_custom_tenant()
-        .map(|t| db_url_for_path(&t.path))
 }
 
 #[tauri::command]
@@ -104,9 +102,31 @@ fn tenant_entries(cfg: TenantConfig) -> Vec<TenantEntry> {
 }
 
 #[tauri::command]
-pub async fn add_tenant(app: AppHandle, label: String, path: String) -> Result<String, String> {
-    allow_resolve(&app, &[&path]).await?;
+pub async fn add_tenant(
+    app: AppHandle,
+    targets: State<'_, SaveTargets>,
+    picked: State<'_, PickedFiles>,
+    label: String,
+    path: String,
+) -> Result<String, String> {
+    chosen_database(&targets, &picked, &path)?;
     update_config(&app, |cfg| add(cfg, &label, &path))
+}
+
+/// A tenant's database is one the user chose here: a new file in Rust's save dialog (that choice
+/// once) or an existing one in Rust's file dialog. Never a share or device path, even a chosen one:
+/// the app opens the database at every start, and Windows answers a share with the user's NTLM
+/// credentials.
+fn chosen_database(targets: &SaveTargets, picked: &PickedFiles, path: &str) -> Result<(), String> {
+    let path = Path::new(path);
+    if reaches_beyond(path) {
+        return Err(SHARED_DATABASE.to_owned());
+    }
+    if picked.holds(path) || targets.take(path) {
+        Ok(())
+    } else {
+        Err(NOT_CHOSEN.to_owned())
+    }
 }
 
 fn add(cfg: &mut TenantConfig, label: &str, path: &str) -> Result<String, String> {
@@ -147,12 +167,12 @@ fn set_active(cfg: &mut TenantConfig, id: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn relocate_active_tenant(
     app: AppHandle,
+    targets: State<'_, SaveTargets>,
     path: String,
     label: String,
 ) -> Result<(), String> {
     allow_resolve(&app, &[&path]).await?;
-    ensure_sandbox_inactive(&app_data_dir(&app)?)?;
-    let Some(id) = update_config(&app, |cfg| relocate(cfg, &path, &label))? else {
+    let Some(id) = relocate_in(&app_data_dir(&app)?, &targets, &path, &label)? else {
         return Ok(());
     };
     // The default data set moved under a new id: its kept ERiC sends go with it.
@@ -167,6 +187,19 @@ pub async fn relocate_active_tenant(
         eprintln!("[tenants] the kept ERiC sends stay with the old default data set: {e}");
     }
     Ok(())
+}
+
+/// Only to the place the user chose in Rust's save dialog for the copy, and that choice once: the copy
+/// itself (`VACUUM INTO`) only checks that the place was chosen, here it is used up.
+fn relocate_in(
+    data_dir: &Path,
+    targets: &SaveTargets,
+    path: &str,
+    label: &str,
+) -> Result<Option<String>, String> {
+    ensure_sandbox_inactive(data_dir)?;
+    allow_write(targets, path)?;
+    update_config_in(data_dir, |cfg| relocate(cfg, path, label))
 }
 
 /// In the sandbox the open DB is the sandbox DB, so "moving the active DB"
@@ -272,6 +305,75 @@ mod tests {
         fs::write(dir.path().join(sandbox::FLAG_FILE), b"1").unwrap();
         let err = ensure_sandbox_inactive(dir.path()).unwrap_err();
         assert!(err.contains("Sandbox"), "{err}");
+    }
+
+    #[test]
+    fn relocating_needs_the_place_chosen_in_rusts_save_dialog_and_uses_it_up() {
+        let dir = TempDir::new("tenants-relocate-chosen");
+        let target = dir.path().join("Cloud").join("zettel.db");
+        let path = target.to_string_lossy().into_owned();
+        let targets = SaveTargets::default();
+
+        assert_eq!(
+            relocate_in(dir.path(), &targets, &path, "Cloud"),
+            Err(NOT_CHOSEN.to_owned())
+        );
+        assert!(load_config_or_default(dir.path()).tenants.is_empty());
+
+        targets.register(target.clone());
+        assert!(relocate_in(dir.path(), &targets, &path, "Cloud")
+            .unwrap()
+            .is_some());
+        assert_eq!(load_config_or_default(dir.path()).tenants[0].path, path);
+
+        assert_eq!(
+            relocate_in(dir.path(), &targets, &path, "Cloud"),
+            Err(NOT_CHOSEN.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_tenant_database_is_one_the_user_chose_in_rusts_dialogs() {
+        let dir = TempDir::new("tenants-add-chosen");
+        let existing = dir.path().join("vorhanden.db");
+        fs::write(&existing, b"").unwrap();
+        let new = dir.path().join("neu.db");
+        let (existing_text, new_text) = (
+            existing.to_string_lossy().into_owned(),
+            new.to_string_lossy().into_owned(),
+        );
+        let targets = SaveTargets::default();
+        let picked = PickedFiles::default();
+        let chosen = |path: &str| chosen_database(&targets, &picked, path);
+
+        assert_eq!(chosen(&existing_text), Err(NOT_CHOSEN.to_owned()));
+        assert_eq!(chosen(&new_text), Err(NOT_CHOSEN.to_owned()));
+
+        picked.register(std::slice::from_ref(&existing));
+        targets.register(new.clone());
+        assert_eq!(chosen(&existing_text), Ok(()));
+        assert_eq!(chosen(&new_text), Ok(()));
+        assert_eq!(chosen(&new_text), Err(NOT_CHOSEN.to_owned()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tenant_database_on_a_share_or_behind_a_device_path_is_refused_even_when_chosen() {
+        let targets = SaveTargets::default();
+        let picked = PickedFiles::default();
+        for path in [
+            r"\\server\share\zettel.db",
+            "//server/share/zettel.db",
+            r"\\?\C:\zettel.db",
+            r"\??\C:\zettel.db",
+        ] {
+            targets.register(PathBuf::from(path));
+            assert_eq!(
+                chosen_database(&targets, &picked, path),
+                Err(SHARED_DATABASE.to_owned()),
+                "{path}"
+            );
+        }
     }
 
     #[test]
