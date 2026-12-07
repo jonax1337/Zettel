@@ -113,5 +113,7 @@
     "Steuer /a.pdf",
     "/home/x/RE-1.pdf",
     "\\\\?\\C:\\a.pdf"
-  ]
+  ],
+  "bareNames": ["Jahresarchiv-2025.zip", "auto-mon.zip", "a..b.zip", ".hidden", "console.zip", "nul_.zip", "Ünïcödé.pdf"],
+  "notBareNames": ["", ".", "..", "...", "a/b.zip", "a\\b.zip", "C:x.zip", "a.zip:stream", "a\u0000.zip", "a.zip.", "a.zip ", "NUL", "nul.zip", "COM1.txt", "con .zip", "lpt¹"]
 }

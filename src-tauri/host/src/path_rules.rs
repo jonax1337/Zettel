@@ -631,6 +631,13 @@ fn is_free(path: &str) -> bool {
     matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
+/// Whether a root admits names without regard to case: on Windows, where the file system compares them so.
+/// Not on macOS: on a case-sensitive volume a fold would admit a sibling folder.
+const ROOTS_FOLD_CASE: bool = cfg!(windows);
+/// Whether a zone covers names without regard to case: also on macOS, whose APFS ignores it by default, so
+/// that a zone misses no other spelling (`ZONES_FOLD_CASE` in `core-host.ts`).
+const ZONES_FOLD_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
 /// Whether `path` is `zone` or lies below it, by its text and by its real path. What cannot be
 /// resolved counts as inside: this check lets nothing through that it cannot place.
 fn at_or_below(path: &str, zone: &Root) -> bool {
@@ -639,26 +646,27 @@ fn at_or_below(path: &str, zone: &Root) -> bool {
         return true;
     };
     let zone_real = zone.real.as_deref();
-    at_or_below_one(&zone.given, given)
-        || zone_real.is_some_and(|z| at_or_below_one(z, given) || at_or_below_one(z, &real))
+    let inside = |zone: &Path, path: &Path| at_or_below_one(zone, path, ZONES_FOLD_CASE);
+    inside(&zone.given, given) || zone_real.is_some_and(|z| inside(z, given) || inside(z, &real))
 }
 
 fn below(parent: &Path, path: &Path) -> bool {
-    at_or_below_one(parent, path) && path.components().count() > parent.components().count()
+    at_or_below_one(parent, path, ROOTS_FOLD_CASE)
+        && path.components().count() > parent.components().count()
 }
 
-/// Compared by component, on Windows without regard to case, as the file system there compares names.
-fn at_or_below_one(parent: &Path, path: &Path) -> bool {
+/// Compared by component, with `fold_case` without regard to case.
+fn at_or_below_one(parent: &Path, path: &Path, fold_case: bool) -> bool {
     let mut inside = path.components();
     parent.components().all(|segment| {
         inside
             .next()
-            .is_some_and(|other| same_segment(segment, other))
+            .is_some_and(|other| same_segment(segment, other, fold_case))
     })
 }
 
-fn same_segment(a: Component, b: Component) -> bool {
-    if cfg!(windows) {
+fn same_segment(a: Component, b: Component, fold_case: bool) -> bool {
+    if fold_case {
         a.as_os_str().to_string_lossy().to_lowercase()
             == b.as_os_str().to_string_lossy().to_lowercase()
     } else {
@@ -738,8 +746,14 @@ pub fn is_win32_device(segment: &str) -> bool {
         || numbered("lpt")
 }
 
+/// A name for a file in a folder `zettel-host` picks (`isBareName` in `core-host.ts`): no folder, drive or
+/// data stream, no NUL, nothing Win32 trims (a dot or space at the end, so neither `.` nor `..`) and no
+/// device name, on every system alike.
 fn is_bare_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['\\', '/', ':'])
+    !name.is_empty()
+        && !name.contains(['\\', '/', ':', '\0'])
+        && !name.ends_with(['.', ' '])
+        && !is_win32_device(name)
 }
 
 #[cfg(test)]

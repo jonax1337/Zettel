@@ -211,7 +211,12 @@ function isFree(path: string): boolean {
   }
 }
 
-const isBareName = (name: string) => name !== "." && name !== ".." && /^[^\\/:]+$/.test(name);
+/**
+ * A name for a file in a folder `zettel-host` picks (`is_bare_name` in `path_rules.rs`): no folder, drive or data
+ * stream, no NUL, nothing Win32 trims (a dot or space at the end, so neither `.` nor `..`) and no device name,
+ * on every system alike.
+ */
+export const isBareName = (name: string) => name !== "" && !/[\\/:\0]/.test(name) && !/[. ]$/.test(name) && !WIN32_DEVICE.test(name);
 
 /** The message for an argument a caller may not pass; null when it is fine. */
 export function refusedArgument(name: string, value: unknown, roots: Root[]): string | null {
@@ -287,7 +292,16 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
   return rest;
 }
 
-const isAtOrBelowOne = (parent: string, path: string) => relative(parent, path) === "" || below(parent, path);
+/**
+ * Whether a zone (`isAtOrBelow`, `except`) covers names without regard to case beyond Windows, where `relative`
+ * already ignores it: on macOS, whose APFS ignores it by default, so that a zone misses no other spelling
+ * (`ZONES_FOLD_CASE` in `path_rules.rs`). Roots do not fold: on a case-sensitive volume that would admit a sibling.
+ */
+const ZONES_FOLD_CASE = process.platform === "darwin";
+const isAtOrBelowOne = (parent: string, path: string) => {
+  const [zone, inside] = ZONES_FOLD_CASE ? [parent.toLowerCase(), path.toLowerCase()] : [parent, path];
+  return relative(zone, inside) === "" || below(zone, inside);
+};
 
 /**
  * Whether `path` is one of `roots` or lies below one, decided on the resolved text and on the real

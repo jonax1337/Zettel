@@ -23,6 +23,7 @@ import {
   HOST_STORED_PATH_ARGS,
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
+  isBareName,
   isPlainStoredWin32,
   isWin32Ambiguous,
   NOT_PATH_LIKE_ENDINGS,
@@ -98,5 +99,7 @@ describe("the path rules zettel-host applies again", () => {
     expect(texts.noDotSegments.filter((path) => DOT_SEGMENT.test(path))).toEqual([]);
     expect(texts.storedWin32Plain.filter((path) => !isPlainStoredWin32(path))).toEqual([]);
     expect(texts.storedWin32Refused.filter((path) => isPlainStoredWin32(path))).toEqual([]);
+    expect(texts.bareNames.filter((name) => !isBareName(name))).toEqual([]);
+    expect(texts.notBareNames.filter((name) => isBareName(name))).toEqual([]);
   });
 });

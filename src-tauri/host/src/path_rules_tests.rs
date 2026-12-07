@@ -163,6 +163,30 @@ fn path_texts_read_as_the_server_reads_them() {
         failing("storedWin32Refused", is_plain_stored_win32, false),
         Vec::<String>::new()
     );
+    assert_eq!(
+        failing("bareNames", is_bare_name, true),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        failing("notBareNames", is_bare_name, false),
+        Vec::<String>::new()
+    );
+}
+
+/// The fold itself; which systems fold is `ZONES_FOLD_CASE` and `ROOTS_FOLD_CASE` (zones also on macOS),
+/// which this machine cannot show for another system.
+#[test]
+fn a_zone_that_folds_case_covers_every_spelling_and_a_root_that_does_not_admits_none() {
+    let zone = Path::new("/srv/zettel/documents/Backups");
+    let spelled = Path::new("/srv/zettel/documents/backups/auto-mon.zip");
+
+    assert!(at_or_below_one(zone, spelled, true));
+    assert!(!at_or_below_one(zone, spelled, false));
+    assert!(!at_or_below_one(
+        zone,
+        Path::new("/srv/zettel/documents/Backups-alt/a.zip"),
+        true
+    ));
 }
 
 #[test]
