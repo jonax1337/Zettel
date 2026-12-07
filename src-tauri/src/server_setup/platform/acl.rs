@@ -25,6 +25,7 @@ use windows::Win32::Security::{
     UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use zettel_core::paths::simplify;
 
 use super::windows::{current_user_sid, wide};
 use super::ForeignOwner;
@@ -193,16 +194,20 @@ fn require_own(path: &Path, user: &Sid) -> Result<(), String> {
 /// Gives `folder` the rights of a data folder (protected, the user, the system and the administrators)
 /// and resets everything in it to what it inherits from there, so that a file that was shared with others
 /// before stops being. A link inside the folder is left as it is and not followed. A folder that the user
-/// may not change or that another user owns is refused.
+/// may not change or that another user owns is refused, before its rights are touched.
 pub fn restrict_folder(folder: &Path, user: &Sid) -> Result<(), String> {
+    // A link as the data folder: the rights belong to the folder it leads to, which the folder check judged.
+    let folder = fs::canonicalize(folder)
+        .map(simplify)
+        .map_err(|e| not_yours(folder, &e.to_string()))?;
+    require_own(&folder, user)?;
     set_rights(
-        folder,
+        &folder,
         &data_folder_rights(user),
         PROTECTED_DACL_SECURITY_INFORMATION,
     )
-    .map_err(|e| not_yours(folder, &e.to_string()))?;
-    require_own(folder, user)?;
-    reset_below(folder, user)
+    .map_err(|e| not_yours(&folder, &e.to_string()))?;
+    reset_below(&folder, user)
 }
 
 fn reset_below(folder: &Path, user: &Sid) -> Result<(), String> {
@@ -220,9 +225,9 @@ fn reset_below(folder: &Path, user: &Sid) -> Result<(), String> {
             continue;
         }
         let path = entry.path();
+        require_own(&path, user)?;
         set_rights(&path, INHERITED_ONLY, UNPROTECTED_DACL_SECURITY_INFORMATION)
             .map_err(|e| not_yours(&path, &e.to_string()))?;
-        require_own(&path, user)?;
         if metadata.is_dir() {
             reset_below(&path, user)?;
         }
@@ -527,6 +532,39 @@ mod tests {
         );
         assert!(before.1.principals().contains(EVERYONE));
         // The junction is removed as itself; its target stays.
+        fs::remove_dir(&link).unwrap();
+    }
+
+    #[test]
+    fn a_data_folder_that_is_a_junction_gets_the_rights_on_the_folder_it_leads_to() {
+        let user = me();
+        let dir = TempDir::new("acl-junction-data");
+        open_folder(&dir, &user);
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("zettel.db"), b"x").unwrap();
+        let link = dir.path().join("link");
+        let made = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&real)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(
+            Rights::of(&real).principals().contains(EVERYONE),
+            "control: the folder behind the link is open"
+        );
+
+        restrict_folder(&link, &user).unwrap();
+
+        let folder = Rights::of(&real);
+        assert!(folder.protected);
+        assert_eq!(folder.principals(), the_three(&user));
+        assert_eq!(
+            Rights::of(&real.join("zettel.db")).principals(),
+            the_three(&user)
+        );
         fs::remove_dir(&link).unwrap();
     }
 
