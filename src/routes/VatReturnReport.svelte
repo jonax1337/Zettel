@@ -301,6 +301,7 @@
             description={`Umsatzsteuererklärung ${ret.year}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Kennzahl 816 muss ${centsToEur(values.resultCent)} lauten.`}
             channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
             protocolForm="ust"
+            table="annual"
             year={ret.year}
             record={(entry) => recordAnnualFiling({ ...values, ...entry, kind: "vat_return", year: ret.year })}
             onRecorded={() => report.reload()}

@@ -33,7 +33,7 @@ const TABLES = { vat: "vat_filings", annual: "annual_filings", zm: "zm_filings" 
  */
 export async function recordEricFiling(record: EricFilingRecord, receipt: EricReceipt): Promise<boolean> {
   const { form, year } = protocolPlace(record);
-  const recorded = await recordedFiling(record.table, receipt.transferTicket);
+  const recorded = await filingWithTicket(record.table, receipt.transferTicket);
   if (recorded) {
     if (recorded.protocol_path === null && receipt.protocolSource !== null) {
       await importFilingProtocol(receipt.protocolSource, form, year);
@@ -56,7 +56,8 @@ export async function recordEricFiling(record: EricFilingRecord, receipt: EricRe
   return id !== null;
 }
 
-async function recordedFiling(
+/** The filing of `table` recorded with `transferTicket`, if any: checked before a protocol is copied for a new one. */
+export async function filingWithTicket(
   table: EricFilingRecord["table"],
   transferTicket: string,
 ): Promise<{ protocol_path: string | null } | undefined> {

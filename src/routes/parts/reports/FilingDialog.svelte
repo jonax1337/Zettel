@@ -1,5 +1,6 @@
 <script lang="ts" generics="Channel extends string">
   import type { Snippet } from "svelte";
+  import { filingWithTicket, type EricFilingRecord } from "$lib/db/eric-filings";
   import { importFilingProtocol } from "$lib/documents";
   import { pathForCore, pickFile } from "$lib/device/upload";
   import { Button, DatePicker, Dialog, Field, Input, Select, Textarea, toast } from "$lib/ui";
@@ -23,6 +24,8 @@
     channelLabels: Record<Channel, string>;
     /** Decides the folder below `Steuer/` that keeps the protocol. */
     protocolForm: "ustva" | "euer" | "ust" | "zm";
+    /** Where `record` records: a ticket recorded there already is refused before the protocol is copied. */
+    table: EricFilingRecord["table"];
     year: number;
     /** Resolves `null` when a filing with the entered transfer ticket is recorded already. */
     record: (entry: FilingEntry) => Promise<number | null>;
@@ -37,6 +40,7 @@
     description,
     channelLabels,
     protocolForm,
+    table,
     year,
     record,
     onRecorded,
@@ -81,12 +85,15 @@
 
   async function submit(chosen: Channel) {
     busy = true;
+    const taken = () => new Error(`Eine Abgabe mit dem Transferticket ${transferTicket.trim()} ist schon vermerkt.`);
     try {
+      // Before the copy: a refused filing leaves no protocol behind (only two records at the same moment could).
+      if (transferTicket.trim() !== "" && (await filingWithTicket(table, transferTicket))) throw taken();
       const protocolPath = protocolSource
         ? await importFilingProtocol(protocolSource, protocolForm, year)
         : null;
       const id = await record({ filedAt: fromIsoDate(filedOn), channel: chosen, transferTicket, protocolPath, note });
-      if (id === null) throw new Error(`Eine Abgabe mit dem Transferticket ${transferTicket.trim()} ist schon vermerkt.`);
+      if (id === null) throw taken();
       toast.success("Abgabe vermerkt");
       open = false;
       onRecorded();
