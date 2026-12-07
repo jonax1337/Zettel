@@ -2,10 +2,12 @@
 # it is the exit code, and the only thing the app learns of an elevated run.
 $Step = 20
 try {
+  $Step = 25
+  Assert-OurTask
   $Step = 21
   Remove-Setup
   $Step = 22
-  New-NetFirewallRule -Name $RuleName -DisplayName $TaskName -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -Profile Private -Program $Exe | Out-Null
+  New-NetFirewallRule -Name $RuleName -DisplayName $RuleDisplayName -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -Profile Private -Program $Exe | Out-Null
   $Step = 23
   # S4U (no stored password, runs at boot without anyone logged on) is only for the account that registers
   # the task: Windows refuses it for another one (spike S6). Whoever else confirms the prompt gets a task that
@@ -23,9 +25,9 @@ try {
   $action = New-ScheduledTaskAction -Execute $Exe -Argument ('serve --data "{0}" --port {1}' -f $Data, $Port) -WorkingDirectory (Split-Path -Parent $Exe)
   $principal = New-ScheduledTaskPrincipal -UserId $Sid -LogonType $logon -RunLevel Limited
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
-  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($start, $restart) -Principal $principal -Settings $settings | Out-Null
+  Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $action -Trigger @($start, $restart) -Principal $principal -Settings $settings | Out-Null
   $Step = 24
-  Start-ScheduledTask -TaskName $TaskName
+  Start-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName
 } catch {
   Write-Output ('Schritt {0}: {1}' -f $Step, $_.Exception.Message)
   exit $Step

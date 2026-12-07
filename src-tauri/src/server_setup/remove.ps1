@@ -1,6 +1,9 @@
 # The elevated step of the removal: the task (and with it the running server), then the firewall rule.
 $Step = 30
 try {
+  $Step = 25
+  Assert-OurTask
+  $Step = 30
   Remove-Setup
 } catch {
   Write-Output ('Schritt {0}: {1}' -f $Step, $_.Exception.Message)

@@ -81,6 +81,48 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib --locked server_setup
 
+      # What the app must never touch: a task of the old name in its own folder, one in another folder and one
+      # at the root, a rule of the old name, a rule that has the new name's prefix. They stay through the
+      # install and the removal.
+      - name: Make decoys
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $decoy = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\whoami.exe"
+          $never = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)
+          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', 'Server ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value))) {
+            Register-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -Action $decoy -Trigger $never | Out-Null
+          }
+          New-NetFirewallRule -Name 'ZettelServer' -DisplayName 'Zettel Server (decoy)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program "$env:SystemRoot\System32\whoami.exe" | Out-Null
+          New-NetFirewallRule -Name 'ZettelServer-Decoy' -DisplayName 'Zettel Server (decoy 2)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program "$env:SystemRoot\System32\whoami.exe" | Out-Null
+          Get-ScheduledTask | Where-Object { $_.TaskName -like '*Server*' -and $_.TaskPath -like '\*' } | Select-Object TaskPath, TaskName | Format-Table
+
+      # A task at the place of ours that starts something else: the app refuses, and so do the elevated texts
+      # when they are run all the same (exit code 25). The task stays as it is, no data folder is made.
+      - name: A foreign task of our name is refused
+        shell: pwsh
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $whoami = "$env:SystemRoot\System32\whoami.exe"
+          Register-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -Action (New-ScheduledTaskAction -Execute $whoami) -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)) | Out-Null
+          Push-Location src-tauri
+          cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::a_foreign_task_of_our_name_is_refused_and_survives --nocapture
+          $code = $LASTEXITCODE
+          Pop-Location
+          $task = Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue
+          $survived = [bool]$task -and $task.Actions[0].Execute -ieq $whoami -and [string]$task.State -ne 'Disabled'
+          Unregister-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -Confirm:$false -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "the test failed with exit code $code" }
+          if (-not $survived) { throw 'the foreign task was changed' }
+          if (Test-Path -LiteralPath $env:SETUP_DATA) { throw 'the refused install made the data folder' }
+          Write-Host 'ok: the foreign task was refused and left as it was'
+
       # The elevated command of the app, run in this already elevated process: the same text that
       # would run behind the prompt.
       - name: Set up
@@ -100,7 +142,9 @@ jobs:
           $port = [int]$env:SETUP_PORT
           $failures = @()
           function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
-          $rule = Get-NetFirewallRule -Name 'ZettelServer'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $taskName = "Server $me"
+          $rule = Get-NetFirewallRule -Name "ZettelServer-$me"
           $program = ($rule | Get-NetFirewallApplicationFilter).Program
           $ports = $rule | Get-NetFirewallPortFilter
           $rule | Format-List Name, DisplayName, Enabled, Direction, Action, Profile
@@ -109,9 +153,10 @@ jobs:
           Check ($program -ieq $exe) "rule is bound to the program ($program)"
           Check ($ports.Protocol -eq 'TCP' -and [string]$ports.LocalPort -eq "$port") "rule is TCP $port ($($ports.Protocol) $($ports.LocalPort))"
 
-          $task = Get-ScheduledTask -TaskName 'Zettel Server'
-          Export-ScheduledTask -TaskName 'Zettel Server'
-          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $task = Get-ScheduledTask -TaskPath '\Zettel\' -TaskName $taskName
+          Export-ScheduledTask -TaskPath '\Zettel\' -TaskName $taskName
+          Check ($task.TaskPath -eq '\Zettel\') "task is in its own folder ($($task.TaskPath))"
+          Check ($rule.DisplayName -eq 'Zettel Server') "rule is shown as Zettel Server ($($rule.DisplayName))"
           $user = $task.Principal.UserId
           $userSid = try { (New-Object Security.Principal.SecurityIdentifier $user).Value } catch { (New-Object Security.Principal.NTAccount $user).Translate([Security.Principal.SecurityIdentifier]).Value }
           $kinds = @($task.Triggers | ForEach-Object { $_.CimClass.CimClassName })
@@ -127,6 +172,22 @@ jobs:
           Check ((Test-Path -LiteralPath $env:SETUP_DATA -PathType Container)) 'data folder exists'
           $file = Get-Content -Raw -LiteralPath "$env:SETUP_APP_DATA\server-setup.json" | ConvertFrom-Json
           Check ($file.version -eq 1 -and $file.dataDir -ieq $env:SETUP_DATA -and $file.port -eq $port) 'server-setup.json has version, dataDir and port'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      - name: Decoys survived the install
+        shell: pwsh
+        run: |
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', "Server $me"))) {
+            $task = Get-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue
+            Check ([bool]$task -and $task.Actions[0].Execute -ieq "$env:SystemRoot\System32\whoami.exe" -and [string]$task.State -ne 'Disabled') "decoy task $($place[0])$($place[1]) is untouched"
+          }
+          foreach ($name in 'ZettelServer', 'ZettelServer-Decoy') {
+            $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+            Check ([bool]$rule -and [string]$rule.Enabled -eq 'True' -and [string]($rule | Get-NetFirewallPortFilter).LocalPort -eq '9') "decoy rule $name is untouched"
+          }
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
       - name: The server answers
@@ -178,8 +239,9 @@ jobs:
         run: |
           $failures = @()
           function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
-          Check (-not (Get-ScheduledTask -TaskName 'Zettel Server' -ErrorAction SilentlyContinue)) 'task is gone'
-          Check (-not (Get-NetFirewallRule -Name 'ZettelServer' -ErrorAction SilentlyContinue)) 'firewall rule is gone'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Check (-not (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) 'task is gone'
+          Check (-not (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) 'firewall rule is gone'
           Check (-not (Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue)) 'no server process is left'
           Check (-not (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json")) 'server-setup.json is gone'
           Check (Test-Path -LiteralPath $env:SETUP_DATA -PathType Container) 'the data folder stays'
@@ -189,13 +251,32 @@ jobs:
           Check (-not $answers) 'nothing answers on the port'
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
+      - name: Decoys survived the removal
+        shell: pwsh
+        run: |
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', "Server $me"))) {
+            $task = Get-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue
+            Check ([bool]$task -and $task.Actions[0].Execute -ieq "$env:SystemRoot\System32\whoami.exe" -and [string]$task.State -ne 'Disabled') "decoy task $($place[0])$($place[1]) is untouched"
+          }
+          foreach ($name in 'ZettelServer', 'ZettelServer-Decoy') {
+            $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+            Check ([bool]$rule -and [string]$rule.Enabled -eq 'True' -and [string]($rule | Get-NetFirewallPortFilter).LocalPort -eq '9') "decoy rule $name is untouched"
+          }
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
       # A run that failed in the middle must not leave a task that starts a server on the runner.
       - name: Clean up
         if: always()
         shell: pwsh
         run: |
-          Disable-ScheduledTask -TaskName 'Zettel Server' -ErrorAction SilentlyContinue | Out-Null
-          Stop-ScheduledTask -TaskName 'Zettel Server' -ErrorAction SilentlyContinue
-          Unregister-ScheduledTask -TaskName 'Zettel Server' -Confirm:$false -ErrorAction SilentlyContinue
-          Get-NetFirewallRule -Name 'ZettelServer' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Zettel\', "Server $me"), @('\Zettel\', 'Zettel Server'), @('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Other\', "Server $me"))) {
+            Disable-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue | Out-Null
+            Stop-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -Confirm:$false -ErrorAction SilentlyContinue
+          }
+          Get-NetFirewallRule -Name "ZettelServer-$me", 'ZettelServer', 'ZettelServer-Decoy' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue | Stop-Process -Force

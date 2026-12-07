@@ -41,7 +41,8 @@ export type SetupFile = { version: 1; dataDir: string; port: number; task: strin
 export type Autostart = "boot" | "logon" | "other";
 
 export type SetupState = {
-  task: { autostart: Autostart; restarts: boolean } | null;
+  /** `ours`: the task starts this installation's server as this user; the setup changes no other. */
+  task: { ours: boolean; autostart: Autostart; restarts: boolean } | null;
   rule: { enabled: boolean; privateOnly: boolean; program: string; port: number | null } | null;
   running: boolean;
   homeProfile: NetworkProfile | null;

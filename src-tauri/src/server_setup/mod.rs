@@ -68,7 +68,7 @@ fn place(app: &AppHandle) -> Result<Place, String> {
                 .map(PathBuf::from)
                 .collect(),
         },
-        drive_of: platform::drive_kind,
+        system: Box::new(platform::Real),
     })
 }
 
@@ -76,7 +76,7 @@ fn place(app: &AppHandle) -> Result<Place, String> {
 #[tauri::command]
 pub async fn server_setup_adapters() -> Result<Vec<Adapter>, String> {
     supported()?;
-    run_blocking(flow::adapters).await
+    run_blocking(|| flow::adapters(&platform::Real)).await
 }
 
 /// The folder the assistant suggests for the data of the server.

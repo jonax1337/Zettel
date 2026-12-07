@@ -5,7 +5,10 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use std::path::Path;
+
 use super::adapters::{ConnectionProfile, NetworkProfile};
+use super::script::Sid;
 use super::setup_file::SetupFile;
 
 const TASK_RUNNING: &str = "Running";
@@ -24,10 +27,14 @@ pub struct Facts {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 struct TaskFacts {
     state: String,
     triggers: Vec<String>,
+    /// The programs the task starts.
+    actions: Vec<String>,
+    /// The SID of the account the task runs as.
+    user_id: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -54,6 +61,9 @@ pub enum Autostart {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskState {
+    /// Whether it is the task of this app for this user: it starts the server of this installation
+    /// and runs as this user. The setup changes no other.
+    pub ours: bool,
     pub autostart: Autostart,
     /// Whether the trigger that starts a server that ended again is there.
     pub restarts: bool,
@@ -93,12 +103,29 @@ pub fn parse_facts(output: &str) -> Result<Facts, String> {
         .map_err(|e| format!("Der Zustand der Einrichtung ist unlesbar: {e}"))
 }
 
+/// Whether two texts name the same file: Windows takes no notice of the case.
+fn same_file_name(a: &str, b: &Path) -> bool {
+    a.to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
 impl Facts {
+    /// Whether the task found at the place of ours is ours; `None` when there is none.
+    pub fn task_is_ours(&self, executable: &Path, user: &Sid) -> Option<bool> {
+        let task = self.task.as_ref()?;
+        Some(
+            matches!(task.actions.as_slice(), [only] if same_file_name(only, executable))
+                && task.user_id.eq_ignore_ascii_case(user.as_str()),
+        )
+    }
+
     pub fn into_state(
         self,
+        executable: &Path,
+        user: &Sid,
         home_profile: Option<NetworkProfile>,
         setup: Option<SetupFile>,
     ) -> SetupState {
+        let ours = self.task_is_ours(executable, user);
         let running = self
             .task
             .as_ref()
@@ -106,6 +133,7 @@ impl Facts {
         let task = self.task.map(|task| {
             let has = |kind: &str| task.triggers.iter().any(|trigger| trigger == kind);
             TaskState {
+                ours: ours.unwrap_or(false),
                 autostart: if has(BOOT_TRIGGER) {
                     Autostart::Boot
                 } else if has(LOGON_TRIGGER) {
@@ -136,22 +164,42 @@ impl Facts {
 mod tests {
     use super::*;
 
+    const USER: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
+    const EXECUTABLE: &str = r"C:\Program Files\Zettel\server\zettel-server.exe";
+
+    fn user() -> Sid {
+        Sid::parse(USER).unwrap()
+    }
+
+    fn state_of(facts: Facts, home: Option<NetworkProfile>) -> SetupState {
+        facts.into_state(Path::new(EXECUTABLE), &user(), home, None)
+    }
+
     fn read(json: &str) -> Facts {
         parse_facts(&STANDARD.encode(json)).unwrap()
     }
 
     /// The shape of what `read.ps1` prints: from a run on the maintainer's PC (profiles) and from the
     /// run of the setup workflow on a runner (task and rule).
-    const SET_UP_AT_BOOT: &str = r#"{"task":{"state":"Running","triggers":["MSFT_TaskBootTrigger","MSFT_TaskTimeTrigger"]},"rule":{"enabled":"True","profile":"Private","program":"C:\\Program Files\\Zettel\\server\\zettel-server.exe","localPort":"8420"},"profiles":[{"index":8,"category":"Public"}]}"#;
+    fn set_up_at_boot(actions: &str, user_id: &str) -> String {
+        format!(
+            r#"{{"task":{{"state":"Running","triggers":["MSFT_TaskBootTrigger","MSFT_TaskTimeTrigger"],"actions":{actions},"userId":"{user_id}"}},"rule":{{"enabled":"True","profile":"Private","program":"C:\\Program Files\\Zettel\\server\\zettel-server.exe","localPort":"8420"}},"profiles":[{{"index":8,"category":"Public"}}]}}"#
+        )
+    }
+    const OUR_ACTIONS: &str = r#"["C:\\Program Files\\Zettel\\server\\zettel-server.exe"]"#;
     const NOTHING_SET_UP: &str = r#"{"task":null,"rule":null,"profiles":[{"index":8,"category":"Public"},{"index":7,"category":"Private"}]}"#;
 
     #[test]
     fn a_task_that_starts_at_boot_and_repeats_with_a_private_rule() {
-        let state = read(SET_UP_AT_BOOT).into_state(Some(NetworkProfile::Public), None);
+        let state = state_of(
+            read(&set_up_at_boot(OUR_ACTIONS, USER)),
+            Some(NetworkProfile::Public),
+        );
 
         assert_eq!(
             state.task,
             Some(TaskState {
+                ours: true,
                 autostart: Autostart::Boot,
                 restarts: true
             })
@@ -170,11 +218,48 @@ mod tests {
     }
 
     #[test]
+    fn a_task_is_ours_only_for_this_server_and_this_user() {
+        let ours = |actions: &str, user_id: &str| {
+            read(&set_up_at_boot(actions, user_id)).task_is_ours(Path::new(EXECUTABLE), &user())
+        };
+
+        assert_eq!(ours(OUR_ACTIONS, USER), Some(true));
+        // Windows takes no notice of the case of a path or a SID.
+        assert_eq!(
+            ours(&OUR_ACTIONS.to_uppercase(), &USER.to_lowercase()),
+            Some(true)
+        );
+        assert_eq!(ours(r#"["C:\\Tools\\other.exe"]"#, USER), Some(false));
+        assert_eq!(ours("[]", USER), Some(false));
+        assert_eq!(
+            ours(
+                r#"["C:\\Program Files\\Zettel\\server\\zettel-server.exe","calc.exe"]"#,
+                USER
+            ),
+            Some(false)
+        );
+        assert_eq!(ours(OUR_ACTIONS, "S-1-5-21-1-2-3-500"), Some(false));
+        assert_eq!(ours(OUR_ACTIONS, ""), Some(false));
+        assert_eq!(
+            read(NOTHING_SET_UP).task_is_ours(Path::new(EXECUTABLE), &user()),
+            None
+        );
+        assert!(
+            !state_of(read(&set_up_at_boot("[]", USER)), None)
+                .task
+                .unwrap()
+                .ours
+        );
+    }
+
+    #[test]
     fn a_task_that_starts_at_logon_is_told_apart() {
-        let state = read(
-            r#"{"task":{"state":"Ready","triggers":["MSFT_TaskLogonTrigger","MSFT_TaskTimeTrigger"]},"rule":null,"profiles":[]}"#,
-        )
-        .into_state(None, None);
+        let state = state_of(
+            read(
+                r#"{"task":{"state":"Ready","triggers":["MSFT_TaskLogonTrigger","MSFT_TaskTimeTrigger"]},"rule":null,"profiles":[]}"#,
+            ),
+            None,
+        );
 
         assert_eq!(state.task.unwrap().autostart, Autostart::Logon);
         assert!(!state.running);
@@ -182,14 +267,17 @@ mod tests {
 
     #[test]
     fn a_task_someone_changed_and_a_rule_for_every_profile() {
-        let state = read(
-            r#"{"task":{"state":"Disabled","triggers":[]},"rule":{"enabled":"False","profile":"Any","program":"","localPort":"Any"},"profiles":[]}"#,
-        )
-        .into_state(None, None);
+        let state = state_of(
+            read(
+                r#"{"task":{"state":"Disabled","triggers":[]},"rule":{"enabled":"False","profile":"Any","program":"","localPort":"Any"},"profiles":[]}"#,
+            ),
+            None,
+        );
 
         assert_eq!(
             state.task,
             Some(TaskState {
+                ours: false,
                 autostart: Autostart::Other,
                 restarts: false
             })
@@ -201,7 +289,7 @@ mod tests {
 
     #[test]
     fn nothing_set_up_is_not_running() {
-        let state = read(NOTHING_SET_UP).into_state(None, None);
+        let state = state_of(read(NOTHING_SET_UP), None);
 
         assert_eq!((state.task, state.rule, state.running), (None, None, false));
     }

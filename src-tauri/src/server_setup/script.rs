@@ -13,12 +13,17 @@ use base64::Engine;
 
 use super::folder::CheckedFolder;
 
-pub const TASK_NAME: &str = "Zettel Server";
-/// The rule has a name of its own (the display name may be shared with a rule made by hand, see server-betrieb.md).
-pub const RULE_NAME: &str = "ZettelServer";
+/// The folder of the Task Scheduler that holds the task of this app, and nothing else is looked for or
+/// changed outside of it.
+pub const TASK_FOLDER: &str = "\\Zettel\\";
+const TASK_NAME_PREFIX: &str = "Server ";
+const RULE_NAME_PREFIX: &str = "ZettelServer-";
+/// What the firewall shows for the rule.
+const RULE_DISPLAY_NAME: &str = "Zettel Server";
 pub const SERVER_EXECUTABLE_NAME: &str = "zettel-server.exe";
 
 const COMMON: &str = include_str!("common.ps1");
+const TASK: &str = include_str!("task.ps1");
 const INSTALL: &str = include_str!("install.ps1");
 const REMOVE: &str = include_str!("remove.ps1");
 const READ: &str = include_str!("read.ps1");
@@ -30,7 +35,7 @@ pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-Enco
 pub const NOT_BUNDLED: &str = "Dieser Zettel-Installer enthält den Server nicht.";
 
 /// What the elevated scripts report by their exit code: the step that failed (the `$Step` lines).
-const STEP_FAILURES: [(u32, &str); 6] = [
+const STEP_FAILURES: [(u32, &str); 7] = [
     (
         20,
         "Beim Einrichten ist ein unerwarteter Fehler aufgetreten.",
@@ -42,6 +47,10 @@ const STEP_FAILURES: [(u32, &str); 6] = [
         "Die Aufgabe der Aufgabenplanung ließ sich nicht anlegen.",
     ),
     (24, "Die Aufgabe ließ sich nicht starten."),
+    (
+        25,
+        "Am Ort der Zettel-Aufgabe liegt eine Aufgabe, die nicht den Server dieser Zettel-Installation startet. Zettel hat nichts geändert.",
+    ),
     (
         30,
         "Das Entfernen der Aufgabe oder der Firewall-Regel ist fehlgeschlagen.",
@@ -122,10 +131,29 @@ fn assemble(values: &[(&str, Value)], body: &[&str]) -> String {
     lines.join("\n")
 }
 
-fn names() -> [(&'static str, Value<'static>); 2] {
-    [
-        ("TaskName", Value::Text(TASK_NAME)),
-        ("RuleName", Value::Text(RULE_NAME)),
+/// The name of the task of `user`: only the SID tells it from the task of another user of the PC.
+pub fn task_name(user: &Sid) -> String {
+    format!("{TASK_NAME_PREFIX}{}", user.as_str())
+}
+
+/// The name of the firewall rule of `user`.
+pub fn rule_name(user: &Sid) -> String {
+    format!("{RULE_NAME_PREFIX}{}", user.as_str())
+}
+
+/// The task as the setup file and the messages name it: folder and name.
+pub fn task_full_name(user: &Sid) -> String {
+    format!("{TASK_FOLDER}{}", task_name(user))
+}
+
+/// The header lines every script has: where the task is and what the rule is called. The task and the
+/// rule have the SID in their names, so that no other task and no other rule can be taken for them.
+fn identity<'a>(task: &'a str, rule: &'a str, user: &'a Sid) -> Vec<(&'static str, Value<'a>)> {
+    vec![
+        ("TaskPath", Value::Text(TASK_FOLDER)),
+        ("TaskName", Value::Text(task)),
+        ("RuleName", Value::Text(rule)),
+        ("Sid", Value::Text(user.as_str())),
     ]
 }
 
@@ -139,26 +167,30 @@ pub fn install_script(
 ) -> Result<String, String> {
     let executable = utf8(executable.path())?;
     let data = utf8(data.path())?;
-    let [task, rule] = names();
-    let values = [
-        task,
-        rule,
+    let (task, rule) = (task_name(user), rule_name(user));
+    let mut values = identity(&task, &rule, user);
+    values.extend([
+        ("RuleDisplayName", Value::Text(RULE_DISPLAY_NAME)),
         ("Port", Value::Number(port.get().into())),
-        ("Sid", Value::Text(user.as_str())),
         ("Exe", Value::Text(executable)),
         ("Data", Value::Text(data)),
-    ];
-    Ok(assemble(&values, &[COMMON, INSTALL]))
+    ]);
+    Ok(assemble(&values, &[COMMON, TASK, INSTALL]))
 }
 
-/// The elevated command of the removal; it has no values but the fixed names.
-pub fn remove_script() -> String {
-    assemble(&names(), &[COMMON, REMOVE])
+/// The elevated command of the removal. `executable` is the server of this installation, which the
+/// task must start for the script to remove it; it need not exist.
+pub fn remove_script(executable: &Path, user: &Sid) -> Result<String, String> {
+    let (task, rule) = (task_name(user), rule_name(user));
+    let mut values = identity(&task, &rule, user);
+    values.push(("Exe", Value::Text(utf8(executable)?)));
+    Ok(assemble(&values, &[COMMON, TASK, REMOVE]))
 }
 
 /// The command that reads what is set up; it runs without elevation.
-pub fn read_script() -> String {
-    assemble(&names(), &[READ])
+pub fn read_script(user: &Sid) -> String {
+    let (task, rule) = (task_name(user), rule_name(user));
+    assemble(&identity(&task, &rule, user), &[TASK, READ])
 }
 
 fn utf8(path: &Path) -> Result<&str, String> {
@@ -225,6 +257,10 @@ mod tests {
     fn user() -> Sid {
         Sid::parse(USER).unwrap()
     }
+
+    /// Where the values of the install script stand in its header (`identity`, then these).
+    const EXE_LINE: usize = 6;
+    const DATA_LINE: usize = 7;
 
     fn port() -> NonZeroU16 {
         NonZeroU16::new(8420).unwrap()
@@ -322,7 +358,7 @@ mod tests {
 
             assert_eq!(body_of(&script), reference_body, "{hostile:?}");
             assert!(!script.contains("calc"), "{hostile:?}");
-            let data = decoded(header_lines(&script)[5]);
+            let data = decoded(header_lines(&script)[DATA_LINE]);
             assert_eq!(Path::new(&data), checked.path());
         }
     }
@@ -347,7 +383,7 @@ mod tests {
 
         assert!(!script.contains("calc"));
         assert!(!script.contains('\u{2019}'));
-        assert!(decoded(header_lines(&script)[5]).ends_with(name));
+        assert!(decoded(header_lines(&script)[DATA_LINE]).ends_with(name));
     }
 
     #[test]
@@ -368,7 +404,7 @@ mod tests {
         .unwrap();
 
         assert!(!script.contains("calc"));
-        assert_eq!(Path::new(&decoded(header_lines(&script)[4])), path);
+        assert_eq!(Path::new(&decoded(header_lines(&script)[EXE_LINE])), path);
     }
 
     #[test]
@@ -424,13 +460,15 @@ mod tests {
         let script = install_script(&exe, &data, port(), &user()).unwrap();
 
         let header = header_lines(&script);
-        assert_eq!(header.len(), 6);
-        assert_eq!(decoded(header[0]), TASK_NAME);
-        assert_eq!(decoded(header[1]), RULE_NAME);
-        assert_eq!(header[2], "$Port = 8420");
+        assert_eq!(header.len(), 8);
+        assert_eq!(decoded(header[0]), TASK_FOLDER);
+        assert_eq!(decoded(header[1]), format!("Server {USER}"));
+        assert_eq!(decoded(header[2]), format!("ZettelServer-{USER}"));
         assert_eq!(decoded(header[3]), USER);
-        assert_eq!(Path::new(&decoded(header[4])), exe.path());
-        assert_eq!(Path::new(&decoded(header[5])), data.path());
+        assert_eq!(decoded(header[4]), RULE_DISPLAY_NAME);
+        assert_eq!(header[5], "$Port = 8420");
+        assert_eq!(Path::new(&decoded(header[EXE_LINE])), exe.path());
+        assert_eq!(Path::new(&decoded(header[DATA_LINE])), data.path());
         assert!(body_of(&script).contains("New-NetFirewallRule"));
         assert!(body_of(&script).contains("-Profile Private -Program $Exe"));
     }
@@ -459,13 +497,112 @@ mod tests {
     }
 
     #[test]
-    fn the_removal_and_the_read_script_take_no_value_but_the_fixed_names() {
-        for script in [remove_script(), read_script()] {
-            let header = header_lines(&script);
-            assert_eq!(header.len(), 2);
-            assert_eq!(decoded(header[0]), TASK_NAME);
-            assert_eq!(decoded(header[1]), RULE_NAME);
+    fn the_removal_and_the_read_script_take_the_names_of_the_user_and_for_the_removal_the_server() {
+        let exe = Path::new(r"C:\Program Files\Zettel\server\zettel-server.exe");
+
+        let removal = remove_script(exe, &user()).unwrap();
+        let read = read_script(&user());
+
+        let header = header_lines(&removal);
+        assert_eq!(header.len(), 5);
+        assert_eq!(decoded(header[1]), format!("Server {USER}"));
+        assert_eq!(Path::new(&decoded(header[4])), exe);
+        let header = header_lines(&read);
+        assert_eq!(header.len(), 4);
+        assert_eq!(decoded(header[2]), format!("ZettelServer-{USER}"));
+    }
+
+    #[test]
+    fn the_task_and_the_rule_carry_the_sid_and_no_wildcard() {
+        for sid in [USER, "S-1-5-18", "S-1-5-21-1-2-3-500"] {
+            let sid = Sid::parse(sid).unwrap();
+
+            for name in [task_name(&sid), rule_name(&sid)] {
+                assert!(name.contains(sid.as_str()), "{name}");
+                assert!(!name.contains(['*', '?', '[', ']']), "{name}");
+            }
+            assert_eq!(
+                task_full_name(&sid),
+                format!(r"\Zettel\Server {}", sid.as_str())
+            );
         }
+        assert_ne!(
+            task_name(&user()),
+            task_name(&Sid::parse("S-1-5-21-1-2-3-500").unwrap())
+        );
+    }
+
+    /// Every cmdlet that takes a task by name names its folder as well: without `-TaskPath` a name
+    /// is looked up in every folder, and a task of someone else that has it would be taken for ours.
+    #[test]
+    fn every_scheduled_task_cmdlet_of_the_scripts_names_the_folder() {
+        const TAKES_A_TASK: [&str; 7] = [
+            "Get-ScheduledTask",
+            "Register-ScheduledTask",
+            "Unregister-ScheduledTask",
+            "Start-ScheduledTask",
+            "Stop-ScheduledTask",
+            "Disable-ScheduledTask",
+            "Enable-ScheduledTask",
+        ];
+        let mut found = 0;
+
+        for (file, script) in [
+            ("common.ps1", COMMON),
+            ("task.ps1", TASK),
+            ("install.ps1", INSTALL),
+            ("remove.ps1", REMOVE),
+            ("read.ps1", READ),
+        ] {
+            for line in script.lines().filter(|line| !line.trim().starts_with('#')) {
+                for cmdlet in TAKES_A_TASK.iter().filter(|cmdlet| line.contains(**cmdlet)) {
+                    found += 1;
+                    assert!(
+                        line.contains("-TaskPath $TaskPath")
+                            && line.contains("-TaskName $TaskName"),
+                        "{file}: {cmdlet} without the folder and the name: {line}"
+                    );
+                }
+            }
+        }
+        // Get, Disable, Stop, Unregister (task.ps1), Register and Start (install.ps1).
+        assert!(
+            found >= 6,
+            "only {found} cmdlets found: the scan looks at the wrong lines"
+        );
+    }
+
+    #[test]
+    fn no_script_looks_for_a_task_or_a_rule_by_a_pattern() {
+        for script in [COMMON, TASK, INSTALL, REMOVE, READ] {
+            for line in script.lines().filter(|line| !line.trim().starts_with('#')) {
+                assert!(!line.contains("-DisplayName *"), "{line}");
+                assert!(
+                    !line.contains("-TaskName *") && !line.contains("-TaskName '*"),
+                    "{line}"
+                );
+                assert!(
+                    !line.contains("-Name *") && !line.contains("-Name '*"),
+                    "{line}"
+                );
+                assert!(!line.contains("-Like") && !line.contains("-like"), "{line}");
+            }
+        }
+        assert!(TASK.contains("Get-NetFirewallRule -Name $RuleName"));
+        assert!(READ.contains("Get-NetFirewallRule -Name $RuleName"));
+    }
+
+    #[test]
+    fn the_task_is_checked_to_be_ours_before_anything_is_changed() {
+        let install = INSTALL.lines().map(str::trim).collect::<Vec<_>>();
+        let remove = REMOVE.lines().map(str::trim).collect::<Vec<_>>();
+        let position = |lines: &[&str], text: &str| lines.iter().position(|line| *line == text);
+
+        assert!(position(&install, "Assert-OurTask") < position(&install, "Remove-Setup"));
+        assert!(position(&remove, "Assert-OurTask") < position(&remove, "Remove-Setup"));
+        assert!(position(&install, "Assert-OurTask").is_some());
+        assert!(position(&remove, "Assert-OurTask").is_some());
+        assert!(failure_message(25).contains("nichts geändert"));
     }
 
     #[test]
@@ -511,14 +648,15 @@ mod tests {
         let data = folder_at(&dir.path().join("Server").to_string_lossy());
 
         let install = install_script(&exe, &data, port(), &user()).unwrap();
+        let removal = remove_script(exe.path(), &user()).unwrap();
 
-        // CreateProcess takes 32767 characters; a long path is at most 260 (and four times as long in base64).
+        // CreateProcess takes 32767 characters, the command line is the script in UTF-16 as base64.
         assert!(
-            command_line(&install).len() < 8_000,
+            command_line(&install).len() < 16_000,
             "{}",
             command_line(&install).len()
         );
-        assert!(command_line(&remove_script()).len() < 8_000);
+        assert!(command_line(&removal).len() < 16_000);
     }
 
     #[test]
@@ -527,6 +665,7 @@ mod tests {
             (INSTALL, "install.ps1"),
             (REMOVE, "remove.ps1"),
             (COMMON, "common.ps1"),
+            (TASK, "task.ps1"),
         ] {
             for line in script.lines() {
                 let Some(code) = line.trim().strip_prefix("$Step = ") else {
@@ -545,7 +684,7 @@ mod tests {
 
     #[test]
     fn the_scripts_do_not_ask_for_what_a_user_can_replace() {
-        for script in [COMMON, INSTALL, REMOVE, READ] {
+        for script in [COMMON, TASK, INSTALL, REMOVE, READ] {
             assert!(!script.contains("Invoke-Expression"));
             assert!(!script.contains("iex "));
             assert!(!script.contains("-File"));
@@ -598,8 +737,8 @@ mod windows_tests {
                 "install",
                 install_script(&exe, &data, NonZeroU16::new(8420).unwrap(), &user).unwrap(),
             ),
-            ("remove", remove_script()),
-            ("read", read_script()),
+            ("remove", remove_script(exe.path(), &user).unwrap()),
+            ("read", read_script(&user)),
         ];
 
         for (name, script) in scripts {
