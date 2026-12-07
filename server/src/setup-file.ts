@@ -17,6 +17,7 @@ export function readServerSetupFile(path: string): ServerSetupFile | null {
   } catch {
     throw new Error(`${path} ist keine gültige JSON-Datei.`);
   }
+  if (file === null || typeof file !== "object" || Array.isArray(file)) throw new Error(`${path} ist keine Einrichtungsdatei: erwartet wird ein JSON-Objekt mit version, dataDir und port.`);
   if (file.version !== 1) throw new Error(`${path}: unbekannte Version ${file.version}`);
   if (typeof file.dataDir !== "string" || file.dataDir === "") throw new Error(`${path}: dataDir fehlt.`);
   if (!Number.isInteger(file.port) || file.port! < 1 || file.port! > 65535) throw new Error(`${path}: port muss eine Zahl von 1 bis 65535 sein.`);

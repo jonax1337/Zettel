@@ -95,6 +95,22 @@ describe("companion mode", () => {
     expect(unnamed).toMatchObject({ status: 200, body: { apiVersions: expect.any(Array) } });
   });
 
+  it("keeps no setup.json, and counts as set up even with a paired desktop app", async () => {
+    server = await start();
+    await client.pairDevice("desktop");
+
+    expect(existsSync(join(dataDir, "state", "setup.json"))).toBe(false);
+    expect((await client.admin("GET", "/api/setup")).body).toMatchObject({ state: "done" });
+  });
+
+  it("writes no setup.json when the desktop app's database is missing and the start fails", async () => {
+    rmSync(desktop.database);
+
+    await expect(start()).rejects.toThrow("Begleitbetrieb: Die Datenbank");
+
+    expect(existsSync(join(dataDir, "state", "setup.json"))).toBe(false);
+  });
+
   it("makes and restores no backups: the desktop app does, on its own files", async () => {
     server = await start();
 

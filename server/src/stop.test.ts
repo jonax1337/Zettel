@@ -105,6 +105,15 @@ describe("zettel-server stop", () => {
     await expectEnded(server, await runCli("stop", "--setup-file", setupFile));
   });
 
+  it("fails when the server-setup.json is there but no server runs", async () => {
+    const setupFile = join(tempDir, "no-server-setup.json");
+    writeFileSync(setupFile, JSON.stringify({ version: 1, dataDir: join(tempDir, "nowhere"), port: 8420 }));
+
+    const stop = await runCli("stop", "--setup-file", setupFile);
+
+    expect(stop).toMatchObject({ code: 1, output: expect.stringContaining("Der Server läuft nicht auf diesem Datenverzeichnis") });
+  });
+
   it("does nothing without the server-setup.json, and says so", async () => {
     const server = await startServerProcess();
 

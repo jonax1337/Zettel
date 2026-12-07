@@ -222,6 +222,28 @@ describe("a server without setup.json", () => {
 const outcome = (promise: Promise<unknown>, ms: number) =>
   Promise.race([promise.then(() => "ended"), new Promise((resolve) => setTimeout(() => resolve("running"), ms))]);
 
+describe("the admin API without its key", () => {
+  it.each([
+    ["POST", "/api/stop", {}],
+    ["PUT", "/api/setup", { name: "Fremd" }],
+    ["POST", "/api/setup/done", {}],
+  ])("answers %s %s with 401 and changes nothing", async (method, path, body) => {
+    server = await start();
+
+    for (const headers of [{}, { "x-zettel-admin": "falscher-schluessel" }]) {
+      const res = await fetch(`http://${LOOPBACK}:${server.adminPort}${path}`, {
+        method,
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(401);
+    }
+
+    expect(await setupOf()).toMatchObject({ name: hostname(), state: "open" });
+    expect(await outcome(server.stopRequested, 300)).toBe("running");
+  });
+});
+
 describe("POST /api/stop", () => {
   it("answers, and then asks the process to end", async () => {
     server = await start();

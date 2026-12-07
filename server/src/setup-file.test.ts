@@ -35,6 +35,9 @@ describe("readServerSetupFile", () => {
 
   it.each([
     ["no JSON", "{", "keine gültige JSON-Datei"],
+    ["null", "null", "ist keine Einrichtungsdatei"],
+    ["an array", "[]", "ist keine Einrichtungsdatei"],
+    ["a number", "1", "ist keine Einrichtungsdatei"],
     ["another version", { version: 2, dataDir: "d", port: 8420 }, "unbekannte Version 2"],
     ["no data folder", { version: 1, port: 8420 }, "dataDir fehlt"],
     ["no port", { version: 1, dataDir: "d" }, "port muss eine Zahl"],
