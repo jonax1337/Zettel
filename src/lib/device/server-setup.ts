@@ -28,7 +28,8 @@ export type FolderProblem =
   | "notAFolder"
   | "notCreatable"
   | "notEmpty"
-  | "tooLong";
+  | "tooLong"
+  | "otherDrive";
 
 /** The verdict on a data folder; a refusal carries the German text for the user. */
 export type FolderCheck =

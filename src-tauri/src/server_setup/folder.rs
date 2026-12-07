@@ -72,6 +72,7 @@ pub enum FolderProblem {
     NotCreatable,
     NotEmpty,
     TooLong,
+    OtherDrive,
 }
 
 impl FolderProblem {
@@ -88,6 +89,7 @@ impl FolderProblem {
             Self::Synchronized => "Dieser Ordner liegt in einem synchronisierten Ordner (OneDrive, Dropbox und ähnliche). Die Datenbank des Servers ist ständig geöffnet, die Synchronisierung kann sie beschädigen.",
             Self::NotAFolder => "An diesem Ort liegt eine Datei, kein Ordner.",
             Self::NotCreatable => "Dieser Ordner lässt sich nicht anlegen: Ein übergeordneter Ordner fehlt oder ist eine Datei.",
+            Self::OtherDrive => "Dieser Ordner liegt über ein Laufwerk, das auf einen anderen Ort zeigt (subst oder eine Verknüpfung auf eine andere Platte). Bitte wähle den Ordner über den Laufwerksbuchstaben der Platte, auf der er liegt.",
             Self::TooLong => "Der Pfad ist länger als 260 Zeichen. Bitte wähle einen kürzeren Pfad.",
             Self::NotEmpty => "Der Ordner ist nicht leer und enthält keine Daten eines Zettel-Servers. Bitte wähle einen leeren oder einen neuen Ordner.",
         }
@@ -125,6 +127,10 @@ pub fn check_folder(
     if reaches_beyond(&resolved) {
         return Err(FolderProblem::NotOnLocalDisk);
     }
+    // The drive letter says which disk the folder is on; the disk checks below would judge the other one.
+    if drive_of_path(&path) != drive_of_path(&resolved) {
+        return Err(FolderProblem::OtherDrive);
+    }
     match drive_of(&resolved) {
         DriveKind::Fixed => {}
         DriveKind::Removable => return Err(FolderProblem::NotOnFixedDisk),
@@ -144,6 +150,16 @@ pub fn check_folder(
     }
     let state = state_of(&resolved)?;
     Ok(CheckedFolder { path, state })
+}
+
+/// The drive of a path as text, without the case: `c:` for `C:\x`; none for a path without one.
+fn drive_of_path(path: &Path) -> Option<String> {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => {
+            Some(prefix.as_os_str().to_string_lossy().to_lowercase())
+        }
+        _ => None,
+    }
 }
 
 /// The path as the server and the task get it: absolute, without `.` and `..`, without a separator
@@ -342,6 +358,50 @@ mod tests {
 
         assert_eq!(check(&file), Err(FolderProblem::NotAFolder));
         assert_eq!(check(&file.join("unter")), Err(FolderProblem::NotCreatable));
+    }
+
+    #[test]
+    fn a_drive_is_told_by_its_prefix_without_the_case() {
+        assert_eq!(
+            drive_of_path(Path::new("C:\\a")),
+            drive_of_path(Path::new("c:\\b\\c"))
+        );
+        assert_eq!(drive_of_path(Path::new("/a/b")), None);
+    }
+
+    /// A drive made by `subst` is a folder of another disk: the folder check follows it, so that the
+    /// disk it is judged on is the real one.
+    #[cfg(windows)]
+    #[test]
+    fn a_substituted_drive_is_refused() {
+        use std::process::Command;
+
+        struct Substituted(String);
+        impl Drop for Substituted {
+            fn drop(&mut self) {
+                let _ = Command::new("subst").args([&self.0, "/d"]).status();
+            }
+        }
+
+        let dir = TempDir::new("folder-subst");
+        let letter = ('D'..='Z')
+            .rev()
+            .map(|letter| format!("{letter}:"))
+            .find(|drive| !Path::new(&format!("{drive}\\")).exists())
+            .expect("a free drive letter");
+        assert!(Command::new("subst")
+            .arg(&letter)
+            .arg(dir.path())
+            .status()
+            .unwrap()
+            .success());
+        let _undo = Substituted(letter.clone());
+
+        assert_eq!(
+            check_folder(&format!("{letter}\\Server"), &nothing_around(), &fixed),
+            Err(FolderProblem::OtherDrive)
+        );
+        assert!(check(&dir.path().join("Server")).is_ok());
     }
 
     #[test]
