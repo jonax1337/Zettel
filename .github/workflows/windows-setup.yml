@@ -484,6 +484,8 @@ jobs:
           $said = & $env:SERVER_EXE start --setup-file $broken 2>&1 | Out-String
           if ($LASTEXITCODE -eq 0) { throw 'start of a task that does not exist reported success' }
           Write-Host "start of a task that does not exist: exit code $LASTEXITCODE, $said"
+          # The step ends with the exit code of its last program, which was meant to fail.
+          $global:LASTEXITCODE = 0
 
       # The update (plan 6.6): the installer of a newer app over a server that is set up and running. The pre-install hook
       # stops it through server-setup.json, kills what is left and empties the folders of the resources; the files of
