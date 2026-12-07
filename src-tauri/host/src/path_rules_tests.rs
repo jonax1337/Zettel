@@ -849,6 +849,30 @@ fn a_layout_whose_folders_overlap_the_servers_state_is_refused() {
 }
 
 #[test]
+fn a_folder_that_does_not_resolve_is_named_as_such() {
+    let server = Server::new("layout-nowhere");
+    let documents = server.root.join("linked-documents");
+    if !link_dir(&documents, &server.root.join("gibt-es-nicht")) {
+        eprintln!("skipped: no folder link here");
+        return;
+    }
+    let ctx = Context {
+        documents: Documents::Fixed(documents.clone()),
+        ..server.ctx()
+    };
+
+    let failure = Folders::of(&ctx).err().expect("a folder into nowhere");
+
+    assert_eq!(
+        failure,
+        format!(
+            "Der Ordner {} lässt sich nicht auflösen (ein Link ins Leere?).",
+            documents.display()
+        )
+    );
+}
+
+#[test]
 fn a_cache_linked_into_the_state_is_refused_as_an_overlap() {
     let server = Server::new("layout-link");
     let cache = server.root.join("linked-cache");

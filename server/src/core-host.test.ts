@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import hostCommands from "$lib/host-commands.json";
+import { createCallQueue, type NodeDatabase } from "$lib/db/driver-node";
 import { buildInvoicePayload } from "$lib/sidecar/invoice";
 import { buildOfferPayload } from "$lib/sidecar/offer";
 import { buildReminderPayload } from "$lib/sidecar/reminder";
@@ -374,6 +375,12 @@ describe("layoutProblem", () => {
     expect(layoutProblem({ ...layout(documents), database: join(documents, "zettel.db") })).toMatch(OVERLAP);
   });
 
+  it("names a folder that does not resolve, a link into nowhere, instead of failing on it", () => {
+    symlinkSync(join(base, "gibt-es-nicht"), join(base, "Dokumente"), "junction");
+
+    expect(layoutProblem(layout(join(base, "Dokumente")))).toBe(`Der Ordner ${join(base, "Dokumente")} lässt sich nicht auflösen (ein Link ins Leere?).`);
+  });
+
   it("refuses a documents folder linked into the state", () => {
     symlinkSync(join(base, "state"), join(base, "Dokumente"), "junction");
 
@@ -396,6 +403,19 @@ describe("host.call on the server", () => {
   });
 
   afterEach(() => useHostProcess(null));
+
+  it("lets no mark of the server's own reach a device's call queued behind it", async () => {
+    const queue = createCallQueue({} as NodeDatabase);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+
+    const own = queue.exclusive(() => asServerCall(async () => (await gate, host.call("list_inbox", {}))));
+    const device = queue.exclusive(() => host.call("list_inbox", {}));
+    release();
+    await Promise.all([own, device]);
+
+    expect(forwarded.mock.calls.map(([, , caller]) => caller)).toEqual(["server", "device"]);
+  });
 
   it("sends a call it is not told is the server's own as a device's, which names no phone upload", async () => {
     const photo = join(base, "uploads", "id", "foto.jpg");

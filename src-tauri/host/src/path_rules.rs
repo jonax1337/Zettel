@@ -286,6 +286,12 @@ impl Folders {
     /// database (`layoutProblem` in `core-host.ts`): the roots admit by real path, so with both apart no
     /// path inside them reaches the tokens or the database.
     fn check_layout(&self) -> Result<(), String> {
+        if let Some(folder) = [&self.documents, &self.cache, &self.state]
+            .into_iter()
+            .find(|folder| real_path(folder).is_err())
+        {
+            return Err(unresolved_folder(folder));
+        }
         let text = |path: &Path| path.to_string_lossy().into_owned();
         for open in [&self.documents, &self.cache] {
             let inside = |inner: &Path, outer: &Path| at_or_below(&text(inner), &Root::new(outer));
@@ -302,6 +308,14 @@ impl Folders {
         }
         Ok(())
     }
+}
+
+/// The message for a folder of the server that does not resolve (`unresolvedFolder` in `core-host.ts`).
+fn unresolved_folder(folder: &Path) -> String {
+    format!(
+        "Der Ordner {} lässt sich nicht auflösen (ein Link ins Leere?).",
+        folder.display()
+    )
 }
 
 /// The message for a layout `check_layout` refuses.

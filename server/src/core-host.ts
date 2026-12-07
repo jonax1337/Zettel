@@ -402,6 +402,13 @@ export type Layout = { documents: string; cache: string; state: string; database
  * path, so with both apart no path inside them reaches the device tokens or the database.
  */
 export function layoutProblem({ documents, cache, state, database }: Layout): string | null {
+  for (const folder of [documents, cache, state]) {
+    try {
+      realPath(resolve(folder));
+    } catch {
+      return unresolvedFolder(resolve(folder));
+    }
+  }
   for (const open of [documents, cache]) {
     const overlap = [
       [state, open],
@@ -415,6 +422,9 @@ export function layoutProblem({ documents, cache, state, database }: Layout): st
   }
   return null;
 }
+
+/** The message for a folder of the server that does not resolve (`unresolved_folder` in `path_rules.rs`). */
+const unresolvedFolder = (folder: string) => `Der Ordner ${folder} lässt sich nicht auflösen (ein Link ins Leere?).`;
 
 /** The roots of a test, as `useHostProcess` builds them. */
 export const rootsOf = (...paths: string[]): Root[] => paths.map((path) => root(path));
