@@ -117,7 +117,8 @@ const DOCUMENT_COLUMNS: [DocumentColumn; 7] = [
 /// protocols relative to the root, so they need no repointing after a restore, and
 /// the receipts in the Eingang wait as files alone until an expense takes them.
 const DOCUMENT_ONLY_DIRS: [&str; 2] = [TAX_FILINGS_DIR, INBOX_DIR];
-const BACKUPS_DIR: &str = "Backups";
+/// The backups folder below the documents root.
+pub const BACKUPS_DIR: &str = "Backups";
 const PENDING_DIR: &str = "pending_restore";
 const PENDING_MARKER: &str = "RESTORE_PENDING";
 const RESTORE_MODE_FILE: &str = "restore_mode.json";

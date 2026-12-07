@@ -11,6 +11,7 @@ use zettel_core::sidecar::SidecarLaunch;
 use zettel_core::year_archive::{self, ArchiveText};
 use zettel_core::{exchange, inbox, validator, Context};
 
+use crate::path_rules::not_an_object;
 use crate::{code, Failure};
 
 pub struct CommandSpec {
@@ -36,7 +37,11 @@ macro_rules! host_commands {
                         #[derive(Deserialize)]
                         #[serde(rename_all = "camelCase")]
                         struct Args { $($arg: $ty),* }
-                        let $a: Args = serde_json::from_value(payload)
+                        // From an object only: serde would also read a list, by position.
+                        let Value::Object(named) = payload else {
+                            return Err(Failure::new(code::INVALID_ARGS, not_an_object(stringify!($name))));
+                        };
+                        let $a: Args = serde_json::from_value(Value::Object(named))
                             .map_err(|e| Failure::new(code::INVALID_ARGS, e.to_string()))?;
                         let result: Result<_, String> = $body;
                         let value = result.map_err(|e| Failure::new(code::FAILED, e))?;

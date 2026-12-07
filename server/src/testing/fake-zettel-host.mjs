@@ -26,7 +26,11 @@
 // ones are tested in src-tauri/core/src/backup/portable_tests.rs and server/src/restore-real-host.test.ts).
 // apply-restore in mode "slow-restore" waits until <data>/state/continue-restore exists; migrate in mode
 // "slow-migrate" waits, for a staged database (in <data>/state/pending_restore), until <data>/state/continue-migrate exists.
-// apply-restore in mode "fail-restore" fails and keeps the staged restore, as zettel-host does when it cannot move the database.
+// apply-restore in mode "fail-restore" fails and keeps the staged restore, as zettel-host does when it cannot move the database;
+// with <data>/state/break-restored-database present it leaves a file the server cannot open as the restored database.
+// serve refuses, as the real one does (path_rules.rs), a path into <data>/state/uploads and a backup written over in
+// <documents>/Backups unless the request is the server's own (caller "server"), and with FAKE_HOST_CALLS=<file> set
+// notes each request there as { command, caller }.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
@@ -209,17 +213,29 @@ const ANSWERS = {
   discard_pending_restore: (ctx) => discardPendingRestore(ctx.data),
 };
 
+/** Every string in a payload, however deep. */
+const textsOf = (value) =>
+  typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
+
 function serve(documents, data) {
   const pending = pendingHostCommands();
   // One answer after the other, in the order of the requests, also when one of them takes a while.
   let answered = Promise.resolve();
   createInterface({ input: process.stdin }).on("line", (line) => {
-    const { id, command, payload } = JSON.parse(line);
+    const { id, command, payload, caller = "device" } = JSON.parse(line);
     if (command === "exit_now") process.exit(3);
+    if (process.env.FAKE_HOST_CALLS) appendFileSync(process.env.FAKE_HOST_CALLS, `${JSON.stringify({ command, caller })}\n`);
     answered = answered.then(async () => {
       let response;
       const refused = pending.find(({ name }) => name === command);
-      if (refused) {
+      const phoneUpload = caller === "server" ? undefined : textsOf(payload).find((text) => text.startsWith(join(data, "state", "uploads")));
+      const backupOverwritten =
+        caller !== "server" && command === "bundle_backup" && payload.targetZip.startsWith(join(documents, "Backups")) && existsSync(payload.targetZip);
+      if (phoneUpload) {
+        response = { id, success: false, error: { code: "PATH_REFUSED", message: `Der Pfad ${phoneUpload} liegt nicht im Datenbestand des Servers.` } };
+      } else if (backupOverwritten) {
+        response = { id, success: false, error: { code: "PATH_REFUSED", message: `Im Backup-Ordner des Servers darf ein Gerät nur neue Backups anlegen: ${payload.targetZip}` } };
+      } else if (refused) {
         if (process.env.FAKE_HOST_READS) appendFileSync(process.env.FAKE_HOST_READS, `${JSON.stringify({ command, payload, refused: "NOT_AVAILABLE" })}\n`);
         response = { id, success: false, error: { code: "NOT_AVAILABLE", message: `${command} ist im Server noch nicht verfügbar (folgt in ${refused.follows}).` } };
       } else if (!(command in ANSWERS)) {
@@ -254,6 +270,7 @@ async function applyRestore(data) {
     if (existsSync(live + suffix)) renameSync(live + suffix, `${live}.bak${suffix}`);
   }
   renameSync(join(dir, "zettel.db"), live);
+  if (existsSync(join(data, "state", "break-restored-database"))) writeFileSync(live, "keine Datenbank");
   discardPendingRestore(data);
   console.log(JSON.stringify({ success: true, applied: true, warnings: [] }));
 }

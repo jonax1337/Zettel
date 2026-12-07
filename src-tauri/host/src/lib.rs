@@ -6,16 +6,19 @@
 //! id the response echoes:
 //!
 //! ```text
-//! → {"id": 1, "command": "list_inbox", "payload": {}}
+//! → {"id": 1, "command": "list_inbox", "payload": {}, "caller": "server"}
 //! ← {"id": 1, "success": true, "result": [...]}
 //! ← {"id": 1, "success": false, "error": {"code": "FAILED", "message": "..."}}
 //! ```
 //!
 //! `command` is the name of the desktop app's Tauri command and `payload` the
 //! object of its arguments as `invoke` takes them (camelCase), so `host.call`
-//! sends the same thing to Tauri and to `zettel-host`.
+//! sends the same thing to Tauri and to `zettel-host`. `caller` is `"device"` (the default) for a
+//! connected device's call and `"server"` for the server's own; every path in `payload` must lie in
+//! the folders that caller may name (`path_rules.rs`), whatever the server checked before.
 
 mod commands;
+mod path_rules;
 
 use std::io::{self, BufRead, Write};
 
@@ -24,6 +27,7 @@ use serde_json::{json, Map, Value};
 use zettel_core::{files, Context};
 
 pub use commands::{CommandSpec, COMMANDS, PENDING};
+pub use path_rules::{Caller, Folders};
 
 /// Error codes of the envelope.
 pub mod code {
@@ -37,6 +41,8 @@ pub mod code {
     pub const INVALID_ARGS: &str = "INVALID_ARGS";
     /// The command ran and failed; `message` is its (German) error text.
     pub const FAILED: &str = "FAILED";
+    /// A path in the payload lies outside the folders the caller may name; the command did not run.
+    pub const PATH_REFUSED: &str = "PATH_REFUSED";
 }
 
 #[derive(Deserialize)]
@@ -46,6 +52,8 @@ struct Request {
     command: String,
     #[serde(default)]
     payload: Value,
+    #[serde(default)]
+    caller: Caller,
 }
 
 /// Failure of one request: an envelope code and a message.
@@ -64,7 +72,8 @@ impl Failure {
     }
 }
 
-/// Runs one command by its Tauri name.
+/// Runs one command by its Tauri name, without the path check of `respond`: the paths are trusted, as
+/// in the desktop app.
 pub fn dispatch(ctx: &Context, command: &str, payload: Value) -> Result<Value, Failure> {
     let payload = match payload {
         Value::Null => Value::Object(Map::new()),
@@ -103,7 +112,10 @@ pub fn respond(ctx: &Context, line: &str) -> Value {
             return failure(id, Failure::new(code::INVALID_JSON, e.to_string()));
         }
     };
-    match dispatch(ctx, &request.command, request.payload) {
+    let answer =
+        path_rules::checked_payload(ctx, request.caller, &request.command, request.payload)
+            .and_then(|payload| dispatch(ctx, &request.command, payload));
+    match answer {
         Ok(result) => json!({ "id": request.id, "success": true, "result": result }),
         Err(f) => failure(request.id, f),
     }
@@ -119,6 +131,8 @@ fn failure(id: Value, f: Failure) -> Value {
 /// and when it ends, as the desktop app does: nothing of them stays on the server. The same goes
 /// for the exports a connected app has not fetched.
 pub fn serve(ctx: &Context, input: impl BufRead, output: impl Write) -> io::Result<()> {
+    // A layout whose folders overlap would refuse every path; it is refused once, before anything runs.
+    Folders::of(ctx).map_err(io::Error::other)?;
     clear_cache_files(ctx);
     let served = answer_lines(ctx, input, output);
     clear_cache_files(ctx);

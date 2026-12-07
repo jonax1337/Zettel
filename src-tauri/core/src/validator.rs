@@ -36,7 +36,8 @@ const REPORT_SUFFIX: &str = "-report.xml";
 const SEVERITY_ERROR: &str = "error";
 const SEVERITY_WARNING: &str = "warning";
 const SEVERITY_INFO: &str = "info";
-const WORK_ROOT_DIR: &str = "zettel-validator";
+/// The folder in the cache where a validation works; `zettel-host` keeps devices out of it.
+pub const WORK_ROOT_DIR: &str = "zettel-validator";
 const RUN_DIR_PREFIX: &str = "run-";
 /// A crashed run's dir stays this long before the next run removes it.
 const STALE_RUN_AGE: Duration = Duration::from_secs(60 * 60);

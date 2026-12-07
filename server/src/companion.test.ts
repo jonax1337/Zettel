@@ -151,6 +151,13 @@ describe("companion mode", () => {
     await expect(start()).rejects.toThrow(`Begleitbetrieb: Den Ordner ${join(root, "fehlt")} gibt es nicht.`);
   });
 
+  it("does not start where the app's documents would hold its state, and creates nothing there", async () => {
+    dataDir = desktop.documents;
+
+    await expect(start()).rejects.toThrow(`Die Ordner des Servers überschneiden sich: ${join(dataDir, "state")} liegt in ${desktop.documents}.`);
+    expect(readdirSync(desktop.documents)).toEqual([]);
+  });
+
   it("stops answering with data once the desktop app migrated the file under it", async () => {
     server = await start();
     const { token } = await client.pairDevice("phone");
