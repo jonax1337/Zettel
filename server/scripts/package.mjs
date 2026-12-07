@@ -5,17 +5,19 @@
 // it looks for them, the frozen Python sidecar (`sidecar/dist/zettel-sidecar`, built by
 // sidecar/build.py) as `sidecar/`, the KoSIT validator (`tools/kosit-validator`,
 // tools/download-validator.sh) as `kosit-validator/` and the jlink JRE that runs it (`tools/jre`,
-// tools/build-jre.sh) as `jre/`. Runs with the Node that is shipped (server/.node-version); the
+// tools/build-jre.sh) as `jre/`, and `LICENSE.node` (the licence of the Node the executable is a copy of: the file of the Node
+// installation, else the one of the node repository at that version with a pinned checksum). Runs with the Node that is shipped (server/.node-version); the
 // executable is a copy of it.
 //   Windows  zettel-server-<version>-windows-x86_64.zip
 //   macOS    zettel-server-<version>-macos-arm64.tar.gz
 //   Linux    zettel-server-<version>-linux-x86_64.tar.gz
 // `--installer <dir>` (Windows) makes only what the installer of the desktop app puts under `server/` (plan 6.6):
-// `zettel-server.exe` as a Windows application without a console window, and `zettel-host.exe`. Sidecar, validator
+// `zettel-server.exe` as a Windows application without a console window, `zettel-host.exe` and `LICENSE.node`. Sidecar, validator
 // and JRE are the installer's own resources then, which the server is given with `--resources`.
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { writeNodeLicense } from "./node-license.ts";
 import { buildServerExecutable, requireShippedNode, run } from "./server-executable.mjs";
 
 const here = import.meta.dirname;
@@ -28,6 +30,8 @@ const USAGE =
   "        node server/scripts/package.mjs --zettel-host <Pfad> --installer <Verzeichnis>   (nur Windows)";
 if (!values["zettel-host"]) throw new Error(USAGE);
 requireShippedNode();
+/** The licence of the Node the executable is a copy of travels with it as `LICENSE.node`, in the archive and in the installer. */
+const writeLicenseOfNode = (folder) => writeNodeLicense(folder, process.version.slice(1));
 
 /** The two executables of the `server/` folder of the Windows installer, and nothing else. */
 async function packageForInstaller(folder) {
@@ -36,6 +40,7 @@ async function packageForInstaller(folder) {
   const host = join(folder, "zettel-host.exe");
   await buildServerExecutable({ work: join(folder, "work"), target: server, windowed: true });
   copyFileSync(resolve(values["zettel-host"]), host);
+  await writeLicenseOfNode(folder);
   console.log(JSON.stringify({ executable: server, host }));
 }
 
@@ -86,6 +91,7 @@ for (const [folder, name] of [[sidecarFolder, "sidecar"], [validatorFolder, "kos
 // The EN 16931 Schematron inside the validator configuration is EUPL-1.2 licensed; its text travels with it.
 copyFileSync(resolve(serverDir, "..", "tools", "licenses", EUPL_TEXT), join(stage, "kosit-validator", EUPL_TEXT));
 copyFileSync(join(here, "LIESMICH.txt"), join(stage, "LIESMICH.txt"));
+await writeLicenseOfNode(stage);
 copyFileSync(resolve(serverDir, "..", "LICENSE"), join(stage, "LICENSE"));
 copyFileSync(resolve(serverDir, "..", "THIRD_PARTY_LICENSES.md"), join(stage, "THIRD_PARTY_LICENSES.md"));
 

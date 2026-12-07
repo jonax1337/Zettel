@@ -66,6 +66,8 @@ const licences = resources === undefined ? ["LICENSE", "THIRD_PARTY_LICENSES.md"
 for (const licence of licences) {
   if (!existsSync(join(resources ?? dirname(executable), licence))) fail(`${licence} fehlt im ${resources === undefined ? "Archiv" : "Ressourcenordner"}.`);
 }
+// The executable is a copy of Node: its licence sits next to it, in the archive and in the installer's `server/`.
+if (!existsSync(join(dirname(executable), "LICENSE.node"))) fail("LICENSE.node fehlt neben dem Server.");
 const pdfPath = join(data, "documents", "Rechnungen", "RE-SMOKE.pdf");
 const emptyPath = join(data, "..", "leer");
 mkdirSync(emptyPath);
