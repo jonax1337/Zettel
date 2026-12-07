@@ -102,7 +102,7 @@ async function request(method, path, headers, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error?.message ?? "Fehler " + res.status), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error?.message ?? "Fehler " + res.status), { status: res.status, code: data.error?.code });
   return data;
 }
 
@@ -111,6 +111,14 @@ const api = (method, path, body) => request(method, path, session ? { "x-zettel-
 function say(text, ok) {
   status.textContent = text;
   status.className = ok ? "ok" : "";
+}
+
+const USED_LINK =
+  "Dieser Link wurde schon verwendet. Hast du ihn nicht selbst geöffnet, war es jemand anderes: Starte den Server neu (das gibt einen neuen Link) und prüfe die gekoppelten Geräte mit „zettel-server devices“.";
+
+function forgetSession() {
+  session = null;
+  sessionStorage.removeItem(SESSION_STORE);
 }
 
 function showClosed() {
@@ -125,19 +133,18 @@ async function run(task) {
     await task();
   } catch (e) {
     if (e.status === 404) showClosed();
-    else say(e.message);
+    else if (e.code === "SETUP_LINK_USED" || e.code === "SETUP_SESSION_INVALID") {
+      // Never carry on with an older session after the link was used: a takeover has to show.
+      forgetSession();
+      say(USED_LINK);
+    } else say(e.message);
   }
 }
 
 async function enter() {
   if (token) {
-    try {
-      session = (await request("POST", "/api/setup/session", { "x-zettel-setup": token }, {})).sessionKey;
-      sessionStorage.setItem(SESSION_STORE, session);
-    } catch (e) {
-      // Reloaded in the same tab with the link in the history: the session of this tab is still good.
-      if (e.status !== 409 || !session) throw e;
-    }
+    session = (await request("POST", "/api/setup/session", { "x-zettel-setup": token }, {})).sessionKey;
+    sessionStorage.setItem(SESSION_STORE, session);
   }
   if (!session) throw new Error("Den Link aus dem Protokoll des Servers öffnen: die Zeile „Einrichtung im Browser“.");
 }
