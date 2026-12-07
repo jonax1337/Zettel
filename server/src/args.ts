@@ -20,6 +20,7 @@ export const USAGE = [
   "  zettel-server backups --data <Verzeichnis>",
   "  zettel-server backup --data <Verzeichnis>",
   "  zettel-server restore --data <Verzeichnis> --file <Backup aus dem Backup-Ordner | Pfad>   (Passwort: Umgebungsvariable ZETTEL_BACKUP_PASSWORD)",
+  "  zettel-server stop --data <Verzeichnis> | --setup-file <server-setup.json>",
 ].join("\n");
 
 export type ServeArgs = {
@@ -40,6 +41,8 @@ export type AdminArgs = { command: "admin"; dataDir: string };
 export type BackupsArgs = { command: "backups"; dataDir: string };
 export type BackupArgs = { command: "backup"; dataDir: string };
 export type RestoreArgs = { command: "restore"; dataDir: string; file: string };
+/** The running server to end: by its data directory, or by the `server-setup.json` the Windows assistant wrote. */
+export type StopArgs = { command: "stop"; target: { dataDir: string } | { setupFile: string } };
 export type DevicesArgs = { command: "devices"; dataDir: string; lock: { id: string; locked: boolean } | undefined };
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -49,8 +52,15 @@ function parsePort(value: string | undefined, fallback: number): number {
   return port;
 }
 
+function stopArgs(dataDir: string | undefined, setupFile: string | undefined): StopArgs {
+  if (dataDir !== undefined && setupFile !== undefined) throw new Error("--data und --setup-file schließen sich aus.");
+  if (dataDir !== undefined) return { command: "stop", target: { dataDir } };
+  if (setupFile !== undefined) return { command: "stop", target: { setupFile } };
+  throw new Error("stop braucht --data <Verzeichnis> oder --setup-file <server-setup.json>.");
+}
+
 /** One of the commands with its options; behind a proxy the address is fixed to 127.0.0.1. */
-export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs | DevicesArgs | BackupsArgs | BackupArgs | RestoreArgs {
+export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs | DevicesArgs | BackupsArgs | BackupArgs | RestoreArgs | StopArgs {
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -68,11 +78,14 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminArgs |
       lock: { type: "string" },
       unlock: { type: "string" },
       file: { type: "string" },
+      "setup-file": { type: "string" },
       "no-auto-backup": { type: "boolean" },
     },
   });
   const [command] = positionals;
-  if (positionals.length !== 1 || !values.data) throw new Error(USAGE);
+  if (positionals.length !== 1) throw new Error(USAGE);
+  if (command === "stop") return stopArgs(values.data, values["setup-file"]);
+  if (!values.data) throw new Error(USAGE);
   if (command === "pair") {
     const role = values.role ?? "phone";
     if (!isRole(role)) throw new Error(`Unbekannte Rolle: ${role} (phone oder desktop)`);

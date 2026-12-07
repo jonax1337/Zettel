@@ -1,6 +1,6 @@
 /**
  * The commands that ask the server running on a data directory, over its admin listener on 127.0.0.1
- * with the key from `state/admin.json`: `pair` and `devices`. They work wherever the server's
+ * with the key from `state/admin.json`: `pair`, `devices`, `backups`, `restore` and `stop`. They work wherever the server's
  * own machine is, also through `docker exec` into its container, whose admin page the host cannot reach.
  */
 import { request } from "node:http";
@@ -67,6 +67,11 @@ export async function listDevices(stateDir: string): Promise<DeviceInfo[]> {
 export async function changeDeviceLock(stateDir: string, id: string, locked: boolean): Promise<DeviceInfo> {
   const path = `/api/devices/${encodeURIComponent(id)}/${locked ? "lock" : "unlock"}`;
   return (await adminRequest<{ device: DeviceInfo }>(stateDir, "POST", path, {})).device;
+}
+
+/** Asks the server to end like it does on SIGTERM; it answers before it does. */
+export async function requestStop(stateDir: string): Promise<void> {
+  await adminRequest<{ stopping: true }>(stateDir, "POST", "/api/stop", {});
 }
 
 export async function listBackups(stateDir: string): Promise<BackupInfo[]> {

@@ -7,8 +7,9 @@ import { renderSVG } from "uqr";
 import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE } from "./admin-page";
 import type { BackupService } from "./backups";
 import { isRole } from "./devices";
-import { issueCode, readJson, replyForError, requestPath, send, setDeviceLocked, type ApiContext } from "./http";
+import { finishSetup, issueCode, readJson, replyForError, requestPath, send, setDeviceLocked, type ApiContext } from "./http";
 import { error, type Reply } from "./reply";
+import { describeSetup, parseSetupChange } from "./setup";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
 export const ADMIN_ADDRESS = "127.0.0.1";
@@ -62,9 +63,35 @@ async function backupCall(backups: BackupService | null, req: IncomingMessage, m
   return null;
 }
 
+/** Name, address and state of the setup (plan 6.1); the admin may change the address also after the setup is done. */
+async function setupCall(ctx: ApiContext, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
+  const described = (): Reply => ({ status: 200, body: describeSetup(ctx.setup, ctx.devices.list().length) });
+  if (path === "/api/setup" && method === "GET") return described();
+  if (path === "/api/setup" && method === "PUT") {
+    ctx.setup.update(parseSetupChange(await readJson(req)));
+    ctx.log("Name oder Adresse des Servers geändert.");
+    return described();
+  }
+  if (path === "/api/setup/done" && method === "POST") {
+    await readJson(req);
+    finishSetup(ctx, "über die Verwaltung");
+    return described();
+  }
+  return null;
+}
+
 async function adminCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply> {
   const backupReply = await backupCall(backups, req, method, path);
   if (backupReply) return backupReply;
+  const setupReply = await setupCall(ctx, req, method, path);
+  if (setupReply) return setupReply;
+  if (method === "POST" && path === "/api/stop") {
+    await readJson(req);
+    ctx.log("Beenden über die Verwaltung angefordert.");
+    // Not before the reply is out: closing the admin listener waits for this connection.
+    setImmediate(ctx.stop);
+    return { status: 200, body: { stopping: true } };
+  }
   if (method === "GET" && path === "/api/devices") return { status: 200, body: { devices: ctx.devices.list() } };
   const lock = /^\/api\/devices\/([\w-]+)\/(lock|unlock)$/.exec(path);
   if (method === "POST" && lock) {
@@ -84,7 +111,8 @@ export type RunningAdmin = { port: number; close(): Promise<void> };
 
 /**
  * The admin page and its API on `127.0.0.1`: devices, locking and pairing codes, the same as
- * `zettel-server pair`, and the backups of the data set (`zettel-server backups`, `backup`, `restore`). Loopback alone is no login (another local user, a web page doing DNS
+ * `zettel-server pair`, the backups of the data set (`zettel-server backups`, `backup`, `restore`), the setup
+ * (name, address, done) and stopping the server (`zettel-server stop`). Loopback alone is no login (another local user, a web page doing DNS
  * rebinding): the Host header must name this listener and the API wants the key from
  * `state/admin.json`, new on every start, in its own header.
  */

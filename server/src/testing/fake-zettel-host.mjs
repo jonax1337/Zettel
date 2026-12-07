@@ -31,6 +31,7 @@
 // serve refuses, as the real one does (path_rules.rs), a path into <data>/state/uploads and a backup written over in
 // <documents>/Backups unless the request is the server's own (caller "server"), and with FAKE_HOST_CALLS=<file> set
 // notes each request there as { command, caller }.
+// serve with FAKE_HOST_PID=<file> set writes its process id there, for the test that the server's end takes it along.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
@@ -218,6 +219,7 @@ const textsOf = (value) =>
   typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
 
 function serve(documents, data) {
+  if (process.env.FAKE_HOST_PID) writeFileSync(process.env.FAKE_HOST_PID, String(process.pid));
   const pending = pendingHostCommands();
   // One answer after the other, in the order of the requests, also when one of them takes a while.
   let answered = Promise.resolve();
