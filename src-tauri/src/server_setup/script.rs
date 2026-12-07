@@ -34,7 +34,9 @@ const READ: &str = include_str!("read.ps1");
 #[cfg(any(windows, test))]
 pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-EncodedCommand"];
 
-pub const NOT_BUNDLED: &str = "Dieser Zettel-Installer enthält den Server nicht.";
+/// Shown when `server/zettel-server.exe` is not beside the app: the MSI and a build made by hand (`pnpm tauri:build`
+/// without the overlay of plan 6.6) do not have it.
+pub const NOT_BUNDLED: &str = "Dieser Zettel enthält den Server nicht. Der Server kommt nur mit dem Installer „…-setup.exe“ mit, nicht mit der MSI-Datei.";
 /// The longest path of the server the setup takes, in UTF-16 units (`MAX_PATH`): the task and the rule
 /// name the program by it, and Windows does not take a longer one there.
 const MAX_EXECUTABLE_PATH_UNITS: usize = 260;
