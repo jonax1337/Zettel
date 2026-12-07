@@ -36,9 +36,10 @@ impl MadeFolders {
     /// Makes the data folder and each folder missing on the way to it, the outermost first, each with the
     /// rights of a data folder from the first moment (the user, the system and the administrators, nothing
     /// from the folder above: below the root of a drive that would be "Modify" for every authenticated user).
-    /// A data folder that was there before gets the rights instead, and so does what is in it. A refusal
-    /// takes back what was made so far.
+    /// A data folder that was there before gets the rights instead, and so does what is in it. A folder
+    /// above that others may rename or delete refuses it first. A refusal takes back what was made so far.
     fn create(system: &dyn System, user: &Sid, path: &Path) -> Result<Self, String> {
+        system.check_parents(path, user)?;
         let mut missing: Vec<PathBuf> = path
             .ancestors()
             .take_while(|ancestor| !ancestor.exists())
@@ -206,6 +207,7 @@ pub fn install(
             && folder.eq_ignore_ascii_case(&data.path().to_string_lossy());
         if this_setup && setup_file_if_readable(&place.app_data_dir).is_none() {
             // The folder may be one an older version of the setup left open.
+            place.system.check_parents(data.path(), &user)?;
             place.system.restrict_folder(data.path(), &user)?;
             return finish(place, &user, facts, &folder, finished_port);
         }
@@ -711,6 +713,32 @@ mod tests {
         }
         assert!(!parent.exists());
         assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), None);
+    }
+
+    #[test]
+    fn a_folder_below_one_that_others_may_replace_is_refused_before_anything_is_made() {
+        let dir = TempDir::new("flow-parents");
+        let parent = dir.path().join("neu");
+        let made = parent.join("Zettel Server");
+        let there = dir.path().join("Vorhanden");
+        fs::create_dir(&there).unwrap();
+        let mut place = bundled_place(&dir, None, None);
+        let exe = place.server_executable.to_string_lossy().into_owned();
+        let mut system = Fake::with_facts(facts(Some((&exe, USER)), Some(&exe)));
+        system.parents_error = Some("ein anderes Konto darf den Ordner ersetzen".to_owned());
+        let (restricted, created) = (system.restricted.clone(), system.created.clone());
+        place.system = Box::new(system);
+
+        for folder in [&made, &there] {
+            let error =
+                install(&place, &folder.to_string_lossy(), 8420, &must_not_run).unwrap_err();
+
+            assert_eq!(error, "ein anderes Konto darf den Ordner ersetzen");
+        }
+
+        assert!(created.lock().unwrap().is_empty());
+        assert!(restricted.lock().unwrap().is_empty());
+        assert!(!parent.exists());
     }
 
     #[test]

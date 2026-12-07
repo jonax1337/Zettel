@@ -10,10 +10,12 @@
 //! sharing deletion, so that what was checked is what is changed. A refused folder is refused before the
 //! first change: [restrict_folder] reads the whole tree first.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::mem::size_of;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 
@@ -34,12 +36,16 @@ use windows::Win32::Security::{
     SECURITY_ATTRIBUTES, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateDirectoryW, CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE,
-    FILE_APPEND_DATA, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
-    OPEN_EXISTING, READ_CONTROL, WRITE_DAC, WRITE_OWNER,
+    CreateDirectoryW, CreateFileW, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+    GetVolumeInformationByHandleW, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_APPEND_DATA,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
+    WRITE_OWNER,
 };
+
+use zettel_core::paths::simplify;
 
 use super::windows::{current_user_sid, wide};
 use super::Untrusted;
@@ -49,6 +55,14 @@ const SYSTEM_SID: &str = "S-1-5-18";
 const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
 /// A DACL without an entry of its own: what a file has when everything it may do comes from its folder.
 const INHERITED_ONLY: &str = "D:";
+/// "Creator owner": an entry for it applies to nobody on the folder that holds it, only to what is made below.
+const CREATOR_OWNER_SID: &str = "S-1-3-0";
+/// `FILE_PERSISTENT_ACLS`: the volume stores access rights (NTFS does, FAT and exFAT do not).
+const PERSISTENT_ACLS: u32 = 0x8;
+/// What lets somebody rename or delete a folder: the right to delete it, or everything.
+const DELETING: u32 = DELETE.0 | GENERIC_ALL.0;
+/// What lets somebody rename or delete a folder from the folder above it.
+const DELETING_CHILDREN: u32 = FILE_DELETE_CHILD.0 | GENERIC_ALL.0;
 /// What is needed to read the rights of an object and to replace its DACL.
 const RIGHTS_ACCESS: u32 = READ_CONTROL.0 | WRITE_DAC.0 | FILE_READ_ATTRIBUTES.0;
 /// What lets somebody change a file or what it says about itself: writing, deleting, and the rights to
@@ -123,10 +137,26 @@ impl Dacl {
 }
 
 /// A file or folder opened without following a link and shared for reading and writing but not for
-/// deletion or renaming: while it is held it cannot be replaced by something else. Closed on drop.
+/// deletion or renaming: while it is held it cannot be replaced by something else (see [Opened::hold]).
+/// Closed on drop.
 struct Opened(HANDLE);
 
 impl Opened {
+    /// Opens `path` for its rights and, where the system allows it, for reading its data (or listing it): a
+    /// handle with a right to the data counts for the sharing rules, so what is held cannot be moved,
+    /// renamed or deleted by anybody else. An object that does not allow the second right is held without it
+    /// (the rights are still changed through this handle, which is what keeps them off other objects).
+    fn hold(path: &Path) -> windows::core::Result<Self> {
+        Self::open(path, RIGHTS_ACCESS | FILE_LIST_DIRECTORY.0)
+            .or_else(|_| Self::open(path, RIGHTS_ACCESS))
+    }
+
+    /// [Opened::hold] for an object whose rights are not changed, only whose place is kept.
+    fn keep(path: &Path) -> windows::core::Result<Self> {
+        Self::open(path, FILE_READ_ATTRIBUTES.0 | FILE_LIST_DIRECTORY.0)
+            .or_else(|_| Self::open(path, FILE_READ_ATTRIBUTES.0))
+    }
+
     fn open(path: &Path, access: u32) -> windows::core::Result<Self> {
         let name = wide(path.as_os_str());
         let handle = unsafe {
@@ -143,12 +173,47 @@ impl Opened {
         Ok(Self(handle))
     }
 
-    /// The attributes of the object the handle names (a link is the link itself here).
-    fn attributes(&self) -> windows::core::Result<u32> {
+    /// Attributes and number of links of the object the handle names (a link is the link itself here).
+    fn information(&self) -> windows::core::Result<BY_HANDLE_FILE_INFORMATION> {
         let mut information = BY_HANDLE_FILE_INFORMATION::default();
         unsafe { GetFileInformationByHandle(self.0, &mut information) }?;
-        Ok(information.dwFileAttributes)
+        Ok(information)
     }
+
+    /// The place the handle really names, as the system reports it (long names, no `\\?\` prefix).
+    fn final_path(&self) -> Result<PathBuf, String> {
+        let mut buffer = vec![0u16; 1024];
+        loop {
+            let length =
+                unsafe { GetFinalPathNameByHandleW(self.0, &mut buffer, FILE_NAME_NORMALIZED) }
+                    as usize;
+            if length == 0 {
+                return Err(format!(
+                    "Der Ort einer Datei ist nicht lesbar: {}",
+                    windows::core::Error::from_thread()
+                ));
+            }
+            if length < buffer.len() {
+                buffer.truncate(length);
+                return Ok(simplify(PathBuf::from(std::ffi::OsString::from_wide(
+                    &buffer,
+                ))));
+            }
+            buffer.resize(length + 1, 0);
+        }
+    }
+
+    /// Whether the volume of the object stores access rights.
+    fn volume_flags(&self) -> windows::core::Result<u32> {
+        let mut flags = 0u32;
+        unsafe { GetVolumeInformationByHandleW(self.0, None, None, None, Some(&mut flags), None) }?;
+        Ok(flags)
+    }
+}
+
+/// Whether two places are the same one: Windows names differ in case only.
+fn same_place(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
 impl Drop for Opened {
@@ -311,16 +376,44 @@ fn linked(path: &Path) -> String {
     )
 }
 
-/// The object at `path`, opened for its rights, when it is no link and the user, the system or the
-/// administrators own it; with what it is (a folder or not) and its rights. Everything is read from the
-/// one handle that the caller changes the rights through.
-fn inspect(path: &Path, user: &Sid) -> Result<(Opened, bool, Rights), String> {
-    let opened = Opened::open(path, RIGHTS_ACCESS).map_err(|e| not_yours(path, &e.to_string()))?;
-    let attributes = opened
-        .attributes()
+/// An object that was looked at and is still held: its handle stays open (without sharing deletion or
+/// renaming, so nothing can replace it or a folder above it) until the end of the change, and the change
+/// is made through exactly this handle. `path` is where the system says the handle is.
+struct Held {
+    opened: Opened,
+    path: PathBuf,
+    is_folder: bool,
+    rights: Rights,
+}
+
+fn moved(wanted: &Path, found: &Path) -> String {
+    format!(
+        "{} liegt nicht an der Stelle, an der es gelesen wurde (es liegt in {}). Es wurde während der Einrichtung ersetzt oder verschoben. Zettel ändert nichts daran.",
+        wanted.display(),
+        found.display()
+    )
+}
+
+fn hard_linked(path: &Path) -> String {
+    format!(
+        "{} ist eine Datei mit mehr als einem Namen (Hardlink): Rechte, die Zettel setzt, gälten auch dort, wo der andere Name liegt. Bitte entferne den zweiten Namen oder wähle einen anderen Ordner.",
+        path.display()
+    )
+}
+
+/// The object at `path`, opened for its rights, when it is no link, no file with a second name, and the
+/// user, the system or the administrators own it; with its rights. Everything is read from the one handle
+/// that the caller changes the rights through.
+fn inspect(path: &Path, user: &Sid) -> Result<Held, String> {
+    let opened = Opened::hold(path).map_err(|e| not_yours(path, &e.to_string()))?;
+    let information = opened
+        .information()
         .map_err(|e| not_yours(path, &e.to_string()))?;
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+    if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
         return Err(linked(path));
+    }
+    if information.nNumberOfLinks > 1 {
+        return Err(hard_linked(path));
     }
     let rights = Rights::read(opened.0).map_err(|why| not_yours(path, &why))?;
     if !is_trusted(&rights.owner, user) {
@@ -329,23 +422,37 @@ fn inspect(path: &Path, user: &Sid) -> Result<(Opened, bool, Rights), String> {
             &format!("{} gehört dem Benutzer {}", path.display(), rights.owner),
         ));
     }
-    Ok((opened, attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0, rights))
+    let found = opened.final_path().map_err(|why| not_yours(path, &why))?;
+    Ok(Held {
+        opened,
+        path: found,
+        is_folder: information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
+        rights,
+    })
 }
 
-/// Replaces the DACL of `path` (a folder or a file) by the one `sddl` describes, on the handle that
-/// checked it. `protection` is `PROTECTED_DACL_SECURITY_INFORMATION` to cut what the folder above grants
-/// or `UNPROTECTED_DACL_SECURITY_INFORMATION` to take it in again.
-fn set_rights(
-    path: &Path,
+/// [inspect], and the object must be where `expected` says: what was read in a folder is in that folder.
+fn inspect_at(expected: &Path, user: &Sid) -> Result<Held, String> {
+    let held = inspect(expected, user)?;
+    if same_place(&held.path, expected) {
+        Ok(held)
+    } else {
+        Err(moved(expected, &held.path))
+    }
+}
+
+/// Replaces the DACL of a held object by the one `sddl` describes. `protection` is
+/// `PROTECTED_DACL_SECURITY_INFORMATION` to cut what the folder above grants or
+/// `UNPROTECTED_DACL_SECURITY_INFORMATION` to take it in again.
+fn set_dacl(
+    held: &Held,
     sddl: &str,
     protection: OBJECT_SECURITY_INFORMATION,
-    user: &Sid,
 ) -> Result<(), String> {
-    let dacl = Dacl::of(sddl).map_err(|e| not_yours(path, &e.to_string()))?;
-    let (opened, _, _) = inspect(path, user)?;
+    let dacl = Dacl::of(sddl).map_err(|e| not_yours(&held.path, &e.to_string()))?;
     unsafe {
         SetSecurityInfo(
-            opened.0,
+            held.opened.0,
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION | protection,
             None,
@@ -355,7 +462,18 @@ fn set_rights(
         )
     }
     .ok()
-    .map_err(|e| not_yours(path, &e.to_string()))
+    .map_err(|e| not_yours(&held.path, &e.to_string()))
+}
+
+/// [set_dacl] on what is at `path`, for the tests that need an object with certain rights.
+#[cfg(test)]
+fn set_rights(
+    path: &Path,
+    sddl: &str,
+    protection: OBJECT_SECURITY_INFORMATION,
+    user: &Sid,
+) -> Result<(), String> {
+    set_dacl(&inspect(path, user)?, sddl, protection)
 }
 
 /// What has to be reset by hand: the folders and files whose own rights give something to others and that
@@ -373,64 +491,178 @@ fn needs_reset(rights: &Rights, user: &Sid) -> bool {
     }
 }
 
-/// Looks at everything in `folder` without changing anything: a link or an object of another owner or
-/// one whose rights the user may not change refuses the folder. Returns what needs a reset, parents first.
-fn audit(folder: &Path, user: &Sid, reset: &mut Vec<PathBuf>) -> Result<(), String> {
+/// Looks at everything in `dir` without changing anything and holds every folder in it and every file that
+/// needs a reset: a link, a file with a second name, an object of another owner, one whose rights the user
+/// may not change, or one that is not where its folder says refuses the folder.
+fn audit(dir: &Held, user: &Sid, held: &mut Vec<Held>) -> Result<(), String> {
     let unreadable = |e: io::Error| {
         format!(
             "Der Ordner {} lässt sich nicht lesen: {e}",
-            folder.display()
+            dir.path.display()
         )
     };
-    for entry in fs::read_dir(folder).map_err(unreadable)? {
-        let path = entry.map_err(unreadable)?.path();
-        let (opened, is_folder, rights) = inspect(&path, user)?;
-        drop(opened);
-        if needs_reset(&rights, user) {
-            reset.push(path.clone());
+    for entry in fs::read_dir(&dir.path).map_err(unreadable)? {
+        let item = inspect_at(&dir.path.join(entry.map_err(unreadable)?.file_name()), user)?;
+        if item.is_folder {
+            audit(&item, user, held)?;
         }
-        if is_folder {
-            audit(&path, user, reset)?;
+        if item.is_folder || needs_reset(&item.rights, user) {
+            held.push(item);
         }
     }
     Ok(())
 }
 
+/// Holds every folder between the root of the drive and `folder` (not the root itself, a volume may be
+/// mounted there): none is a link, and each lies in the one above it, so the path that is opened next leads
+/// where it says. Returns the handles and the place of the last one.
+fn hold_ancestors(folder: &Path) -> Result<(Vec<Opened>, Option<PathBuf>), String> {
+    let mut chain: Vec<&Path> = folder
+        .ancestors()
+        .skip(1)
+        .filter(|ancestor| ancestor.parent().is_some())
+        .collect();
+    chain.reverse();
+    let mut held = Vec::new();
+    let mut above: Option<PathBuf> = None;
+    for ancestor in chain {
+        let opened = Opened::keep(ancestor).map_err(|e| not_yours(ancestor, &e.to_string()))?;
+        let attributes = opened
+            .information()
+            .map_err(|e| not_yours(ancestor, &e.to_string()))?
+            .dwFileAttributes;
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(linked(ancestor));
+        }
+        let found = opened
+            .final_path()
+            .map_err(|why| not_yours(ancestor, &why))?;
+        require_inside(ancestor, &found, above.as_deref())?;
+        above = Some(found);
+        held.push(opened);
+    }
+    Ok((held, above))
+}
+
+/// Whether `found` lies directly in `above` (when there is a folder above): else a link in the path
+/// leads somewhere else than the path says.
+fn require_inside(wanted: &Path, found: &Path, above: Option<&Path>) -> Result<(), String> {
+    match (above, found.parent()) {
+        (Some(above), Some(parent)) if !same_place(above, parent) => Err(moved(wanted, found)),
+        _ => Ok(()),
+    }
+}
+
+fn no_acls(path: &Path) -> String {
+    format!(
+        "Der Datenträger von {} speichert keine Zugriffsrechte (etwa FAT oder exFAT): Dort lässt sich der Datenordner nicht schützen. Bitte wähle einen Ordner auf einer NTFS-Platte.",
+        path.display()
+    )
+}
+
+fn require_persistent_acls(flags: u32, path: &Path) -> Result<(), String> {
+    if flags & PERSISTENT_ACLS == 0 {
+        Err(no_acls(path))
+    } else {
+        Ok(())
+    }
+}
+
 /// Gives `folder` the rights of a data folder (protected, the user, the system and the administrators)
 /// and takes every other grant out of what is in it. The folder, and everything in it, is looked at first
-/// and a refusal leaves all as it was: a link inside, an owner other than the three, or rights the user
-/// may not change. Everything the folder holds then inherits from it; only what has a grant of its own
-/// for others is reset by hand. A link is never followed. The folder is taken as it is named: the folder
-/// check refuses a link in its path.
+/// and a refusal leaves all as it was: a link or a hard link inside, an owner other than the three, rights
+/// the user may not change. The folders and what needs a reset stay open from that look to the end and the
+/// rights are set through exactly those handles, so nothing that is swapped in between is reached. After
+/// the change the folder is looked at once more: what appeared meanwhile refuses it, and the rights stay as
+/// they are then. Everything the folder holds inherits from it; only what has a grant of its own for others
+/// is reset by hand. A link is never followed.
 pub fn restrict_folder(folder: &Path, user: &Sid) -> Result<(), String> {
-    let (opened, is_folder, _) = inspect(folder, user)?;
-    drop(opened);
-    if !is_folder {
+    restrict_with(folder, user, &|| {}, &|| {})
+}
+
+/// [restrict_folder], with `after_look` run after the first look and before the first change, and
+/// `after_change` after the rights of the folder are set (for the tests: what somebody could do then).
+fn restrict_with(
+    folder: &Path,
+    user: &Sid,
+    after_look: &dyn Fn(),
+    after_change: &dyn Fn(),
+) -> Result<(), String> {
+    let (_ancestors, above) = hold_ancestors(folder)?;
+    let root = inspect(folder, user)?;
+    if !root.is_folder {
         return Err(not_yours(folder, "es ist kein Ordner"));
     }
-    let mut reset = Vec::new();
-    audit(folder, user, &mut reset)?;
-    set_rights(
+    require_inside(folder, &root.path, above.as_deref())?;
+    require_persistent_acls(
+        root.opened
+            .volume_flags()
+            .map_err(|e| not_yours(folder, &e.to_string()))?,
         folder,
+    )?;
+    let mut held = Vec::new();
+    audit(&root, user, &mut held)?;
+    after_look();
+    set_dacl(
+        &root,
         &data_folder_rights(user),
         PROTECTED_DACL_SECURITY_INFORMATION,
-        user,
     )?;
-    reset.iter().try_for_each(|path| {
-        set_rights(
-            path,
-            INHERITED_ONLY,
-            UNPROTECTED_DACL_SECURITY_INFORMATION,
-            user,
-        )
-    })
+    reset(&held, user)?;
+    after_change();
+    // What an account with access to the folder made while it was being looked at is found now.
+    let mut meanwhile = Vec::new();
+    audit(&root, user, &mut meanwhile).map_err(|why| {
+        format!("{why} Der Ordner hat sich während der Einrichtung geändert: Seine Rechte sind schon beschränkt, Zettel richtet ihn aber nicht ein.")
+    })?;
+    reset(&meanwhile, user)
+}
+
+/// Takes the own rights away from what has some for others, so that it inherits from its folder again.
+fn reset(held: &[Held], user: &Sid) -> Result<(), String> {
+    held.iter()
+        .filter(|item| needs_reset(&item.rights, user))
+        .try_for_each(|item| set_dacl(item, INHERITED_ONLY, UNPROTECTED_DACL_SECURITY_INFORMATION))
+}
+
+/// Whether the rights are those of a data folder and nothing else: protected, nothing inherited, the user,
+/// the system and the administrators.
+fn is_closed_to_others(rights: &Rights, user: &Sid) -> bool {
+    let wanted = BTreeSet::from([user.as_str(), SYSTEM_SID, ADMINISTRATORS_SID]);
+    rights.protected
+        && rights.entries.iter().all(|entry| !entry.inherited)
+        && rights
+            .entries
+            .iter()
+            .map(|entry| entry.sid.as_str())
+            .collect::<BTreeSet<_>>()
+            == wanted
 }
 
 /// Makes the folder `folder` below one that exists, with the rights of a data folder from the first moment:
 /// the system makes it with them, so there is no time in which it inherits what the folder above grants.
-/// A folder that is already there is refused (somebody else may have made it, with rights of its own);
-/// what was made is checked on its handle (no link, an owner of the three).
+/// The folder above is held while it is made, and the volume must store rights. A folder that is already
+/// there is refused (somebody else may have made it, with rights of its own). What was made is checked on its
+/// handle: it lies in the folder that was held, is no link, an owner of the three has it, and it has exactly
+/// the rights of a data folder; else it is removed again.
 pub fn create_protected_folder(folder: &Path, user: &Sid) -> Result<(), String> {
+    let parent = folder
+        .parent()
+        .ok_or_else(|| not_yours(folder, "es hat keinen übergeordneten Ordner"))?;
+    let above = Opened::keep(parent).map_err(|e| not_yours(parent, &e.to_string()))?;
+    let information = above
+        .information()
+        .map_err(|e| not_yours(parent, &e.to_string()))?;
+    if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Err(linked(parent));
+    }
+    require_persistent_acls(
+        above
+            .volume_flags()
+            .map_err(|e| not_yours(parent, &e.to_string()))?,
+        folder,
+    )?;
+    let above_place = above.final_path().map_err(|why| not_yours(parent, &why))?;
     let dacl =
         Dacl::of(&data_folder_rights(user)).map_err(|e| not_yours(folder, &e.to_string()))?;
     let attributes = SECURITY_ATTRIBUTES {
@@ -449,14 +681,83 @@ pub fn create_protected_folder(folder: &Path, user: &Sid) -> Result<(), String> 
         }
         Err(e) => return Err(not_yours(folder, &e.to_string())),
     }
-    match inspect(folder, user) {
-        Ok((_, true, _)) => Ok(()),
-        failed => {
-            // It was made a moment ago, by this call: nothing of the user's goes with it.
-            let _ = fs::remove_dir(folder);
-            failed.and(Err(not_yours(folder, "es ist kein Ordner")))
+    let checked = inspect(folder, user).and_then(|made| {
+        require_inside(folder, &made.path, Some(&above_place))?;
+        if made.is_folder && is_closed_to_others(&made.rights, user) {
+            Ok(())
+        } else {
+            Err(not_yours(
+                folder,
+                "der neue Ordner hat nicht genau die Rechte eines Datenordners",
+            ))
         }
+    });
+    if checked.is_err() {
+        // It was made a moment ago, by this call: nothing of the user's goes with it.
+        let _ = fs::remove_dir(folder);
     }
+    checked
+}
+
+fn deletable_message(path: &Path) -> String {
+    format!(
+        "Zettel richtet den Datenordner nicht unter {} ein: Dort darf ein anderes Konto den Ordner umbenennen oder löschen und könnte dem Server damit einen fremden Ordner unterschieben. Bitte wähle einen Ordner, den nur du, das System und die Administratoren verändern dürfen, etwa unter deinem Benutzerordner.",
+        path.display()
+    )
+}
+
+/// Whether `rights` give somebody but the three one of the rights in `mask` on the folder itself. What an
+/// entry gives only to what is below does not count, nor does "creator owner", which applies to nobody on
+/// the folder itself.
+fn gives_others(rights: &Rights, user: &Sid, mask: u32) -> bool {
+    rights.entries.iter().any(|entry| {
+        entry.is_foreign(user)
+            && !entry.inherit_only
+            && entry.sid != CREATOR_OWNER_SID
+            && entry.mask & mask != 0
+    })
+}
+
+fn read_rights(path: &Path) -> Result<Rights, String> {
+    let opened = Opened::open(path, READ_CONTROL.0 | FILE_READ_ATTRIBUTES.0)
+        .map_err(|e| not_yours(path, &e.to_string()))?;
+    Rights::read(opened.0).map_err(|why| not_yours(path, &why))
+}
+
+/// Refuses a data folder that other accounts can replace through a folder above it: an existing folder on
+/// the way (below the root of the drive, which is not judged) that others may rename or delete, because
+/// they have the right to delete it or the right to delete children on the folder above it; and the
+/// deepest existing folder, when the data folder is yet to be made in it, if others may delete children
+/// there. Whoever may replace one of them decides which folder the server starts in. The data folder
+/// itself is not judged by its own rights: they are replaced.
+pub fn check_parents(folder: &Path, user: &Sid) -> Result<(), String> {
+    check_parents_below(folder, user, None)
+}
+
+/// [check_parents] for the folders below `floor`, which is not judged itself (for the tests: the folders
+/// of a PC above a temp folder are not theirs to set).
+fn check_parents_below(folder: &Path, user: &Sid, floor: Option<&Path>) -> Result<(), String> {
+    let mut deepest = true;
+    for place in folder.ancestors() {
+        let Some(above) = place.parent() else {
+            break;
+        };
+        if Some(place) == floor {
+            break;
+        }
+        if !place.exists() {
+            continue;
+        }
+        let own = read_rights(place)?;
+        let replaceable = (place != folder && gives_others(&own, user, DELETING))
+            || gives_others(&read_rights(above)?, user, DELETING_CHILDREN)
+            || (deepest && place != folder && gives_others(&own, user, DELETING_CHILDREN));
+        if replaceable {
+            return Err(deletable_message(place));
+        }
+        deepest = false;
+    }
+    Ok(())
 }
 
 /// The content of a file of the server, when the user, the administrators or the system own it and nobody
@@ -625,6 +926,331 @@ mod tests {
 
     fn snapshot(paths: &[&Path]) -> Vec<Rights> {
         paths.iter().map(|path| rights_of(path)).collect()
+    }
+
+    /// A data folder (closed, a closed temp folder holds it) with a folder `sub` in it that has a file with a
+    /// grant of its own for everyone, so that the file is on the list the reset works through. Next to it, a
+    /// folder `target` that grants everyone everything, with a private file of the user's in it.
+    struct Swap {
+        _dir: crate::testutil::TempDir,
+        data: PathBuf,
+        sub: PathBuf,
+        target_file: PathBuf,
+        before: Rights,
+    }
+
+    fn swap_setup(user: &Sid) -> Swap {
+        let dir = super::super::closed_temp_dir("acl-swap");
+        let data = dir.path().join("data");
+        let sub = data.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("f.txt");
+        fs::write(&file, b"x").unwrap();
+        grant(
+            &file,
+            &format!("D:(A;;FA;;;{EVERYONE})(A;;FA;;;{})", user.as_str()),
+            UNPROTECTED_DACL_SECURITY_INFORMATION,
+            user,
+        );
+        let target = open_target(&dir, "target", user);
+        let target_file = target.join("f.txt");
+        fs::write(&target_file, b"private").unwrap();
+        grant(
+            &target_file,
+            &format!("D:P(A;;FA;;;{})", user.as_str()),
+            PROTECTED_DACL_SECURITY_INFORMATION,
+            user,
+        );
+        let before = rights_of(&target_file);
+        Swap {
+            _dir: dir,
+            data,
+            sub,
+            target_file,
+            before,
+        }
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_junction_after_the_look_cannot_redirect_the_reset() {
+        use std::cell::Cell;
+
+        let user = me();
+        let swap = swap_setup(&user);
+        let target = swap.target_file.parent().unwrap().to_owned();
+        let renamed = Cell::new(false);
+        // What another account with the right to rename the folder would do once the look is over.
+        let swapping = || {
+            let moved = swap.sub.with_extension("old");
+            if fs::rename(&swap.sub, &moved).is_ok() {
+                renamed.set(true);
+                junction(&swap.sub, &target);
+            }
+        };
+
+        let result = restrict_with(&swap.data, &user, &swapping, &|| {});
+
+        assert!(
+            !renamed.get(),
+            "a folder that was looked at cannot be moved"
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            rights_of(&swap.target_file),
+            swap.before,
+            "the private file of the user's was not opened to everyone"
+        );
+        let reset = rights_of(&swap.sub.join("f.txt"));
+        assert_eq!(principals(&reset), the_three(&user));
+    }
+
+    #[test]
+    fn a_file_on_the_list_cannot_be_replaced_after_the_look_either() {
+        use std::cell::Cell;
+
+        let user = me();
+        let swap = swap_setup(&user);
+        let file = swap.sub.join("f.txt");
+        let replaced = Cell::new(false);
+        let replacing = || {
+            replaced.set(fs::rename(&file, swap.sub.join("g.txt")).is_ok());
+        };
+
+        restrict_with(&swap.data, &user, &replacing, &|| {}).unwrap();
+
+        assert!(!replaced.get());
+    }
+
+    #[test]
+    fn something_that_appears_after_the_rights_are_set_refuses_the_folder_and_the_rights_stay() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-late");
+        let outside = open_target(&dir, "outside", &user);
+        let secret = outside.join("secret.txt");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).unwrap();
+        let link = data.join("late");
+        let before = rights_of(&secret);
+
+        let error = restrict_with(&data, &user, &|| {}, &|| junction(&link, &outside)).unwrap_err();
+
+        assert!(error.contains("Verknüpfung"), "{error}");
+        assert!(error.contains("während der Einrichtung"), "{error}");
+        let folder = rights_of(&data);
+        assert!(folder.protected);
+        assert_eq!(
+            principals(&folder),
+            the_three(&user),
+            "the rights stay narrowed"
+        );
+        assert_eq!(rights_of(&secret), before);
+        fs::remove_dir(&link).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_a_second_name_refuses_the_folder_and_nothing_is_changed() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-hardlink");
+        let outside = open_target(&dir, "outside", &user);
+        let secret = outside.join("secret.txt");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).unwrap();
+        let name = data.join("h.txt");
+        fs::hard_link(&secret, &name).unwrap();
+        let paths = [outside.as_path(), secret.as_path(), data.as_path()];
+        let before = snapshot(&paths);
+
+        let error = restrict_folder(&data, &user).unwrap_err();
+
+        assert!(error.contains("Hardlink"), "{error}");
+        assert!(error.contains(&name.display().to_string()), "{error}");
+        assert_eq!(snapshot(&paths), before);
+    }
+
+    #[test]
+    fn a_folder_below_a_link_is_refused_by_the_layer_that_changes_the_rights_too() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-ancestor-link");
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join("data")).unwrap();
+        let link = dir.path().join("link");
+        junction(&link, &real);
+        let before = rights_of(&real.join("data"));
+
+        let error = restrict_folder(&link.join("data"), &user).unwrap_err();
+
+        assert!(error.contains("Verknüpfung"), "{error}");
+        assert_eq!(rights_of(&real.join("data")), before);
+        fs::remove_dir(&link).unwrap();
+    }
+
+    #[test]
+    fn a_handle_must_be_where_the_path_says() {
+        let (above, inside) = (Path::new(r"C:\Data\Zettel"), Path::new(r"c:\data\zettel\x"));
+
+        assert!(require_inside(inside, inside, None).is_ok());
+        assert!(
+            require_inside(inside, inside, Some(above)).is_ok(),
+            "case does not count"
+        );
+        assert!(require_inside(inside, Path::new(r"C:\Other\x"), Some(above)).is_err());
+        assert!(require_inside(inside, Path::new(r"C:\Data\Zettel\y\x"), Some(above)).is_err());
+    }
+
+    #[test]
+    fn a_volume_without_stored_rights_is_refused_and_this_one_stores_them() {
+        let dir = TempDir::new("acl-volume");
+        let opened = Opened::open(dir.path(), FILE_READ_ATTRIBUTES.0).unwrap();
+
+        assert!(require_persistent_acls(opened.volume_flags().unwrap(), dir.path()).is_ok());
+        let error = require_persistent_acls(0, dir.path()).unwrap_err();
+        assert!(error.contains("keine Zugriffsrechte"), "{error}");
+        assert!(error.contains("NTFS"), "{error}");
+    }
+
+    #[test]
+    fn only_exactly_the_rights_of_a_data_folder_count_as_closed() {
+        let user = me();
+        let closed = |entries: Vec<Entry>, protected| Rights {
+            owner: user.as_str().to_owned(),
+            protected,
+            entries,
+        };
+        let three = || {
+            vec![
+                entry(user.as_str(), true, u32::MAX, false),
+                entry(SYSTEM_SID, true, u32::MAX, false),
+                entry(ADMINISTRATORS_SID, true, u32::MAX, false),
+            ]
+        };
+        assert!(is_closed_to_others(&closed(three(), true), &user));
+
+        assert!(
+            !is_closed_to_others(&closed(three(), false), &user),
+            "not protected"
+        );
+        let mut more = three();
+        more.push(entry("S-1-5-11", true, READ_AND_RUN, false));
+        assert!(
+            !is_closed_to_others(&closed(more, true), &user),
+            "a fourth entry"
+        );
+        assert!(
+            !is_closed_to_others(&closed(three()[..2].to_vec(), true), &user),
+            "one is missing"
+        );
+        let mut inherited = three();
+        inherited[0].inherited = true;
+        assert!(
+            !is_closed_to_others(&closed(inherited, true), &user),
+            "inherited"
+        );
+    }
+
+    /// A folder below a closed temp folder with the entries `extra` on top of the user's own full control
+    /// (inheritable, protected): a stand-in for the folders above a data folder.
+    fn parent_with(dir: &TempDir, name: &str, extra: &str, user: &Sid) -> PathBuf {
+        let folder = dir.path().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        grant(
+            &folder,
+            &format!("D:P(A;OICI;FA;;;{}){extra}", user.as_str()),
+            PROTECTED_DACL_SECURITY_INFORMATION,
+            user,
+        );
+        folder
+    }
+
+    fn parents_of(data: &Path, floor: &Path, user: &Sid) -> Result<(), String> {
+        check_parents_below(data, user, Some(floor))
+    }
+
+    #[test]
+    fn a_folder_that_others_may_rename_or_delete_refuses_a_data_folder_below_it() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents");
+        let floor = dir.path().to_owned();
+
+        for (name, extra) in [
+            ("modify", "(A;OICI;0x1301bf;;;BU)".to_owned()),
+            ("delete", "(A;OICI;SD;;;BU)".to_owned()),
+            ("full", format!("(A;OICI;FA;;;{EVERYONE})")),
+            ("delete-child", "(A;OICI;0x40;;;AU)".to_owned()),
+        ] {
+            let parent = parent_with(&dir, name, &extra, &user);
+            let data = parent.join("data");
+
+            let error = parents_of(&data, &floor, &user).unwrap_err();
+
+            assert!(
+                error.contains(&parent.display().to_string()),
+                "{name}: {error}"
+            );
+            assert!(error.contains("umbenennen oder löschen"), "{name}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_folder_whose_own_parent_may_delete_children_for_others_is_refused() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-grand");
+        let floor = dir.path().to_owned();
+        // The grandparent lets others delete what is in it; the parent is closed itself.
+        let grand = parent_with(&dir, "grand", "(A;;0x40;;;BU)", &user);
+        let parent = grand.join("parent");
+        fs::create_dir(&parent).unwrap();
+        grant(
+            &parent,
+            &format!("D:P(A;OICI;FA;;;{})", user.as_str()),
+            PROTECTED_DACL_SECURITY_INFORMATION,
+            &user,
+        );
+
+        let error = parents_of(&parent.join("data"), &floor, &user).unwrap_err();
+
+        assert!(error.contains(&parent.display().to_string()), "{error}");
+    }
+
+    #[test]
+    fn closed_folders_and_rights_that_do_not_replace_a_folder_pass() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-ok");
+        let floor = dir.path().to_owned();
+        let passing = [
+            ("closed", String::new()),
+            ("read", format!("(A;OICI;0x1200a9;;;{EVERYONE})")),
+            ("only-below", "(A;OICIIO;FA;;;BU)".to_owned()),
+            ("creator-owner", "(A;OICI;FA;;;CO)".to_owned()),
+            ("denied", "(D;OICI;FA;;;BU)".to_owned()),
+        ];
+        for (name, extra) in passing {
+            let parent = parent_with(&dir, name, &extra, &user);
+
+            let existing = parents_of(&parent.join("data"), &floor, &user);
+            fs::create_dir(parent.join("data")).unwrap();
+            let present = parents_of(&parent.join("data"), &floor, &user);
+
+            assert!(existing.is_ok(), "{name}: {existing:?}");
+            assert!(present.is_ok(), "{name}: {present:?}");
+        }
+    }
+
+    #[test]
+    fn the_data_folder_itself_is_not_judged_by_its_own_rights() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-self");
+        let floor = dir.path().to_owned();
+        let parent = parent_with(&dir, "parent", "", &user);
+        let data = parent.join("data");
+        fs::create_dir(&data).unwrap();
+        grant(
+            &data,
+            &format!("D:(A;OICI;FA;;;{EVERYONE})(A;OICI;FA;;;{})", user.as_str()),
+            UNPROTECTED_DACL_SECURITY_INFORMATION,
+            &user,
+        );
+
+        assert!(parents_of(&data, &floor, &user).is_ok());
     }
 
     #[test]
@@ -1049,5 +1675,19 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("Verknüpfung"), "{error}");
         assert_eq!(after, before, "a refusal changes nothing");
+    }
+
+    /// The folders above the default data folder of the server (`%LOCALAPPDATA%\Zettel Server`) are the
+    /// user's own on a PC as Windows sets it up. Not run on a developer's PC: a sandbox account there may hold
+    /// "Modify" on `AppData\Local`, and the check rightly refuses that.
+    #[test]
+    #[ignore = "reads the rights of the folders above the profile of the runner's user; run by windows-setup.yml"]
+    fn the_default_place_of_the_server_data_passes_on_a_runner() {
+        let local = std::env::var_os("LOCALAPPDATA").unwrap();
+        let data = Path::new(&local).join("Zettel Server");
+
+        let result = check_parents(&data, &me());
+
+        assert!(result.is_ok(), "{result:?}");
     }
 }

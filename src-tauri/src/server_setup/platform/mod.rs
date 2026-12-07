@@ -115,6 +115,9 @@ pub trait System: Send + Sync {
     /// Makes a folder that does not exist yet, with those rights from the first moment (no time in which
     /// it inherits what the folder above grants). A folder that is there already is refused.
     fn create_protected_folder(&self, folder: &Path, user: &Sid) -> Result<(), String>;
+    /// Refuses a folder below one that other accounts may rename or delete: they could put another folder
+    /// in its place, and the server would start in it.
+    fn check_parents(&self, folder: &Path, user: &Sid) -> Result<(), String>;
 }
 
 pub struct Real;
@@ -150,6 +153,10 @@ impl System for Real {
 
     fn restrict_folder(&self, folder: &Path, user: &Sid) -> Result<(), String> {
         restrict_folder(folder, user)
+    }
+
+    fn check_parents(&self, folder: &Path, user: &Sid) -> Result<(), String> {
+        check_parents(folder, user)
     }
 }
 
@@ -193,6 +200,8 @@ pub struct Fake {
     pub created: Arc<Mutex<Vec<PathBuf>>>,
     /// What restricting a folder answers instead of success, when set.
     pub restrict_error: Option<String>,
+    /// What checking the folders above a data folder answers instead of success, when set.
+    pub parents_error: Option<String>,
 }
 
 #[cfg(test)]
@@ -207,6 +216,7 @@ impl Fake {
             restricted: Arc::default(),
             created: Arc::default(),
             restrict_error: None,
+            parents_error: None,
         }
     }
 }
@@ -255,6 +265,10 @@ impl System for Fake {
         std::fs::create_dir(folder).map_err(|e| e.to_string())?;
         self.created.lock().unwrap().push(folder.to_owned());
         Ok(())
+    }
+
+    fn check_parents(&self, _: &Path, _: &Sid) -> Result<(), String> {
+        self.parents_error.clone().map_or(Ok(()), Err)
     }
 }
 

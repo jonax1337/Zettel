@@ -42,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 #[cfg(test)]
 pub use super::acl::set_owner;
-pub use super::acl::{create_protected_folder, read_trusted, restrict_folder};
+pub use super::acl::{check_parents, create_protected_folder, read_trusted, restrict_folder};
 use super::{Elevated, InFlight};
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
