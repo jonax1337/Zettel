@@ -1,0 +1,358 @@
+name: Windows setup
+
+# The Windows steps of setting up a server from the desktop app (plan 6.5): the firewall rule and the task
+# of the Task Scheduler, made by the one elevated command that src-tauri/src/server_setup builds, then
+# the server answering, then the removal. ci.yml runs only under Linux and server.yml does not see
+# src-tauri/src, so nothing else runs these steps. Not covered: the UAC prompt (the runner is elevated and
+# never asks), the task for a user whose prompt another administrator confirms, a reboot, a phone in the WLAN.
+on:
+  pull_request:
+    branches: ['release/**', main]
+    paths:
+      - 'src-tauri/src/server_setup/**'
+      - 'src-tauri/src/local_reads.rs'
+      - 'src-tauri/core/src/paths.rs'
+      - 'server/**'
+      - 'src-tauri/installer-hooks.nsh'
+      - '.github/workflows/windows-setup.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: Rule, task, server, removal
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      # The executable is a copy of this Node, so its version is pinned (server/.node-version).
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: server/.node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build zettel-host
+        working-directory: src-tauri
+        run: cargo build -p zettel-host --release --locked
+
+      # The server executable the way server.yml builds it (server/scripts/package.mjs). Sidecar, validator
+      # and JRE are stubs here: the checks need neither, and package.mjs only looks for the files. The folder
+      # has a space in its name, as "C:\Program Files\Zettel\server" has: the task's Execute, the rule's Program, the
+      # stop command and the checks below must all cope with it.
+      - name: Build zettel-server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/stub/sidecar" "$RUNNER_TEMP/stub/validator" "$RUNNER_TEMP/stub/jre/bin"
+          touch "$RUNNER_TEMP/stub/sidecar/zettel-sidecar.exe" "$RUNNER_TEMP/stub/validator/validator.jar" "$RUNNER_TEMP/stub/validator/scenarios.xml" "$RUNNER_TEMP/stub/jre/bin/java.exe"
+          node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host.exe --sidecar "$RUNNER_TEMP/stub/sidecar" --validator "$RUNNER_TEMP/stub/validator" --jre "$RUNNER_TEMP/stub/jre" --out "$RUNNER_TEMP/Zettel Test/server" | tee "$RUNNER_TEMP/package.log"
+          executable="$(tail -n 1 "$RUNNER_TEMP/package.log" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).executable')"
+          echo "SERVER_EXE=$(cygpath -w "$executable")" >> "$GITHUB_ENV"
+
+      - name: Choose a free port and the folders
+        shell: pwsh
+        run: |
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $listener.Stop()
+          "SETUP_PORT=$port" >> $env:GITHUB_ENV
+          "SETUP_DATA=$env:LOCALAPPDATA\Zettel Server CI" >> $env:GITHUB_ENV
+          "SETUP_APP_DATA=$env:RUNNER_TEMP\app-data" >> $env:GITHUB_ENV
+          Write-Host "port $port, runner elevated: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+
+      # The tests of the module itself (adapters, folders, scripts, state) and the parse of every script by PowerShell.
+      - name: Unit tests
+        working-directory: src-tauri
+        run: cargo test --lib --locked server_setup
+
+      # What the app must never touch: a task of the old name in its own folder, one in another folder and one
+      # at the root, a rule of the old name, a rule that has the new name's prefix. They stay through the
+      # install and the removal.
+      - name: Make decoys
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $decoy = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\whoami.exe"
+          $never = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', "Server $me"))) {
+            Register-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -Action $decoy -Trigger $never | Out-Null
+          }
+          New-NetFirewallRule -Name 'ZettelServer' -DisplayName 'Zettel Server (decoy)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program "$env:SystemRoot\System32\whoami.exe" | Out-Null
+          New-NetFirewallRule -Name 'ZettelServer-Decoy' -DisplayName 'Zettel Server (decoy 2)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program "$env:SystemRoot\System32\whoami.exe" | Out-Null
+          Get-ScheduledTask | Where-Object { $_.TaskName -like '*Server*' -and $_.TaskPath -like '\*' } | Select-Object TaskPath, TaskName | Format-Table
+
+      # A task at the place of ours that starts something else: the app refuses, and so do the elevated texts
+      # when they are run all the same (exit code 25). The task stays as it is, no data folder is made.
+      - name: A foreign task of our name is refused
+        shell: pwsh
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $whoami = "$env:SystemRoot\System32\whoami.exe"
+          Register-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -Action (New-ScheduledTaskAction -Execute $whoami) -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)) | Out-Null
+          Push-Location src-tauri
+          cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::a_foreign_task_of_our_name_is_refused_and_survives --nocapture
+          $code = $LASTEXITCODE
+          Pop-Location
+          $task = Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue
+          $survived = [bool]$task -and $task.Actions[0].Execute -ieq $whoami -and [string]$task.State -ne 'Disabled'
+          Unregister-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -Confirm:$false -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "the test failed with exit code $code" }
+          if (-not $survived) { throw 'the foreign task was changed' }
+          if (Test-Path -LiteralPath $env:SETUP_DATA) { throw 'the refused install made the data folder' }
+          Write-Host 'ok: the foreign task was refused and left as it was'
+
+      # A rule under the name of ours for another program is no rule of ours: the app refuses, the elevated install
+      # text stops at step 26, and neither the install nor the removal changes it.
+      - name: A foreign rule of our name is refused
+        shell: pwsh
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $whoami = "$env:SystemRoot\System32\whoami.exe"
+          New-NetFirewallRule -Name "ZettelServer-$me" -DisplayName 'Zettel Server (foreign)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program $whoami | Out-Null
+          Push-Location src-tauri
+          cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::a_foreign_rule_of_our_name_is_refused_and_survives --nocapture
+          $code = $LASTEXITCODE
+          Pop-Location
+          $rule = Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue
+          $survived = [bool]$rule -and [string]$rule.Enabled -eq 'True' -and ($rule | Get-NetFirewallApplicationFilter).Program -ieq $whoami
+          Remove-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "the test failed with exit code $code" }
+          if (-not $survived) { throw 'the foreign rule was changed' }
+          if (Test-Path -LiteralPath $env:SETUP_DATA) { throw 'the refused install made the data folder' }
+          Write-Host 'ok: the foreign rule was refused and left as it was'
+
+      # The longest command line the install can have (200 CJK characters for the data folder, 260 for the
+      # executable, the longest SID) through ShellExecute with the verb runas, on this elevated runner; and the
+      # lock that lets only one elevated step run at a time.
+      - name: The longest command line goes through runas
+        working-directory: src-tauri
+        run: |
+          cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::the_longest_install_command_line_runs_through_runas --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::a_second_elevated_step_is_refused_while_one_runs --nocapture
+
+      # A failure in the middle of the install (injected: the start of the task throws) takes back the rule and
+      # the task the run made: no rule that opens the port and no task is left.
+      - name: A failed install is taken back
+        shell: pwsh
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Push-Location src-tauri
+          cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::a_failed_install_leaves_neither_a_rule_nor_a_task --nocapture
+          $code = $LASTEXITCODE
+          Pop-Location
+          $task = Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue
+          $rule = Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "the test failed with exit code $code" }
+          if ($task) { throw 'the failed install left its task' }
+          if ($rule) { throw 'the failed install left its rule' }
+          Write-Host 'ok: the failed install left neither a rule nor a task'
+
+      # An app that was installed again elsewhere owns what the one before it made: the task and the rule of
+      # the old place (same names, the server by its file name) are replaced by the install that follows.
+      - name: An older setup from another place
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $old = "$env:RUNNER_TEMP\Old Place\server\Zettel-Server.exe"
+          Register-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -Action (New-ScheduledTaskAction -Execute $old) -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)) -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType S4U -RunLevel Limited) | Out-Null
+          New-NetFirewallRule -Name "ZettelServer-$me" -DisplayName 'Zettel Server' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program $old | Out-Null
+          Write-Host "task and rule of $old are in place"
+
+      # The elevated command of the app, run in this already elevated process: the same text that
+      # would run behind the prompt.
+      - name: Set up
+        working-directory: src-tauri
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::install --nocapture
+
+      - name: Rule and task exist as planned
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = $env:SERVER_EXE
+          $port = [int]$env:SETUP_PORT
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $taskName = "Server $me"
+          $rule = Get-NetFirewallRule -Name "ZettelServer-$me"
+          $program = ($rule | Get-NetFirewallApplicationFilter).Program
+          $ports = $rule | Get-NetFirewallPortFilter
+          $rule | Format-List Name, DisplayName, Enabled, Direction, Action, Profile
+          Check ([string]$rule.Profile -eq 'Private') "rule profile is Private (is $($rule.Profile))"
+          Check ([string]$rule.Direction -eq 'Inbound' -and [string]$rule.Action -eq 'Allow' -and [string]$rule.Enabled -eq 'True') 'rule is an enabled inbound allow'
+          Check ($program -ieq $exe) "rule is bound to the program ($program)"
+          Check ($ports.Protocol -eq 'TCP' -and [string]$ports.LocalPort -eq "$port") "rule is TCP $port ($($ports.Protocol) $($ports.LocalPort))"
+
+          $task = Get-ScheduledTask -TaskPath '\Zettel\' -TaskName $taskName
+          Export-ScheduledTask -TaskPath '\Zettel\' -TaskName $taskName
+          Check ($task.TaskPath -eq '\Zettel\') "task is in its own folder ($($task.TaskPath))"
+          Check ($rule.DisplayName -eq 'Zettel Server') "rule is shown as Zettel Server ($($rule.DisplayName))"
+          $user = $task.Principal.UserId
+          $userSid = try { (New-Object Security.Principal.SecurityIdentifier $user).Value } catch { (New-Object Security.Principal.NTAccount $user).Translate([Security.Principal.SecurityIdentifier]).Value }
+          $kinds = @($task.Triggers | ForEach-Object { $_.CimClass.CimClassName })
+          $repeat = $task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskTimeTrigger' }
+          Check ([string]$task.Principal.LogonType -eq 'S4U') "task runs as S4U (is $($task.Principal.LogonType))"
+          Check ($userSid -eq $me) 'task runs as the user who set it up'
+          Check ($kinds -contains 'MSFT_TaskBootTrigger') "task has the start trigger ($($kinds -join ', '))"
+          Check ($repeat.Repetition.Interval -eq 'PT1M') "second trigger repeats every minute ($($repeat.Repetition.Interval))"
+          Check ($task.Settings.ExecutionTimeLimit -eq 'PT0S') 'task has no time limit'
+          Check ([string]$task.Settings.MultipleInstances -eq 'IgnoreNew') 'task starts no second instance'
+          Check ($task.Actions[0].Execute -ieq $exe) 'task starts the server executable'
+          Check ($task.Actions[0].Arguments -ceq "serve --data `"$env:SETUP_DATA`" --port $port") "task arguments ($($task.Actions[0].Arguments))"
+          Check ((Test-Path -LiteralPath $env:SETUP_DATA -PathType Container)) 'data folder exists'
+          $file = Get-Content -Raw -LiteralPath "$env:SETUP_APP_DATA\server-setup.json" | ConvertFrom-Json
+          Check ($file.version -eq 1 -and $file.dataDir -ieq $env:SETUP_DATA -and $file.port -eq $port) 'server-setup.json has version, dataDir and port'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      - name: Decoys survived the install
+        shell: pwsh
+        run: |
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', "Server $me"))) {
+            $task = Get-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue
+            Check ([bool]$task -and $task.Actions[0].Execute -ieq "$env:SystemRoot\System32\whoami.exe" -and [string]$task.State -ne 'Disabled') "decoy task $($place[0])$($place[1]) is untouched"
+          }
+          foreach ($name in 'ZettelServer', 'ZettelServer-Decoy') {
+            $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+            Check ([bool]$rule -and [string]$rule.Enabled -eq 'True' -and [string]($rule | Get-NetFirewallPortFilter).LocalPort -eq '9') "decoy rule $name is untouched"
+          }
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      - name: The server answers
+        shell: pwsh
+        run: |
+          $port = [int]$env:SETUP_PORT
+          $answer = $null
+          foreach ($i in 1..120) {
+            try { $answer = Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta"; break } catch { Start-Sleep -Seconds 1 }
+          }
+          if (-not $answer) { throw "GET /api/v1/meta did not answer on $port" }
+          Write-Host "GET /api/v1/meta: $($answer.StatusCode) $($answer.Content)"
+          if ($answer.StatusCode -ne 200) { throw "status $($answer.StatusCode)" }
+          Get-CimInstance Win32_Process -Filter "Name='zettel-server.exe' OR Name='zettel-host.exe'" | Select-Object Name, ProcessId, SessionId | Format-Table
+
+      # The server's own reader takes server-setup.json (it names the data folder), and the repeating trigger
+      # starts a server that ended: what RestartCount does not do (spike S6).
+      - name: Stop through server-setup.json, the task starts it again
+        shell: pwsh
+        run: |
+          $port = [int]$env:SETUP_PORT
+          $before = (Get-Process -Name 'zettel-server').Id
+          & $env:SERVER_EXE stop --setup-file "$env:SETUP_APP_DATA\server-setup.json"
+          if ($LASTEXITCODE -ne 0) { throw "zettel-server stop: exit code $LASTEXITCODE" }
+          Write-Host "stopped pid $before; waiting for the trigger that repeats every minute"
+          $deadline = (Get-Date).AddSeconds(180)
+          $restarted = $false
+          while ((Get-Date) -lt $deadline -and -not $restarted) {
+            Start-Sleep -Seconds 3
+            $now = Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue
+            if ($now -and $now.Id -ne $before) {
+              try { $restarted = (Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta").StatusCode -eq 200 } catch { }
+            }
+          }
+          if (-not $restarted) { throw 'the server was not started again within 180 s' }
+          Write-Host 'the task started the server again and it answers'
+
+      - name: Remove
+        working-directory: src-tauri
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::remove --nocapture
+
+      - name: Removal cleaned up
+        shell: pwsh
+        run: |
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Check (-not (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) 'task is gone'
+          Check (-not (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) 'firewall rule is gone'
+          Check (-not (Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue)) 'no server process is left'
+          Check (-not (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json")) 'server-setup.json is gone'
+          Check (Test-Path -LiteralPath $env:SETUP_DATA -PathType Container) 'the data folder stays'
+          $port = [int]$env:SETUP_PORT
+          $answers = $true
+          try { $null = Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta" } catch { $answers = $false }
+          Check (-not $answers) 'nothing answers on the port'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      - name: Decoys survived the removal
+        shell: pwsh
+        run: |
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', "Server $me"))) {
+            $task = Get-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue
+            Check ([bool]$task -and $task.Actions[0].Execute -ieq "$env:SystemRoot\System32\whoami.exe" -and [string]$task.State -ne 'Disabled') "decoy task $($place[0])$($place[1]) is untouched"
+          }
+          foreach ($name in 'ZettelServer', 'ZettelServer-Decoy') {
+            $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+            Check ([bool]$rule -and [string]$rule.Enabled -eq 'True' -and [string]($rule | Get-NetFirewallPortFilter).LocalPort -eq '9') "decoy rule $name is untouched"
+          }
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      # A run that failed in the middle must not leave a task that starts a server on the runner.
+      - name: Clean up
+        if: always()
+        shell: pwsh
+        run: |
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Zettel\', "Server $me"), @('\Zettel\', 'Zettel Server'), @('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Other\', "Server $me"))) {
+            Disable-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue | Out-Null
+            Stop-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -Confirm:$false -ErrorAction SilentlyContinue
+          }
+          Get-NetFirewallRule -Name "ZettelServer-$me", 'ZettelServer', 'ZettelServer-Decoy' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+          Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue | Stop-Process -Force
