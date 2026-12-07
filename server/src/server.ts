@@ -28,12 +28,12 @@ import { ServerDatabase } from "./database";
 import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
-import { createApi, finishSetupOrLog, importOpen, type ApiContext } from "./http";
+import { createApi, finishSetupOrLog, importOpen, REQUEST_TIMEOUT_MS, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
-import { freeBytesOf, removeLeftoverUploads, SetupImport, type FreeBytes } from "./setup-import";
+import { freeBytesOf, removeLeftoverUploads, SetupImport, UPLOAD_IDLE_TIMEOUT_MS, type FreeBytes } from "./setup-import";
 import { SetupLink, setupLinkLines } from "./setup-link";
 import { loadCertificate } from "./tls";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
@@ -42,10 +42,11 @@ import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from ".
 export const LOOPBACK = "127.0.0.1";
 
 /**
- * How long a request may take to arrive, as a whole. Node's default of 300 s would cut a backup of several gigabytes
- * over a slow link (plan 6.3); an hour is 19 Mbit/s for the largest upload the setup page takes.
+ * Node's `requestTimeout` is one value for the whole server: it would cut a backup of several gigabytes over a slow link
+ * (plan 6.3), and raising it would give every other request the same time. It is off, and `http.ts` applies Node's 300 s
+ * to every route but the backup upload, which is bounded by the time it moves no byte instead.
  */
-export const REQUEST_TIMEOUT_MS = 60 * 60 * 1000;
+const NODE_REQUEST_TIMEOUT_OFF = 0;
 
 /**
  * How the server is reached: HTTPS with its own certificate on `listen`, or plain HTTP on the
@@ -82,6 +83,10 @@ export type ServerOptions = {
   changeHoldMs?: number;
   /** The free space of a volume, which a backup upload needs twice over (`freeBytesOf`); the tests name one. */
   freeBytes?: FreeBytes;
+  /** How long a request may take to arrive, except the backup upload (`REQUEST_TIMEOUT_MS`); the tests shorten it. */
+  requestTimeoutMs?: number;
+  /** How long a backup upload may move no byte (`UPLOAD_IDLE_TIMEOUT_MS`); the tests shorten it. */
+  uploadIdleMs?: number;
 };
 
 export type RunningServer = {
@@ -264,13 +269,13 @@ type Listener = { server: Server; address: string; url: (port: number) => string
 async function createListener(options: ServerOptions, tlsDir: string, handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<Listener> {
   const { transport, log } = options;
   if (transport.kind === "proxy") {
-    return { server: createHttpServer({ requestTimeout: REQUEST_TIMEOUT_MS }, handler), address: LOOPBACK, url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`, fingerprint: null };
+    return { server: createHttpServer({ requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, handler), address: LOOPBACK, url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`, fingerprint: null };
   }
   const { certificate, created } = await loadCertificate(options.zettelHost, tlsDir);
   if (created) log(`Zertifikat erzeugt: ${tlsDir}`);
   log(`Zertifikat (SHA-256): ${certificate.fingerprint}`);
   return {
-    server: createHttpsServer({ cert: certificate.cert, key: certificate.key, requestTimeout: REQUEST_TIMEOUT_MS }, handler),
+    server: createHttpsServer({ cert: certificate.cert, key: certificate.key, requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, handler),
     address: transport.listen,
     url: (port) => `https://${urlHost(transport.listen)}:${port}`,
     fingerprint: certificate.fingerprint,
@@ -360,6 +365,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
       now,
+      requestTimeoutMs: options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
       log,
       server: { version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       pairing,
@@ -384,7 +390,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const leftovers = removeLeftoverUploads(backupFolder(documents));
       if (leftovers.length > 0) log(`Nicht eingespielte hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
       if (setupLink) {
-        ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf, importOpen: () => importOpen(ctx) });
+        ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf, importOpen: () => importOpen(ctx), idleMs: options.uploadIdleMs ?? UPLOAD_IDLE_TIMEOUT_MS });
       }
     }
     const port = await listen(server, options.port, listener.address);

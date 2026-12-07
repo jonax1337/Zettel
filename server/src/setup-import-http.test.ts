@@ -402,6 +402,53 @@ describe("the restore", () => {
   });
 });
 
+describe("the time a request may take", () => {
+  /** A fresh server with short times; the upload's body goes in pieces, so that the time can pass between them. */
+  async function startWith(options: Partial<ServerOptions>) {
+    await server.close();
+    server = await start(options);
+    await client.openSession();
+  }
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("cuts an upload that moves no byte for the idle time, deletes its part and gives the upload back", async () => {
+    await startWith({ uploadIdleMs: 300 });
+    const stalled = client.beginUpload({ "content-length": "100" });
+    stalled.req.write(Buffer.concat([ZIP_MAGIC, Buffer.from("angefangen")]));
+    await until(() => filesInFolder().length === 1);
+
+    await expect(stalled.answer).rejects.toThrow();
+
+    expect(filesInFolder()).toEqual([]);
+    expect((await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("ganz")]))).status).toBe(201);
+  });
+
+  it("lets an upload take longer than any other request may, as long as it keeps moving bytes", async () => {
+    await startWith({ requestTimeoutMs: 300, uploadIdleMs: 1000 });
+    const slow = client.beginUpload({ "content-length": "40" });
+    slow.req.write(Buffer.concat([ZIP_MAGIC, Buffer.alloc(6)]));
+    for (let piece = 0; piece < 3; piece++) {
+      await pause(150);
+      slow.req.write(Buffer.alloc(10));
+    }
+    slow.req.end();
+
+    expect((await slow.answer).status).toBe(201);
+  });
+
+  it("cuts a body of another route that has not arrived whole in the short time, however steadily it comes", async () => {
+    await startWith({ requestTimeoutMs: 300, uploadIdleMs: 5000 });
+    const slow = client.begin("PUT", "/api/setup", { "content-type": "application/json", "content-length": "1000", "x-zettel-setup-session": client.sessionKey() });
+    const steady = setInterval(() => slow.req.write(" "), 50);
+
+    try {
+      await expect(slow.answer).rejects.toThrow();
+    } finally {
+      clearInterval(steady);
+    }
+  });
+});
+
 describe("a server that took a backup over the link", () => {
   const restoreAcme = async () => {
     await client.upload(await backupWith("Acme GmbH"));

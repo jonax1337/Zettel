@@ -45,6 +45,8 @@ export type ApiContext = {
   limiter: FailureLimiter;
   now: () => number;
   log: Log;
+  /** How long a request may take to arrive as a whole, except the backup upload. */
+  requestTimeoutMs: number;
   /** What meta tells a paired device besides the name of the setup; the core computes day boundaries in this time zone. */
   server: { version: string; timeZone: string };
   /**
@@ -107,6 +109,15 @@ export function requireRole(role: unknown): Role {
   if (!isRole(role)) throw new HttpError(error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.'));
   return role;
 }
+
+/**
+ * How long a request may take to arrive as a whole: Node's own default, which the server's `requestTimeout` no longer
+ * applies (see `NODE_REQUEST_TIMEOUT_OFF` in `server.ts`). The backup upload has no such limit.
+ */
+export const REQUEST_TIMEOUT_MS = 300_000;
+
+/** The route of the backup upload: bounded by its idle time (`UPLOAD_IDLE_TIMEOUT_MS`) instead of `REQUEST_TIMEOUT_MS`. */
+const BACKUP_UPLOAD = /^\/api\/setup\/backup$/;
 
 /** Ends the setup, once; `reason` goes into the log. */
 export function finishSetup(ctx: ApiContext, reason: string): void {
@@ -405,7 +416,7 @@ const ROUTES: Route[] = [
   { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
   { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
   { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
-  { method: "POST", path: /^\/api\/setup\/backup$/, access: "setup", handle: uploadBackupOverLink },
+  { method: "POST", path: BACKUP_UPLOAD, access: "setup", handle: uploadBackupOverLink },
   { method: "POST", path: /^\/api\/setup\/restore$/, access: "setup", handle: restoreBackupOverLink },
 ];
 
@@ -552,6 +563,14 @@ export function replyForError(e: unknown, log: Log, what: string): Reply {
   return error(500, "INTERNAL", "Interner Fehler des Servers.");
 }
 
+/** Cuts a request whose body has not arrived whole after `ms`, as Node's `requestTimeout` would, which is off for the whole server (see `REQUEST_TIMEOUT_MS`). */
+function limitArrival(req: IncomingMessage, res: ServerResponse, ms: number): void {
+  const timer = setTimeout(() => {
+    if (!req.complete) req.destroy();
+  }, ms);
+  res.once("close", () => clearTimeout(timer));
+}
+
 /** The device API: answers each request as JSON and logs method, path, status and duration (never query, body or token). */
 export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerResponse) => void {
   return async (req, res) => {
@@ -559,6 +578,7 @@ export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerRe
     const method = req.method ?? "GET";
     const url = requestUrl(req.url);
     const path = url?.pathname ?? null;
+    if (path === null || !BACKUP_UPLOAD.test(path)) limitArrival(req, res, ctx.requestTimeoutMs);
     let reply: Reply;
     try {
       reply = url === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await dispatch(ctx, req, method, url);

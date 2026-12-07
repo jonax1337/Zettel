@@ -59,5 +59,5 @@ export function setupClient(server: () => RunningServer, logged: () => string[])
     sessionKey = reply.body.sessionKey;
   }
 
-  return { call, begin, beginUpload, upload, openSession };
+  return { call, begin, beginUpload, upload, openSession, sessionKey: () => sessionKey };
 }

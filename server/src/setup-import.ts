@@ -21,6 +21,8 @@ const GIGABYTE = 1024 ** 3;
 export const MAX_BACKUP_UPLOAD_BYTES = 8 * GIGABYTE;
 /** What the volume must have left beyond twice the upload: the restore unpacks it next to the file. */
 export const FREE_SPACE_RESERVE_BYTES = GIGABYTE;
+/** An upload that moves no byte for this long is cut, like a file transfer in `http.ts` (`FILE_IDLE_TIMEOUT_MS`): the upload as a whole has no time limit. */
+export const UPLOAD_IDLE_TIMEOUT_MS = 60_000;
 /** An upload that is still arriving. */
 const PART_SUFFIX = ".part";
 /** An upload that arrived whole and waits for `restore`: no backup yet, neither listed nor readable as one, until the restore starts. */
@@ -90,6 +92,8 @@ export type SetupImportDeps = {
   now: () => number;
   log: Log;
   freeBytes: FreeBytes;
+  /** How long the body of an upload may stand still. */
+  idleMs: number;
   /** Whether the setup link may still import: asked again after the body arrived and when the restore starts, since a device can be paired meanwhile. */
   importOpen: () => boolean;
 };
@@ -146,6 +150,8 @@ export class SetupImport {
   private async receive(req: IncomingMessage): Promise<Reply> {
     const name = freeName(this.deps.folder, `${IMPORT_PREFIX}-${backupTimestamp(new Date(this.deps.now()))}`);
     const part = this.path(`${name}${PART_SUFFIX}`);
+    // A cut connection ends the receive like a client that broke off: the part is deleted and the upload freed.
+    req.setTimeout(this.deps.idleMs, () => req.destroy());
     try {
       const { head, size } = await receiveFile(req, part, MAX_BACKUP_UPLOAD_BYTES);
       if (!isBackup(head)) {
@@ -158,6 +164,7 @@ export class SetupImport {
       this.deps.log(`Backup über den Einrichtungslink hochgeladen: ${name} (${sizeText(size)}).`);
       return { status: 201, body: { name, size } };
     } finally {
+      req.setTimeout(0);
       rmSync(part, { force: true });
     }
   }
