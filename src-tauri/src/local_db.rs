@@ -35,8 +35,14 @@ use crate::picked_files::SaveTargets;
 pub(crate) const NO_LOCAL_DATABASE: &str =
     "Verbunden arbeitet Zettel mit den Daten des Zettel Servers und öffnet keine Datenbank auf diesem Rechner.";
 
-/// Pragmas that point SQLite's own files at another folder.
-const MOVES_FILES: &[&str] = &["temp_store_directory", "data_store_directory"];
+/// Pragmas that point SQLite's own files elsewhere: its temporary files, relative database files, and
+/// the lock file of a build with `SQLITE_ENABLE_LOCKING_STYLE` (macOS); the authorizer is asked
+/// before SQLite looks the pragma up, so it denies the last one in every build.
+const MOVES_FILES: &[&str] = &[
+    "temp_store_directory",
+    "data_store_directory",
+    "lock_proxy_file",
+];
 
 const NO_DATA_FOLDER: &str = "Kein App-Datenordner ermittelbar.";
 

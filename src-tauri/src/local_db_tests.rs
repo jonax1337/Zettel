@@ -345,6 +345,7 @@ mod guard {
                     &format!("PRAGMA data_store_directory = '{elsewhere}'"),
                 )
                 .await,
+                run(pool, &format!("PRAGMA lock_proxy_file = '{elsewhere}'")).await,
                 run(pool, "SELECT load_extension('zettel_missing_extension')").await,
             ]
         })
@@ -376,6 +377,7 @@ mod guard {
                 Some("C:/x"),
                 false,
             ),
+            (SQLITE_PRAGMA, Some("lock_proxy_file"), Some("C:/x"), false),
             (SQLITE_PRAGMA, Some("user_version"), None, true),
             (SQLITE_FUNCTION, None, Some("LOAD_EXTENSION"), false),
             (SQLITE_FUNCTION, None, Some("lower"), true),
