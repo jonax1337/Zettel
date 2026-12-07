@@ -31,13 +31,18 @@ const migrationName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
  * the file `path` (in WAL mode, as the app opens it), which `openDatabase` opens a second time.
  */
 export function migratedDatabase(before?: string, path?: string): SqliteConnection {
-  const db = openDatabase(path ?? ":memory:");
-  if (path !== undefined) db.exec("PRAGMA journal_mode = WAL");
+  const db = openDatabase(":memory:");
   for (const path of Object.keys(MIGRATIONS).sort()) {
     if (before !== undefined && migrationName(path) >= before) break;
     db.exec(MIGRATIONS[path]);
   }
-  return db;
+  if (path === undefined) return db;
+  // Migrated in memory and copied: on a file, every statement of the migrations would wait for the disk.
+  db.exec(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
+  db.close();
+  const file = openDatabase(path);
+  file.exec("PRAGMA journal_mode = WAL");
+  return file;
 }
 
 export type SqliteConnection = SqliteDatabase & { close(): void };
