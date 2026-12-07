@@ -57,6 +57,33 @@ pub fn cli_path(app: AppHandle) -> Option<String> {
     })
 }
 
+/// The document as the sidecar may take it: the logo it names stays only where this app may read it
+/// (`local_reads`), or the document goes without one; a logo picked before the pairing may lie
+/// anywhere, and a missing logo must not stop a PDF. The sidecar reads the logo and returns it in the
+/// sheet, so a path the webview made up would otherwise come back as the file's content.
+async fn with_readable_logo(app: &AppHandle, picked: &PickedFiles, payload: Value) -> Value {
+    let Some(logo) = payload
+        .pointer(LOGO_PATH)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return payload;
+    };
+    let readable = allow_read(app, picked, &[&logo]).await.is_ok();
+    logo_kept(payload, readable)
+}
+
+const LOGO_PATH: &str = "/company/logoPath";
+
+fn logo_kept(mut payload: Value, readable: bool) -> Value {
+    if !readable {
+        if let Some(logo) = payload.pointer_mut(LOGO_PATH) {
+            *logo = Value::Null;
+        }
+    }
+    payload
+}
+
 /// Runs a sidecar request on a blocking thread: the sidecar takes seconds.
 async fn on_sidecar(
     app: AppHandle,
@@ -66,17 +93,32 @@ async fn on_sidecar(
 }
 
 #[tauri::command]
-pub async fn generate_invoice(app: AppHandle, payload: Value) -> Result<Value, String> {
+pub async fn generate_invoice(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    payload: Value,
+) -> Result<Value, String> {
+    let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_invoice(payload)).await
 }
 
 #[tauri::command]
-pub async fn generate_offer(app: AppHandle, payload: Value) -> Result<Value, String> {
+pub async fn generate_offer(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    payload: Value,
+) -> Result<Value, String> {
+    let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_offer(payload)).await
 }
 
 #[tauri::command]
-pub async fn generate_reminder(app: AppHandle, payload: Value) -> Result<Value, String> {
+pub async fn generate_reminder(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    payload: Value,
+) -> Result<Value, String> {
+    let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_reminder(payload)).await
 }
 
@@ -86,10 +128,12 @@ pub async fn generate_reminder(app: AppHandle, payload: Value) -> Result<Value, 
 #[tauri::command]
 pub async fn generate_pdf_preview(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     kind: PreviewKind,
     id: i64,
     payload: Value,
 ) -> Result<Value, String> {
+    let payload = with_readable_logo(&app, &picked, payload).await;
     let ctx = context(&app)?;
     on_sidecar(app, move |sidecar| {
         sidecar.generate_pdf_preview(&ctx, kind, id, payload)
@@ -99,12 +143,22 @@ pub async fn generate_pdf_preview(
 
 /// The document as one HTML sheet for the on-screen preview; nothing is written to disk.
 #[tauri::command]
-pub async fn render_document_html(app: AppHandle, payload: Value) -> Result<Value, String> {
+pub async fn render_document_html(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    payload: Value,
+) -> Result<Value, String> {
+    let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.render_document_html(payload)).await
 }
 
 #[tauri::command]
-pub async fn generate_xrechnung(app: AppHandle, payload: Value) -> Result<Value, String> {
+pub async fn generate_xrechnung(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    payload: Value,
+) -> Result<Value, String> {
+    let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_xrechnung(payload)).await
 }
 
@@ -157,4 +211,38 @@ pub async fn parse_bank_statement(
         sidecar.parse_bank_statement(&path, &format)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::local_reads::readable_when_paired;
+    use crate::testutil::TempDir;
+
+    #[test]
+    fn a_paired_app_hands_the_sidecar_no_logo_it_may_not_read() {
+        let dir = TempDir::new("sidecar-logo");
+        let documents = dir.path().join("Zettel");
+        let logo = documents.join("Logo").join("Logo-00000000000000aa.png");
+        let secret = dir.path().join("Privat").join("geheim.txt");
+        for file in [&logo, &secret] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"x").unwrap();
+        }
+        let picked = PickedFiles::default();
+        let folders = [documents];
+        let document = |path: &Path| {
+            let payload = json!({ "company": { "name": "Firma", "logoPath": path } });
+            let readable = readable_when_paired(path, &picked, &folders).is_ok();
+            logo_kept(payload, readable)
+        };
+
+        assert_eq!(document(&logo).pointer(LOGO_PATH), Some(&json!(logo)));
+        assert_eq!(document(&secret).pointer(LOGO_PATH), Some(&Value::Null));
+        assert_eq!(document(&secret)["company"]["name"], "Firma");
+    }
 }

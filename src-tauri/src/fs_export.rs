@@ -80,6 +80,19 @@ pub async fn import_expense_pdf(
     files::import_expense_pdf(&context(&app)?, &src_path, vendor_slug.as_deref())
 }
 
+/// Copies the logo the user picked into `Logo/` below the documents root and returns its path there;
+/// see `zettel_core::files::import_logo`. A connected app uploads it instead (`upload_to_server`).
+#[tauri::command]
+pub async fn import_logo(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    src_path: String,
+    keep: Option<String>,
+) -> Result<String, String> {
+    allow_read(&app, &picked, &[&src_path]).await?;
+    files::import_logo(&context(&app)?, &src_path, keep.as_deref())
+}
+
 /// Copy the receipt of a Vorgang into `Vorgaenge/<year>/`. Never overwrites.
 #[tauri::command]
 pub async fn import_transaction_document(

@@ -146,6 +146,7 @@ pub fn run() {
             year_archive::write_year_archive,
             fs_export::import_expense_pdf,
             fs_export::import_transaction_document,
+            fs_export::import_logo,
             fs_export::archive_pdf_version,
             fs_export::restore_pdf_version,
             fs_export::list_pdf_versions,

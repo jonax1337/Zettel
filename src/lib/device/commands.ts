@@ -92,6 +92,7 @@ export type LocalOnlyCommands = {
   get_active_db_url: [NoArgs, string];
   open_inbox_folder: [NoArgs, void];
   cli_path: [NoArgs, string | null];
+  import_logo: [{ srcPath: string; keep: string | null }, string];
 };
 
 type Commands = DeviceCommands & LocalOnlyCommands;
@@ -152,6 +153,7 @@ export const LOCAL_ONLY_COMMAND_ARGS = {
   get_active_db_url: [],
   open_inbox_folder: [],
   cli_path: [],
+  import_logo: ["srcPath", "keep"],
 } as const satisfies ArgNames<LocalOnlyCommands>;
 
 type CallArgs<C extends DeviceCommand> = keyof ArgsOf<C> extends never ? [] : [args: ArgsOf<C>];
