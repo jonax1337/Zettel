@@ -10,6 +10,8 @@ on:
     branches: ['release/**', main]
     paths:
       - 'src-tauri/src/server_setup/**'
+      - 'src-tauri/src/local_reads.rs'
+      - 'src-tauri/core/src/paths.rs'
       - 'server/**'
       - 'src-tauri/installer-hooks.nsh'
       - '.github/workflows/windows-setup.yml'
