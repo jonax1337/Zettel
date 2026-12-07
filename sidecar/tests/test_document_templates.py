@@ -3,6 +3,7 @@ user text is escaped."""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from pypdf import PdfReader
@@ -43,7 +44,7 @@ def test_every_document_type_renders_to_pdf_in_every_theme(payloads, tmp_path, t
         (render_offer_pdf, offer),
         (render_reminder_pdf, reminder),
     ]:
-        pdf = render(payload)
+        pdf = Path(render(payload))
         assert pdf.read_bytes().startswith(b"%PDF"), f"{render.__name__} / {theme}"
 
 

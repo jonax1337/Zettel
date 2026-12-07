@@ -128,8 +128,10 @@ def render_xrechnung_xml(payload: dict[str, Any]) -> str:
     return _render_cii(payload, XRECHNUNG_GUIDELINE_URN, xrechnung=True, profile=DEFAULT_PROFILE)
 
 
-def write_xrechnung_xml(payload: dict[str, Any]) -> Path:
-    output_path = Path(payload["outputPath"]).expanduser().resolve()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(render_xrechnung_xml(payload), encoding="utf-8")
+def write_xrechnung_xml(payload: dict[str, Any]) -> str:
+    """Write the XML to `outputPath` and return that path as given (see `pdf._write_output`)."""
+    output_path = payload["outputPath"]
+    target = Path(output_path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(render_xrechnung_xml(payload), encoding="utf-8")
     return output_path

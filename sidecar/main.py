@@ -117,7 +117,7 @@ def _ping(_payload: dict) -> dict:
     return {"success": True, "pong": True}
 
 
-def _generate_pdf(render: Callable[[dict], Path]) -> Callable[[dict], dict]:
+def _generate_pdf(render: Callable[[dict], str]) -> Callable[[dict], dict]:
     def handler(payload: dict) -> dict:
         try:
             output_path = render(payload)
@@ -125,7 +125,7 @@ def _generate_pdf(render: Callable[[dict], Path]) -> Callable[[dict], dict]:
             raise _RequestError("MISSING_FIELD", f"Missing required payload field: {e}") from e
         return {
             "success": True,
-            "pdfPath": str(output_path),
+            "pdfPath": output_path,
             "validationWarnings": [],
             "validationErrors": [],
         }
@@ -133,7 +133,7 @@ def _generate_pdf(render: Callable[[dict], Path]) -> Callable[[dict], dict]:
     return handler
 
 
-def _render_preview_pdf(payload: dict) -> Path:
+def _render_preview_pdf(payload: dict) -> str:
     kind = _require(payload, "kind")
     if kind not in PREVIEW_KINDS:
         raise _RequestError("INVALID_KIND", f"payload.kind must be one of {', '.join(PREVIEW_KINDS)}")
@@ -158,7 +158,7 @@ def _generate_xrechnung(payload: dict) -> dict:
         output_path = write_xrechnung_xml(payload)
     except KeyError as e:
         raise _RequestError("MISSING_FIELD", f"Missing required payload field: {e}") from e
-    return {"success": True, "xmlPath": str(output_path)}
+    return {"success": True, "xmlPath": output_path}
 
 
 def _extract_zugferd(payload: dict) -> dict:

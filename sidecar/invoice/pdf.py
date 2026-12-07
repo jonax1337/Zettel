@@ -193,10 +193,16 @@ def _embed_xml(pdf_bytes: bytes, xml_str: str, profile: str) -> bytes:
     )
 
 
-def _write_output(payload: dict[str, Any], pdf_bytes: bytes) -> Path:
-    output_path = Path(payload["outputPath"]).expanduser().resolve()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(pdf_bytes)
+def _write_output(payload: dict[str, Any], pdf_bytes: bytes) -> str:
+    """Write the document to `outputPath` and return that path as given.
+
+    The app stores the path that comes back (`invoices.pdf_path`); resolved, a file on a
+    mapped drive would come back as its share path, which a paired app then refuses.
+    """
+    output_path = payload["outputPath"]
+    target = Path(output_path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(pdf_bytes)
     return output_path
 
 
@@ -237,7 +243,7 @@ def render_invoice_html(payload: dict[str, Any], *, payment_qr: bool = True) -> 
     )
 
 
-def render_reminder_pdf(payload: dict[str, Any]) -> Path:
+def render_reminder_pdf(payload: dict[str, Any]) -> str:
     """Render a payment reminder (Zahlungserinnerung/Mahnung) to PDF/A-3b.
 
     No embedded ZUGFeRD XML — reminders aren't e-invoices per EN16931.
@@ -245,12 +251,12 @@ def render_reminder_pdf(payload: dict[str, Any]) -> Path:
     return _write_output(payload, _render_pdf(payload, render_reminder_html, reminder_view))
 
 
-def render_offer_pdf(payload: dict[str, Any]) -> Path:
+def render_offer_pdf(payload: dict[str, Any]) -> str:
     """Render an offer (Angebot) to PDF/A-3b — no ZUGFeRD XML embedded."""
     return _write_output(payload, _render_pdf(payload, render_offer_html, offer_view))
 
 
-def render_invoice_pdf(payload: dict[str, Any]) -> Path:
+def render_invoice_pdf(payload: dict[str, Any]) -> str:
     """Render an invoice to PDF/A-3 with the ZUGFeRD XML embedded.
 
     payload schema — see sidecar/README.md for the full list of fields.
@@ -270,7 +276,7 @@ _PREVIEW_DOCUMENTS = {
 PREVIEW_KINDS = tuple(_PREVIEW_DOCUMENTS)
 
 
-def render_preview_pdf(kind: str, payload: dict[str, Any]) -> Path:
+def render_preview_pdf(kind: str, payload: dict[str, Any]) -> str:
     """Render an invoice or offer as a watermarked draft PDF for looking at and printing.
 
     It uses the same templates and engine as the issued PDF, but marks every page
