@@ -257,6 +257,36 @@ describe("a refusal from the headers", () => {
     expect((await client.call("POST", "/api/setup/codes", { role: "phone" })).status).toBe(201);
   });
 
+  describe("tells the page what fits before it sends", () => {
+    const room = async () => (await client.call("GET", "/api/setup")).body;
+
+    it("the free space and the largest upload that fits, which is the limit while there is much room", async () => {
+      freeBytes = 50 * 1024 ** 3;
+
+      expect(await room()).toMatchObject({ backupFreeBytes: freeBytes, backupFitsBytes: MAX_BACKUP_UPLOAD_BYTES });
+    });
+
+    it("the largest upload that fits, which the server then takes: twice that plus 1 GB is free", async () => {
+      freeBytes = requiredFreeBytes(5000);
+
+      expect(await room()).toMatchObject({ backupFreeBytes: freeBytes, backupFitsBytes: 5000 });
+      expect((await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.alloc(4996)]))).status).toBe(201);
+    });
+
+    it("none when the reserve is not even free", async () => {
+      freeBytes = FREE_SPACE_RESERVE_BYTES - 1;
+
+      expect(await room()).toMatchObject({ backupFitsBytes: 0 });
+    });
+
+    it("the room an upload that waits gives back, since the next upload deletes it first", async () => {
+      await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.alloc(996)]));
+      freeBytes = 7;
+
+      expect(await room()).toMatchObject({ backupFreeBytes: 1007 });
+    });
+  });
+
   it("tells the page that the import is locked and what it may send", async () => {
     expect((await client.call("GET", "/api/setup")).body).toMatchObject({ setupLink: { import: true }, backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES });
     await pairDevice("phone");
@@ -399,6 +429,43 @@ describe("the restore", () => {
     await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
 
     expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(409);
+  });
+});
+
+describe("a client that waits for 100 Continue", () => {
+  const expecting = (headers: Record<string, string>) => {
+    const upload = client.beginUpload({ expect: "100-continue", ...headers });
+    let continued = false;
+    upload.req.on("continue", () => (continued = true));
+    return { ...upload, continued: () => continued };
+  };
+
+  it("gets the real status of a refusal from the headers and never the go-ahead, so it sends no body", async () => {
+    const upload = expecting({ "content-length": String(MAX_BACKUP_UPLOAD_BYTES + 1) });
+
+    expect((await upload.answer).status).toBe(413);
+    expect(upload.continued()).toBe(false);
+    upload.req.destroy();
+  });
+
+  it("gets the go-ahead of an upload that is accepted, and the answer after its body", async () => {
+    const body = Buffer.concat([ZIP_MAGIC, Buffer.from("ein Backup")]);
+    const upload = expecting({ "content-length": String(body.length) });
+    await new Promise((resolve) => upload.req.once("continue", resolve));
+
+    upload.req.end(body);
+
+    expect((await upload.answer).status).toBe(201);
+  });
+
+  it("gets the go-ahead at once on any other route", async () => {
+    const text = JSON.stringify({ name: "Büro" });
+    const put = client.begin("PUT", "/api/setup", { "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), expect: "100-continue", "x-zettel-setup-session": client.sessionKey() });
+    await new Promise((resolve) => put.req.once("continue", resolve));
+
+    put.req.end(text);
+
+    expect((await put.answer).status).toBe(200);
   });
 });
 

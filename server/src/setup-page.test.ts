@@ -78,7 +78,7 @@ async function runPage({ hash, stored, server }: { hash: string; stored?: string
 }
 
 const GIGABYTE = 1024 ** 3;
-const INFO = { name: "Büro", address: null, publicUrl: null, fingerprint: "ab".repeat(32), setupLink: { import: true, address: true }, backupMaxBytes: 8 * GIGABYTE };
+const INFO = { name: "Büro", address: null, publicUrl: null, fingerprint: "ab".repeat(32), setupLink: { import: true, address: true }, backupMaxBytes: 8 * GIGABYTE, backupFreeBytes: 40 * GIGABYTE, backupFitsBytes: 8 * GIGABYTE };
 const error = (status: number, code: string, removed?: boolean): Reply => ({ status, body: { error: { code, message: "Meldung des Servers", ...(removed === undefined ? {} : { removed }) } } });
 
 describe("the setup page in a browser", () => {
@@ -239,6 +239,15 @@ describe("the backup section of the setup page", () => {
 
     expect(page.requests.map((r) => r.path)).toEqual(["/api/setup"]);
     expect(page.element("status").textContent).toContain("größer als die erlaubten 8 GB");
+  });
+
+  it("sends nothing for a file the server's free space does not take, and says what is free", async () => {
+    const page = await pageWithFile(pickedFile("PK", 3 * GIGABYTE), importing, { ...INFO, backupFreeBytes: 6.5 * GIGABYTE, backupFitsBytes: 2.75 * GIGABYTE });
+
+    await page.fire("backup-form", "submit");
+
+    expect(page.requests.map((r) => r.path)).toEqual(["/api/setup"]);
+    expect(page.element("status").textContent).toBe("Auf dem Server ist zu wenig Platz: Für 3 GB braucht er das Doppelte plus 1 GB frei, er hat 6.5 GB.");
   });
 
   it("explains an upload that ends without an answer instead of showing the browser's own text", async () => {

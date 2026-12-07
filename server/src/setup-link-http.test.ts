@@ -296,6 +296,8 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
         publicUrl: mode.publicUrl ?? null,
         fingerprint: server.fingerprint,
         backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,
+        backupFreeBytes: expect.any(Number),
+        backupFitsBytes: expect.any(Number),
       });
     });
 

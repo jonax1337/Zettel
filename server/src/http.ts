@@ -272,10 +272,16 @@ async function exchangeSetupToken({ req, ctx }: Call): Promise<Reply> {
   }
 }
 
-/** What the setup page shows: what the admin API shows, the certificate's fingerprint and the fixed address. */
-const setupInfo = (ctx: ApiContext): Reply => ({
+/** What the setup page shows: what the admin API shows, the certificate's fingerprint, the fixed address and what a backup upload may be. */
+const setupInfo = async (ctx: ApiContext): Promise<Reply> => ({
   status: 200,
-  body: { ...describedSetup(ctx), publicUrl: ctx.pairing.publicUrl, fingerprint: ctx.pairing.fingerprint, backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES },
+  body: {
+    ...describedSetup(ctx),
+    publicUrl: ctx.pairing.publicUrl,
+    fingerprint: ctx.pairing.fingerprint,
+    backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,
+    ...(await ctx.setupImport!.room()),
+  },
 });
 
 async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
@@ -293,8 +299,11 @@ export const importOpen = (ctx: ApiContext) => ctx.setup.linkRights(ctx.devices.
 /** The backup as body; see `SetupImport.upload`. The refusal of a locked import comes before anything of the body is read. */
 async function uploadBackupOverLink({ req, ctx }: Call): Promise<Reply> {
   if (!importOpen(ctx)) refuseUnread(req, lockedImport());
-  return ctx.setupImport!.upload(req);
+  return ctx.setupImport!.upload(req, () => continuations.get(req)?.());
 }
+
+/** The 100 that a client waits for with `Expect: 100-continue`, held back for the upload until it is accepted (see `createApi`). */
+const continuations = new WeakMap<IncomingMessage, () => void>();
 
 /**
  * Unlike a restore through the admin API this leaves the running setup open: the server has no device after it (they
@@ -412,7 +421,7 @@ const ROUTES: Route[] = [
   setupAsset(/^\/setup\.js$/, "text/javascript; charset=utf-8", SETUP_JS),
   setupAsset(/^\/setup\.css$/, "text/css; charset=utf-8", SETUP_CSS),
   { method: "POST", path: /^\/api\/setup\/session$/, access: "setup-entry", handle: exchangeSetupToken },
-  { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: ({ ctx }) => setupInfo(ctx) },
+  { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: async ({ ctx }) => setupInfo(ctx) },
   { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
   { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
   { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
@@ -572,8 +581,8 @@ function limitArrival(req: IncomingMessage, res: ServerResponse, ms: number): vo
 }
 
 /** The device API: answers each request as JSON and logs method, path, status and duration (never query, body or token). */
-export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerResponse) => void {
-  return async (req, res) => {
+export function createApi(ctx: ApiContext): Api {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const started = performance.now();
     const method = req.method ?? "GET";
     const url = requestUrl(req.url);
@@ -588,4 +597,18 @@ export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerRe
     send(res, reply);
     ctx.log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);
   };
+  /**
+   * `Expect: 100-continue`: without this Node sends the 100 before any handler runs, and the client sends the body of a
+   * request that is refused from its headers. The backup upload gets its 100 when it is accepted; any other route at once.
+   */
+  const checkContinue = (req: IncomingMessage, res: ServerResponse) => {
+    const path = requestPath(req.url);
+    if (path !== null && BACKUP_UPLOAD.test(path)) continuations.set(req, () => res.writeContinue());
+    else res.writeContinue();
+    void handle(req, res);
+  };
+  return Object.assign(handle, { checkContinue });
 }
+
+/** The request handler of the device API and the one for a request that waits for its 100 Continue. */
+export type Api = ((req: IncomingMessage, res: ServerResponse) => void) & { checkContinue: (req: IncomingMessage, res: ServerResponse) => void };

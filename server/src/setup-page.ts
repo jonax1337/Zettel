@@ -109,6 +109,8 @@ if (location.hash) history.replaceState(null, "", location.pathname);
 let session = sessionStorage.getItem(SESSION_STORE);
 let confirmed = false;
 let backupMaxBytes = 0;
+let backupFitsBytes = 0;
+let backupFreeBytes = 0;
 const el = (id) => document.getElementById(id);
 const status = el("status");
 const time = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -187,8 +189,14 @@ const GIGABYTE = 1024 ** 3;
 const ENCRYPTED_MAGIC = "ZETTEL-ENC-1";
 const BACKUP_REMOVED = "Der Server hat das hochgeladene Backup gelöscht; für einen neuen Versuch lädst du es noch einmal hoch.";
 
+// Sizes as the server words them: gigabytes with one decimal, megabytes, kilobytes.
+const sizeText = (bytes) =>
+  bytes >= GIGABYTE ? Math.round((bytes / GIGABYTE) * 10) / 10 + " GB" : bytes >= 1024 ** 2 ? Math.round(bytes / 1024 ** 2) + " MB" : Math.round(bytes / 1024) + " KB";
+
 function renderBackup(info) {
   backupMaxBytes = info.backupMaxBytes;
+  backupFitsBytes = info.backupFitsBytes;
+  backupFreeBytes = info.backupFreeBytes;
   el("backup-form").hidden = !info.setupLink.import;
   el("backup-hint").textContent = info.setupLink.import
     ? "Soll dieser Server die Daten einer Desktop-App oder eines anderen Servers übernehmen, spiele das Backup ein, bevor du Geräte koppelst. Es ersetzt die leere Datenbank dieses Servers. Backups erzeugt die Desktop-App unter Einstellungen → Daten und Backup, ein Server mit „zettel-server backup“. Erlaubt sind bis zu " +
@@ -242,6 +250,10 @@ el("backup-file").addEventListener("change", async () => {
 
 async function importBackup(file) {
   if (file.size > backupMaxBytes) throw new Error("Das Backup ist größer als die erlaubten " + backupMaxBytes / GIGABYTE + " GB.");
+  // What the server will check anyway, asked before the upload costs minutes: it fits when the volume has twice the size plus 1 GB.
+  if (file.size > backupFitsBytes) {
+    throw new Error("Auf dem Server ist zu wenig Platz: Für " + sizeText(file.size) + " braucht er das Doppelte plus 1 GB frei, er hat " + sizeText(backupFreeBytes) + ".");
+  }
   say("Das Backup wird hochgeladen. Die Seite offen lassen, das dauert bei großen Backups.");
   const { name } = await upload("/api/setup/backup", file);
   say("Das Backup wird eingespielt. Die Seite offen lassen.");

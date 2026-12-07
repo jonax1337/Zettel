@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpServer, type IncomingMessage, type Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -28,7 +28,7 @@ import { ServerDatabase } from "./database";
 import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
-import { createApi, finishSetupOrLog, importOpen, REQUEST_TIMEOUT_MS, type ApiContext } from "./http";
+import { createApi, finishSetupOrLog, importOpen, REQUEST_TIMEOUT_MS, type Api, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
@@ -266,16 +266,22 @@ function clientAddressFor(transport: Transport): (req: IncomingMessage) => strin
 type Listener = { server: Server; address: string; url: (port: number) => string; fingerprint: string | null };
 
 /** The HTTPS server with the own certificate (created on the first start), or HTTP for a proxy. */
-async function createListener(options: ServerOptions, tlsDir: string, handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<Listener> {
+async function createListener(options: ServerOptions, tlsDir: string, api: Api): Promise<Listener> {
   const { transport, log } = options;
+  const withContinue = <S extends Server>(server: S): S => server.on("checkContinue", api.checkContinue);
   if (transport.kind === "proxy") {
-    return { server: createHttpServer({ requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, handler), address: LOOPBACK, url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`, fingerprint: null };
+    return {
+      server: withContinue(createHttpServer({ requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, api)),
+      address: LOOPBACK,
+      url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`,
+      fingerprint: null,
+    };
   }
   const { certificate, created } = await loadCertificate(options.zettelHost, tlsDir);
   if (created) log(`Zertifikat erzeugt: ${tlsDir}`);
   log(`Zertifikat (SHA-256): ${certificate.fingerprint}`);
   return {
-    server: createHttpsServer({ cert: certificate.cert, key: certificate.key, requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, handler),
+    server: withContinue(createHttpsServer({ cert: certificate.cert, key: certificate.key, requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, api)),
     address: transport.listen,
     url: (port) => `https://${urlHost(transport.listen)}:${port}`,
     fingerprint: certificate.fingerprint,

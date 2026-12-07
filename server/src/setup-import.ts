@@ -5,10 +5,10 @@
  * the body is read, the file grows under a `.part` name and is renamed only when the whole body has arrived, and the
  * server removes what did not become a restore.
  */
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { backupTimestamp } from "$lib/utils/backup";
 import { backupFolder, formatRestore, IMPORT_PREFIX, type BackupService } from "./backups";
 import type { Log } from "./log";
@@ -32,6 +32,9 @@ const ZIP_SIGNATURE = Buffer.from("PK\x03\x04", "latin1");
 const ENCRYPTED_SIGNATURE = Buffer.from("ZETTEL-ENC-1", "latin1");
 
 export const requiredFreeBytes = (uploadBytes: number) => 2 * uploadBytes + FREE_SPACE_RESERVE_BYTES;
+
+/** The largest upload that `free` bytes take (the inverse of `requiredFreeBytes`), at most the limit. */
+const fittingUploadBytes = (free: number) => Math.min(MAX_BACKUP_UPLOAD_BYTES, Math.max(0, Math.floor((free - FREE_SPACE_RESERVE_BYTES) / 2)));
 
 /** What the volume of a folder has free for this user. */
 export type FreeBytes = (folder: string) => Promise<number>;
@@ -120,8 +123,23 @@ export class SetupImport {
     return this.path(`${name}${UPLOADED_SUFFIX}`);
   }
 
-  /** `POST /api/setup/backup`: the file as body, stored as `import-<time>.zip.upload` and called `import-<time>.zip`. */
-  async upload(req: IncomingMessage): Promise<Reply> {
+  /**
+   * What the page checks before it sends a file: the space the volume of the Backup folder has for an upload, counting
+   * the one that waits (the next upload deletes it first) and not creating the folder.
+   */
+  async room(): Promise<{ backupFreeBytes: number; backupFitsBytes: number }> {
+    let probe = this.deps.folder;
+    while (!existsSync(probe)) probe = dirname(probe);
+    const waitingBytes = this.stored === null ? 0 : statSync(this.waiting(this.stored)).size;
+    const free = (await this.deps.freeBytes(probe)) + waitingBytes;
+    return { backupFreeBytes: free, backupFitsBytes: fittingUploadBytes(free) };
+  }
+
+  /**
+   * `POST /api/setup/backup`: the file as body, stored as `import-<time>.zip.upload` and called `import-<time>.zip`.
+   * `accepted` runs when every refusal that the headers allow is behind: the client may send the body now.
+   */
+  async upload(req: IncomingMessage, accepted: () => void): Promise<Reply> {
     const size = announcedSize(req);
     if (this.inProgress) refuseUnread(req, error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen."));
     this.inProgress = true;
@@ -141,6 +159,7 @@ export class SetupImport {
           ),
         );
       }
+      accepted();
       return await this.receive(req);
     } finally {
       this.inProgress = false;
