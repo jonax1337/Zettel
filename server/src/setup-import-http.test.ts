@@ -516,6 +516,42 @@ describe("the time a request may take", () => {
   });
 });
 
+describe("a request that is refused while its body still comes", () => {
+  /** Sends the headers, then a byte every 50 ms; resolves with how the connection ended and what was answered. */
+  function dribble(path: string, headers: Record<string, string>) {
+    const slow = client.begin("POST", path, { "content-length": "100000", ...headers });
+    const steady = setInterval(() => slow.req.write(" "), 50);
+    let closed = false;
+    slow.req.on("close", () => (closed = true));
+    return { ...slow, closed: () => closed, stop: () => clearInterval(steady) };
+  }
+
+  it("without a session on the upload route is cut at the short time, not exempt as a path", async () => {
+    await server.close();
+    server = await start({ requestTimeoutMs: 300, uploadIdleMs: 60_000 });
+    const slow = dribble("/api/setup/backup", {});
+
+    try {
+      await until(slow.closed);
+    } finally {
+      slow.stop();
+    }
+  });
+
+  it("ends the connection with its 401 instead of reading on, however long the short time is", async () => {
+    await server.close();
+    server = await start({ requestTimeoutMs: 600_000, uploadIdleMs: 60_000 });
+    const slow = dribble("/api/setup/restore", {});
+
+    try {
+      await until(slow.closed);
+    } finally {
+      slow.stop();
+    }
+    await slow.answer.then((answer) => expect(answer).toMatchObject({ status: 401, headers: { connection: "close" } }), () => undefined);
+  });
+});
+
 describe("a server that took a backup over the link", () => {
   const restoreAcme = async () => {
     await client.upload(await backupWith("Acme GmbH"));

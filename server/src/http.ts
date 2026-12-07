@@ -112,11 +112,11 @@ export function requireRole(role: unknown): Role {
 
 /**
  * How long a request may take to arrive as a whole: Node's own default, which the server's `requestTimeout` no longer
- * applies (see `NODE_REQUEST_TIMEOUT_OFF` in `server.ts`). The backup upload has no such limit.
+ * applies (see `NODE_REQUEST_TIMEOUT_OFF` in `server.ts`). An accepted backup upload has no such limit.
  */
 export const REQUEST_TIMEOUT_MS = 300_000;
 
-/** The route of the backup upload: bounded by its idle time (`UPLOAD_IDLE_TIMEOUT_MS`) instead of `REQUEST_TIMEOUT_MS`. */
+/** The route of the backup upload, whose accepted requests are bounded by their idle time (`UPLOAD_IDLE_TIMEOUT_MS`) instead of `REQUEST_TIMEOUT_MS`. */
 const BACKUP_UPLOAD = /^\/api\/setup\/backup$/;
 
 /** Ends the setup, once; `reason` goes into the log. */
@@ -299,7 +299,11 @@ export const importOpen = (ctx: ApiContext) => ctx.setup.linkRights(ctx.devices.
 /** The backup as body; see `SetupImport.upload`. The refusal of a locked import comes before anything of the body is read. */
 async function uploadBackupOverLink({ req, ctx }: Call): Promise<Reply> {
   if (!importOpen(ctx)) refuseUnread(req, lockedImport());
-  return ctx.setupImport!.upload(req, () => continuations.get(req)?.());
+  // Only here, past route, method, session and the refusals from the headers, the upload leaves the short time for its idle time.
+  return ctx.setupImport!.upload(req, () => {
+    arrivalLimits.get(req)?.();
+    continuations.get(req)?.();
+  });
 }
 
 /** The 100 that a client waits for with `Expect: 100-continue`, held back for the upload until it is accepted (see `createApi`). */
@@ -572,12 +576,22 @@ export function replyForError(e: unknown, log: Log, what: string): Reply {
   return error(500, "INTERNAL", "Interner Fehler des Servers.");
 }
 
-/** Cuts a request whose body has not arrived whole after `ms`, as Node's `requestTimeout` would, which is off for the whole server (see `REQUEST_TIMEOUT_MS`). */
-function limitArrival(req: IncomingMessage, res: ServerResponse, ms: number): void {
+/** The way out of `limitArrival` for a request: used once an upload is accepted, which is bounded by its idle time instead. */
+const arrivalLimits = new WeakMap<IncomingMessage, () => void>();
+
+/**
+ * Cuts a request whose body has not arrived whole after `ms`, as Node's `requestTimeout` would, which is off for the
+ * whole server (see `REQUEST_TIMEOUT_MS`). It starts for every request, whatever its route or credentials, and ends
+ * with the request (complete or broken off), not with the reply: a refused request whose body goes on streaming is cut too.
+ */
+function limitArrival(req: IncomingMessage, ms: number): void {
   const timer = setTimeout(() => {
     if (!req.complete) req.destroy();
   }, ms);
-  res.once("close", () => clearTimeout(timer));
+  timer.unref();
+  const release = () => clearTimeout(timer);
+  req.once("close", release);
+  arrivalLimits.set(req, release);
 }
 
 /** The device API: answers each request as JSON and logs method, path, status and duration (never query, body or token). */
@@ -587,14 +601,15 @@ export function createApi(ctx: ApiContext): Api {
     const method = req.method ?? "GET";
     const url = requestUrl(req.url);
     const path = url?.pathname ?? null;
-    if (path === null || !BACKUP_UPLOAD.test(path)) limitArrival(req, res, ctx.requestTimeoutMs);
+    limitArrival(req, ctx.requestTimeoutMs);
     let reply: Reply;
     try {
       reply = url === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await dispatch(ctx, req, method, url);
     } catch (e) {
       reply = replyForError(e, ctx.log, `${method} ${path}`);
     }
-    send(res, reply);
+    // A reply before the body is in (a refusal from the headers) ends the connection: the rest is not worth reading.
+    send(res, req.complete ? reply : { ...reply, headers: { ...reply.headers, connection: "close" } });
     ctx.log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);
   };
   /**
