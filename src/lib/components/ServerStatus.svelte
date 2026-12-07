@@ -16,7 +16,7 @@
 
 <!-- Stands where the tenant switcher does: a connected app has one data set, the server's. -->
 <a
-  href="/settings/advanced"
+  href="/settings/server"
   use:link
   {title}
   class="flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sidebar-foreground transition-colors hover:bg-sidebar-hover"

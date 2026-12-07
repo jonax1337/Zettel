@@ -3,6 +3,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
   import PairingForm from "$lib/components/PairingForm.svelte";
+  import SettingsShell from "./SettingsShell.svelte";
   import ServerDevices from "./ServerDevices.svelte";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
@@ -122,52 +123,62 @@
   }
 </script>
 
-<FormSection
-  level={3}
-  title="Zettel Server (in Entwicklung)"
-  description="Die App arbeitet dann mit den Daten eines Zettel Servers statt mit denen auf diesem Rechner. Was Dateien liest oder schreibt (PDF, Belege, Backups, Exporte), geht verbunden noch nicht."
+<SettingsShell
+  page="/settings/server"
+  description="Arbeite mit den Daten eines Zettel Servers, den du selbst betreibst, etwa zusammen mit der Handy-App."
 >
-  {#if section.paired}
-    <div class="mt-4 space-y-1 text-sm">
-      <p>Gekoppelt mit <code>{address}</code></p>
-      {#if info}
-        <p class="text-muted-foreground">
-          {info.name ?? "Server"}, Version {info.version ?? "unbekannt"}, Zeitzone {info.timeZone ?? "unbekannt"}
-        </p>
-      {:else if infoError}
-        <p class="text-destructive">{infoError}</p>
-      {/if}
-      {#if notice}<p class="text-muted-foreground">{notice}</p>{/if}
-    </div>
-    <div class="mt-3 flex gap-2">
-      <Button type="button" variant="outline" disabled={busy} onclick={checkServer}>Server prüfen</Button>
-      <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
-    </div>
-  {:else if canPair(section)}
-    <div class="mt-4">
+  <FormSection level={3} title="Kopplung">
+    {#if section.paired}
+      <div class="space-y-1 text-sm">
+        <p>Gekoppelt mit <code>{address}</code></p>
+        {#if info}
+          <p class="text-muted-foreground">
+            {info.name ?? "Server"}, Version {info.version ?? "unbekannt"}, Zeitzone {info.timeZone ?? "unbekannt"}
+          </p>
+        {:else if infoError}
+          <p class="text-destructive">{infoError}</p>
+        {/if}
+        {#if notice}<p class="text-muted-foreground">{notice}</p>{/if}
+      </div>
+      <div class="mt-3 flex gap-2">
+        <Button type="button" variant="outline" disabled={busy} onclick={checkServer}>Server prüfen</Button>
+        <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
+      </div>
+    {:else if canPair(section)}
       <PairingForm onPaired={paired} />
-    </div>
-  {:else}
-    <p class="mt-4 text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
-  {/if}
-
-  <div class="mt-5 space-y-2">
-    <Field label="Betriebsart" hint={modeHint}>
-      <Segmented
-        bind:value={() => section.chosenMode, (mode) => (section.chosenMode = mode as ConnectionMode)}
-        items={modes}
-        ariaLabel="Betriebsart"
-      />
-    </Field>
-    {#if canRestart(section)}
-      <Button type="button" variant="outline" onclick={() => (section = askRestart(section))}>Neu starten</Button>
+    {:else}
+      <p class="text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
     {/if}
-  </div>
-</FormSection>
+  </FormSection>
 
-{#if section.paired && info}
-  <ServerDevices ownId={info.deviceId} />
-{/if}
+  <FormSection
+    level={3}
+    title="Lokal oder verbunden"
+    description="Lokal liegen die Daten auf diesem Rechner, verbunden auf dem Zettel Server; dieser Rechner legt dann keine Kopie des Datenbestands an. Die Daten auf diesem Rechner bleiben, wie sie sind, und erscheinen nach dem Zurückwechseln wieder."
+  >
+    <p class="mb-4 text-[13px] text-muted-foreground">
+      Verbunden gibt es keine Mandanten und keine Sandbox, und der Server sichert selbst. Lokale und verbundene Daten
+      gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von
+      <code>docs/server-betrieb.md</code>).
+    </p>
+    <div class="space-y-2">
+      <Field label="Betriebsart" hint={modeHint}>
+        <Segmented
+          bind:value={() => section.chosenMode, (mode) => (section.chosenMode = mode as ConnectionMode)}
+          items={modes}
+          ariaLabel="Betriebsart"
+        />
+      </Field>
+      {#if canRestart(section)}
+        <Button type="button" variant="outline" onclick={() => (section = askRestart(section))}>Neu starten</Button>
+      {/if}
+    </div>
+  </FormSection>
+
+  {#if section.paired && info}
+    <ServerDevices ownId={info.deviceId} />
+  {/if}
+</SettingsShell>
 
 <ConfirmDialog
   bind:open={section.restartOpen}

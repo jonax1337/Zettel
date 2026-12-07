@@ -3,7 +3,6 @@
   import { isConnected } from "$lib/core/transport";
   import SettingsShell from "./SettingsShell.svelte";
   import DangerSection from "./DangerSection.svelte";
-  import ServerSection from "./ServerSection.svelte";
   import { Button, Input, Label, Checkbox, Dialog, toast } from "$lib/ui";
   import { discardCachedFiles } from "./discard-files";
   import { isSandboxActive } from "$lib/device/data-set";
@@ -182,8 +181,6 @@
       Zähler zurücksetzen…
     </Button>
   </DangerSection>
-
-  <ServerSection />
 
   <Dialog
     open={pending !== null}
