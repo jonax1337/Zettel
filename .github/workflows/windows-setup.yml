@@ -259,7 +259,8 @@ jobs:
         run: |
           set -euo pipefail
           pnpm exec vitest run server/src/data-dir.test.ts -t "an existing data directory|closed already" 2>&1 | tee "$RUNNER_TEMP/data-dir.log"
-          grep -Eq 'Tests +5 passed' "$RUNNER_TEMP/data-dir.log"
+          # The colors of the report are in the log: strip them before the count is read.
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/data-dir.log" | grep -Eq 'Tests +5 passed'
 
       # A junction (or symbolic link) inside a data folder refuses the folder, and nothing is changed: the rights
       # of what it leads to stay as they were. The folders are made below C:\ and take the grant of the
