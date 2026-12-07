@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { NAV_GROUPS, SETTINGS_NAV_ITEM, SETTINGS_PAGES, isNavItemActive, type NavItem } from "./navigation";
+import {
+  NAV_GROUPS,
+  PALETTE_DESTINATIONS,
+  SERVER_SETUP_PAGE,
+  SETTINGS_NAV_ITEM,
+  SETTINGS_PAGES,
+  isNavItemActive,
+  type NavItem,
+} from "./navigation";
 
 const items = NAV_GROUPS.flatMap((group) => group.items);
 const item = (href: string): NavItem => {
@@ -43,6 +51,19 @@ describe("isNavItemActive", () => {
     for (const page of SETTINGS_PAGES) {
       expect(isNavItemActive(SETTINGS_NAV_ITEM, page.href)).toBe(true);
     }
+  });
+});
+
+describe("SERVER_SETUP_PAGE", () => {
+  it("is a page below the server settings, reached from the palette, not an entry of the settings navigation", () => {
+    expect(SERVER_SETUP_PAGE.href.startsWith("/settings/server/")).toBe(true);
+    expect(PALETTE_DESTINATIONS).toContain(SERVER_SETUP_PAGE);
+    expect(SETTINGS_PAGES.map((page) => page.href)).not.toContain(SERVER_SETUP_PAGE.href);
+  });
+
+  it("keeps the settings active in the sidebar and no other entry", () => {
+    expect(isNavItemActive(SETTINGS_NAV_ITEM, SERVER_SETUP_PAGE.href)).toBe(true);
+    expect(items.filter((candidate) => isNavItemActive(candidate, SERVER_SETUP_PAGE.href))).toEqual([]);
   });
 });
 
