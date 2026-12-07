@@ -266,6 +266,13 @@ Liegt die Datei unter ihrem langen Namen vor, nennst du sie mit `-f`: `docker co
 2. Auf der Seite Name und Adresse eintippen (sie schlägt die Adresse vor, unter der du sie geöffnet hast), bei Bedarf ein Backup einspielen, das Handy mit dem QR-Code koppeln, „Fertig“.
 3. Danach gibt `docker compose restart` keinen Link mehr aus; Name, Adresse und Daten bleiben im Volume. `docker compose up -d` mit einer neuen Version des Releases ersetzt den Container, nicht das Volume (siehe [Aktualisieren](#aktualisieren)).
 
+**Koppeln, Sperren, Backup:** Wie beim `docker run` gehen sie über den Container; hier heißt der Dienst `zettel`:
+
+```
+docker compose exec zettel zettel-server pair --data /data
+docker compose exec zettel zettel-server backup --data /data
+```
+
 **Port:** `8420:8420` lässt Docker den Port auf allen Netzwerkkarten des Hosts veröffentlichen, auf einem gemieteten Server also im Internet, und das umgeht ufw und firewalld (der Hinweis steht auch als Kommentar in der Datei). Wer das nicht will, setzt vor den Port die Adresse des Hosts im Heimnetz (`"192.168.1.10:8420:8420"`). Hinter einem Reverse Proxy gilt der Weg mit `--network host` weiter oben.
 
 ## Autostart
