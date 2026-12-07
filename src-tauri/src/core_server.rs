@@ -61,9 +61,9 @@ const UNEXPECTED: &str = "Der Zettel Server hat unerwartet geantwortet.";
 const NOT_SENT: &str = "Die Anfrage an den Zettel Server ließ sich nicht aufbauen.";
 /// The texts that depend on what a request was: after a lost answer, the calls may have run, the
 /// pairing code may be used up, or only the description is missing.
-struct Wording {
-    no_answer: &'static str,
-    too_large: &'static str,
+pub(crate) struct Wording {
+    pub(crate) no_answer: &'static str,
+    pub(crate) too_large: &'static str,
 }
 
 const UPLOAD: Wording = Wording {
@@ -319,7 +319,7 @@ struct ErrorBody {
 }
 
 #[derive(Deserialize)]
-struct ErrorDetail {
+pub(crate) struct ErrorDetail {
     code: String,
     message: String,
 }
@@ -401,7 +401,7 @@ fn forget_choices<R: Runtime>(app: &AppHandle<R>) {
 /// nowhere to keep the token, so the code is not redeemed. Once the pairing is stored it holds,
 /// even if the server does not describe itself right away: the caller then asks again, and the
 /// code is spent.
-async fn pair_and_keep(
+pub(crate) async fn pair_and_keep(
     changes: &PairingChanges,
     server: &CoreServer,
     store: impl PairingStore,
@@ -413,7 +413,19 @@ async fn pair_and_keep(
     let turn = changes.turn.lock().await;
     let checked = store.clone();
     off_runtime(move || checked.check()).await?;
-    let stored = pair(&target, device_name, LIMITS.short_timeout).await?;
+    keep_pairing(turn, server, store, version, &target, device_name).await
+}
+
+/// The part of `pair_and_keep` that runs in the turn of the pairing, once the key store is known to work.
+async fn keep_pairing(
+    turn: tokio::sync::MutexGuard<'_, ()>,
+    server: &CoreServer,
+    store: impl PairingStore,
+    version: String,
+    target: &PairingTarget,
+    device_name: &str,
+) -> Result<ServerInfo, String> {
+    let stored = pair(target, device_name, LIMITS.short_timeout).await?;
     let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
     let kept = store.clone();
     off_runtime(move || kept.save(&json))
@@ -427,6 +439,108 @@ async fn pair_and_keep(
         Err(e) => Err(e),
     };
     Ok(described.unwrap_or_else(|_| ServerInfo::paired(stored.server)))
+}
+
+/// How pairing with the server on this PC ended: with a pairing this app already had to it, or a new one.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalPairing {
+    pub(crate) info: ServerInfo,
+    pub(crate) already_paired: bool,
+}
+
+/// Pairs this app with the server on this PC, whose address is `local_address`; `new_link` has the server
+/// issue a code and builds the link. Everything happens in the turn of the pairing, so two calls do not
+/// both issue a code, and the key store is checked and the current pairing read before any code exists:
+/// a pairing to another server stays as it is (unpairing is the user's step), one to this server that its
+/// server still accepts is kept, and only one that the server no longer knows is replaced. A pairing
+/// that is stored is always a desktop's, `pair` refuses the code of a phone.
+pub(crate) async fn pair_with_local_server<Link, Issued>(
+    changes: &PairingChanges,
+    server: &CoreServer,
+    store: impl PairingStore,
+    version: String,
+    local_address: &Url,
+    device_name: &str,
+    new_link: Link,
+) -> Result<LocalPairing, String>
+where
+    Link: FnOnce() -> Issued,
+    Issued: std::future::Future<Output = Result<String, String>>,
+{
+    let turn = changes.turn.lock().await;
+    let checked = store.clone();
+    off_runtime(move || checked.check()).await?;
+    let loaded = store.clone();
+    let current = match off_runtime(move || loaded.load()).await {
+        Ok(current) => current,
+        // An entry this version cannot read is what a pairing replaces, as for any code.
+        Err(e) if e == UNREADABLE_PAIRING => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(pairing) = current {
+        if pairing.server != *local_address {
+            return Err(format!(
+                "Diese App ist schon mit einem anderen Zettel Server gekoppelt ({}). Zum Koppeln mit dem Server auf diesem PC zuerst die bestehende Kopplung lösen.",
+                pairing.server
+            ));
+        }
+        match CoreClient::new(&pairing, version.clone(), LIMITS)?
+            .state()
+            .await
+        {
+            ConnectionState::Connected { info } => {
+                return Ok(LocalPairing {
+                    info,
+                    already_paired: true,
+                })
+            }
+            // The server no longer knows this device: the pairing is replaced below.
+            ConnectionState::Unpaired { .. } => {}
+            ConnectionState::Locked { message }
+            | ConnectionState::Unreachable { message }
+            | ConnectionState::Refused { message } => return Err(message),
+        }
+    }
+    let target = parse_link(&new_link().await?).map_err(|e| e.to_string())?;
+    let info = keep_pairing(turn, server, store, version, &target, device_name).await?;
+    Ok(LocalPairing {
+        info,
+        already_paired: false,
+    })
+}
+
+/// `pair_with_local_server` with this app's key store.
+pub(crate) async fn pair_local_app<R, Link, Issued>(
+    app: &AppHandle<R>,
+    server: &CoreServer,
+    changes: &PairingChanges,
+    local_address: &Url,
+    device_name: &str,
+    new_link: Link,
+) -> Result<LocalPairing, String>
+where
+    R: Runtime,
+    Link: FnOnce() -> Issued,
+    Issued: std::future::Future<Output = Result<String, String>>,
+{
+    let store = KeyStore::of(app);
+    let version = app.package_info().version.to_string();
+    let paired = pair_with_local_server(
+        changes,
+        server,
+        store,
+        version,
+        local_address,
+        device_name,
+        new_link,
+    )
+    .await?;
+    // A pairing that stays as it was changes nothing the webview shows.
+    if !paired.already_paired {
+        forget_choices(app);
+    }
+    Ok(paired)
 }
 
 /// Chooses the mode of the next start (`set_connection_mode`); connected only with a pairing.
@@ -632,7 +746,7 @@ async fn off_runtime<T: Send + 'static>(
 }
 
 /// Where the pairing is kept: the system's key store, a stand-in in tests.
-trait PairingStore: Clone + Send + 'static {
+pub(crate) trait PairingStore: Clone + Send + 'static {
     /// The stored pairing; `None` when the app is not paired.
     fn load(&self) -> Result<Option<Pairing>, String>;
     /// Fails when the store cannot keep a pairing; an entry that is missing or unreadable is no failure.
@@ -775,6 +889,21 @@ async fn pair(
 
 /// A client that trusts only the pinned certificate (without a fingerprint, the web PKI), never
 /// follows a redirect and never speaks plain HTTP; the whole of a request is limited to `timeout`.
+/// Whether the server at `address` shows the certificate that `fingerprint` names, asked with a request that
+/// needs no token: any answer will do, only the connection has to hold. Used before a code is issued for a
+/// link with that fingerprint, which a certificate that is not the server's would waste.
+pub(crate) async fn check_pinned(address: &Url, fingerprint: &str) -> Result<(), String> {
+    let url = address
+        .join("api/v1/meta")
+        .map_err(|_| UNEXPECTED.to_owned())?;
+    http_client(Some(fingerprint), LIMITS.short_timeout)?
+        .get(url)
+        .send()
+        .await
+        .map(|_| ())
+        .map_err(|e| request_error(e, &INFO))
+}
+
 fn http_client(fingerprint: Option<&str>, timeout: Duration) -> Result<reqwest::Client, String> {
     built(client_builder(fingerprint)?.timeout(timeout))
 }
@@ -791,7 +920,7 @@ fn built(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Die Verbindung ließ sich nicht einrichten: {e}"))
 }
 
-fn client_builder(fingerprint: Option<&str>) -> Result<reqwest::ClientBuilder, String> {
+pub(crate) fn client_builder(fingerprint: Option<&str>) -> Result<reqwest::ClientBuilder, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = tls::client_config(fingerprint, provider)
         .map_err(|e| format!("TLS ließ sich nicht einrichten: {e}"))?;
@@ -1074,7 +1203,11 @@ async fn success_body(
 }
 
 /// The body, at most `limit` bytes.
-async fn body(mut response: Response, limit: usize, wording: &Wording) -> Result<Vec<u8>, String> {
+pub(crate) async fn body(
+    mut response: Response,
+    limit: usize,
+    wording: &Wording,
+) -> Result<Vec<u8>, String> {
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)
@@ -1119,13 +1252,13 @@ fn refusal(status: StatusCode, body: &[u8]) -> String {
     }
 }
 
-fn error_detail(body: &[u8]) -> Option<ErrorDetail> {
+pub(crate) fn error_detail(body: &[u8]) -> Option<ErrorDetail> {
     serde_json::from_slice::<ErrorBody>(body)
         .ok()
         .map(|body| body.error)
 }
 
-fn server_message(status: StatusCode, detail: Option<ErrorDetail>) -> String {
+pub(crate) fn server_message(status: StatusCode, detail: Option<ErrorDetail>) -> String {
     detail.map(|detail| detail.message).unwrap_or_else(|| {
         format!(
             "Der Zettel Server hat mit Fehler {} geantwortet.",
@@ -1171,6 +1304,12 @@ pub(crate) mod tests {
         body: Value,
         /// The body as it came, for a request that is no JSON.
         pub(crate) raw: Vec<u8>,
+    }
+
+    /// The port of a one-request HTTPS server that answers nothing, and what it got.
+    pub(crate) fn silent_tls_server() -> (u16, mpsc::Receiver<Received>) {
+        let (pairing, received) = serve(None);
+        (pairing.server.port().unwrap(), received)
     }
 
     /// A one-request HTTPS server with a fresh self-signed certificate. It answers with `reply`
@@ -1665,7 +1804,7 @@ pub(crate) mod tests {
 
     /// A key store in memory that counts how often the pairing was read.
     #[derive(Clone, Default)]
-    struct FakeStore {
+    pub(crate) struct FakeStore {
         kept: Arc<std::sync::Mutex<Option<String>>>,
         loads: Arc<std::sync::atomic::AtomicUsize>,
         without_key_store: bool,
@@ -1700,7 +1839,7 @@ pub(crate) mod tests {
             *self.kept.lock().unwrap() = Some(stored.to_string());
         }
 
-        fn kept(&self) -> Option<String> {
+        pub(crate) fn kept(&self) -> Option<String> {
             self.kept.lock().unwrap().clone()
         }
 
@@ -1747,6 +1886,187 @@ pub(crate) mod tests {
             *self.kept.lock().unwrap() = None;
             Ok(())
         }
+    }
+
+    fn pair_local(
+        changes: &PairingChanges,
+        store: &FakeStore,
+        local_address: &Url,
+        link: &str,
+        issued: &Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Result<LocalPairing, String> {
+        async_runtime::block_on(pair_local_async(
+            changes,
+            store.clone(),
+            local_address.clone(),
+            link.to_owned(),
+            issued.clone(),
+        ))
+    }
+
+    async fn pair_local_async(
+        changes: &PairingChanges,
+        store: FakeStore,
+        local_address: Url,
+        link: String,
+        issued: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Result<LocalPairing, String> {
+        pair_with_local_server(
+            changes,
+            &CoreServer::default(),
+            store,
+            SERVER_VERSION.to_owned(),
+            &local_address,
+            "Büro-PC",
+            move || async move {
+                issued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(link)
+            },
+        )
+        .await
+    }
+
+    fn no_codes() -> Arc<std::sync::atomic::AtomicUsize> {
+        Arc::default()
+    }
+
+    fn codes(issued: &Arc<std::sync::atomic::AtomicUsize>) -> usize {
+        issued.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_pairing_to_another_server_stays_and_no_code_is_issued() {
+        let (other, _) = serve(None);
+        let store = FakeStore::holding(&other, "old-token");
+        let before = store.kept();
+        let issued = no_codes();
+        let local = Url::parse("https://127.0.0.1:1/").unwrap();
+
+        let refused = pair_local(&PairingChanges::default(), &store, &local, "x", &issued)
+            .err()
+            .unwrap();
+
+        assert!(
+            refused.contains("mit einem anderen Zettel Server gekoppelt"),
+            "{refused}"
+        );
+        assert!(refused.contains(other.server.as_str()), "{refused}");
+        assert_eq!(codes(&issued), 0);
+        assert_eq!(store.kept(), before);
+    }
+
+    #[test]
+    fn a_pairing_to_this_server_that_it_accepts_stays_without_a_code() {
+        let meta = r#"{"name":"Büro-PC","role":"desktop","deviceId":"d1"}"#;
+        let (pairing, _) = serve(json_response("200 OK", meta));
+        let store = FakeStore::holding(&pairing, "old-token");
+        let before = store.kept();
+        let issued = no_codes();
+
+        let paired = pair_local(
+            &PairingChanges::default(),
+            &store,
+            &pairing.server,
+            "x",
+            &issued,
+        )
+        .unwrap();
+
+        assert!(paired.already_paired);
+        assert_eq!(paired.info.device_id.as_deref(), Some("d1"));
+        assert_eq!(codes(&issued), 0);
+        assert_eq!(store.kept(), before);
+    }
+
+    #[test]
+    fn a_pairing_this_server_no_longer_knows_is_replaced() {
+        let unknown = r#"{"error":{"code":"UNAUTHORIZED","message":"Unbekanntes Gerät."}}"#;
+        let (old, _) = serve(json_response("401 Unauthorized", unknown));
+        let (new, _) = serve(json_response("201 Created", PAIRED_REPLY));
+        let store = FakeStore::holding(&old, "old-token");
+        let issued = no_codes();
+
+        let paired = pair_local(
+            &PairingChanges::default(),
+            &store,
+            &old.server,
+            &link_to(&new),
+            &issued,
+        )
+        .unwrap();
+
+        assert!(!paired.already_paired);
+        assert_eq!(codes(&issued), 1);
+        let kept = store.kept().unwrap();
+        assert!(
+            kept.contains("new-token") && kept.contains(new.server.as_str()),
+            "{kept}"
+        );
+    }
+
+    #[test]
+    fn a_pairing_that_cannot_be_read_is_replaced() {
+        let (new, _) = serve(json_response("201 Created", PAIRED_REPLY));
+        let store = FakeStore::default();
+        *store.kept.lock().unwrap() = Some("not a pairing".to_owned());
+        let issued = no_codes();
+
+        let paired = pair_local(
+            &PairingChanges::default(),
+            &store,
+            &new.server,
+            &link_to(&new),
+            &issued,
+        )
+        .unwrap();
+
+        assert!(!paired.already_paired);
+        assert_eq!(codes(&issued), 1);
+    }
+
+    #[test]
+    fn without_a_key_store_no_code_is_issued() {
+        let issued = no_codes();
+        let local = Url::parse("https://127.0.0.1:1/").unwrap();
+
+        let refused = pair_local(
+            &PairingChanges::default(),
+            &FakeStore::without_key_store(),
+            &local,
+            "x",
+            &issued,
+        );
+
+        assert!(refused.is_err());
+        assert_eq!(codes(&issued), 0);
+    }
+
+    #[test]
+    fn calls_at_the_same_time_issue_one_code() {
+        let (new, _) = serve(json_response("201 Created", PAIRED_REPLY));
+        let changes = Arc::new(PairingChanges::default());
+        let store = FakeStore::default();
+        let issued = no_codes();
+        let call = || {
+            let (changes, store, issued) = (changes.clone(), store.clone(), issued.clone());
+            let (local, link) = (new.server.clone(), link_to(&new));
+            async_runtime::spawn(async move {
+                pair_local_async(&changes, store, local, link, issued).await
+            })
+        };
+
+        let (first, second) = (call(), call());
+        let results =
+            async_runtime::block_on(async { (first.await.unwrap(), second.await.unwrap()) });
+
+        assert_eq!(codes(&issued), 1);
+        assert_eq!(
+            [&results.0, &results.1]
+                .iter()
+                .filter(|r| r.is_ok())
+                .count(),
+            1
+        );
     }
 
     fn keep_pairing(store: &FakeStore, pairing: &Pairing) -> Result<ServerInfo, String> {
