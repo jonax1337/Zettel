@@ -3,6 +3,7 @@
 //! results unchanged. The pairing lives in the system's key store, so the token never reaches the
 //! webview, and TLS trusts the pairing's certificate as the phone app does (`zettel-client`).
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use url::Url;
 use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, PairingTarget};
 use zettel_client::tls::{self, CertificateProblem};
 
+use crate::connection_mode::{self, ConnectionMode};
 use crate::core_events::CoreEvents;
 use crate::picked_files::{PickedFiles, SaveTargets};
 
@@ -443,8 +445,8 @@ pub async fn core_server_set_device_locked<R: Runtime>(
         .await
 }
 
-/// Removes the pairing from the key store and stops following the server's changes. The server
-/// keeps the device until it is locked there.
+/// Removes the pairing from the key store and stops following the server's changes; the next start is
+/// local. The server keeps the device until it is locked there.
 #[tauri::command]
 pub async fn unpair_core_server<R: Runtime>(
     app: AppHandle<R>,
@@ -453,14 +455,19 @@ pub async fn unpair_core_server<R: Runtime>(
 ) -> Result<(), String> {
     app.state::<PickedFiles>().forget_reads();
     app.state::<SaveTargets>().forget();
-    unpair(&server, &events, KeyStore::of(&app)).await
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    unpair(&server, &events, KeyStore::of(&app), &data_dir).await
 }
 
+/// The mode goes to local first, so no start is ever connected without a pairing, also when removing
+/// the pairing fails; when the mode cannot be stored, the pairing stays.
 async fn unpair(
     server: &CoreServer,
     events: &CoreEvents,
     store: impl PairingStore,
+    data_dir: &Path,
 ) -> Result<(), String> {
+    connection_mode::store_in(data_dir, ConnectionMode::Local)?;
     off_runtime(move || store.remove()).await?;
     server.forget().await;
     events.stop();
@@ -1756,6 +1763,8 @@ pub(crate) mod tests {
         let store = FakeStore::holding(&pairing, "old-token");
         let server = CoreServer::default();
         let events = CoreEvents::default();
+        let data = crate::testutil::TempDir::new("unpair");
+        connection_mode::store_in(data.path(), ConnectionMode::Connected).unwrap();
         events.start(|| async_runtime::spawn(std::future::pending()));
         async_runtime::block_on(async {
             server
@@ -1763,8 +1772,14 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
 
-            unpair(&server, &events, store.clone()).await.unwrap();
+            unpair(&server, &events, store.clone(), data.path())
+                .await
+                .unwrap();
 
+            assert_eq!(
+                connection_mode::stored_in(data.path()),
+                ConnectionMode::Local
+            );
             assert!(!events.is_running());
             assert_eq!(store.kept(), None);
             let client = server
@@ -1772,6 +1787,25 @@ pub(crate) mod tests {
                 .await;
             assert_eq!(client.err().unwrap(), NOT_PAIRED);
         });
+    }
+
+    #[test]
+    fn unpairing_keeps_the_pairing_when_the_next_start_cannot_be_made_local() {
+        let (pairing, _) = serve(None);
+        let store = FakeStore::holding(&pairing, "old-token");
+        let data = crate::testutil::TempDir::new("unpair-mode-fails");
+        let flag = data.path().join(connection_mode::CONNECTED_FLAG_FILE);
+        std::fs::create_dir_all(flag.join("in-the-way")).unwrap();
+
+        let result = async_runtime::block_on(unpair(
+            &CoreServer::default(),
+            &CoreEvents::default(),
+            store.clone(),
+            data.path(),
+        ));
+
+        assert!(result.is_err());
+        assert!(store.kept().is_some());
     }
 
     #[test]

@@ -69,9 +69,8 @@ export function cancelRestart(state: ServerSectionState): ServerSectionState {
   return { ...state, restartOpen: false };
 }
 
-/** After unpairing the next start is local; while connected it still needs the restart. */
-export async function unpaired(state: ServerSectionState): Promise<ServerSectionState> {
-  await setConnectionMode("local");
+/** After unpairing the next start is local (Rust stored that with the unpairing); while connected it still needs the restart. */
+export function unpaired(state: ServerSectionState): ServerSectionState {
   const connected = state.runningMode === "connected";
   return {
     ...state,

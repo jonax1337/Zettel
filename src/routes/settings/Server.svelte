@@ -119,7 +119,7 @@
       await unpairCoreServer();
       address = null;
       info = null;
-      section = await unpaired(section);
+      section = unpaired(section);
       toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Geräteverwaltung sperren.");
     } catch (e) {
       toast.error("Kopplung konnte nicht entfernt werden", errorMessage(e));

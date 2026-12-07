@@ -16,7 +16,7 @@ use tauri::{AppHandle, Runtime};
 use crate::core_server::core_server_address;
 use crate::paths::app_data_dir;
 
-const CONNECTED_FLAG_FILE: &str = "connected.flag";
+pub(crate) const CONNECTED_FLAG_FILE: &str = "connected.flag";
 
 /// The global the webview reads the running mode from (`src/lib/device/connection-mode.ts`).
 const MODE_GLOBAL: &str = "__ZETTEL_CONNECTION_MODE__";
@@ -48,7 +48,7 @@ pub fn at_start(identifier: &str) -> ConnectionMode {
         .map_or(ConnectionMode::Local, |dir| stored_in(&dir))
 }
 
-fn stored_in(data_dir: &Path) -> ConnectionMode {
+pub(crate) fn stored_in(data_dir: &Path) -> ConnectionMode {
     if data_dir.join(CONNECTED_FLAG_FILE).is_file() {
         ConnectionMode::Connected
     } else {
@@ -56,7 +56,7 @@ fn stored_in(data_dir: &Path) -> ConnectionMode {
     }
 }
 
-fn store_in(data_dir: &Path, mode: ConnectionMode) -> Result<(), String> {
+pub(crate) fn store_in(data_dir: &Path, mode: ConnectionMode) -> Result<(), String> {
     let flag = data_dir.join(CONNECTED_FLAG_FILE);
     match mode {
         ConnectionMode::Connected => {

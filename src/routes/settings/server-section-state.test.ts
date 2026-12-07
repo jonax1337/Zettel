@@ -69,30 +69,27 @@ describe("canRestart", () => {
 });
 
 describe("unpairing", () => {
-  it("chooses the local mode and needs no restart while the app runs locally", async () => {
+  it("shows the local mode Rust chose with the unpairing and needs no restart while the app runs locally", () => {
     const { state } = started("local");
-    rust.next = "connected";
 
-    const next = await unpaired({ ...state, chosenMode: "connected" });
+    const next = unpaired({ ...state, chosenMode: "connected" });
 
     expect(next).toMatchObject({ paired: false, chosenMode: "local", restartOpen: false });
     expect(canPair(next)).toBe(true);
-    expect(rust.next).toBe("local");
   });
 
-  it("asks for a restart while connected", async () => {
+  it("asks for a restart while connected", () => {
     const { state } = started("connected");
 
-    const next = await unpaired(state);
+    const next = unpaired(state);
 
     expect(next).toMatchObject({ paired: false, chosenMode: "local", restartOpen: true });
-    expect(rust.next).toBe("local");
   });
 
-  it("offers no new pairing until the restart when it was cancelled", async () => {
+  it("offers no new pairing until the restart when it was cancelled", () => {
     const { state } = started("connected");
 
-    const cancelled = cancelRestart(await unpaired(state));
+    const cancelled = cancelRestart(unpaired(state));
 
     expect(cancelled.restartOpen).toBe(false);
     expect(canPair(cancelled)).toBe(false);
@@ -121,11 +118,11 @@ describe("the restart", () => {
 });
 
 describe("canChooseConnected", () => {
-  it("needs a pairing, also after unpairing during a connected run", async () => {
+  it("needs a pairing, also after unpairing during a connected run", () => {
     const { state } = started("connected");
 
     expect(canChooseConnected(state)).toBe(true);
-    expect(canChooseConnected(await unpaired(state))).toBe(false);
+    expect(canChooseConnected(unpaired(state))).toBe(false);
   });
 });
 
