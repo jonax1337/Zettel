@@ -262,7 +262,7 @@ docker compose logs
 
 Liegt die Datei unter ihrem langen Namen vor, nennst du sie mit `-f`: `docker compose -f zettel-server-<version>-docker-compose.yml up -d`.
 
-1. Im Protokoll steht `Einrichtung im Browser: https://<Adresse des Containers>:8420/setup#token=…`. Im Link die Adresse des Containers durch Adresse und Port des Hosts ersetzen (`https://192.168.1.10:8420/setup#token=…`) und im Browser öffnen. Den Fingerabdruck des Zertifikats, den die Warnung zeigt, mit dem aus dem Protokoll vergleichen.
+1. Im Protokoll steht `Einrichtung im Browser: https://<Adresse des Containers>:8420/setup#token=…`. Im Link die Adresse des Containers durch Adresse und Port des Hosts ersetzen (`https://192.168.1.10:8420/setup#token=…`) und im Browser öffnen. Den Fingerabdruck des Zertifikats, den die Warnung zeigt, mit dem aus dem Protokoll vergleichen. Stehen nach Neustarts mehrere Links im Protokoll, gilt nur der letzte (`docker compose logs` zeigt den ältesten zuerst).
 2. Auf der Seite Name und Adresse eintippen. Die Adresse ist die des Hosts im Netz, die das Handy erreicht (`https://192.168.1.10:8420`), nie `localhost`; die Seite warnt davor, wenn sie dort steht. bei Bedarf ein Backup einspielen, das Handy mit dem QR-Code koppeln, „Fertig“.
 3. Danach gibt `docker compose restart` keinen Link mehr aus; Name, Adresse und Daten bleiben im Volume. `docker compose up -d` mit einer neuen Version des Releases ersetzt den Container, nicht das Volume (siehe [Aktualisieren](#aktualisieren)).
 
@@ -421,6 +421,12 @@ Nicht mit kommen der Ordner `Backups/`, `state/` des Servers (Geräte, Zertifika
 3. Server starten. Er migriert die Datenbank beim Start.
 
 Vorher ein Backup anlegen. Ein älterer Server startet nicht auf einer Datenbank, die ein neuerer migriert hat.
+
+**Container mit Compose:** Im Ordner mit der `compose.yml`:
+
+1. Backup anlegen und aus dem Container holen: `docker compose exec zettel zettel-server backup --data /data` nennt die Datei, `docker cp zettel-zettel-1:/data/documents/Backups/<Datei> .` kopiert sie heraus (der Containername steht in `docker compose ps`).
+2. Die Datei des neuen Release in denselben Ordner laden, wieder als `compose.yml` (sie ersetzt die alte): `curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v<neue Version>/zettel-server-<neue Version>-docker-compose.yml`.
+3. `docker compose up -d` zieht das Image der neuen Version und ersetzt den Container; das Volume `zettel-daten` bleibt, der Server migriert beim Start. Einen Einrichtungslink gibt er nicht aus, weil die Einrichtung abgeschlossen ist.
 
 ## Begleitbetrieb (Vorschau)
 
