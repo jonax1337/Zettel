@@ -219,19 +219,6 @@ describe("a refusal from the headers", () => {
     expect(filesInFolder()).toEqual([]);
   });
 
-  it("is 409 at the end of an upload during which a device was paired, and writes nothing", async () => {
-    const code = await newCode("phone");
-    const upload = client.beginUpload({ "content-length": "100" });
-    upload.req.write(Buffer.concat([ZIP_MAGIC, Buffer.from("angefangen")]));
-    await until(() => filesInFolder().length === 1);
-
-    expect((await call("POST", "/api/v1/pair", { body: { code, deviceName: "Handy", platform: "android" } })).status).toBe(201);
-    upload.req.end(Buffer.alloc(100 - ZIP_MAGIC.length - 10));
-
-    expect(await upload.answer).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED" } } });
-    expect(filesInFolder()).toEqual([]);
-  });
-
   it("is 409 for the restore of an upload that waited when a device was paired meanwhile, and deletes it", async () => {
     await client.upload(await backupWith("Acme GmbH"));
     await pairDevice("phone");
@@ -285,6 +272,20 @@ describe("a refusal from the headers", () => {
 
       expect(await room()).toMatchObject({ backupFreeBytes: 1007 });
     });
+  });
+
+  it("pairs no device while an upload runs, for every role, and keeps the code for after it", async () => {
+    const codes = { phone: await newCode("phone"), desktop: await newCode("desktop") };
+    const upload = client.beginUpload({ "content-length": "20" });
+    upload.req.write(Buffer.concat([ZIP_MAGIC, Buffer.from("zehn")]));
+    await until(() => filesInFolder().length === 1);
+
+    const during = await Promise.all((["phone", "desktop"] as const).map((role) => call("POST", "/api/v1/pair", { body: { code: codes[role], deviceName: "Gerät", platform: "android" } })));
+    upload.req.end(Buffer.alloc(20 - ZIP_MAGIC.length - 4));
+    await upload.answer;
+
+    expect(during.map((answer) => [answer.status, answer.body.error?.code])).toEqual([[409, "IMPORT_BUSY"], [409, "IMPORT_BUSY"]]);
+    expect((await call("POST", "/api/v1/pair", { body: { code: codes.phone, deviceName: "Gerät", platform: "android" } })).status).toBe(201);
   });
 
   it("tells the page that the import is locked and what it may send", async () => {

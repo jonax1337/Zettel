@@ -87,10 +87,17 @@ const companionMode = () =>
 const tooManyAttempts = (wait: number) =>
   error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
 
+/**
+ * No device is paired while a backup arrives or is restored, and no code made: an import is only allowed without a
+ * paired device (see `importOpen`), and a pairing inside that window would break the rule.
+ */
+function refuseWhileImporting(ctx: ApiContext, after: string): void {
+  if (ctx.setupImport?.busy) throw new HttpError(error(409, "IMPORT_BUSY", `Ein Backup wird gerade hochgeladen oder eingespielt. ${after}`));
+}
+
 /** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
 export function issueCode(ctx: ApiContext, role: Role) {
-  // A device paired while a backup arrives or is restored would make the import something it must not be (see `importOpen`).
-  if (ctx.setupImport?.busy) throw new HttpError(error(409, "IMPORT_BUSY", "Ein Backup wird gerade hochgeladen oder eingespielt. Danach lässt sich ein Code erzeugen."));
+  refuseWhileImporting(ctx, "Danach lässt sich ein Code erzeugen.");
   const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
   const address = ctx.pairing.address();
   const { fingerprint } = ctx.pairing;
@@ -200,6 +207,8 @@ export async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Pr
 }
 
 async function pair({ req, ctx }: Call): Promise<Reply> {
+  // Before the code is redeemed: the refusal must not use it up.
+  refuseWhileImporting(ctx, "Danach lässt sich das Gerät koppeln; der Code bleibt gültig.");
   // Checked here as well: a valid token passes the limit in authenticate(), and must not open unlimited code guessing.
   const address = ctx.clientAddress(req);
   const wait = ctx.limiter.retryAfter(address, ctx.now());
