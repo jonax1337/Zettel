@@ -22,12 +22,14 @@ use zettel_core::tenants::{
 };
 
 use crate::eric::pending;
-use crate::local_reads::{allow_resolve, allow_write};
+use crate::local_reads::{allow_resolve, allow_write, reaches_beyond, NOT_CHOSEN};
 use crate::paths::{app_data_dir, documents_dir};
-use crate::picked_files::SaveTargets;
+use crate::picked_files::{PickedFiles, SaveTargets};
 
 const DEFAULT_LABEL: &str = "Standard";
 const RELOCATED_DEFAULT_LABEL: &str = "Cloud-DB";
+
+pub(crate) const SHARED_DATABASE: &str = "Eine Datenbank auf einer Netzwerkfreigabe oder hinter einem Gerätepfad nimmt Zettel nicht als Mandant. Bitte wähle sie über einen Laufwerksbuchstaben.";
 
 /// Lädt die Konfiguration, wendet `change` an und speichert sie nur bei Erfolg.
 fn update_config<T>(
@@ -100,9 +102,31 @@ fn tenant_entries(cfg: TenantConfig) -> Vec<TenantEntry> {
 }
 
 #[tauri::command]
-pub async fn add_tenant(app: AppHandle, label: String, path: String) -> Result<String, String> {
-    allow_resolve(&app, &[&path]).await?;
+pub async fn add_tenant(
+    app: AppHandle,
+    targets: State<'_, SaveTargets>,
+    picked: State<'_, PickedFiles>,
+    label: String,
+    path: String,
+) -> Result<String, String> {
+    chosen_database(&targets, &picked, &path)?;
     update_config(&app, |cfg| add(cfg, &label, &path))
+}
+
+/// A tenant's database is one the user chose here: a new file in Rust's save dialog (that choice
+/// once) or an existing one in Rust's file dialog. Never a share or device path, even a chosen one:
+/// the app opens the database at every start, and Windows answers a share with the user's NTLM
+/// credentials.
+fn chosen_database(targets: &SaveTargets, picked: &PickedFiles, path: &str) -> Result<(), String> {
+    let path = Path::new(path);
+    if reaches_beyond(path) {
+        return Err(SHARED_DATABASE.to_owned());
+    }
+    if picked.holds(path) || targets.take(path) {
+        Ok(())
+    } else {
+        Err(NOT_CHOSEN.to_owned())
+    }
 }
 
 fn add(cfg: &mut TenantConfig, label: &str, path: &str) -> Result<String, String> {
@@ -292,7 +316,7 @@ mod tests {
 
         assert_eq!(
             relocate_in(dir.path(), &targets, &path, "Cloud"),
-            Err(crate::local_reads::NOT_CHOSEN.to_owned())
+            Err(NOT_CHOSEN.to_owned())
         );
         assert!(load_config_or_default(dir.path()).tenants.is_empty());
 
@@ -304,8 +328,52 @@ mod tests {
 
         assert_eq!(
             relocate_in(dir.path(), &targets, &path, "Cloud"),
-            Err(crate::local_reads::NOT_CHOSEN.to_owned())
+            Err(NOT_CHOSEN.to_owned())
         );
+    }
+
+    #[test]
+    fn a_tenant_database_is_one_the_user_chose_in_rusts_dialogs() {
+        let dir = TempDir::new("tenants-add-chosen");
+        let existing = dir.path().join("vorhanden.db");
+        fs::write(&existing, b"").unwrap();
+        let new = dir.path().join("neu.db");
+        let (existing_text, new_text) = (
+            existing.to_string_lossy().into_owned(),
+            new.to_string_lossy().into_owned(),
+        );
+        let targets = SaveTargets::default();
+        let picked = PickedFiles::default();
+        let chosen = |path: &str| chosen_database(&targets, &picked, path);
+
+        assert_eq!(chosen(&existing_text), Err(NOT_CHOSEN.to_owned()));
+        assert_eq!(chosen(&new_text), Err(NOT_CHOSEN.to_owned()));
+
+        picked.register(std::slice::from_ref(&existing));
+        targets.register(new.clone());
+        assert_eq!(chosen(&existing_text), Ok(()));
+        assert_eq!(chosen(&new_text), Ok(()));
+        assert_eq!(chosen(&new_text), Err(NOT_CHOSEN.to_owned()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tenant_database_on_a_share_or_behind_a_device_path_is_refused_even_when_chosen() {
+        let targets = SaveTargets::default();
+        let picked = PickedFiles::default();
+        for path in [
+            r"\\server\share\zettel.db",
+            "//server/share/zettel.db",
+            r"\\?\C:\zettel.db",
+            r"\??\C:\zettel.db",
+        ] {
+            targets.register(PathBuf::from(path));
+            assert_eq!(
+                chosen_database(&targets, &picked, path),
+                Err(SHARED_DATABASE.to_owned()),
+                "{path}"
+            );
+        }
     }
 
     #[test]

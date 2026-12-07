@@ -1,7 +1,8 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { chooseSaveTarget, open, save } from "$lib/device/dialog";
+  import { chooseSaveTarget } from "$lib/device/dialog";
+  import { pickFile } from "$lib/device/upload";
   import { writeDatabaseCopy } from "$lib/db/database-copy";
   import {
     addTenant,
@@ -106,23 +107,20 @@
     await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () => setActiveTenant(id));
   }
 
+  // Both dialogs are Rust's: `add_tenant` takes only a database the user chose in one of them.
   async function pickNew() {
-    const p = await save({
-      title: "Neue Datenbank anlegen",
-      defaultPath: `${slugify(newLabel || companyName)}.db`,
-      filters: [{ name: "SQLite-Datenbank", extensions: ["db"] }],
-    });
+    const p = await chooseSaveTarget(`${slugify(newLabel || companyName)}.db`, [
+      { name: "SQLite-Datenbank", extensions: ["db"] },
+    ]);
     if (p) newPath = p;
   }
 
   async function pickExisting() {
-    const p = await open({
-      multiple: false,
-      directory: false,
+    const picked = await pickFile({
       title: "Vorhandene Datenbank wählen",
       filters: [{ name: "SQLite-Datenbank", extensions: ["db", "sqlite"] }],
     });
-    if (typeof p === "string") newPath = p;
+    if (picked) newPath = picked.path;
   }
 
   async function addAndSwitch() {
