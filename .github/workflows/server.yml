@@ -160,7 +160,7 @@ jobs:
         run: |
           ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
           mkdir "$RUNNER_TEMP/unpacked"
-          archive="$(find "$RUNNER_TEMP/server" -maxdepth 1 -type f -name 'zettel-server-*' | head -n1)"
+          archive="$(find "$RUNNER_TEMP/server" -maxdepth 1 -type f \( -name 'zettel-server-*.zip' -o -name 'zettel-server-*.tar.gz' \) | head -n1)"
           if [ "$RUNNER_OS" = "Windows" ]; then
             /c/Windows/System32/tar.exe -x -f "$archive" -C "$RUNNER_TEMP/unpacked"
           else
