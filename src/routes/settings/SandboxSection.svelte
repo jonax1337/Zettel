@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { readNextSandbox, readSandboxFlag, setSandbox } from "$lib/device/data-set";
   import { Button, ConfirmDialog, toast, FormSection } from "$lib/ui";
-  import { relaunchOrTakeBack } from "$lib/device/relaunch";
+  import { switchSandboxAndRelaunch } from "$lib/device/sandbox-switch";
 
   // `sandbox` is this run's data set; `nextSandbox` the next start's, which differs only while a switch waits for the restart.
   let sandbox = $state(false);
@@ -27,22 +27,20 @@
 
   async function applyToggle() {
     busy = true;
-    try {
-      await setSandbox(pendingSandbox);
-    } catch (e) {
-      toast.error("Sandbox konnte nicht umgeschaltet werden", errorMessage(e));
+    const result = await switchSandboxAndRelaunch(pendingSandbox, sandbox);
+    if (result.outcome === "not-set") {
+      toast.error("Sandbox konnte nicht umgeschaltet werden", errorMessage(result.error));
       busy = false;
       return;
     }
-    nextSandbox = pendingSandbox;
-    const failed = await relaunchOrTakeBack(() => setSandbox(sandbox));
-    if (failed) {
-      if (failed.takenBack) nextSandbox = sandbox;
-      const kept = failed.takenBack
-        ? `Zettel bleibt ${sandbox ? "in der Sandbox" : "bei deinen echten Daten"}.`
-        : "Der nächste Start übernimmt die Umschaltung.";
-      toast.error("Neustart fehlgeschlagen", `${errorMessage(failed.error)} ${kept}`);
-    }
+    nextSandbox = result.outcome === "restart-failed" && result.failed.takenBack ? sandbox : pendingSandbox;
+    // The process is about to exit: stay locked, a take-back now could write the flag while the new process reads it.
+    if (result.outcome === "restarting") return;
+    const { failed } = result;
+    const kept = failed.takenBack
+      ? `Zettel bleibt ${sandbox ? "in der Sandbox" : "bei deinen echten Daten"}.`
+      : "Der nächste Start übernimmt die Umschaltung.";
+    toast.error("Neustart fehlgeschlagen", `${errorMessage(failed.error)} ${kept}`);
     busy = false;
   }
 
