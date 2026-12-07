@@ -22,7 +22,8 @@
 // database while a validation runs.
 // The backup commands (snapshot_db_path, auto_backup_target, bundle_backup, stage_restore,
 // discard_pending_restore) and apply-restore work on a "backup" that is the database file itself,
-// with a line "FAKE-ENC:<password>" in front when one was given: no ZIP, no PDFs, no cipher (the real
+// with a line "FAKE-ENC:<password>" in front when one was given: no ZIP, no PDFs, no cipher (stage_restore also takes the
+// four bytes "PK\x03\x04" in front of all that, which the setup import wants as the signature of a backup; the real
 // ones are tested in src-tauri/core/src/backup/portable_tests.rs and server/src/restore-real-host.test.ts).
 // apply-restore in mode "slow-restore" waits until <data>/state/continue-restore exists; migrate in mode
 // "slow-migrate" waits, for a staged database (in <data>/state/pending_restore), until <data>/state/continue-migrate exists.
@@ -125,8 +126,11 @@ function bundleBackup(_documents, { snapshotPath, targetZip, password }) {
   return null;
 }
 
+const ZIP_MAGIC = "PK\x03\x04";
+
 function stageRestore(data, { sourceZip, password }) {
   let content = readFileSync(sourceZip);
+  if (content.subarray(0, ZIP_MAGIC.length).toString("latin1") === ZIP_MAGIC) content = content.subarray(ZIP_MAGIC.length);
   if (content.subarray(0, ENC_PREFIX.length).toString() === ENC_PREFIX) {
     if (!password) throw new Error("Dieses Backup ist verschlüsselt. Bitte das Passwort angeben.");
     const end = content.indexOf("\n");

@@ -84,7 +84,7 @@ Der Befehl fragt die Verwaltung des laufenden Servers. Der beendet sich wie bei 
 
 - **Rechte:** Neue Ordner gehören nur dem Benutzer des Servers (Linux und macOS Modus `0700`, Windows nur dieser Benutzer und SYSTEM). `state/` macht der Server bei jedem Start wieder privat.
 - **Benutzer:** Den Server unter einem eigenen Benutzer laufen lassen, nicht als Administrator oder root.
-- **Name und Adresse:** Der Server schreibt `state/setup.json`, wenn ein Start die Datenbank neu anlegt (vorher weder `zettel.db` noch `state/devices.json`), mit dem Rechnernamen als Namen (er steht in `GET /api/v1/meta`), ohne Adresse und mit dem Zustand `open`. Ein Verzeichnis ohne die Datei, jeder Server bis 0.30, gilt als eingerichtet. Die gespeicherte Adresse steht in neuen Kopplungslinks, `--public-url` geht vor. Ein gekoppeltes Gerät schließt die Adresse für die [Einrichtung im Browser](#einrichtung-im-browser) aus (und künftig das Einspielen eines Backups), die erste gekoppelte Desktop-App beendet die Einrichtung. Die Verwaltung ändert Name und Adresse jederzeit (`PUT /api/setup`).
+- **Name und Adresse:** Der Server schreibt `state/setup.json`, wenn ein Start die Datenbank neu anlegt (vorher weder `zettel.db` noch `state/devices.json`), mit dem Rechnernamen als Namen (er steht in `GET /api/v1/meta`), ohne Adresse und mit dem Zustand `open`. Ein Verzeichnis ohne die Datei, jeder Server bis 0.30, gilt als eingerichtet. Die gespeicherte Adresse steht in neuen Kopplungslinks, `--public-url` geht vor. Ein gekoppeltes Gerät schließt die Adresse und das Einspielen eines Backups für die [Einrichtung im Browser](#einrichtung-im-browser) aus, die erste gekoppelte Desktop-App beendet die Einrichtung. Die Verwaltung ändert Name und Adresse jederzeit (`PUT /api/setup`).
 - **Tokens:** Geräte-Tokens liegen nicht in der Datenbank. Sie geraten so weder in Backups noch in Exporte.
 - **Ort:** Unter Windows braucht das Datenverzeichnis einen Laufwerksbuchstaben; ein verbundenes Netzlaufwerk geht, ein Pfad wie `\\nas\freigabe` nicht. Dateipfade außerhalb von `documents/` und `cache/` nimmt der Server von Geräten nicht an.
 
@@ -96,14 +96,18 @@ Legt ein Start die Datenbank neu an (ein neues oder leeres Datenverzeichnis), is
 Einrichtung im Browser: https://192.168.1.10:8420/setup#token=…
 ```
 
-Den Link im Browser öffnen, ohne Terminal und ohne Kopplung. Die Seite zeigt Name und Adresse des Servers, den Fingerabdruck seines Zertifikats, den QR-Code zum Koppeln des Handys, den Link zum Koppeln der Desktop-App (unter Einstellungen → Zettel Server einfügen) und „Fertig“.
+Den Link im Browser öffnen, ohne Terminal und ohne Kopplung. Die Seite zeigt Name und Adresse des Servers, den Fingerabdruck seines Zertifikats, das Einspielen eines Backups, den QR-Code zum Koppeln des Handys, den Link zum Koppeln der Desktop-App (unter Einstellungen → Zettel Server einfügen) und „Fertig“.
 
 - **Zertifikat:** Der Browser warnt vor dem eigenen Zertifikat des Servers. Vor dem Bestätigen den Fingerabdruck im Zertifikat der Warnung mit dem aus dem **Protokoll** (die Zeile unter dem Link) vergleichen. Der Fingerabdruck auf der Seite ist nur eine spätere Kontrolle: Eine vorgetäuschte Seite zeigt einen beliebigen. Stimmen sie nicht überein, abbrechen, den Server neu starten und unbekannte Geräte mit `zettel-server devices` sperren. Hinter einem Reverse Proxy mit echtem Zertifikat warnt nichts.
 - **Adresse:** Die Seite schlägt die Adresse vor, unter der du sie geöffnet hast; sie steht danach in den Kopplungscodes. Im Container rät der Server nur die Adresse des Containers: Die Zeile im Protokoll sagt dann, dass du Adresse und Port des Hosts einsetzen sollst, damit der Link im Browser aufgeht. `--public-url` legt die Adresse beim Start fest, die Seite zeigt sie dann nur an.
 - **Einmal, 24 Stunden:** Der Link gilt für einen Browser; ein zweiter bekommt „schon verwendet“ (409). Er gilt höchstens 24 Stunden ab dem Start. Ein Neustart des Servers gibt einen neuen Link aus, der alte geht nicht mehr, solange noch kein Gerät gekoppelt ist. Wer die Seite neu lädt, bleibt im selben Tab drin.
-- **Handy zuerst:** Nach dem ersten gekoppelten Gerät lässt sich die Adresse auf der Seite nicht mehr ändern; Codes erzeugt sie weiter, damit danach auch die Desktop-App ohne Terminal dazukommt.
+- **Backup einspielen:** Soll der neue Server die Daten einer Desktop-App oder eines anderen Servers übernehmen, wählst du die ZIP-Datei des Backups (Desktop-App: Einstellungen → Daten und Backup → „Backup erstellen“; Server: `zettel-server backup`), bei einem verschlüsselten Backup auch sein Passwort. Der Server legt die Datei als `import-<Zeit>.zip` in den Backup-Ordner und spielt sie ein wie `zettel-server restore` (siehe [Umzug](#umzug)); die Seite zeigt denselben Bericht, auch die Prüfung der Siegel.
+  - **Grenzen:** Höchstens 8 GB; der Server braucht freien Platz für das Doppelte der Größe plus 1 GB (das Einspielen packt das Backup aus). Zu groß (413), ohne Größenangabe (411) oder bei zu wenig Platz (507) lehnt er die Datei ab, bevor er ein Byte liest (auch bei `curl` mit `Expect: 100-continue`: er bekommt den Status statt der 100); ein Browser zeigt das als abgebrochene Verbindung, die Seite erklärt es. Den freien Platz prüft die Seite vorher selbst und sagt, was frei ist. Solange ein Upload oder Einspielen läuft, erzeugt der Server keinen Kopplungscode und koppelt kein Gerät, auch nicht mit einem Code, den du vorher erzeugt hast (409, der Code bleibt gültig). Der Upload hat keine Gesamtzeit (andere Anfragen haben 5 Minuten), er wird nur getrennt, wenn 60 Sekunden lang kein Byte ankommt, und es läuft nur einer zugleich.
+  - **Nichts bleibt liegen:** Eine Datei, die nicht mit der Signatur eines Backups beginnt, lehnt er mit den ersten Bytes ab (415), die Seite prüft das vorher selbst. Die Datei wächst als `import-<Zeit>.zip.part` und bekommt ihren Namen erst, wenn der letzte Byte da ist; ein abgebrochener Upload hinterlässt nichts. Lehnt der Server das Backup ab oder scheitert das Einspielen, auch bei falschem Passwort, löscht er die Datei: Für einen neuen Versuch lädst du das Backup noch einmal hoch (die Seite fragt das Passwort darum vor dem Upload). Ein vollständig hochgeladenes, noch nicht eingespieltes Backup liegt als `import-<Zeit>.zip.upload` im Backup-Ordner: Es ist noch kein Backup (die Liste zeigt es nicht, kein Gerät liest es), den Namen `….zip` bekommt es erst, wenn das Einspielen beginnt. Ein Start löscht `.part`- und `.upload`-Dateien, die ein früherer Lauf liegen ließ; ein neuer Upload ersetzt das wartende Backup.
+  - **Danach die Geräte koppeln, vor dem Neustart:** Anders als `zettel-server restore` schließt das Einspielen über die Seite die Einrichtung nicht. Die Geräte gehören nicht ins Backup, der Server hat danach also noch keines, und die Codes zum Koppeln des ersten stehen auf derselben Seite. Das Einspielen geht, solange kein Gerät gekoppelt ist, auch mehrmals (der Stand davor liegt jedes Mal als `pre-restore-….zip` bereit); danach antwortet der Server mit 409, und `zettel-server restore` bleibt. **Ein Neustart nach dem Einspielen gibt keinen Link mehr aus** (`state/setup.json` trägt `"imported": true`; das Protokoll sagt es): Ohne Gerät koppelst du das erste dann am Server mit `zettel-server pair --data <Verzeichnis> --role desktop`. Scheitert das Einspielen, ohne etwas zu ersetzen, geht die Markierung zurück.
+- **Handy zuerst:** Nach dem ersten gekoppelten Gerät lässt sich die Adresse auf der Seite nicht mehr ändern, und kein Backup mehr einspielen; Codes erzeugt sie weiter, damit danach auch die Desktop-App ohne Terminal dazukommt.
 - **Abschluss:** „Fertig“, die erste gekoppelte Desktop-App und ein Voll-Restore (`zettel-server restore`) schließen die Einrichtung. Ist irgendein Gerät gekoppelt, gibt ein Start keinen Link mehr aus: Das Protokoll können mehr lesen als du (Gruppen `adm` und `systemd-journal`, Oberflächen von NAS-Systemen). Danach antwortet der Server unter `/setup` mit 404 und gibt auch nach einem Neustart keinen Link mehr aus. Weitere Geräte koppelt die Desktop-App oder `zettel-server pair`, Name und Adresse ändert die Verwaltung (`PUT /api/setup`).
-- **Wer es nicht sieht:** Ein Datenverzeichnis aus einer früheren Version, der Begleitbetrieb und jeder Server mit abgeschlossener Einrichtung haben weder Link noch Seite. Ein Backup der Desktop-App spielt weiter `zettel-server restore` ein (Umzug); auf der Seite geht das noch nicht.
+- **Wer es nicht sieht:** Ein Datenverzeichnis aus einer früheren Version, der Begleitbetrieb und jeder Server mit abgeschlossener Einrichtung haben weder Link noch Seite. Ein Backup spielt dort `zettel-server restore` ein (Umzug).
 
 ## Geräte koppeln und verwalten
 
@@ -192,10 +196,26 @@ location / {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     client_max_body_size 26m;
 }
+
+# Einrichtung im Browser: das Backup (bis 8 GB) und das Einspielen
+location = /api/setup/backup {
+    proxy_pass http://127.0.0.1:8420;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    client_max_body_size 8g;
+    proxy_request_buffering off;
+}
+location = /api/setup/restore {
+    proxy_pass http://127.0.0.1:8420;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_read_timeout 3600s;
+}
 ```
 
 - **`X-Forwarded-For`:** Der Proxy muss die Adresse des Clients anhängen (Caddy tut das von sich aus). Der Server begrenzt Fehlversuche nach dem letzten Eintrag. Fehlt er, teilen sich alle Clients beim Koppeln eine Grenze.
 - **Größe der Belege:** Belege und Dateien, die die Desktop-App hochlädt, dürfen bis 25 MB groß sein, nginx begrenzt Anfragen ohne `client_max_body_size` auf 1 MB.
+- **Backup auf der Einrichtungsseite:** Statt `26m` braucht `/api/setup/backup` `client_max_body_size 8g`, sonst weist nginx jedes größere Backup mit 413 ab. `proxy_request_buffering off` leitet den Upload durch, statt ihn erst ganz auf die Platte des Proxys zu schreiben: Sonst stünden bis zu 8 GB zusätzlich dort, und die Prüfungen des Servers (Größe, freier Platz) kämen erst nach dem Upload. `/api/setup/restore` antwortet erst, wenn das Einspielen fertig ist, bei vielen Belegen nach Minuten: `proxy_read_timeout` dafür anheben, sonst antwortet nginx nach 60 Sekunden mit 504, obwohl der Server weiter einspielt (der Bericht steht dann im Protokoll). Caddy hat keine dieser Grenzen.
 - **Änderungsmeldungen:** Der Server hält eine Abfrage der Desktop-App nach Änderungen bis zu 25 Sekunden offen; der Proxy sollte deshalb mindestens 30 Sekunden auf eine Antwort warten. nginx wartet von sich aus 60 Sekunden (`proxy_read_timeout`, wer ihn senkt, nicht unter `30s`), Caddy ohne Grenze. Wartet der Proxy kürzer als 25 Sekunden, bricht er jede Abfrage ab, in der sich nichts ändert (nginx antwortet dann 504, ein anderer Proxy vielleicht 408). Die App fragt nach jedem Abbruch erst nach einer Pause wieder, die bis auf eine Minute wächst; weil der Server dabei erreichbar bleibt, kürzt nichts diese Pause: Änderungen kommen dann bis zu gut eine Minute später an, und jeder Abbruch steht als Zeile im Protokoll. Hat die App dagegen bemerkt, dass der Server nicht erreichbar war (sie prüft dann alle 5 Sekunden), fragt sie nach Änderungen, sobald sie ihn wieder erreicht, nicht erst nach der Pause; einen kurzen Ausfall, den sie nicht bemerkt hat, holt erst die Pause nach. Verloren geht keine Änderung, die nächste Antwort nennt alle seit der letzten.
 - **Verwaltung:** Der Verwaltungsport 8421 gehört nicht in den Proxy.
 
@@ -336,6 +356,8 @@ Die Aufbewahrungspflichten für Belege (siehe [`COMPLIANCE.md`](../COMPLIANCE.md
 Datenbestand und Belege ziehen mit einem Backup um, von der Desktop-App zum Server und zurück. Einen eigenen Weg über das Netz gibt es dafür nicht: Du trägst die ZIP-Datei selbst hinüber. Ziehe auf ein Programm desselben oder eines neueren Release um; ein Backup, dessen Datenbank neuer ist als das Programm, das es einspielt, wird abgelehnt, bevor sich etwas ändert.
 
 ### Von der Desktop-App zum Server
+
+Bei einem neuen Server geht es auch im Browser: Die Seite der [Einrichtung im Browser](#einrichtung-im-browser) nimmt die ZIP-Datei an und spielt sie ein; die Schritte 2 und 3 entfallen.
 
 1. In der Desktop-App unter Einstellungen → Daten und Backup „Backup erstellen“. Verschlüsseln geht, das Passwort brauchst du beim Einspielen.
 2. Die ZIP-Datei auf die Maschine des Servers kopieren. Der Server liest sie mit den Rechten seines Benutzers. Im Container kopierst du sie hinein und gibst sie dem Benutzer des Servers: `docker cp umzug.zip zettel:/data/umzug.zip`, dann `docker exec -u 0 zettel chown 10001 /data/umzug.zip`.

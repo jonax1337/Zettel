@@ -37,6 +37,20 @@ export const SETUP_PAGE = `<!doctype html>
 <p id="fingerprint" class="mono"></p>
 </section>
 <section>
+<h2>Backup einspielen</h2>
+<p id="backup-hint" class="hint"></p>
+<form id="backup-form">
+<label for="backup-file">Backup (ZIP-Datei)</label>
+<input id="backup-file" type="file" accept=".zip,application/zip">
+<div id="backup-password-field" hidden>
+<label for="backup-password">Passwort des Backups</label>
+<input id="backup-password" type="password" autocomplete="off">
+</div>
+<button id="backup-button" type="submit" disabled>Backup einspielen</button>
+</form>
+<pre id="backup-report" class="mono" hidden></pre>
+</section>
+<section>
 <h2>Geräte koppeln</h2>
 <p id="codes-hint" class="hint"></p>
 <div class="pairing">
@@ -72,13 +86,15 @@ export const SETUP_PAGE = `<!doctype html>
 
 export const SETUP_CSS = ADMIN_CSS + `h3 { font-size: 1rem; margin: 0 0 .6rem; }
 label { display: block; margin-top: .8rem; font-weight: 600; }
-input[type=text] { font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; border: 1px solid #a8a29e; border-radius: 6px; background: #fff; }
+input[type=text], input[type=password] { font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; border: 1px solid #a8a29e; border-radius: 6px; background: #fff; }
+input[type=file] { font: inherit; display: block; margin-top: .3rem; }
 input[type=text]:disabled, input[type=text][readonly] { background: #f5f5f4; }
 form button { margin-top: .8rem; background: #fff; color: inherit; border-color: #a8a29e; }
 button.primary { background: #1c1917; color: #fff; border-color: #1c1917; }
 button:disabled { opacity: .5; cursor: default; }
 .hint { color: #57534e; margin: .4rem 0; }
 .mono { font-family: ui-monospace, monospace; word-break: break-all; }
+pre.mono { white-space: pre-wrap; background: #f5f5f4; padding: .6rem .8rem; border-radius: 6px; }
 .pairing { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2rem; }
 .qr { display: block; width: min(320px, 100%); height: auto; margin: 1rem 0 .5rem; background: #fff; }
 #status.ok { background: #f0fdf4; color: #166534; }
@@ -92,22 +108,41 @@ const token = new URLSearchParams(location.hash.slice(1)).get("token");
 if (location.hash) history.replaceState(null, "", location.pathname);
 let session = sessionStorage.getItem(SESSION_STORE);
 let confirmed = false;
+let backupMaxBytes = 0;
+let backupFitsBytes = 0;
+let backupFreeBytes = 0;
 const el = (id) => document.getElementById(id);
 const status = el("status");
 const time = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 
-async function request(method, path, headers, body) {
-  const res = await fetch(path, {
-    method,
-    headers: { "content-type": "application/json", ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+async function answer(res) {
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error?.message ?? "Fehler " + res.status), { status: res.status, code: data.error?.code });
+  if (!res.ok) throw Object.assign(new Error(data.error?.message ?? "Fehler " + res.status), { status: res.status, code: data.error?.code, removed: data.error?.removed === true });
   return data;
 }
 
+const request = async (method, path, headers, body) =>
+  answer(await fetch(path, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }));
+
 const api = (method, path, body) => request(method, path, session ? { "x-zettel-setup-session": session } : {}, body);
+
+const IMPORT_LOCKED = "Ein Gerät ist schon gekoppelt: Ein Backup lässt sich hier nicht mehr einspielen. Auf dem Server geht es mit „zettel-server restore“.";
+const UPLOAD_BROKEN =
+  "Die Verbindung brach beim Hochladen ab. Das passiert auch, wenn der Server das Backup abweist, bevor er es liest, zum Beispiel bei zu wenig freiem Platz. Prüfe den Platz auf dem Server und versuche es noch einmal.";
+
+// A server that refuses an upload before it reads it closes the connection, and the browser then fails the fetch without the answer:
+// what the setup allows now says whether the cause was the lock.
+async function upload(path, file) {
+  let res;
+  try {
+    res = await fetch(path, { method: "POST", headers: { "content-type": "application/zip", "x-zettel-setup-session": session }, body: file });
+  } catch {
+    const info = await api("GET", "/api/setup");
+    renderBackup(info);
+    throw new Error(info.setupLink.import ? UPLOAD_BROKEN : IMPORT_LOCKED);
+  }
+  return answer(res);
+}
 
 function say(text, ok) {
   status.textContent = text;
@@ -150,7 +185,28 @@ async function enter() {
   if (!session) throw new Error("Den Link aus dem Protokoll des Servers öffnen: die Zeile „Einrichtung im Browser“.");
 }
 
+const GIGABYTE = 1024 ** 3;
+const ENCRYPTED_MAGIC = "ZETTEL-ENC-1";
+const BACKUP_REMOVED = "Der Server hat das hochgeladene Backup gelöscht; für einen neuen Versuch lädst du es noch einmal hoch.";
+
+// Sizes as the server words them: gigabytes with one decimal, megabytes, kilobytes.
+const sizeText = (bytes) =>
+  bytes >= GIGABYTE ? Math.round((bytes / GIGABYTE) * 10) / 10 + " GB" : bytes >= 1024 ** 2 ? Math.round(bytes / 1024 ** 2) + " MB" : Math.round(bytes / 1024) + " KB";
+
+function renderBackup(info) {
+  backupMaxBytes = info.backupMaxBytes;
+  backupFitsBytes = info.backupFitsBytes;
+  backupFreeBytes = info.backupFreeBytes;
+  el("backup-form").hidden = !info.setupLink.import;
+  el("backup-hint").textContent = info.setupLink.import
+    ? "Soll dieser Server die Daten einer Desktop-App oder eines anderen Servers übernehmen, spiele das Backup ein, bevor du Geräte koppelst. Es ersetzt die leere Datenbank dieses Servers. Backups erzeugt die Desktop-App unter Einstellungen → Daten und Backup, ein Server mit „zettel-server backup“. Erlaubt sind bis zu " +
+      info.backupMaxBytes / GIGABYTE +
+      " GB; der Server braucht freien Platz für das Doppelte der Größe plus 1 GB. Danach koppelst du hier die Geräte, bevor du den Server neu startest: Nach einem Neustart gibt es keinen Einrichtungslink mehr."
+    : IMPORT_LOCKED;
+}
+
 function render(info) {
+  renderBackup(info);
   const addressFixed = info.publicUrl !== null || !info.setupLink.address;
   el("name").value = info.name;
   el("address").value = info.publicUrl ?? info.address ?? location.origin;
@@ -180,6 +236,53 @@ el("identity").addEventListener("submit", (event) => {
     confirmed = true;
     render(info);
     say("Gespeichert.", true);
+  });
+});
+
+el("backup-file").addEventListener("change", async () => {
+  const file = el("backup-file").files[0];
+  el("backup-button").disabled = !file;
+  // The password is asked for before the upload: a wrong one costs the upload, the server keeps nothing of a refused backup.
+  const encrypted = file !== undefined && (await file.slice(0, ENCRYPTED_MAGIC.length).text()) === ENCRYPTED_MAGIC;
+  el("backup-password-field").hidden = !encrypted;
+  el("backup-password").required = encrypted;
+});
+
+const ZIP_MAGIC = "PK\u0003\u0004";
+
+async function importBackup(file) {
+  // The server refuses it after the first bytes too; this spares the browser sending anything, and the connection error that follows.
+  const head = await file.slice(0, ENCRYPTED_MAGIC.length).text();
+  if (!head.startsWith(ZIP_MAGIC) && head !== ENCRYPTED_MAGIC) throw new Error("Das ist kein Zettel-Backup: Erwartet wird die ZIP-Datei eines Backups, auch verschlüsselt.");
+  if (file.size > backupMaxBytes) throw new Error("Das Backup ist größer als die erlaubten " + backupMaxBytes / GIGABYTE + " GB.");
+  // What the server will check anyway, asked before the upload costs minutes: it fits when the volume has twice the size plus 1 GB.
+  if (file.size > backupFitsBytes) {
+    throw new Error("Auf dem Server ist zu wenig Platz: Für " + sizeText(file.size) + " braucht er das Doppelte plus 1 GB frei, er hat " + sizeText(backupFreeBytes) + ".");
+  }
+  say("Das Backup wird hochgeladen. Die Seite offen lassen, das dauert bei großen Backups.");
+  const { name } = await upload("/api/setup/backup", file);
+  say("Das Backup wird eingespielt. Die Seite offen lassen.");
+  try {
+    return await api("POST", "/api/setup/restore", { name, password: el("backup-password").value || null });
+  } catch (e) {
+    if (e.removed) e.message += " " + BACKUP_REMOVED;
+    throw e;
+  }
+}
+
+el("backup-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  el("backup-report").hidden = true;
+  el("backup-button").disabled = true;
+  run(async () => {
+    try {
+      const report = await importBackup(el("backup-file").files[0]);
+      el("backup-report").textContent = report.text;
+      el("backup-report").hidden = false;
+      say("Das Backup ist eingespielt. Koppele jetzt unten die Geräte und schließe mit „Fertig“ ab. Nach einem Neustart des Servers gibt es keinen Einrichtungslink mehr; das erste Gerät koppelst du dann am Server mit „zettel-server pair --role desktop“.", true);
+    } finally {
+      el("backup-button").disabled = false;
+    }
   });
 });
 

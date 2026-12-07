@@ -45,6 +45,7 @@ describe("a setup.json that is not what the server writes", () => {
     ["no JSON", "{", "keine gültige JSON-Datei"],
     ["a file with only a version", '{"version":1}', "name fehlt"],
     ["another state", '{"version":1,"name":"x","address":null,"state":"fertig"}', "state ist weder open noch done"],
+    ["an imported that is no boolean", '{"version":1,"name":"x","address":null,"state":"open","imported":"ja"}', "imported ist weder true noch false"],
     ["an http address", '{"version":1,"name":"x","address":"http://192.168.1.10:8420","state":"done"}', "Adresse muss mit https:// beginnen"],
   ])("fails the start with the path and the way out for %s", async (_what, content, problem) => {
     withSetupFile(content);

@@ -16,6 +16,7 @@ import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile
 import { displayCode, type PairingCodes } from "./pairing";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
 import { describeSetup, parseSetupChange, type SetupStore } from "./setup";
+import { lockedImport, MAX_BACKUP_UPLOAD_BYTES, refuseUnread, type SetupImport } from "./setup-import";
 import { SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER, type SetupLink } from "./setup-link";
 import { SETUP_CSS, SETUP_JS, SETUP_PAGE } from "./setup-page";
 
@@ -38,10 +39,14 @@ export type ApiContext = {
   setup: SetupStore;
   /** The link of this start while the setup is open (plan 6.2); null for a server that was set up before, and in companion mode. */
   setupLink: SetupLink | null;
+  /** The backup upload of the setup page (plan 6.3); null in companion mode, where there is no setup link either. */
+  setupImport: SetupImport | null;
   codes: PairingCodes;
   limiter: FailureLimiter;
   now: () => number;
   log: Log;
+  /** How long a request may take to arrive as a whole, except the backup upload. */
+  requestTimeoutMs: number;
   /** What meta tells a paired device besides the name of the setup; the core computes day boundaries in this time zone. */
   server: { version: string; timeZone: string };
   /**
@@ -82,8 +87,17 @@ const companionMode = () =>
 const tooManyAttempts = (wait: number) =>
   error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
 
+/**
+ * No device is paired while a backup arrives or is restored, and no code made: an import is only allowed without a
+ * paired device (see `importOpen`), and a pairing inside that window would break the rule.
+ */
+function refuseWhileImporting(ctx: ApiContext, after: string): void {
+  if (ctx.setupImport?.busy) throw new HttpError(error(409, "IMPORT_BUSY", `Ein Backup wird gerade hochgeladen oder eingespielt. ${after}`));
+}
+
 /** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
 export function issueCode(ctx: ApiContext, role: Role) {
+  refuseWhileImporting(ctx, "Danach lässt sich ein Code erzeugen.");
   const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
   const address = ctx.pairing.address();
   const { fingerprint } = ctx.pairing;
@@ -102,6 +116,15 @@ export function requireRole(role: unknown): Role {
   if (!isRole(role)) throw new HttpError(error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.'));
   return role;
 }
+
+/**
+ * How long a request may take to arrive as a whole: Node's own default, which the server's `requestTimeout` no longer
+ * applies (see `NODE_REQUEST_TIMEOUT_OFF` in `server.ts`). An accepted backup upload has no such limit.
+ */
+export const REQUEST_TIMEOUT_MS = 300_000;
+
+/** The route of the backup upload, whose accepted requests are bounded by their idle time (`UPLOAD_IDLE_TIMEOUT_MS`) instead of `REQUEST_TIMEOUT_MS`. */
+const BACKUP_UPLOAD = /^\/api\/setup\/backup$/;
 
 /** Ends the setup, once; `reason` goes into the log. */
 export function finishSetup(ctx: ApiContext, reason: string): void {
@@ -184,6 +207,8 @@ export async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Pr
 }
 
 async function pair({ req, ctx }: Call): Promise<Reply> {
+  // Before the code is redeemed: the refusal must not use it up.
+  refuseWhileImporting(ctx, "Danach lässt sich das Gerät koppeln; der Code bleibt gültig.");
   // Checked here as well: a valid token passes the limit in authenticate(), and must not open unlimited code guessing.
   const address = ctx.clientAddress(req);
   const wait = ctx.limiter.retryAfter(address, ctx.now());
@@ -256,10 +281,16 @@ async function exchangeSetupToken({ req, ctx }: Call): Promise<Reply> {
   }
 }
 
-/** What the setup page shows: what the admin API shows, the certificate's fingerprint and the fixed address. */
-const setupInfo = (ctx: ApiContext): Reply => ({
+/** What the setup page shows: what the admin API shows, the certificate's fingerprint, the fixed address and what a backup upload may be. */
+const setupInfo = async (ctx: ApiContext): Promise<Reply> => ({
   status: 200,
-  body: { ...describedSetup(ctx), publicUrl: ctx.pairing.publicUrl, fingerprint: ctx.pairing.fingerprint },
+  body: {
+    ...describedSetup(ctx),
+    publicUrl: ctx.pairing.publicUrl,
+    fingerprint: ctx.pairing.fingerprint,
+    backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,
+    ...(await ctx.setupImport!.room()),
+  },
 });
 
 async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
@@ -269,6 +300,34 @@ async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   }
   changeSetup(ctx, body);
   return setupInfo(ctx);
+}
+
+/** Whether the setup link may still import: no device is paired and the setup is open. */
+export const importOpen = (ctx: ApiContext) => ctx.setup.linkRights(ctx.devices.list().length).import;
+
+/** The backup as body; see `SetupImport.upload`. The refusal of a locked import comes before anything of the body is read. */
+async function uploadBackupOverLink({ req, ctx }: Call): Promise<Reply> {
+  if (!importOpen(ctx)) refuseUnread(req, lockedImport());
+  // Only here, past route, method, session and the refusals from the headers, the upload leaves the short time for its idle time.
+  return ctx.setupImport!.upload(req, () => {
+    arrivalLimits.get(req)?.();
+    continuations.get(req)?.();
+  });
+}
+
+/** The 100 that a client waits for with `Expect: 100-continue`, held back for the upload until it is accepted (see `createApi`). */
+const continuations = new WeakMap<IncomingMessage, () => void>();
+
+/**
+ * Unlike a restore through the admin API this leaves the running setup open: the server has no device after it (they
+ * are not part of a backup), and the page's last step is the codes that pair the first ones. A restart then gives no
+ * link any more (`SetupStore.imported`). The lock is checked inside `SetupImport.restore`, under its busy flag.
+ */
+async function restoreBackupOverLink({ req, ctx }: Call): Promise<Reply> {
+  const { name, password } = await readJson(req);
+  if (typeof name !== "string" || name === "") return error(400, "BAD_REQUEST", "name fehlt: der Name, unter dem der Server das Backup abgelegt hat.");
+  if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
+  return ctx.setupImport!.restore(name, password ?? null);
 }
 
 /** One log line per code, with its role and never the code: the log is the trail of who got into the setup. */
@@ -375,10 +434,12 @@ const ROUTES: Route[] = [
   setupAsset(/^\/setup\.js$/, "text/javascript; charset=utf-8", SETUP_JS),
   setupAsset(/^\/setup\.css$/, "text/css; charset=utf-8", SETUP_CSS),
   { method: "POST", path: /^\/api\/setup\/session$/, access: "setup-entry", handle: exchangeSetupToken },
-  { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: ({ ctx }) => setupInfo(ctx) },
+  { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: async ({ ctx }) => setupInfo(ctx) },
   { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
   { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
   { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
+  { method: "POST", path: BACKUP_UPLOAD, access: "setup", handle: uploadBackupOverLink },
+  { method: "POST", path: /^\/api\/setup\/restore$/, access: "setup", handle: restoreBackupOverLink },
 ];
 
 /**
@@ -524,20 +585,54 @@ export function replyForError(e: unknown, log: Log, what: string): Reply {
   return error(500, "INTERNAL", "Interner Fehler des Servers.");
 }
 
+/** The way out of `limitArrival` for a request: used once an upload is accepted, which is bounded by its idle time instead. */
+const arrivalLimits = new WeakMap<IncomingMessage, () => void>();
+
+/**
+ * Cuts a request whose body has not arrived whole after `ms`, as Node's `requestTimeout` would, which is off for the
+ * whole server (see `REQUEST_TIMEOUT_MS`). It starts for every request, whatever its route or credentials, and ends
+ * with the request (complete or broken off), not with the reply: a refused request whose body goes on streaming is cut too.
+ */
+function limitArrival(req: IncomingMessage, ms: number): void {
+  const timer = setTimeout(() => {
+    if (!req.complete) req.destroy();
+  }, ms);
+  timer.unref();
+  const release = () => clearTimeout(timer);
+  req.once("close", release);
+  arrivalLimits.set(req, release);
+}
+
 /** The device API: answers each request as JSON and logs method, path, status and duration (never query, body or token). */
-export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerResponse) => void {
-  return async (req, res) => {
+export function createApi(ctx: ApiContext): Api {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const started = performance.now();
     const method = req.method ?? "GET";
     const url = requestUrl(req.url);
     const path = url?.pathname ?? null;
+    limitArrival(req, ctx.requestTimeoutMs);
     let reply: Reply;
     try {
       reply = url === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await dispatch(ctx, req, method, url);
     } catch (e) {
       reply = replyForError(e, ctx.log, `${method} ${path}`);
     }
-    send(res, reply);
+    // A reply before the body is in (a refusal from the headers) ends the connection: the rest is not worth reading.
+    send(res, req.complete ? reply : { ...reply, headers: { ...reply.headers, connection: "close" } });
     ctx.log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);
   };
+  /**
+   * `Expect: 100-continue`: without this Node sends the 100 before any handler runs, and the client sends the body of a
+   * request that is refused from its headers. The backup upload gets its 100 when it is accepted; any other route at once.
+   */
+  const checkContinue = (req: IncomingMessage, res: ServerResponse) => {
+    const path = requestPath(req.url);
+    if (path !== null && BACKUP_UPLOAD.test(path)) continuations.set(req, () => res.writeContinue());
+    else res.writeContinue();
+    void handle(req, res);
+  };
+  return Object.assign(handle, { checkContinue });
 }
+
+/** The request handler of the device API and the one for a request that waits for its 100 Continue. */
+export type Api = ((req: IncomingMessage, res: ServerResponse) => void) & { checkContinue: (req: IncomingMessage, res: ServerResponse) => void };
