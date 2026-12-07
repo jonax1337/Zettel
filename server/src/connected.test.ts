@@ -45,9 +45,13 @@ import { pendingHostCommands } from "./testing/pending-commands.mjs";
 import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
 
 /**
- * What the Rust commands `pick_files` and `upload_to_server` do, as seen from this process (set up in
- * `beforeAll`): the dialog returns what the test lets the user choose, each file gets a handle, and a
- * handle sends its file once; a path is never taken.
+ * Stand-ins in JavaScript for the Rust commands of the device part, so that the webview's code runs against a real
+ * server (set up in `beforeAll`): the dialog returns what the test lets the user choose, each file gets a handle, and a
+ * handle sends its file once; a path is never taken. They copy what Rust does without testing it: Rust's own tests do
+ * that (`picked_files.rs`, `core_upload.rs`, `eric/pending.rs` for keeping, claiming and forgetting sends,
+ * `upload_protocol` in `eric/mod.rs` for the protocol going only to its own server, `recognize_from_server` in
+ * `ocr.rs` for original or download, `local_reads.rs` for the rule of a paired app). What this file tests is the
+ * webview and the server.
  */
 const rust = vi.hoisted(() => ({
   chosen: [] as string[],

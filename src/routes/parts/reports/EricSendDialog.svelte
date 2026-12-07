@@ -22,6 +22,7 @@
     sendDataSetKey,
   } from "$lib/elster/eric-pending";
   import ElsewhereSends from "./ElsewhereSends.svelte";
+  import { closable, sendDialogStep } from "./eric-send-lock";
   import { errorMessage } from "$lib/utils/error-message";
   import Notice from "./Notice.svelte";
 
@@ -108,6 +109,8 @@
     return `ELSTER hat eine Abgabe mit dem Transferticket ${pending.transferTicket} angenommen, die Zettel noch nicht vermerkt hat (${errorMessage(error)}). Zettel versucht es beim nächsten Start und sobald die Verbindung zum Zettel Server wieder steht. Senden lässt sich erst, wenn sie vermerkt ist.`;
   }
 
+  const lock = $derived({ busy, unrecorded, earlier, consented: status.consentedAt !== null });
+  const step = $derived(sendDialogStep(lock));
   const certificateName = $derived(certificatePath.split(/[\\/]/).at(-1) ?? "");
   const findings = $derived(result ? ericFindings(result.value.details) : []);
   const problems = $derived(result ? serverProblems(result.value.serverResponse) : []);
@@ -195,7 +198,7 @@
     }
   }</script>
 
-<Dialog bind:open dismissible={busy === null && (unrecorded === null || unrecorded.id !== null)} {title} {description}>
+<Dialog bind:open dismissible={closable(lock)} {title} {description}>
   {#if status.consentedAt === null}
     <div class="space-y-3 text-sm">
       <p>
@@ -286,25 +289,24 @@
   {/if}
 
   {#snippet footer()}
-    {#if unrecorded}
+    {#if step === "record" && unrecorded}
       <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>
         {unrecorded.id === null ? "Ohne Vermerk schließen" : "Später vermerken"}
       </Button>
       <Button onclick={recordFiling} disabled={busy !== null}>{busy === "record" ? "Vermerke…" : "Abgabe vermerken"}</Button>
-    {:else if earlier && status.consentedAt !== null}
+    {:else if step === "earlier"}
       <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>Abbrechen</Button>
       <Button variant="outline" onclick={validate} disabled={busy !== null}>{busy === "validate" ? "Prüfe…" : "Prüfen"}</Button>
       <Button onclick={recordEarlierSends} disabled={busy !== null}>{busy === "record" ? "Vermerke…" : "Abgabe vermerken"}</Button>
+    {:else if step === "consent"}
+      <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>Abbrechen</Button>
+      <Button onclick={consent} disabled={!acknowledged || busy !== null}>Weiter</Button>
     {:else}
       <Button variant="outline" onclick={() => (open = false)} disabled={busy !== null}>Abbrechen</Button>
-      {#if status.consentedAt === null}
-        <Button onclick={consent} disabled={!acknowledged || busy !== null}>Weiter</Button>
-      {:else}
-        <Button variant="outline" onclick={validate} disabled={busy !== null}>{busy === "validate" ? "Prüfe…" : "Prüfen"}</Button>
-        <Button onclick={send} disabled={busy !== null || certificatePath === "" || pin === ""}>
-          {busy === "send" ? "Sende…" : "Senden"}
-        </Button>
-      {/if}
+      <Button variant="outline" onclick={validate} disabled={busy !== null}>{busy === "validate" ? "Prüfe…" : "Prüfen"}</Button>
+      <Button onclick={send} disabled={busy !== null || certificatePath === "" || pin === ""}>
+        {busy === "send" ? "Sende…" : "Senden"}
+      </Button>
     {/if}
   {/snippet}
 </Dialog>
