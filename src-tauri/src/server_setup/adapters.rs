@@ -306,6 +306,21 @@ mod tests {
     }
 
     #[test]
+    fn the_card_of_a_virtual_machine_stays_a_card_even_without_a_gateway() {
+        let card = adapter(
+            "Ethernet",
+            "Microsoft Hyper-V Network Adapter",
+            9,
+            6,
+            "10.1.0.4",
+            None,
+        );
+
+        assert_eq!(classify(&card), AdapterKind::NoGateway);
+        assert_eq!(classify(&written_virtual_machine_card()), AdapterKind::Home);
+    }
+
+    #[test]
     fn a_lan_or_wlan_card_with_a_gateway_is_the_home_network() {
         for card in [captured_ethernet(), written_wlan()] {
             assert_eq!(classify(&card), AdapterKind::Home, "{}", card.name);

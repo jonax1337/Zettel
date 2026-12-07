@@ -100,8 +100,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $exe = $env:SERVER_EXE
           $port = [int]$env:SETUP_PORT
-          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { throw "FAILED: $what" } }
-
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
           $rule = Get-NetFirewallRule -Name 'ZettelServer'
           $program = ($rule | Get-NetFirewallApplicationFilter).Program
           $ports = $rule | Get-NetFirewallPortFilter
@@ -129,6 +129,7 @@ jobs:
           Check ((Test-Path -LiteralPath $env:SETUP_DATA -PathType Container)) 'data folder exists'
           $file = Get-Content -Raw -LiteralPath "$env:SETUP_APP_DATA\server-setup.json" | ConvertFrom-Json
           Check ($file.version -eq 1 -and $file.dataDir -ieq $env:SETUP_DATA -and $file.port -eq $port) 'server-setup.json has version, dataDir and port'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
 
       - name: The server answers
         shell: pwsh
@@ -177,7 +178,8 @@ jobs:
       - name: Removal cleaned up
         shell: pwsh
         run: |
-          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { throw "FAILED: $what" } }
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
           Check (-not (Get-ScheduledTask -TaskName 'Zettel Server' -ErrorAction SilentlyContinue)) 'task is gone'
           Check (-not (Get-NetFirewallRule -Name 'ZettelServer' -ErrorAction SilentlyContinue)) 'firewall rule is gone'
           Check (-not (Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue)) 'no server process is left'
@@ -187,6 +189,7 @@ jobs:
           $answers = $true
           try { $null = Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta" } catch { $answers = $false }
           Check (-not $answers) 'nothing answers on the port'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
 
       # A run that failed in the middle must not leave a task that starts a server on the runner.
       - name: Clean up

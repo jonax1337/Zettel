@@ -378,7 +378,11 @@ mod tests {
 
         let checked = check_folder(&text, &nothing_around(), &fixed).unwrap();
 
-        assert_eq!(checked.path(), dir.path());
+        // Path equality ignores a trailing separator; the text the task gets must not have one.
+        assert_eq!(
+            checked.path().to_string_lossy(),
+            dir.path().to_string_lossy()
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 # What is set up, read without elevation; the answer is the JSON of $facts as base64 of its UTF-8, so
 # that no console code page can change a name.
+$ProgressPreference = 'SilentlyContinue'
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 $rule = Get-NetFirewallRule -Name $RuleName -ErrorAction SilentlyContinue
 $facts = [ordered]@{ task = $null; rule = $null; profiles = @() }
