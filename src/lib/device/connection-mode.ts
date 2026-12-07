@@ -55,18 +55,46 @@ export async function carryOverStoredMode(store: Store = localStorage): Promise<
 }
 
 /**
+ * How long the start waits for Rust to take the carried-over mode. Rust reads the key store for it, and a
+ * locked one can wait for the user; the window stays hidden until the app is mounted.
+ */
+export const CARRY_OVER_WAIT_MS = 10_000;
+
+/** `waited`: the carry-over did not answer in time, this run started in its mode and the stored choice stays for the next start. */
+export type StartOutcome = "started" | "restarting" | "waited";
+
+const WAITED = Symbol("waited");
+
+/**
  * Runs `start` (mounting the app) unless this run first has to restart into the mode carried over: a
  * run in the other mode would do its start-up work (auto-backup, sealing, onboarding) on data the next
- * run does not use. When the restart fails, this run starts after all.
+ * run does not use. When the restart fails, or the carry-over takes longer than `waitMs`, this run starts
+ * after all.
  */
-export async function startAfterCarryOver(start: () => void, store: Store = localStorage): Promise<void> {
-  if (await carryOverStoredMode(store)) {
+export async function startAfterCarryOver(
+  start: () => void,
+  store: Store = localStorage,
+  waitMs = CARRY_OVER_WAIT_MS,
+): Promise<StartOutcome> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<typeof WAITED>((resolve) => {
+    timer = setTimeout(() => resolve(WAITED), waitMs);
+  });
+  const carried = await Promise.race([carryOverStoredMode(store), waited]);
+  clearTimeout(timer);
+  if (carried === WAITED) {
+    console.error(`The connection mode was not carried over within ${waitMs} ms; starting in the mode of this run`);
+    start();
+    return "waited";
+  }
+  if (carried) {
     try {
       await relaunchApp();
-      return;
+      return "restarting";
     } catch (e) {
       console.error("Restarting into the carried-over connection mode failed", e);
     }
   }
   start();
+  return "started";
 }

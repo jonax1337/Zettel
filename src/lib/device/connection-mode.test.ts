@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Rust's side of the mode (`connection_mode.rs`): the mode of the next start, connected only with a pairing. */
-const rust = vi.hoisted(() => ({ next: "local", paired: true }));
+const rust = vi.hoisted(() => ({ next: "local", paired: true, keyStore: null as Promise<void> | null }));
 const invoke = vi.hoisted(() =>
   vi.fn(async (command: string, args?: { mode: string }) => {
     if (command === "next_connection_mode") return rust.next;
     if (command === "set_connection_mode" && args) {
+      // A key store that waits (locked, asking for a password) holds the choice until it answers.
+      if (rust.keyStore) await rust.keyStore;
       if (args.mode === "connected" && !rust.paired) throw "Verbunden geht erst, wenn die App mit einem Zettel Server gekoppelt ist.";
       rust.next = args.mode;
       return undefined;
@@ -17,7 +19,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const relaunchApp = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("./relaunch", () => ({ relaunchApp }));
 
-import { carryOverStoredMode, runningConnectionMode, startAfterCarryOver } from "./connection-mode";
+import { CARRY_OVER_WAIT_MS, carryOverStoredMode, runningConnectionMode, startAfterCarryOver } from "./connection-mode";
 
 function memoryStore(entries: Record<string, string> = {}) {
   const items = new Map(Object.entries(entries));
@@ -32,13 +34,14 @@ function memoryStore(entries: Record<string, string> = {}) {
 const STORED_CONNECTED = { "zettel.connection_mode": "connected" };
 
 beforeEach(() => {
-  Object.assign(rust, { next: "local", paired: true });
+  Object.assign(rust, { next: "local", paired: true, keyStore: null });
   invoke.mockClear();
   relaunchApp.mockReset();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("the running mode", () => {
@@ -132,6 +135,38 @@ describe("starting the app", () => {
 
     expect(start).toHaveBeenCalledOnce();
     expect(relaunchApp).not.toHaveBeenCalled();
+  });
+
+  it("starts this run in its mode when the key store does not answer in time, and keeps the choice", async () => {
+    vi.useFakeTimers();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let answer = () => {};
+    rust.keyStore = new Promise((resolve) => (answer = resolve));
+    const store = memoryStore(STORED_CONNECTED);
+    const start = vi.fn();
+
+    const outcome = startAfterCarryOver(start, store, CARRY_OVER_WAIT_MS);
+    await vi.advanceTimersByTimeAsync(CARRY_OVER_WAIT_MS - 1);
+    expect(start).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(outcome).resolves.toBe("waited");
+    expect(start).toHaveBeenCalledOnce();
+    expect(store.items.get("zettel.connection_mode")).toBe("connected");
+    expect(rust.next).toBe("local");
+
+    // A key store that answers late still takes the choice for the next start, but this run does not restart.
+    answer();
+    await vi.runAllTimersAsync();
+    expect(rust.next).toBe("connected");
+    expect(relaunchApp).not.toHaveBeenCalled();
+    expect(start).toHaveBeenCalledOnce();
+    error.mockRestore();
+  });
+
+  it("reports how it started", async () => {
+    await expect(startAfterCarryOver(vi.fn(), memoryStore())).resolves.toBe("started");
+    await expect(startAfterCarryOver(vi.fn(), memoryStore(STORED_CONNECTED))).resolves.toBe("restarting");
   });
 
   it("starts this run after all when the restart fails", async () => {

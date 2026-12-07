@@ -9,6 +9,7 @@ import "./app.css";
 import "./lib/theme.svelte";
 import { isTauri } from "./lib/device/updater";
 import { startAfterCarryOver } from "./lib/device/connection-mode";
+import { toast } from "./lib/ui";
 
 // The window starts hidden (tauri.conf.json) so the blank webview and the
 // window-state resize stay invisible; reveal it once the app is mounted, and
@@ -44,4 +45,10 @@ function mountApp() {
   }
 }
 
-void startAfterCarryOver(mountApp);
+void startAfterCarryOver(mountApp).then((outcome) => {
+  if (outcome !== "waited") return;
+  toast.warning(
+    "Betriebsart noch nicht übernommen",
+    "Der Schlüsselspeicher hat nicht rechtzeitig geantwortet. Zettel startet in der bisherigen Betriebsart und übernimmt die gewählte beim nächsten Start.",
+  );
+});
