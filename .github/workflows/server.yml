@@ -278,6 +278,17 @@ jobs:
           node "$scripts/smoke-setup.mjs" restarted --port "$PORT" --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/restart.log"
           test "$(docker compose exec -T zettel sha256sum "$INVOICE" | cut -d' ' -f1)" = "$invoice_sum"
 
+          # The policy of the file reached the container. A new container (down without -v keeps the volume) has the
+          # same data and no link either.
+          test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$(docker compose ps -q zettel)")" = unless-stopped
+          docker compose down
+          docker compose up -d --pull never
+          started 0
+          docker compose logs --no-log-prefix > "$RUNNER_TEMP/recreated.log"
+          cat "$RUNNER_TEMP/recreated.log"
+          node "$scripts/smoke-setup.mjs" restarted --port "$PORT" --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/recreated.log"
+          test "$(docker compose exec -T zettel sha256sum "$INVOICE" | cut -d' ' -f1)" = "$invoice_sum"
+
           # The check for the link can fail: the log of the first start has one.
           if refused="$(node "$scripts/smoke-setup.mjs" restarted --port "$PORT" --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/start.log" 2>&1)"; then
             echo "::error::Der Neustart-Test hat ein Protokoll mit Einrichtungslink angenommen."
