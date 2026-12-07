@@ -157,6 +157,14 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       expect((await web("GET", "/api/v1/meta")).status).toBe(200);
     });
 
+    it("is exchanged by exactly one of two requests that arrive at once; the other finds it used", async () => {
+      const token = currentToken();
+
+      const answers = await Promise.all([exchange(token), exchange(token)]);
+
+      expect(answers.map((a) => a.status).sort()).toEqual([201, 409]);
+    });
+
     it("turns a wrong token away with 401, and counts it as a failed attempt", async () => {
       const wrong = await exchange("W".repeat(43));
 
