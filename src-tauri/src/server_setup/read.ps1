@@ -5,7 +5,7 @@ $task = Get-OurTask
 $rule = Get-NetFirewallRule -Name $RuleName -ErrorAction SilentlyContinue
 $facts = [ordered]@{ task = $null; rule = $null; profiles = @() }
 if ($task) {
-  $facts.task = [ordered]@{ state = [string]$task.State; triggers = @($task.Triggers | ForEach-Object { $_.CimClass.CimClassName }); actions = @($task.Actions | ForEach-Object { [string]$_.Execute }); userId = [string](Get-SidOf $task.Principal.UserId) }
+  $facts.task = [ordered]@{ state = [string]$task.State; triggers = @($task.Triggers | ForEach-Object { $_.CimClass.CimClassName }); actions = @($task.Actions | ForEach-Object { [string]$_.Execute }); arguments = @($task.Actions | ForEach-Object { [string]$_.Arguments }); userId = [string](Get-SidOf $task.Principal.UserId) }
 }
 if ($rule) {
   $program = $rule | Get-NetFirewallApplicationFilter

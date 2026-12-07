@@ -186,6 +186,16 @@ pub fn install(
     if facts.rule_is_ours() == Some(false) {
         return Err(foreign_rule_message(&user));
     }
+    // An earlier install of this very setup went through, but its step ran past the time it was given
+    // (UNFINISHED): task and rule are there and only the file is missing. Another elevated step would
+    // only replace what is already right.
+    if let Some((folder, finished_port)) = facts.finished_install(&user) {
+        let this_setup = finished_port == port.get()
+            && folder.eq_ignore_ascii_case(&data.path().to_string_lossy());
+        if this_setup && setup_file_if_readable(&place.app_data_dir).is_none() {
+            return finish(place, &user, facts, &folder, finished_port);
+        }
+    }
     let script = script::install_script(&executable, &data, port, &user)?;
     let made = MadeFolders::create(data.path())?;
 
@@ -203,22 +213,31 @@ pub fn install(
             return Err(message);
         }
     }
-    // The step is done: what is read now only confirms it, and `server-setup.json` is written whatever it
-    // held (a file that cannot be read is no reason to fail an install that went through).
-    let mut now = state_from(
+    // The step is done: what is read now only confirms it.
+    let facts = read_facts(place.system.as_ref(), &user)?;
+    finish(
         place,
         &user,
-        read_facts(place.system.as_ref(), &user)?,
-        None,
-    );
+        facts,
+        &data.path().to_string_lossy(),
+        port.get(),
+    )
+}
+
+/// The end of an install: task and rule are there (`facts`), so `server-setup.json` is written, whatever
+/// the file held (a file that cannot be read is no reason to fail an install that went through).
+fn finish(
+    place: &Place,
+    user: &Sid,
+    facts: Facts,
+    data_dir: &str,
+    port: u16,
+) -> Result<SetupState, String> {
+    let mut now = state_from(place, user, facts, None);
     if now.task.is_none() || now.rule.is_none() {
         return Err("Die Einrichtung ist unvollständig: Aufgabe oder Firewall-Regel fehlen nach dem erhöhten Schritt.".to_owned());
     }
-    let file = SetupFile::new(
-        data.path().to_string_lossy().into_owned(),
-        port.get(),
-        &script::task_full_name(&user),
-    );
+    let file = SetupFile::new(data_dir.to_owned(), port, &script::task_full_name(user));
     setup_file::write(&place.app_data_dir, &file).map_err(|e| {
         format!("Der Server ist eingerichtet, die Datei dazu ließ sich nicht schreiben: {e}")
     })?;
@@ -616,6 +635,71 @@ mod tests {
         assert_eq!(error, UNFINISHED);
         assert!(data.is_dir());
         assert_eq!(setup_file::read(&dir.path().join("appdata")).unwrap(), None);
+    }
+
+    /// What the facts of a PC show after an install whose step outran its time: our task (started with
+    /// the arguments the install gives it) and our rule, but no setup file.
+    fn finished_but_unfiled(dir: &TempDir, data: &Path, port: u16) -> Place {
+        let mut place = bundled_place(dir, Some(("", USER)), OUR_RULE);
+        let exe = place.server_executable.to_string_lossy().into_owned();
+        let facts = json!({
+            "task": {
+                "state": "Running",
+                "triggers": ["MSFT_TaskBootTrigger", "MSFT_TaskTimeTrigger"],
+                "actions": [exe],
+                "arguments": [format!("serve --data \"{}\" --port {port}", data.display())],
+                "userId": USER,
+            },
+            "rule": {"enabled": "True", "profile": "Private", "program": exe, "localPort": port.to_string()},
+            "profiles": [],
+        });
+        place.system = Box::new(Fake::with_facts(facts.to_string()));
+        place
+    }
+
+    #[test]
+    fn an_install_after_an_unfinished_one_that_did_go_through_only_writes_the_file() {
+        let dir = TempDir::new("flow-complete");
+        let data = dir.path().join("Zettel Server");
+        let place = finished_but_unfiled(&dir, &data, 8420);
+
+        let state = install(&place, &data.to_string_lossy(), 8420, &must_not_run).unwrap();
+
+        let file = state.setup.unwrap();
+        assert_eq!(
+            (file.port, file.data_dir.as_str()),
+            (8420, &*data.to_string_lossy())
+        );
+        assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), Some(file));
+    }
+
+    #[test]
+    fn an_install_for_another_folder_or_port_or_over_a_file_runs_the_step_again() {
+        let dir = TempDir::new("flow-complete-else");
+        let data = dir.path().join("Zettel Server");
+        let other = dir.path().join("Anderer Ordner");
+        // (folder, port, a setup file is there already)
+        for (folder, port, filed) in [
+            (&other, 8420, false),
+            (&data, 9443, false),
+            (&data, 8420, true),
+        ] {
+            let place = finished_but_unfiled(&dir, &data, 8420);
+            if filed {
+                setup_file::write(&place.app_data_dir, &SetupFile::new("x".to_owned(), 1, "x"))
+                    .unwrap();
+            }
+            let runs = Cell::new(0);
+
+            install(&place, &folder.to_string_lossy(), port, &|_| {
+                runs.set(runs.get() + 1);
+                Ok(Elevated::Exited(0))
+            })
+            .unwrap();
+
+            assert_eq!(runs.get(), 1, "{folder:?} {port} {filed}");
+            fs::remove_dir_all(&place.app_data_dir).ok();
+        }
     }
 
     /// The elevated step went through: nothing unrelated may turn that into a failure.

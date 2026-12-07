@@ -31,6 +31,8 @@ struct TaskFacts {
     triggers: Vec<String>,
     /// The programs the task starts.
     actions: Vec<String>,
+    /// The arguments of those programs, in the same order.
+    arguments: Vec<String>,
     /// The SID of the account the task runs as.
     user_id: String,
 }
@@ -111,6 +113,15 @@ fn is_server(program: &str) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(SERVER_EXECUTABLE_NAME))
 }
 
+/// The data folder and the port of `serve --data "<folder>" --port <port>`, the arguments `install.ps1`
+/// gives the task. A folder name has no quote (the folder check refuses it), so the first one ends it.
+fn parse_arguments(arguments: &str) -> Option<(&str, u16)> {
+    let (data, port) = arguments
+        .strip_prefix(r#"serve --data ""#)?
+        .split_once(r#"" --port "#)?;
+    Some((data, port.parse().ok()?))
+}
+
 impl Facts {
     /// Whether the task found at the place of ours is ours: one action, the server, as this user; `None`
     /// when there is none.
@@ -126,6 +137,22 @@ impl Facts {
     /// `None` when there is none.
     pub fn rule_is_ours(&self) -> Option<bool> {
         self.rule.as_ref().map(|rule| is_server(&rule.program))
+    }
+
+    /// What an install that went through leaves behind: the folder the task serves and the port of the rule,
+    /// when both are ours and agree. A caller that lost sight of the elevated step (it did not end in time)
+    /// can finish from this instead of asking Windows again.
+    pub fn finished_install(&self, user: &Sid) -> Option<(String, u16)> {
+        let task = self
+            .task
+            .as_ref()
+            .filter(|_| self.task_is_ours(user) == Some(true))?;
+        let rule = self
+            .rule
+            .as_ref()
+            .filter(|_| self.rule_is_ours() == Some(true))?;
+        let (data, port) = parse_arguments(task.arguments.first()?)?;
+        (rule.local_port.parse() == Ok(port)).then(|| (data.to_owned(), port))
     }
 
     pub fn into_state(
@@ -291,6 +318,38 @@ mod tests {
         assert_eq!(rule(r#""Any""#), Some(false));
         assert_eq!(rule(r#""""#), Some(false));
         assert_eq!(read(NOTHING_SET_UP).rule_is_ours(), None);
+    }
+
+    #[test]
+    fn what_a_finished_install_leaves_is_the_folder_of_the_task_and_the_port_of_the_rule() {
+        let facts = |arguments: &str, port: &str, user_id: &str, program: &str| {
+            read(&format!(
+                r#"{{"task":{{"state":"Running","triggers":[],"actions":["C:\\Zettel\\zettel-server.exe"],"arguments":[{arguments}],"userId":"{user_id}"}},"rule":{{"enabled":"True","profile":"Private","program":"{program}","localPort":"{port}"}},"profiles":[]}}"#
+            ))
+            .finished_install(&user())
+        };
+        let ours = r#""serve --data \"D:\\Zettel Server\" --port 8420""#;
+        let server = "C:\\\\Zettel\\\\zettel-server.exe";
+
+        assert_eq!(
+            facts(ours, "8420", USER, server),
+            Some((r"D:\Zettel Server".to_owned(), 8420))
+        );
+        // The rule and the task must agree, and both be ours.
+        assert_eq!(facts(ours, "8421", USER, server), None);
+        assert_eq!(facts(ours, "Any", USER, server), None);
+        assert_eq!(facts(ours, "8420", "S-1-5-21-1-2-3-500", server), None);
+        assert_eq!(facts(ours, "8420", USER, "C:\\\\x\\\\whoami.exe"), None);
+        for other in [
+            r#""serve --data \"D:\\Zettel Server\"""#,
+            r#""serve --data D:\\Server --port 8420""#,
+            r#""serve --data \"D:\\Server\" --port 99999""#,
+            r#""stop --data \"D:\\Server\" --port 8420""#,
+            r#""""#,
+        ] {
+            assert_eq!(facts(other, "8420", USER, server), None, "{other}");
+        }
+        assert_eq!(read(NOTHING_SET_UP).finished_install(&user()), None);
     }
 
     #[test]
