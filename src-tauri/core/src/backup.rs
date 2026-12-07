@@ -30,9 +30,10 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::files::{
-    first_free_path, pdf_versions, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR,
+    first_free_path, pdf_versions, resolved, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR,
     TRANSACTION_DOCUMENTS_DIR,
 };
+use crate::inbox::INBOX_DIR;
 use crate::tenants;
 use crate::{crypto, Context, Documents};
 
@@ -44,20 +45,78 @@ pub const CURRENT_SCHEMA: u32 = 54;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
-/// Tables whose `pdf_path` points at a PDF, and the folder of the documents
-/// root that holds such PDFs (the same names serve as ZIP folders).
-const PDF_SOURCES: [(&str, &str); 6] = [
-    ("invoices", "Rechnungen"),
-    ("offers", "Angebote"),
-    ("reminders", "Mahnungen"),
-    ("expenses", INCOMING_INVOICES_DIR),
-    ("recurring_expenses", INCOMING_INVOICES_DIR),
-    ("transactions", TRANSACTION_DOCUMENTS_DIR),
+/// Where a backup carries the logo, which the user picks anywhere on the machine;
+/// the server keeps the logos uploaded to it there too.
+const LOGO_DIR: &str = "Logo";
+
+/// A column that holds the absolute path of a document, and the folder of the
+/// documents root that holds such documents (the same names serve as ZIP folders).
+struct DocumentColumn {
+    table: &'static str,
+    column: &'static str,
+    dir: &'static str,
+    /// What the file is, where a restore reports one it cannot reach.
+    label: &'static str,
+    /// The column that tells the row apart in that report, if the table has one.
+    name: Option<&'static str>,
+}
+
+const DOCUMENT_COLUMNS: [DocumentColumn; 7] = [
+    DocumentColumn {
+        table: "invoices",
+        column: "pdf_path",
+        dir: "Rechnungen",
+        label: "PDF einer Rechnung",
+        name: Some("number"),
+    },
+    DocumentColumn {
+        table: "offers",
+        column: "pdf_path",
+        dir: "Angebote",
+        label: "PDF eines Angebots",
+        name: Some("number"),
+    },
+    DocumentColumn {
+        table: "reminders",
+        column: "pdf_path",
+        dir: "Mahnungen",
+        label: "PDF einer Mahnung",
+        name: Some("number"),
+    },
+    DocumentColumn {
+        table: "expenses",
+        column: "pdf_path",
+        dir: INCOMING_INVOICES_DIR,
+        label: "Beleg einer Ausgabe",
+        name: Some("internal_number"),
+    },
+    DocumentColumn {
+        table: "recurring_expenses",
+        column: "pdf_path",
+        dir: INCOMING_INVOICES_DIR,
+        label: "Beleg einer wiederkehrenden Ausgabe",
+        name: Some("name"),
+    },
+    DocumentColumn {
+        table: "transactions",
+        column: "pdf_path",
+        dir: TRANSACTION_DOCUMENTS_DIR,
+        label: "Beleg eines Vorgangs",
+        name: Some("description"),
+    },
+    DocumentColumn {
+        table: "settings",
+        column: "logo_path",
+        dir: LOGO_DIR,
+        label: "Logo",
+        name: None,
+    },
 ];
 /// Folders of the documents root that a backup carries although no row holds
 /// an absolute path into them: vat_filings, annual_filings and zm_filings store their
-/// protocols relative to the root, so they need no repointing after a restore.
-const DOCUMENT_ONLY_DIRS: [&str; 1] = [TAX_FILINGS_DIR];
+/// protocols relative to the root, so they need no repointing after a restore, and
+/// the receipts in the Eingang wait as files alone until an expense takes them.
+const DOCUMENT_ONLY_DIRS: [&str; 2] = [TAX_FILINGS_DIR, INBOX_DIR];
 const BACKUPS_DIR: &str = "Backups";
 const PENDING_DIR: &str = "pending_restore";
 const PENDING_MARKER: &str = "RESTORE_PENDING";
@@ -147,6 +206,10 @@ struct StagedRestore {
     /// folder could be resolved at staging.
     #[serde(default)]
     documents_root: Option<PathBuf>,
+    /// The documents root of the machine the backup was made on, from its manifest.
+    /// Absent in files staged by older versions and for backups made by them.
+    #[serde(default)]
+    source_documents_root: Option<String>,
 }
 
 impl StagedRestore {
@@ -173,6 +236,11 @@ struct BackupManifest {
     created_at: String,
     db_schema_version: u32,
     invoice_count: Option<u32>,
+    /// The documents root the backup was made from, so that a restore can tell the rows that
+    /// point into it (their files come back below the new root) from those that point
+    /// elsewhere. Absent in backups of older versions.
+    #[serde(default)]
+    documents_root: Option<String>,
 }
 
 impl BackupManifest {
@@ -186,23 +254,51 @@ impl BackupManifest {
             created_at: format!("unix:{secs}"),
             db_schema_version,
             invoice_count,
+            documents_root: None,
         }
     }
 
     fn parse_supported(json: &str) -> Result<Self, String> {
         let manifest: Self =
             serde_json::from_str(json).map_err(|e| format!("invalid manifest: {e}"))?;
-        if manifest.db_schema_version > CURRENT_SCHEMA {
-            return Err(format!(
-                "Backup-Schema {} ist neuer als die App-Version (Schema {}). Bitte App aktualisieren.",
-                manifest.db_schema_version, CURRENT_SCHEMA
-            ));
-        }
+        ensure_supported_schema(manifest.db_schema_version)?;
         Ok(manifest)
     }
 }
 
-/// Which PDFs a backup carries.
+/// Refuses a database newer than this version knows: the app would not start on
+/// it, and the server's migration would fail.
+fn ensure_supported_schema(schema: u32) -> Result<(), String> {
+    if schema > CURRENT_SCHEMA {
+        return Err(format!(
+            "Backup-Schema {schema} ist neuer als die App-Version (Schema {CURRENT_SCHEMA}). Bitte App aktualisieren."
+        ));
+    }
+    Ok(())
+}
+
+/// The schema of a backup's database itself: the manifest says what the caller of
+/// `bundle_backup` passed, which need not be the same. Read from the file header
+/// (the user version at offset 60, https://sqlite.org/fileformat2.html#database_header)
+/// instead of through a connection: a read-only connection to a database in WAL mode
+/// leaves `-wal` and `-shm` files next to the staged one.
+fn database_schema(db: &Path) -> Result<u32, String> {
+    const MAGIC: &[u8; 16] = b"SQLite format 3\0";
+    let unreadable =
+        |reason: String| format!("Die Datenbank im Backup lässt sich nicht lesen: {reason}");
+    let mut header = [0u8; 100];
+    File::open(db)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|e| unreadable(e.to_string()))?;
+    if !header.starts_with(MAGIC) {
+        return Err(unreadable("keine SQLite-Datenbank".into()));
+    }
+    Ok(u32::from_be_bytes([
+        header[60], header[61], header[62], header[63],
+    ]))
+}
+
+/// Which PDFs a backup carries, and which files a row may point at after a restore.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PdfScope {
     /// The PDF folders of the documents root and the PDFs the snapshot
@@ -221,6 +317,15 @@ impl PdfScope {
             Documents::FollowActiveDataSet { .. } => PdfScope::RootAndReferenced,
             Documents::Fixed(_) => PdfScope::RootOnly,
         }
+    }
+
+    /// Whether this side can use the file at `path`: the server only files below its documents root.
+    fn reaches(self, path: &Path, documents_root: &Path) -> bool {
+        path.is_file()
+            && match self {
+                PdfScope::RootAndReferenced => true,
+                PdfScope::RootOnly => resolved(path).starts_with(resolved(documents_root)),
+            }
     }
 }
 
@@ -308,8 +413,11 @@ pub fn bundle_backup(
         return Err(format!("snapshot missing: {snapshot_path}"));
     }
     let target = PathBuf::from(target_zip);
-    let manifest = BackupManifest::new(db_schema_version, invoice_count);
     let documents_root = ctx.documents_root()?;
+    let manifest = BackupManifest {
+        documents_root: Some(path_string(&documents_root)),
+        ..BackupManifest::new(db_schema_version, invoice_count)
+    };
     let scope = PdfScope::of(&ctx.documents);
     let publish = Publish::of(&ctx.documents, &target);
 
@@ -456,11 +564,11 @@ fn write_backup_zip(
 }
 
 /// Each folder once: expenses and their templates share one.
-fn pdf_dirs() -> Vec<&'static str> {
+fn document_dirs() -> Vec<&'static str> {
     let mut dirs = Vec::new();
-    for dir in PDF_SOURCES
-        .map(|(_, dir)| dir)
-        .into_iter()
+    for dir in DOCUMENT_COLUMNS
+        .iter()
+        .map(|column| column.dir)
         .chain(DOCUMENT_ONLY_DIRS)
     {
         if !dirs.contains(&dir) {
@@ -470,12 +578,12 @@ fn pdf_dirs() -> Vec<&'static str> {
     dirs
 }
 
-/// Every PDF the backup carries, as (ZIP entry, file): the PDF folders of
-/// `documents_root`, then, for `PdfScope::RootAndReferenced`, the PDFs (with
-/// their archived versions) that the snapshot references elsewhere, e.g.
-/// written before the documents root moved. Those keep their layout below
-/// their PDF folder, so a restore puts them into the documents root. On a name
-/// clash the documents root wins.
+/// Every document the backup carries, as (ZIP entry, file): the document folders
+/// of `documents_root`, then, for `PdfScope::RootAndReferenced`, the documents
+/// (with their archived versions) that the snapshot references elsewhere, e.g.
+/// PDFs written before the documents root moved or the logo. Those keep their
+/// layout below their folder, so a restore puts them into the documents root.
+/// On a name clash the documents root wins.
 fn backup_pdf_entries(
     snapshot: &Path,
     documents_root: &Path,
@@ -489,7 +597,7 @@ fn backup_pdf_entries(
         }
     };
 
-    for dir in pdf_dirs() {
+    for dir in document_dirs() {
         let pdf_root = documents_root.join(dir);
         if !pdf_root.is_dir() {
             continue;
@@ -501,24 +609,28 @@ fn backup_pdf_entries(
     if scope == PdfScope::RootOnly {
         return Ok(entries);
     }
-    for stored in referenced_pdfs(snapshot)? {
-        if stored.path.starts_with(documents_root) {
+    let carried: Vec<PathBuf> = document_dirs()
+        .into_iter()
+        .map(|dir| documents_root.join(dir))
+        .collect();
+    for stored in referenced_documents(snapshot)? {
+        if carried.iter().any(|folder| stored.path.starts_with(folder)) {
             continue;
         }
         let base = stored.folder_base();
-        for path in readable_versions_outside_root(&stored.path) {
+        for path in readable_versions_elsewhere(&stored.path) {
             if let Ok(relative) = path.strip_prefix(&base) {
-                push(zip_entry_name(stored.dir, relative), path.clone());
+                push(zip_entry_name(stored.source.dir, relative), path.clone());
             }
         }
     }
     Ok(entries)
 }
 
-/// A PDF outside the documents root and its archived versions. Those are
-/// left-overs of an older root, possibly on an offline cloud drive, so an
-/// unreadable one is skipped instead of failing the whole backup.
-fn readable_versions_outside_root(pdf: &Path) -> Vec<PathBuf> {
+/// A document outside the document folders and its archived versions. Those
+/// are mostly left-overs of an older root, possibly on an offline cloud drive,
+/// so an unreadable one is skipped instead of failing the whole backup.
+fn readable_versions_elsewhere(pdf: &Path) -> Vec<PathBuf> {
     let versions = match pdf_versions(pdf) {
         Ok(versions) => versions
             .into_iter()
@@ -550,22 +662,27 @@ fn zip_entry_name(dir: &str, relative: &Path) -> String {
     format!("{dir}/{}", relative.to_string_lossy().replace('\\', "/"))
 }
 
-/// A row's `pdf_path`, with the PDF folder of its table.
-struct StoredPdf {
-    table: &'static str,
+/// A document path stored in a row, with its column.
+struct StoredDocument {
+    source: &'static DocumentColumn,
     rowid: i64,
     path: PathBuf,
-    dir: &'static str,
+    /// The value of [`DocumentColumn::name`].
+    name: Option<String>,
 }
 
-impl StoredPdf {
-    /// The folder the PDF's layout is kept relative to in a backup: the
-    /// nearest folder above it named like its PDF folder, else its parent.
+impl StoredDocument {
+    /// The folder the document's layout is kept relative to in a backup: the
+    /// nearest folder above it named like its document folder, else its parent.
     fn folder_base(&self) -> PathBuf {
         self.path
             .ancestors()
             .skip(1)
-            .find(|ancestor| ancestor.file_name().is_some_and(|name| name == self.dir))
+            .find(|ancestor| {
+                ancestor
+                    .file_name()
+                    .is_some_and(|name| name == self.source.dir)
+            })
             .or_else(|| self.path.parent())
             .unwrap_or(&self.path)
             .to_path_buf()
@@ -579,108 +696,233 @@ impl StoredPdf {
     /// at both separators by hand.
     fn restored_path(&self, documents_root: &Path) -> Option<PathBuf> {
         let stored = self.path.to_string_lossy();
-        let segments: Vec<&str> = stored
-            .split(['/', '\\'])
-            .filter(|segment| !segment.is_empty())
-            .collect();
+        let segments = path_segments(&stored);
         let (_, folders) = segments.split_last()?;
-        let relative = match folders.iter().rposition(|folder| *folder == self.dir) {
+        let relative = match folders
+            .iter()
+            .rposition(|folder| *folder == self.source.dir)
+        {
             Some(layout_folder) => &segments[layout_folder + 1..],
             None => &segments[segments.len() - 1..],
         };
-        // On Windows a segment such as `C:` would replace the whole path when joined.
-        let is_name = |segment: &&str| {
-            matches!(
-                Path::new(segment).components().collect::<Vec<_>>()[..],
-                [Component::Normal(_)]
-            )
-        };
-        if !relative.iter().all(is_name) {
-            return None;
+        joined_below(&documents_root.join(self.source.dir), relative)
+    }
+
+    /// Where the restore put this document if the row points below `source_root`,
+    /// the documents root the backup was made from: the same place below
+    /// `documents_root`. Split by hand like [`Self::restored_path`].
+    fn below_new_root(&self, source_root: &str, documents_root: &Path) -> Option<PathBuf> {
+        let stored = self.path.to_string_lossy();
+        let segments = path_segments(&stored);
+        let relative = below_root(&segments, source_root)?;
+        joined_below(documents_root, relative)
+    }
+
+    /// The restored copy this row should point at, if any. A row pointing below
+    /// the documents root of the backup takes its copy below the new root, so a
+    /// move to a server or back on the same machine leaves no row pointing at the
+    /// other side's files. Any other row takes the copy that its layout names
+    /// only when this side cannot reach its file: the copy of that name may be
+    /// another file, as the documents root wins a clash in the backup.
+    fn restored_copy(
+        &self,
+        documents_root: &Path,
+        source_root: Option<&str>,
+        reach: PdfScope,
+    ) -> Option<PathBuf> {
+        let below_source = source_root
+            .and_then(|root| self.below_new_root(root, documents_root))
+            .filter(|copy| copy.is_file());
+        if below_source.is_some() || reach.reaches(&self.path, documents_root) {
+            return below_source;
         }
-        let mut restored = documents_root.join(self.dir);
-        restored.extend(relative);
-        Some(restored)
+        self.restored_path(documents_root)
+            .filter(|copy| copy.is_file())
     }
 }
 
-/// Every `pdf_path` stored in the snapshot.
-fn referenced_pdfs(snapshot: &Path) -> Result<Vec<StoredPdf>, String> {
-    let conn = rusqlite::Connection::open_with_flags(snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("{}: {e}", snapshot.display()))?;
-    stored_pdfs(&conn)
+/// The segments of `segments` below `root`, a path stored as text. A Windows root (with a
+/// drive letter or backslashes) matches without regard to case, as Windows does.
+fn below_root<'a>(segments: &'a [&'a str], root: &str) -> Option<&'a [&'a str]> {
+    let root_segments = path_segments(root);
+    let windows = root.contains('\\')
+        || root_segments.first().is_some_and(|first| {
+            let first = first.as_bytes();
+            first.len() == 2 && first[0].is_ascii_alphabetic() && first[1] == b':'
+        });
+    if segments.len() < root_segments.len() {
+        return None;
+    }
+    let (head, rest) = segments.split_at(root_segments.len());
+    let same = |(segment, root): (&&str, &&str)| {
+        if windows {
+            segment.to_lowercase() == root.to_lowercase()
+        } else {
+            segment == root
+        }
+    };
+    head.iter().zip(&root_segments).all(same).then_some(rest)
 }
 
-fn stored_pdfs(conn: &rusqlite::Connection) -> Result<Vec<StoredPdf>, String> {
-    let mut pdfs = Vec::new();
-    for (table, dir) in PDF_SOURCES {
-        if !table_columns(conn, "main", table)?
-            .iter()
-            .any(|c| c == "pdf_path")
-        {
+/// The segments of a path stored as text, split at both separators.
+fn path_segments(path: &str) -> Vec<&str> {
+    path.split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+/// `relative` below `folder`, or none if it is empty or a segment is no plain name.
+fn joined_below(folder: &Path, relative: &[&str]) -> Option<PathBuf> {
+    // On Windows a segment such as `C:` would replace the whole path when joined.
+    let is_name = |segment: &&str| {
+        matches!(
+            Path::new(segment).components().collect::<Vec<_>>()[..],
+            [Component::Normal(_)]
+        )
+    };
+    if relative.is_empty() || !relative.iter().all(is_name) {
+        return None;
+    }
+    let mut joined = folder.to_path_buf();
+    joined.extend(relative);
+    Some(joined)
+}
+
+/// Every document path stored in the snapshot.
+fn referenced_documents(snapshot: &Path) -> Result<Vec<StoredDocument>, String> {
+    let conn = rusqlite::Connection::open_with_flags(snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("{}: {e}", snapshot.display()))?;
+    stored_documents(&conn)
+}
+
+fn stored_documents(conn: &rusqlite::Connection) -> Result<Vec<StoredDocument>, String> {
+    let mut documents = Vec::new();
+    for source in &DOCUMENT_COLUMNS {
+        let DocumentColumn {
+            table,
+            column,
+            name,
+            ..
+        } = source;
+        let columns = table_columns(conn, "main", table)?;
+        if !columns.iter().any(|c| c == column) {
             continue;
         }
+        let name = name.filter(|name| columns.iter().any(|c| c == name));
         let rows = conn
             .prepare(&format!(
-                "SELECT rowid, pdf_path FROM {table} WHERE pdf_path IS NOT NULL AND pdf_path <> ''"
+                "SELECT rowid, {column}, {} FROM {table} WHERE {column} IS NOT NULL AND {column} <> ''",
+                name.unwrap_or("NULL")
             ))
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
-            .map_err(|e| format!("{table}.pdf_path: {e}"))?;
-        pdfs.extend(rows.into_iter().map(|(rowid, path)| StoredPdf {
-            table,
+            .map_err(|e| format!("{table}.{column}: {e}"))?;
+        documents.extend(rows.into_iter().map(|(rowid, path, name)| StoredDocument {
+            source,
             rowid,
             path: PathBuf::from(path),
-            dir,
+            name,
         }));
     }
-    Ok(pdfs)
+    Ok(documents)
 }
 
-/// Restored rows still name the absolute PDF path of the machine or the
-/// documents root the backup was made on, while the restore put the file
-/// below `documents_root`. Points every row whose PDF is missing at that
-/// restored copy.
-fn repoint_restored_pdfs(db: &Path, documents_root: &Path) -> Result<(), String> {
+/// Restored rows still name the absolute paths of the machine or the documents
+/// root the backup was made on, while the restore put the files below
+/// `documents_root`. Points each row at its restored copy
+/// ([`StoredDocument::restored_copy`]) and returns a line for every row whose
+/// file this side still cannot reach.
+fn repoint_restored_documents(
+    db: &Path,
+    documents_root: &Path,
+    source_root: Option<&str>,
+    reach: PdfScope,
+) -> Result<Vec<String>, String> {
     if !db.is_file() {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let conn = rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let mut conn = rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| format!("{}: {e}", db.display()))?;
-    for stored in stored_pdfs(&conn)? {
-        if stored.path.is_file() {
-            continue;
-        }
-        let Some(restored) = stored.restored_path(documents_root).filter(|p| p.is_file()) else {
-            continue;
+    // One transaction: every update fires the audit triggers, which take seconds for thousands of
+    // rows one by one, and a failure must not leave the rows half moved.
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("{}: {e}", db.display()))?;
+    let mut unreachable = Vec::new();
+    for stored in stored_documents(&tx)? {
+        let DocumentColumn {
+            table,
+            column,
+            label,
+            ..
+        } = stored.source;
+        let what = match &stored.name {
+            Some(name) => format!("{label} ({name})"),
+            None => label.to_string(),
         };
-        conn.execute(
-            &format!("UPDATE {} SET pdf_path = ?1 WHERE rowid = ?2", stored.table),
-            rusqlite::params![path_string(&restored), stored.rowid],
-        )
-        .map_err(|e| format!("{}.pdf_path: {e}", stored.table))?;
+        let current = match stored.restored_copy(documents_root, source_root, reach) {
+            Some(copy) if copy != stored.path => {
+                tx.execute(
+                    &format!("UPDATE {table} SET {column} = ?1 WHERE rowid = ?2"),
+                    rusqlite::params![path_string(&copy), stored.rowid],
+                )
+                .map_err(|e| format!("{table}.{column}: {e}"))?;
+                copy
+            }
+            _ => stored.path,
+        };
+        if !reach.reaches(&current, documents_root) {
+            unreachable.push(if current.is_file() {
+                format!(
+                    "{what} liegt außerhalb des Dokumente-Ordners: {}",
+                    current.display()
+                )
+            } else {
+                format!("{what} fehlt: {}", current.display())
+            });
+        }
     }
-    Ok(())
+    tx.commit().map_err(|e| format!("{}: {e}", db.display()))?;
+    Ok(unreachable)
 }
 
-/// Restores the PDF folders staged in `pending_root` into `documents_root`
+/// Restores the document folders staged in `pending_root` into `documents_root`
 /// and points the rows of `db` at them. Best-effort: the DB part of the
-/// restore already happened, so failures come back as warnings.
-fn restore_pdfs(pending_root: &Path, documents_root: Option<&Path>, db: &Path) -> Vec<String> {
+/// restore already happened, so failures come back as warnings, as does every
+/// row whose file this side cannot reach afterwards.
+fn restore_documents(
+    pending_root: &Path,
+    documents_root: Option<&Path>,
+    db: &Path,
+    source_root: Option<&str>,
+    reach: PdfScope,
+) -> Vec<String> {
     let Some(documents_root) = documents_root else {
-        return vec!["documents dir unavailable, PDFs not restored".into()];
+        return vec![
+            "Kein Dokumente-Ordner verfügbar: Belege und Dokumente wurden nicht wiederhergestellt."
+                .into(),
+        ];
     };
     let mut warnings = Vec::new();
-    if let Err(e) = copy_pdf_dirs(pending_root, documents_root) {
-        warnings.push(format!("could not restore PDFs: {e}"));
+    if let Err(e) = copy_document_dirs(pending_root, documents_root) {
+        warnings.push(format!(
+            "Belege und Dokumente ließen sich nicht wiederherstellen: {e}"
+        ));
     }
-    if let Err(e) = repoint_restored_pdfs(db, documents_root) {
-        warnings.push(format!("could not point restored rows at their PDFs: {e}"));
+    match repoint_restored_documents(db, documents_root, source_root, reach) {
+        Ok(unreachable) => warnings.extend(unreachable),
+        Err(e) => warnings.push(format!(
+            "Die Zeilen ließen sich nicht auf die wiederhergestellten Belege und Dokumente umstellen: {e}"
+        )),
     }
     warnings
 }
@@ -727,9 +969,9 @@ fn files_below(root: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
 /// that already exist. A file that cannot be copied (e.g. locked by a PDF
 /// viewer) does not stop the others: the staged copies are deleted
 /// afterwards, so every skipped file would be lost.
-fn copy_pdf_dirs(from_root: &Path, to_root: &Path) -> Result<(), String> {
+fn copy_document_dirs(from_root: &Path, to_root: &Path) -> Result<(), String> {
     let mut failures = Vec::new();
-    for sub in pdf_dirs() {
+    for sub in document_dirs() {
         let source_root = from_root.join(sub);
         if !source_root.is_dir() {
             continue;
@@ -767,13 +1009,14 @@ pub fn stage_restore(
     }
     let data_dir = ctx.data_dir.clone();
     fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-    let staged = StagedRestore {
+    let mut staged = StagedRestore {
         mode: RestoreMode::from_sections(sections)?,
         target_db: Some(tenants::active_db_file(&data_dir, &ctx.config_dir)),
         documents_root: ctx
             .documents_root()
             .inspect_err(|e| eprintln!("[backup] documents dir unavailable at staging: {e}"))
             .ok(),
+        source_documents_root: None,
     };
 
     let decrypted = if is_encrypted_file(&source)? {
@@ -791,9 +1034,12 @@ pub fn stage_restore(
     }
     fs::create_dir_all(&pending_root).map_err(|e| e.to_string())?;
 
-    if let Err(e) = extract_backup(zip_path, &pending_root) {
-        let _ = fs::remove_dir_all(&pending_root);
-        return Err(e);
+    match extract_backup(zip_path, &pending_root) {
+        Ok(manifest) => staged.source_documents_root = manifest.documents_root,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&pending_root);
+            return Err(e);
+        }
     }
 
     if let Err(e) = write_staged_restore(&data_dir, &staged) {
@@ -837,12 +1083,12 @@ fn decrypt_to_temp(
 }
 
 /// Extracts a backup ZIP into `pending_root` after checking that it carries a
-/// manifest of a supported schema and a database.
-fn extract_backup(zip_path: &Path, pending_root: &Path) -> Result<(), String> {
+/// manifest and a database, both of a supported schema; returns the manifest.
+fn extract_backup(zip_path: &Path, pending_root: &Path) -> Result<BackupManifest, String> {
     let file = File::open(zip_path).map_err(|e| e.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
 
-    let mut found_manifest = false;
+    let mut manifest = None;
     let mut found_db = false;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
@@ -858,8 +1104,7 @@ fn extract_backup(zip_path: &Path, pending_root: &Path) -> Result<(), String> {
             entry
                 .read_to_string(&mut content)
                 .map_err(|e| e.to_string())?;
-            BackupManifest::parse_supported(&content)?;
-            found_manifest = true;
+            manifest = Some(BackupManifest::parse_supported(&content)?);
             continue;
         }
 
@@ -876,13 +1121,12 @@ fn extract_backup(zip_path: &Path, pending_root: &Path) -> Result<(), String> {
         found_db |= relative == Path::new(DB_ENTRY);
     }
 
-    if !found_manifest {
-        return Err("Kein manifest.json im Backup gefunden.".into());
-    }
+    let manifest = manifest.ok_or("Kein manifest.json im Backup gefunden.")?;
     if !found_db {
         return Err("Keine zettel.db im Backup gefunden.".into());
     }
-    Ok(())
+    ensure_supported_schema(database_schema(&pending_root.join(DB_ENTRY))?)?;
+    Ok(manifest)
 }
 
 /// Why the mode file of a staged restore cannot be used.
@@ -906,6 +1150,7 @@ fn read_staged_restore(data_dir: &Path) -> Result<StagedRestore, StagedRestoreEr
                 mode: RestoreMode::Full,
                 target_db: None,
                 documents_root: None,
+                source_documents_root: None,
             })
         }
         Err(e) => {
@@ -945,9 +1190,10 @@ pub struct RestoreOutcome {
     /// False when nothing was staged to apply: no restore waiting, or a partial
     /// one left over from an earlier session, which is discarded.
     pub applied: bool,
-    /// Documents that could not be restored. The database was replaced all the
-    /// same: the previous PDFs stay where they were, and the staged copies of
-    /// the ones listed here are gone.
+    /// Documents that could not be restored, and rows whose file this side cannot
+    /// reach after the restore. The database was replaced all the same: the
+    /// previous PDFs stay where they were, and the staged copies of the ones
+    /// that could not be restored are gone.
     pub warnings: Vec<String>,
 }
 
@@ -963,7 +1209,12 @@ pub fn apply_pending_full_restore(
     config_dir: &Path,
     documents_dir: Option<&Path>,
 ) {
-    match apply_full_restore(data_dir, config_dir, documents_dir) {
+    match apply_full_restore(
+        data_dir,
+        config_dir,
+        documents_dir,
+        PdfScope::RootAndReferenced,
+    ) {
         Ok(outcome) => {
             for warning in outcome.warnings {
                 eprintln!("[backup] {warning}");
@@ -986,13 +1237,20 @@ pub fn apply_pending_restore(ctx: &Context) -> Result<RestoreOutcome, String> {
         Documents::FollowActiveDataSet { documents_dir } => documents_dir.as_deref(),
         Documents::Fixed(_) => None,
     };
-    apply_full_restore(&ctx.data_dir, &ctx.config_dir, documents_dir)
+    apply_full_restore(
+        &ctx.data_dir,
+        &ctx.config_dir,
+        documents_dir,
+        PdfScope::of(&ctx.documents),
+    )
 }
 
+/// `reach` says which files the restored rows may point at on this side.
 fn apply_full_restore(
     data_dir: &Path,
     config_dir: &Path,
     documents_dir: Option<&Path>,
+    reach: PdfScope,
 ) -> Result<RestoreOutcome, String> {
     if !data_dir.join(PENDING_MARKER).exists() {
         return Ok(RestoreOutcome::default());
@@ -1032,7 +1290,13 @@ fn apply_full_restore(
         })?;
     }
     let documents_root = staged.resolve_documents_root(data_dir, documents_dir);
-    let warnings = restore_pdfs(&pending_root, documents_root.as_deref(), &target);
+    let warnings = restore_documents(
+        &pending_root,
+        documents_root.as_deref(),
+        &target,
+        staged.source_documents_root.as_deref(),
+        reach,
+    );
     clear_pending(data_dir);
     Ok(RestoreOutcome {
         applied: true,
@@ -1482,6 +1746,7 @@ mod tests {
                 mode,
                 target_db,
                 documents_root: None,
+                source_documents_root: None,
             };
             write_staged_restore(&self.data, &staged).unwrap();
             pending
@@ -2084,11 +2349,13 @@ mod tests {
     /// Snapshot DB whose tables reference the given PDFs as (table, pdf_path).
     fn create_snapshot(path: &Path, pdf_paths: &[(&str, &Path)]) {
         let conn = open_current_db(path);
-        for (table, _) in PDF_SOURCES {
-            conn.execute_batch(&format!(
-                "CREATE TABLE {table} (id INTEGER PRIMARY KEY, pdf_path TEXT);"
-            ))
-            .unwrap();
+        for DocumentColumn { table, column, .. } in &DOCUMENT_COLUMNS {
+            if *column == "pdf_path" {
+                conn.execute_batch(&format!(
+                    "CREATE TABLE {table} (id INTEGER PRIMARY KEY, pdf_path TEXT);"
+                ))
+                .unwrap();
+            }
         }
         for (table, pdf) in pdf_paths {
             conn.execute(
@@ -2141,7 +2408,7 @@ mod tests {
         let pending = dir.path().join("pending");
         extract_backup(&zip_path, &pending).unwrap();
         let restored = dir.path().join("restored");
-        copy_pdf_dirs(&pending, &restored).unwrap();
+        copy_document_dirs(&pending, &restored).unwrap();
 
         assert_eq!(
             fs::read(restored.join("Mahnungen/MA-1.pdf")).unwrap(),
@@ -2256,6 +2523,7 @@ mod tests {
             mode: RestoreMode::Full,
             target_db: Some(dirs.config.join("zettel-sandbox.db")),
             documents_root: Some(sandbox_root.clone()),
+            source_documents_root: None,
         };
         write_staged_restore(&dirs.data, &staged).unwrap();
 
@@ -2364,12 +2632,12 @@ mod tests {
         )
         .unwrap();
 
-        assert!(stored_pdfs(&conn).unwrap().is_empty());
+        assert!(stored_documents(&conn).unwrap().is_empty());
     }
 
     #[test]
     fn each_document_folder_is_listed_once_although_expenses_and_templates_share_one() {
-        let dirs = pdf_dirs();
+        let dirs = document_dirs();
 
         assert_eq!(
             dirs.iter()
@@ -2377,9 +2645,9 @@ mod tests {
                 .count(),
             1
         );
-        assert!(PDF_SOURCES
+        assert!(DOCUMENT_COLUMNS
             .iter()
-            .any(|(table, _)| *table == "recurring_expenses"));
+            .any(|column| column.table == "recurring_expenses"));
         assert!(dirs.contains(&TRANSACTION_DOCUMENTS_DIR));
     }
 
@@ -2558,6 +2826,7 @@ mod tests {
             mode: partial(sections(true, false, false)),
             target_db: None,
             documents_root: None,
+            source_documents_root: None,
         };
         assert_eq!(staged, expected);
     }
@@ -2828,7 +3097,7 @@ mod tests {
         fs::write(staged.join("Rechnungen/b.pdf"), b"copied").unwrap();
         fs::create_dir_all(documents.join("Rechnungen/a.pdf")).unwrap();
 
-        let err = copy_pdf_dirs(&staged, &documents).unwrap_err();
+        let err = copy_document_dirs(&staged, &documents).unwrap_err();
 
         assert!(err.contains("a.pdf"), "{err}");
         assert_eq!(

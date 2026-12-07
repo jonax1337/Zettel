@@ -105,6 +105,22 @@ def run_pyinstaller() -> None:
     subprocess.run(args, cwd=ROOT, check=True, env=pyinstaller_env(sys.platform, os.environ))
 
 
+def check_modules_outside_executable(exe: Path) -> None:
+    """Fail the build when the executable carries the Python modules (see pyinstaller_args)."""
+    # Imported here: PyInstaller is installed where the bundle is built, not for the tests.
+    from PyInstaller.archive.readers import CArchiveReader
+
+    archive = CArchiveReader(str(exe))
+    if "PYZ.pyz" not in archive.toc:
+        return
+    modules = archive.open_embedded_archive("PYZ.pyz").toc
+    if modules:
+        raise SystemExit(
+            f"{exe} carries {len(modules)} Python modules inside the executable; "
+            "every import would reopen it. Build with --debug noarchive."
+        )
+
+
 STRAY_FILE_PATTERNS = ("err.log", "test-output.pdf", "*.tmp")
 
 
@@ -151,11 +167,12 @@ def main() -> int:
         print(">> Cleaned dist/build/spec")
         return 0
 
+    exe = DIST / APP_NAME / (f"{APP_NAME}.exe" if sys.platform == "win32" else APP_NAME)
     run_pyinstaller()
+    check_modules_outside_executable(exe)
     copy_gtk_dlls()
     remove_stray_files()
 
-    exe = DIST / APP_NAME / (f"{APP_NAME}.exe" if sys.platform == "win32" else APP_NAME)
     print(f"\n>> Done. Bundle: {DIST / APP_NAME}\n>> Entry:  {exe}")
     return 0
 

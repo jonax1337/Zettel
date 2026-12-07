@@ -165,7 +165,7 @@
 
 <FormSection level={3}
   title="Backup und Wiederherstellung"
-  description="Sichert die Datenbank und alle PDFs (Rechnungen, Angebote, Mahnungen, Ausgaben) in eine ZIP-Datei. Eine vollständige Wiederherstellung wird beim nächsten App-Start eingespielt, „Nur Kunden“ sofort."
+  description="Sichert die Datenbank, alle PDFs und Belege (Rechnungen, Angebote, Mahnungen, Ausgaben, Eingang) und das Logo in eine ZIP-Datei. Eine vollständige Wiederherstellung wird beim nächsten App-Start eingespielt, „Nur Kunden“ sofort."
 >
   {#if restartPending}
     <div class="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-status-warn-bg px-3.5 py-2.5 text-sm text-status-warn">
