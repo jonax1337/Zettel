@@ -1,0 +1,554 @@
+//! The data folder of the server: where the assistant lets it keep the database. The server runs as
+//! a task of the user without a stored password, so it reaches local disks only; a synchronized
+//! folder would sync a database that is open, and the folders of the desktop app are the app's own.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{is_separator, Component, Path, PathBuf};
+
+use serde::Serialize;
+use zettel_core::paths::simplify;
+
+use crate::local_reads::reaches_beyond;
+
+const SERVER_DATABASE: &str = "zettel.db";
+const SERVER_DEVICES_FILE: [&str; 2] = ["state", "devices.json"];
+/// Folder names of the sync clients that matter to home users, compared in lower case.
+const SYNCED_PREFIXES: [&str; 7] = [
+    "onedrive",
+    "dropbox",
+    "google drive",
+    "googledrive",
+    "icloud",
+    "nextcloud",
+    "pcloud",
+];
+
+/// Constructed by `platform` on Windows; elsewhere nothing asks for a drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum DriveKind {
+    Fixed,
+    Removable,
+    Remote,
+    Other,
+}
+
+/// What the folder must stay out of, from the app and the environment.
+pub struct Surroundings {
+    /// The folders of the desktop app (its data, its documents), and everything below them.
+    pub app_folders: Vec<PathBuf>,
+    /// The roots of synchronized folders the system names (OneDrive's environment variables).
+    pub synced_roots: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderState {
+    /// The folder does not exist; the assistant creates it.
+    New,
+    Empty,
+    /// A data folder of a Zettel Server (the setup is changed, not started anew).
+    ExistingServerData,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderProblem {
+    NotAbsolute,
+    Unclean,
+    DriveRoot,
+    NotOnLocalDisk,
+    NotOnFixedDisk,
+    InsideAppFolder,
+    Synchronized,
+    NotAFolder,
+    NotCreatable,
+    NotEmpty,
+}
+
+impl FolderProblem {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NotAbsolute => {
+                "Bitte gib den vollständigen Pfad eines Ordners an, zum Beispiel C:\\Zettel-Server."
+            }
+            Self::Unclean => "Der Pfad enthält Zeichen oder Teile, die Windows nicht als Ordnername nimmt (.. , . , Sonderzeichen oder einen Namen, der mit Punkt oder Leerzeichen endet).",
+            Self::DriveRoot => "Bitte wähle einen Ordner auf der Platte, nicht die Platte selbst.",
+            Self::NotOnLocalDisk => "Der Server läuft ohne gespeichertes Kennwort und erreicht Netzlaufwerke und Freigaben nicht. Bitte wähle einen Ordner auf einer lokalen Festplatte.",
+            Self::NotOnFixedDisk => "Bitte wähle einen Ordner auf einer fest eingebauten Platte: Ein Wechseldatenträger kann beim Start des Rechners fehlen.",
+            Self::InsideAppFolder => "Dieser Ordner gehört zu den Daten oder Dokumenten der Desktop-App. Bitte wähle einen eigenen Ordner für den Server.",
+            Self::Synchronized => "Dieser Ordner liegt in einem synchronisierten Ordner (OneDrive, Dropbox und ähnliche). Die Datenbank des Servers ist ständig geöffnet, die Synchronisierung kann sie beschädigen.",
+            Self::NotAFolder => "An diesem Ort liegt eine Datei, kein Ordner.",
+            Self::NotCreatable => "Dieser Ordner lässt sich nicht anlegen: Ein übergeordneter Ordner fehlt oder ist eine Datei.",
+            Self::NotEmpty => "Der Ordner ist nicht leer und enthält keine Daten eines Zettel-Servers. Bitte wähle einen leeren oder einen neuen Ordner.",
+        }
+    }
+}
+
+/// A folder the checks passed. Only [check_folder] makes one, so the places that use a folder as the
+/// data folder of the server (the elevated command, the setup file) can rely on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedFolder {
+    path: PathBuf,
+    state: FolderState,
+}
+
+impl CheckedFolder {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn state(&self) -> FolderState {
+        self.state
+    }
+}
+
+/// Checks `text` as the data folder of the server. `drive_of` names the kind of drive a resolved
+/// path lies on. Links (junctions, symbolic links) are followed before the place is judged, so a
+/// folder cannot reach into OneDrive or a share through one.
+pub fn check_folder(
+    text: &str,
+    surroundings: &Surroundings,
+    drive_of: &dyn Fn(&Path) -> DriveKind,
+) -> Result<CheckedFolder, FolderProblem> {
+    let path = plain_path(text.trim())?;
+    let resolved = resolve(&path)?;
+    if reaches_beyond(&resolved) {
+        return Err(FolderProblem::NotOnLocalDisk);
+    }
+    match drive_of(&resolved) {
+        DriveKind::Fixed => {}
+        DriveKind::Removable => return Err(FolderProblem::NotOnFixedDisk),
+        DriveKind::Remote | DriveKind::Other => return Err(FolderProblem::NotOnLocalDisk),
+    }
+    for place in [&path, &resolved] {
+        if surroundings
+            .app_folders
+            .iter()
+            .any(|folder| is_inside(place, folder) || is_inside(place, &canonical(folder)))
+        {
+            return Err(FolderProblem::InsideAppFolder);
+        }
+        if is_synchronized(place, &surroundings.synced_roots) {
+            return Err(FolderProblem::Synchronized);
+        }
+    }
+    let state = state_of(&resolved)?;
+    Ok(CheckedFolder { path, state })
+}
+
+/// The path as the server and the task get it: absolute, without `.` and `..`, without a separator
+/// at the end (it would escape the quote around it in the task's arguments), below a drive's root.
+fn plain_path(text: &str) -> Result<PathBuf, FolderProblem> {
+    let given = Path::new(text);
+    if reaches_beyond(given) {
+        return Err(FolderProblem::NotOnLocalDisk);
+    }
+    if !given.is_absolute() {
+        return Err(FolderProblem::NotAbsolute);
+    }
+    // Not by the components: Path drops a "." in the middle of a path.
+    if text
+        .split(is_separator)
+        .any(|part| part == "." || part == "..")
+    {
+        return Err(FolderProblem::Unclean);
+    }
+    let mut named_parts = 0;
+    for component in given.components() {
+        match component {
+            Component::CurDir | Component::ParentDir => return Err(FolderProblem::Unclean),
+            Component::Normal(name) => {
+                if !is_plain_name(&name.to_string_lossy()) {
+                    return Err(FolderProblem::Unclean);
+                }
+                named_parts += 1;
+            }
+            Component::Prefix(_) | Component::RootDir => {}
+        }
+    }
+    if named_parts == 0 {
+        return Err(FolderProblem::DriveRoot);
+    }
+    Ok(given.components().collect())
+}
+
+/// A name Windows takes for a folder: none of the characters it forbids (also the colon of an NTFS
+/// stream) and no dot or space at the end.
+fn is_plain_name(name: &str) -> bool {
+    !name
+        .chars()
+        .any(|c| c.is_control() || "<>:\"|?*".contains(c))
+        && !name.ends_with(['.', ' '])
+}
+
+/// `path` with the nearest folder that exists replaced by its real place.
+fn resolve(path: &Path) -> Result<PathBuf, FolderProblem> {
+    for ancestor in path.ancestors() {
+        match fs::metadata(ancestor) {
+            Ok(meta) if !meta.is_dir() && ancestor == path => {
+                return Err(FolderProblem::NotAFolder)
+            }
+            Ok(meta) if !meta.is_dir() => return Err(FolderProblem::NotCreatable),
+            Ok(_) => {
+                let real = fs::canonicalize(ancestor).map_err(|_| FolderProblem::NotCreatable)?;
+                let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
+                return Ok(simplify(real).join(rest));
+            }
+            Err(_) => {}
+        }
+    }
+    Err(FolderProblem::NotCreatable)
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    fs::canonicalize(path).map_or_else(|_| path.to_owned(), simplify)
+}
+
+/// Whether `path` is `root` or lies below it. Windows compares names without regard to case.
+fn is_inside(path: &Path, root: &Path) -> bool {
+    let mut parts = path.components();
+    root.components().all(|expected| {
+        parts.next().is_some_and(|part| {
+            part.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&expected.as_os_str().to_string_lossy())
+        })
+    })
+}
+
+fn is_synchronized(path: &Path, synced_roots: &[PathBuf]) -> bool {
+    synced_roots
+        .iter()
+        .any(|root| is_inside(path, root) || is_inside(path, &canonical(root)))
+        || path.components().any(|part| {
+            let name = part.as_os_str().to_string_lossy().to_lowercase();
+            SYNCED_PREFIXES
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        })
+}
+
+fn state_of(resolved: &Path) -> Result<FolderState, FolderProblem> {
+    let mut entries = match fs::read_dir(resolved) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(FolderState::New),
+        Err(_) => return Err(FolderProblem::NotCreatable),
+    };
+    if entries.next().is_none() {
+        return Ok(FolderState::Empty);
+    }
+    let has_database = resolved.join(SERVER_DATABASE).is_file();
+    let has_devices = SERVER_DEVICES_FILE
+        .iter()
+        .fold(resolved.to_owned(), |path, part| path.join(part))
+        .is_file();
+    if has_database || has_devices {
+        Ok(FolderState::ExistingServerData)
+    } else {
+        Err(FolderProblem::NotEmpty)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+
+    fn fixed(_: &Path) -> DriveKind {
+        DriveKind::Fixed
+    }
+
+    fn nothing_around() -> Surroundings {
+        Surroundings {
+            app_folders: vec![],
+            synced_roots: vec![],
+        }
+    }
+
+    fn check(path: &Path) -> Result<CheckedFolder, FolderProblem> {
+        check_folder(&path.to_string_lossy(), &nothing_around(), &fixed)
+    }
+
+    #[test]
+    fn a_folder_that_does_not_exist_yet_is_new() {
+        let dir = TempDir::new("folder-new");
+
+        let checked = check(&dir.path().join("Zettel Server")).unwrap();
+
+        assert_eq!(checked.state(), FolderState::New);
+    }
+
+    #[test]
+    fn an_empty_folder_is_taken() {
+        let dir = TempDir::new("folder-empty");
+
+        assert_eq!(check(dir.path()).unwrap().state(), FolderState::Empty);
+    }
+
+    #[test]
+    fn the_data_folder_of_a_server_is_taken_by_its_database_or_its_device_list() {
+        let with_database = TempDir::new("folder-db");
+        fs::write(with_database.path().join("zettel.db"), b"x").unwrap();
+        let with_devices = TempDir::new("folder-devices");
+        fs::create_dir(with_devices.path().join("state")).unwrap();
+        fs::write(
+            with_devices.path().join("state").join("devices.json"),
+            b"{}",
+        )
+        .unwrap();
+
+        for dir in [&with_database, &with_devices] {
+            assert_eq!(
+                check(dir.path()).unwrap().state(),
+                FolderState::ExistingServerData
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_with_other_files_is_refused() {
+        let dir = TempDir::new("folder-not-empty");
+        fs::write(dir.path().join("Rechnung.pdf"), b"x").unwrap();
+
+        assert_eq!(check(dir.path()), Err(FolderProblem::NotEmpty));
+    }
+
+    #[test]
+    fn a_file_is_no_folder_and_nothing_can_be_created_below_one() {
+        let dir = TempDir::new("folder-file");
+        let file = dir.path().join("datei.txt");
+        fs::write(&file, b"x").unwrap();
+
+        assert_eq!(check(&file), Err(FolderProblem::NotAFolder));
+        assert_eq!(check(&file.join("unter")), Err(FolderProblem::NotCreatable));
+    }
+
+    #[test]
+    fn a_relative_path_and_dots_are_refused() {
+        let dir = TempDir::new("folder-dots");
+        let dotted = format!("{}/a/../b", dir.path().display());
+        let current = format!("{}/./b", dir.path().display());
+
+        assert_eq!(
+            check_folder("Zettel", &nothing_around(), &fixed),
+            Err(FolderProblem::NotAbsolute)
+        );
+        assert_eq!(
+            check_folder("", &nothing_around(), &fixed),
+            Err(FolderProblem::NotAbsolute)
+        );
+        assert_eq!(
+            check_folder(&dotted, &nothing_around(), &fixed),
+            Err(FolderProblem::Unclean)
+        );
+        assert_eq!(
+            check_folder(&current, &nothing_around(), &fixed),
+            Err(FolderProblem::Unclean)
+        );
+    }
+
+    #[test]
+    fn names_windows_does_not_take_are_refused() {
+        let dir = TempDir::new("folder-names");
+        for name in [
+            "Server.", "Server ", "a:stream", "a|b", "a\"b", "a?b", "a*b", "a<b", "a\nb",
+        ] {
+            // Not joined: "a:stream" would parse as a drive on Windows and replace the path. The name
+            // is inside the path, since the end of the whole text is trimmed.
+            let text = format!(
+                "{0}{1}{name}{1}sub",
+                dir.path().display(),
+                std::path::MAIN_SEPARATOR
+            );
+
+            assert_eq!(
+                check_folder(&text, &nothing_around(), &fixed),
+                Err(FolderProblem::Unclean),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_separator_at_the_end_is_dropped_because_it_would_escape_the_quote_of_the_task() {
+        let dir = TempDir::new("folder-trailing");
+        let text = format!("{}{}", dir.path().display(), std::path::MAIN_SEPARATOR);
+
+        let checked = check_folder(&text, &nothing_around(), &fixed).unwrap();
+
+        assert_eq!(checked.path(), dir.path());
+    }
+
+    #[test]
+    fn the_root_of_a_drive_is_refused() {
+        let root = std::env::temp_dir().ancestors().last().unwrap().to_owned();
+
+        assert_eq!(check(&root), Err(FolderProblem::DriveRoot));
+    }
+
+    #[test]
+    fn only_a_fixed_disk_is_taken() {
+        let dir = TempDir::new("folder-drive");
+        let on = |kind: DriveKind| move |_: &Path| kind;
+        let text = dir.path().to_string_lossy().into_owned();
+
+        assert_eq!(
+            check_folder(&text, &nothing_around(), &on(DriveKind::Removable)),
+            Err(FolderProblem::NotOnFixedDisk)
+        );
+        assert_eq!(
+            check_folder(&text, &nothing_around(), &on(DriveKind::Remote)),
+            Err(FolderProblem::NotOnLocalDisk)
+        );
+        assert_eq!(
+            check_folder(&text, &nothing_around(), &on(DriveKind::Other)),
+            Err(FolderProblem::NotOnLocalDisk)
+        );
+    }
+
+    #[test]
+    fn the_folders_of_the_app_and_everything_below_them_are_refused() {
+        let dir = TempDir::new("folder-app");
+        let documents = dir.path().join("Dokumente").join("Zettel");
+        let data = dir.path().join("AppData").join("digital.laux.zettel");
+        fs::create_dir_all(&documents).unwrap();
+        let around = Surroundings {
+            app_folders: vec![documents.clone(), data.clone()],
+            synced_roots: vec![],
+        };
+
+        for inside in [
+            documents.clone(),
+            documents.join("Mandanten").join("x"),
+            data.join("server"),
+        ] {
+            assert_eq!(
+                check_folder(&inside.to_string_lossy(), &around, &fixed),
+                Err(FolderProblem::InsideAppFolder),
+                "{}",
+                inside.display()
+            );
+        }
+        assert!(check_folder(
+            &dir.path()
+                .join("Dokumente")
+                .join("Zettel Server")
+                .to_string_lossy(),
+            &around,
+            &fixed
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn an_app_folder_is_found_regardless_of_the_case_of_its_name() {
+        let dir = TempDir::new("folder-case");
+        let around = Surroundings {
+            app_folders: vec![dir.path().join("Zettel")],
+            synced_roots: vec![],
+        };
+        let shouting = dir.path().join("ZETTEL").join("x");
+
+        assert_eq!(
+            check_folder(&shouting.to_string_lossy(), &around, &fixed),
+            Err(FolderProblem::InsideAppFolder)
+        );
+    }
+
+    #[test]
+    fn synchronized_folders_are_refused_by_their_root_and_by_the_name_of_the_client() {
+        let dir = TempDir::new("folder-synced");
+        let root = dir.path().join("Cloud");
+        let around = Surroundings {
+            app_folders: vec![],
+            synced_roots: vec![root.clone()],
+        };
+
+        assert_eq!(
+            check_folder(&root.join("Server").to_string_lossy(), &around, &fixed),
+            Err(FolderProblem::Synchronized)
+        );
+        for name in [
+            "OneDrive",
+            "OneDrive - Firma GmbH",
+            "Dropbox",
+            "Google Drive",
+            "iCloudDrive",
+            "Nextcloud",
+            "pCloudDrive",
+        ] {
+            let path = dir.path().join(name).join("Server");
+
+            assert_eq!(check(&path), Err(FolderProblem::Synchronized), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_synchronized_or_app_folder_does_not_hide_it() {
+        let dir = TempDir::new("folder-link");
+        let app = dir.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let link = dir.path().join("harmless");
+        std::os::unix::fs::symlink(&app, &link).unwrap();
+        let around = Surroundings {
+            app_folders: vec![app],
+            synced_roots: vec![],
+        };
+
+        assert_eq!(
+            check_folder(&link.join("x").to_string_lossy(), &around, &fixed),
+            Err(FolderProblem::InsideAppFolder)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_and_a_device_path_are_refused() {
+        for text in [
+            r"\\server\share\Zettel",
+            r"//server/share/Zettel",
+            r"\\?\C:\Zettel",
+            r"\\.\C:\Zettel",
+            r"\??\C:\Zettel",
+        ] {
+            assert_eq!(
+                check_folder(text, &nothing_around(), &fixed),
+                Err(FolderProblem::NotOnLocalDisk),
+                "{text}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_drive_letter_and_case_of_a_windows_path_do_not_matter_to_the_app_folders() {
+        let around = Surroundings {
+            app_folders: vec![PathBuf::from(r"C:\Users\Anna\Documents\Zettel")],
+            synced_roots: vec![PathBuf::from(r"C:\Users\Anna\OneDrive")],
+        };
+
+        assert_eq!(
+            check_folder(r"c:\users\anna\documents\zettel\Server", &around, &fixed),
+            Err(FolderProblem::InsideAppFolder)
+        );
+        assert_eq!(
+            check_folder(r"c:\users\ANNA\onedrive\Server", &around, &fixed),
+            Err(FolderProblem::Synchronized)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_root_with_and_without_a_separator_is_refused() {
+        for text in [r"C:\", "C:/", r"D:\"] {
+            assert_eq!(
+                check_folder(text, &nothing_around(), &fixed),
+                Err(FolderProblem::DriveRoot),
+                "{text}"
+            );
+        }
+    }
+}

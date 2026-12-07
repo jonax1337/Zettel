@@ -1,0 +1,614 @@
+//! The PowerShell the assistant runs, and how its values reach it. The elevated step is the only part
+//! of the setup that has more rights than the user, so nothing a user could influence is ever code:
+//! a command is a header, then one constant text. The header has only numbers and base64 (a path,
+//! a SID, a name are base64 of their UTF-8 and decoded by the script), the text is read from this
+//! crate. Only validated values can be put into a header (`Sid`, `ServerExecutable`, `CheckedFolder`,
+//! a port that is a number); each of them is checked where it is made.
+
+use std::num::NonZeroU16;
+use std::path::{Path, PathBuf};
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+
+use super::folder::CheckedFolder;
+
+pub const TASK_NAME: &str = "Zettel Server";
+/// The rule has a name of its own (the display name may be shared with a rule made by hand, see server-betrieb.md).
+pub const RULE_NAME: &str = "ZettelServer";
+pub const SERVER_EXECUTABLE_NAME: &str = "zettel-server.exe";
+
+const COMMON: &str = include_str!("common.ps1");
+const INSTALL: &str = include_str!("install.ps1");
+const REMOVE: &str = include_str!("remove.ps1");
+const READ: &str = include_str!("read.ps1");
+
+/// Flags in front of the encoded command: no profile (it is the user's file), no questions.
+#[cfg(any(windows, test))]
+pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-EncodedCommand"];
+
+pub const NOT_BUNDLED: &str = "Dieser Zettel-Installer enthält den Server nicht.";
+
+/// What the elevated scripts report by their exit code: the step that failed (the `$Step` lines).
+const STEP_FAILURES: [(u32, &str); 6] = [
+    (
+        20,
+        "Beim Einrichten ist ein unerwarteter Fehler aufgetreten.",
+    ),
+    (21, "Eine frühere Einrichtung ließ sich nicht entfernen."),
+    (22, "Die Firewall-Regel ließ sich nicht anlegen."),
+    (
+        23,
+        "Die Aufgabe der Aufgabenplanung ließ sich nicht anlegen.",
+    ),
+    (24, "Die Aufgabe ließ sich nicht starten."),
+    (
+        30,
+        "Das Entfernen der Aufgabe oder der Firewall-Regel ist fehlgeschlagen.",
+    ),
+];
+
+/// A security identifier of Windows as text (`S-1-5-21-…`); the identity of the user the task runs as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sid(String);
+
+impl Sid {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut parts = text.split('-');
+        let well_formed = parts.next() == Some("S") && parts.next() == Some("1") && {
+            let rest: Vec<&str> = parts.collect();
+            (2..=15).contains(&rest.len())
+                && rest.iter().all(|part| {
+                    !part.is_empty() && part.len() <= 10 && part.bytes().all(|b| b.is_ascii_digit())
+                })
+        };
+        if well_formed {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(format!("Keine gültige Sicherheitskennung: {text:?}"))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The `zettel-server.exe` the task starts: an existing file of that name at an absolute path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerExecutable(PathBuf);
+
+impl ServerExecutable {
+    pub fn new(path: &Path) -> Result<Self, String> {
+        let named_right = path
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(SERVER_EXECUTABLE_NAME));
+        if !path.is_absolute() || !named_right || !path.is_file() {
+            return Err(NOT_BUNDLED.to_owned());
+        }
+        Ok(Self(path.to_owned()))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+enum Value<'a> {
+    Number(u32),
+    Text(&'a str),
+}
+
+/// `$Name = …` lines for the values, then `body`; comments and indentation are left out (an elevated
+/// command is sent on a command line, which is not long).
+fn assemble(values: &[(&str, Value)], body: &[&str]) -> String {
+    let mut lines: Vec<String> = values
+        .iter()
+        .map(|(name, value)| match value {
+            Value::Number(number) => format!("${name} = {number}"),
+            Value::Text(text) => format!(
+                "${name} = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}'))",
+                STANDARD.encode(text)
+            ),
+        })
+        .collect();
+    lines.extend(
+        body.iter()
+            .flat_map(|part| part.lines())
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned),
+    );
+    lines.join("\n")
+}
+
+fn names() -> [(&'static str, Value<'static>); 2] {
+    [
+        ("TaskName", Value::Text(TASK_NAME)),
+        ("RuleName", Value::Text(RULE_NAME)),
+    ]
+}
+
+/// The elevated command: rule, task, start. `data` and the executable must be where the user may
+/// start from: the task runs with the user's rights.
+pub fn install_script(
+    executable: &ServerExecutable,
+    data: &CheckedFolder,
+    port: NonZeroU16,
+    user: &Sid,
+) -> Result<String, String> {
+    let executable = utf8(executable.path())?;
+    let data = utf8(data.path())?;
+    let [task, rule] = names();
+    let values = [
+        task,
+        rule,
+        ("Port", Value::Number(port.get().into())),
+        ("Sid", Value::Text(user.as_str())),
+        ("Exe", Value::Text(executable)),
+        ("Data", Value::Text(data)),
+    ];
+    Ok(assemble(&values, &[COMMON, INSTALL]))
+}
+
+/// The elevated command of the removal; it has no values but the fixed names.
+pub fn remove_script() -> String {
+    assemble(&names(), &[COMMON, REMOVE])
+}
+
+/// The command that reads what is set up; it runs without elevation.
+pub fn read_script() -> String {
+    assemble(&names(), &[READ])
+}
+
+fn utf8(path: &Path) -> Result<&str, String> {
+    path.to_str().ok_or_else(|| {
+        format!(
+            "Der Pfad {} lässt sich nicht als Text übergeben.",
+            path.display()
+        )
+    })
+}
+
+/// The argument after `-EncodedCommand`: the script as UTF-16, base64.
+#[cfg(any(windows, test))]
+pub fn encoded_command(script: &str) -> String {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    STANDARD.encode(utf16)
+}
+
+/// The command line of PowerShell for `script`.
+#[cfg(any(windows, test))]
+pub fn command_line(script: &str) -> String {
+    format!("{} {}", POWERSHELL_FLAGS.join(" "), encoded_command(script))
+}
+
+/// What an exit code of the elevated install or removal says.
+pub fn failure_message(exit_code: u32) -> String {
+    STEP_FAILURES
+        .iter()
+        .find(|(code, _)| *code == exit_code)
+        .map_or_else(
+            || format!("Der Befehl endete mit dem Code {exit_code}."),
+            |(_, message)| (*message).to_owned(),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::server_setup::folder::{check_folder, DriveKind, Surroundings};
+    use crate::testutil::TempDir;
+
+    const USER: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
+
+    fn fixed(_: &Path) -> DriveKind {
+        DriveKind::Fixed
+    }
+
+    fn folder_at(text: &str) -> CheckedFolder {
+        let around = Surroundings {
+            app_folders: vec![],
+            synced_roots: vec![],
+        };
+        check_folder(text, &around, &fixed).unwrap()
+    }
+
+    fn executable_in(dir: &TempDir) -> ServerExecutable {
+        let path = dir.path().join(SERVER_EXECUTABLE_NAME);
+        fs::write(&path, b"MZ").unwrap();
+        ServerExecutable::new(&path).unwrap()
+    }
+
+    fn user() -> Sid {
+        Sid::parse(USER).unwrap()
+    }
+
+    fn port() -> NonZeroU16 {
+        NonZeroU16::new(8420).unwrap()
+    }
+
+    /// The lines of the header: those in front of the constant text that are a number or base64. A
+    /// value that got into the text any other way is not one, and shows in the body.
+    fn header_lines(script: &str) -> Vec<&str> {
+        script
+            .lines()
+            .take_while(|line| is_number_line(line) || is_base64_line(line))
+            .collect()
+    }
+
+    fn decoded(line: &str) -> String {
+        let encoded = line
+            .split("FromBase64String('")
+            .nth(1)
+            .and_then(|rest| rest.split("')").next())
+            .unwrap();
+        String::from_utf8(STANDARD.decode(encoded).unwrap()).unwrap()
+    }
+
+    fn is_number_line(line: &str) -> bool {
+        line.split_once(" = ").is_some_and(|(_, value)| {
+            !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+        })
+    }
+
+    fn is_base64_line(line: &str) -> bool {
+        const OPEN: &str = " = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('";
+        line.split_once(OPEN).is_some_and(|(_, rest)| {
+            rest.strip_suffix("'))").is_some_and(|encoded| {
+                encoded
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+            })
+        })
+    }
+
+    fn body_of(script: &str) -> String {
+        script
+            .lines()
+            .skip(header_lines(script).len())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Hostile text for a path, a name or a SID: each of the quotes PowerShell takes for a single
+    /// quote (U+2018 to U+201B), the others, a subexpression, a line break, backtick and the
+    /// separators of a command.
+    const HOSTILE: [&str; 8] = [
+        "'; Remove-Item -Recurse C:\\ ; '",
+        "\u{2019}; calc; \u{2018}",
+        "\u{201a}\u{201b}",
+        "$(calc.exe)",
+        "\"; calc; \"",
+        "a\nb\r\nc",
+        "`calc`",
+        "x & y | z ; w",
+    ];
+
+    #[test]
+    fn a_path_with_hostile_characters_reaches_the_script_only_as_base64() {
+        let dir = TempDir::new("script-hostile");
+        let exe = executable_in(&dir);
+        let reference = install_script(
+            &exe,
+            &folder_at(&dir.path().join("Server").to_string_lossy()),
+            port(),
+            &user(),
+        )
+        .unwrap();
+        let reference_body = body_of(&reference);
+
+        for hostile in HOSTILE {
+            // The name of a folder, as far as the folder check lets it through.
+            let text = format!(
+                "{}{}{hostile}",
+                dir.path().display(),
+                std::path::MAIN_SEPARATOR
+            );
+            let Ok(checked) = check_folder(
+                &text,
+                &Surroundings {
+                    app_folders: vec![],
+                    synced_roots: vec![],
+                },
+                &fixed,
+            ) else {
+                continue;
+            };
+
+            let script = install_script(&exe, &checked, port(), &user()).unwrap();
+
+            assert_eq!(body_of(&script), reference_body, "{hostile:?}");
+            assert!(!script.contains("calc"), "{hostile:?}");
+            let data = decoded(header_lines(&script)[5]);
+            assert_eq!(Path::new(&data), checked.path());
+        }
+    }
+
+    #[test]
+    fn some_hostile_names_pass_the_folder_check_so_that_the_encoding_is_what_keeps_them_out() {
+        let dir = TempDir::new("script-hostile-passes");
+        let exe = executable_in(&dir);
+        let around = Surroundings {
+            app_folders: vec![],
+            synced_roots: vec![],
+        };
+        let name = "O\u{2019}Brien's $(calc) `x` & y; z";
+        let text = format!(
+            "{}{}{name}",
+            dir.path().display(),
+            std::path::MAIN_SEPARATOR
+        );
+
+        let checked = check_folder(&text, &around, &fixed).unwrap();
+        let script = install_script(&exe, &checked, port(), &user()).unwrap();
+
+        assert!(!script.contains("calc"));
+        assert!(!script.contains('\u{2019}'));
+        assert!(decoded(header_lines(&script)[5]).ends_with(name));
+    }
+
+    #[test]
+    fn the_executable_with_a_hostile_directory_name_is_encoded_too() {
+        let dir = TempDir::new("script-hostile-exe");
+        let hostile_dir = dir.path().join("a'b\u{2019}c $(calc) `d`");
+        fs::create_dir(&hostile_dir).unwrap();
+        let path = hostile_dir.join(SERVER_EXECUTABLE_NAME);
+        fs::write(&path, b"MZ").unwrap();
+        let exe = ServerExecutable::new(&path).unwrap();
+
+        let script = install_script(
+            &exe,
+            &folder_at(&dir.path().join("Server").to_string_lossy()),
+            port(),
+            &user(),
+        )
+        .unwrap();
+
+        assert!(!script.contains("calc"));
+        assert_eq!(Path::new(&decoded(header_lines(&script)[4])), path);
+    }
+
+    #[test]
+    fn a_sid_is_only_digits_between_dashes() {
+        assert!(Sid::parse(USER).is_ok());
+        assert!(Sid::parse("S-1-5-18").is_ok());
+        for bad in [
+            "",
+            "S-1-5-21-1'; calc; '",
+            "S-1-5-21-\u{2019}",
+            "S-1-",
+            "S-1-5",
+            "S-2-5-21-1-2",
+            "S-1-5-21-1-2 ",
+            "S-1-5-21--2",
+            "s-1-5-21-1-2",
+            "S-1-5-21-1\n-2",
+            "S-1-5-21-12345678901-2",
+            "S-1-5-21-1-2-3-4-5-6-7-8-9-10-11-12-13-14-15-16",
+        ] {
+            assert!(Sid::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_executable_must_be_an_existing_file_named_like_the_server() {
+        let dir = TempDir::new("script-exe");
+        let elsewhere = dir.path().join("andere.exe");
+        let missing = dir.path().join(SERVER_EXECUTABLE_NAME);
+        fs::write(&elsewhere, b"MZ").unwrap();
+
+        assert_eq!(
+            ServerExecutable::new(&elsewhere),
+            Err(NOT_BUNDLED.to_owned())
+        );
+        assert_eq!(ServerExecutable::new(&missing), Err(NOT_BUNDLED.to_owned()));
+        assert_eq!(
+            ServerExecutable::new(Path::new(SERVER_EXECUTABLE_NAME)),
+            Err(NOT_BUNDLED.to_owned())
+        );
+        assert_eq!(
+            ServerExecutable::new(dir.path()),
+            Err(NOT_BUNDLED.to_owned())
+        );
+    }
+
+    #[test]
+    fn the_install_script_carries_the_values_and_the_constant_text() {
+        let dir = TempDir::new("script-install");
+        let exe = executable_in(&dir);
+        let data = folder_at(&dir.path().join("Server").to_string_lossy());
+
+        let script = install_script(&exe, &data, port(), &user()).unwrap();
+
+        let header = header_lines(&script);
+        assert_eq!(header.len(), 6);
+        assert_eq!(decoded(header[0]), TASK_NAME);
+        assert_eq!(decoded(header[1]), RULE_NAME);
+        assert_eq!(header[2], "$Port = 8420");
+        assert_eq!(decoded(header[3]), USER);
+        assert_eq!(Path::new(&decoded(header[4])), exe.path());
+        assert_eq!(Path::new(&decoded(header[5])), data.path());
+        assert!(body_of(&script).contains("New-NetFirewallRule"));
+        assert!(body_of(&script).contains("-Profile Private -Program $Exe"));
+    }
+
+    #[test]
+    fn the_body_is_the_same_whatever_the_values_are() {
+        let one = TempDir::new("script-body-one");
+        let two = TempDir::new("script-body-two");
+        let first = install_script(
+            &executable_in(&one),
+            &folder_at(&one.path().join("a").to_string_lossy()),
+            port(),
+            &user(),
+        )
+        .unwrap();
+        let second = install_script(
+            &executable_in(&two),
+            &folder_at(&two.path().join("b").to_string_lossy()),
+            NonZeroU16::new(9443).unwrap(),
+            &Sid::parse("S-1-5-21-1-2-3-500").unwrap(),
+        )
+        .unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(body_of(&first), body_of(&second));
+    }
+
+    #[test]
+    fn the_removal_and_the_read_script_take_no_value_but_the_fixed_names() {
+        for script in [remove_script(), read_script()] {
+            let header = header_lines(&script);
+            assert_eq!(header.len(), 2);
+            assert_eq!(decoded(header[0]), TASK_NAME);
+            assert_eq!(decoded(header[1]), RULE_NAME);
+        }
+    }
+
+    #[test]
+    fn a_command_line_is_the_script_as_utf_16_in_base64() {
+        let line = command_line("exit 7");
+
+        let utf16_of_exit_7 = [b'e', 0, b'x', 0, b'i', 0, b't', 0, b' ', 0, b'7', 0];
+        assert_eq!(
+            line,
+            format!(
+                "-NoProfile -NonInteractive -EncodedCommand {}",
+                STANDARD.encode(utf16_of_exit_7)
+            )
+        );
+        let encoded = line.rsplit(' ').next().unwrap();
+        let bytes = STANDARD.decode(encoded).unwrap();
+        let units: Vec<u16> = bytes
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), "exit 7");
+    }
+
+    #[test]
+    fn a_non_ascii_script_survives_the_encoding() {
+        let encoded = encoded_command("Write-Output 'Grüße \u{1F600}'");
+        let bytes = STANDARD.decode(encoded).unwrap();
+        let units: Vec<u16> = bytes
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+
+        assert_eq!(
+            String::from_utf16(&units).unwrap(),
+            "Write-Output 'Grüße \u{1F600}'"
+        );
+    }
+
+    #[test]
+    fn the_elevated_commands_stay_short_enough_for_a_command_line() {
+        let dir = TempDir::new("script-length");
+        let exe = executable_in(&dir);
+        let data = folder_at(&dir.path().join("Server").to_string_lossy());
+
+        let install = install_script(&exe, &data, port(), &user()).unwrap();
+
+        // CreateProcess takes 32767 characters; a long path is at most 260 (and four times as long in base64).
+        assert!(
+            command_line(&install).len() < 8_000,
+            "{}",
+            command_line(&install).len()
+        );
+        assert!(command_line(&remove_script()).len() < 8_000);
+    }
+
+    #[test]
+    fn every_step_a_script_can_fail_at_has_a_message() {
+        for (script, steps) in [
+            (INSTALL, "install.ps1"),
+            (REMOVE, "remove.ps1"),
+            (COMMON, "common.ps1"),
+        ] {
+            for line in script.lines() {
+                let Some(code) = line.trim().strip_prefix("$Step = ") else {
+                    continue;
+                };
+                let code: u32 = code.parse().unwrap();
+                assert!(
+                    STEP_FAILURES.iter().any(|(known, _)| *known == code),
+                    "{steps}: step {code} has no message"
+                );
+            }
+        }
+        assert!(failure_message(22).contains("Firewall"));
+        assert_eq!(failure_message(77), "Der Befehl endete mit dem Code 77.");
+    }
+
+    #[test]
+    fn the_scripts_do_not_ask_for_what_a_user_can_replace() {
+        for script in [COMMON, INSTALL, REMOVE, READ] {
+            assert!(!script.contains("Invoke-Expression"));
+            assert!(!script.contains("iex "));
+            assert!(!script.contains("-File"));
+            assert!(!script.contains("Import-Module"));
+        }
+        assert!(COMMON.contains("$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')"));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use std::process::Command;
+
+    use super::*;
+    use crate::server_setup::platform::powershell_path;
+
+    /// Parses `script` with PowerShell's own parser and runs nothing of it.
+    fn parse_errors(script: &str) -> String {
+        let probe = "$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ZETTEL_PARSE)); $e = $null; $null = [Management.Automation.Language.Parser]::ParseInput($t, [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }; exit $e.Count";
+        let output = Command::new(powershell_path().unwrap())
+            .args(POWERSHELL_FLAGS[..2].iter().copied())
+            .arg("-Command")
+            .arg(probe)
+            .env("ZETTEL_PARSE", STANDARD.encode(script))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[test]
+    fn the_scripts_parse() {
+        let dir = crate::testutil::TempDir::new("script-parse");
+        let exe_path = dir.path().join(SERVER_EXECUTABLE_NAME);
+        std::fs::write(&exe_path, b"MZ").unwrap();
+        let exe = ServerExecutable::new(&exe_path).unwrap();
+        let around = crate::server_setup::folder::Surroundings {
+            app_folders: vec![],
+            synced_roots: vec![],
+        };
+        let data = crate::server_setup::folder::check_folder(
+            &dir.path().join("Server").to_string_lossy(),
+            &around,
+            &|_| crate::server_setup::folder::DriveKind::Fixed,
+        )
+        .unwrap();
+        let user = Sid::parse("S-1-5-21-1-2-3-1001").unwrap();
+
+        let scripts = [
+            (
+                "install",
+                install_script(&exe, &data, NonZeroU16::new(8420).unwrap(), &user).unwrap(),
+            ),
+            ("remove", remove_script()),
+            ("read", read_script()),
+        ];
+
+        for (name, script) in scripts {
+            assert_eq!(parse_errors(&script), "", "{name}");
+        }
+    }
+
+    #[test]
+    fn the_parse_check_finds_a_broken_script() {
+        assert!(!parse_errors("if ($x {").is_empty());
+    }
+}

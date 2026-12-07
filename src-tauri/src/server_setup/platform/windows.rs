@@ -1,0 +1,419 @@
+use std::ffi::{c_void, OsString};
+use std::mem::size_of;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::process::CommandExt;
+use std::path::{Component, Path, PathBuf, Prefix};
+use std::process::{Command, Stdio};
+
+use windows::core::{w, HRESULT, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, LocalFree, ERROR_BUFFER_OVERFLOW, ERROR_CANCELLED, ERROR_SUCCESS, HANDLE, HLOCAL,
+    WAIT_TIMEOUT,
+};
+use windows::Win32::NetworkManagement::IpHelper::{
+    GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
+    GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    IP_ADAPTER_GATEWAY_ADDRESS_LH, IP_ADAPTER_UNICAST_ADDRESS_LH,
+};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6, SOCKET_ADDRESS,
+};
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::{
+    GetTokenInformation, TokenElevation, TokenElevationType, TokenElevationTypeLimited, TokenUser,
+    TOKEN_ELEVATION, TOKEN_ELEVATION_TYPE, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+};
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
+};
+use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOTE, DRIVE_REMOVABLE};
+use windows::Win32::UI::Shell::{
+    ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+use super::UserFacts;
+use crate::server_setup::adapters::RawAdapter;
+use crate::server_setup::folder::DriveKind;
+use crate::server_setup::script;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// How long an elevated command is waited for: the prompt may sit there for a while.
+const ELEVATED_TIMEOUT_MS: u32 = 5 * 60 * 1000;
+const FIRST_ADAPTER_BUFFER: u32 = 16 * 1024;
+const ADAPTER_ATTEMPTS: usize = 4;
+const SYSTEM_DIRECTORY_CAPACITY: usize = 260;
+
+pub const CANCELLED: &str =
+    "Die Bestätigung der Benutzerkontensteuerung wurde abgebrochen. Es wurde nichts geändert.";
+
+fn windows_error(what: &str, error: &windows::core::Error) -> String {
+    format!("{what}: {error}")
+}
+
+/// `powershell.exe` of the system folder, by the path Windows names it; not the first one on a PATH.
+pub fn powershell_path() -> Result<PathBuf, String> {
+    let mut buffer = [0u16; SYSTEM_DIRECTORY_CAPACITY];
+    let length = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err("Der Systemordner von Windows ist nicht zu ermitteln.".to_owned());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..length]))
+        .join(r"WindowsPowerShell\v1.0\powershell.exe"))
+}
+
+pub fn raw_adapters() -> Result<Vec<RawAdapter>, String> {
+    let flags = GAA_FLAG_INCLUDE_GATEWAYS
+        | GAA_FLAG_SKIP_ANYCAST
+        | GAA_FLAG_SKIP_MULTICAST
+        | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size = FIRST_ADAPTER_BUFFER;
+    for _ in 0..ADAPTER_ATTEMPTS {
+        // u64 units: the buffer holds structures that want 8-byte alignment.
+        let mut buffer = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
+        let first = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+        let code = unsafe {
+            GetAdaptersAddresses(u32::from(AF_UNSPEC.0), flags, None, Some(first), &mut size)
+        };
+        if code == ERROR_BUFFER_OVERFLOW.0 {
+            continue;
+        }
+        if code != ERROR_SUCCESS.0 {
+            return Err(format!(
+                "Die Netzwerkadapter lassen sich nicht lesen (Fehler {code})."
+            ));
+        }
+        // SAFETY: the call filled `buffer`, which lives until the walk is done.
+        return Ok(unsafe { adapters_from(first) });
+    }
+    Err("Die Netzwerkadapter lassen sich nicht lesen: Die Liste ändert sich ständig.".to_owned())
+}
+
+/// SAFETY: `first` is the head of a list `GetAdaptersAddresses` wrote into a buffer that is still alive.
+unsafe fn adapters_from(first: *const IP_ADAPTER_ADDRESSES_LH) -> Vec<RawAdapter> {
+    let mut adapters = Vec::new();
+    let mut current = first;
+    while let Some(adapter) = unsafe { current.as_ref() } {
+        if adapter.OperStatus == IfOperStatusUp {
+            adapters.push(RawAdapter {
+                name: unsafe { text_of(adapter.FriendlyName) },
+                description: unsafe { text_of(adapter.Description) },
+                if_index: unsafe { adapter.Anonymous1.Anonymous.IfIndex },
+                if_type: adapter.IfType,
+                ipv4: unsafe { unicast_ipv4(adapter.FirstUnicastAddress) },
+                gateway: unsafe { first_gateway(adapter.FirstGatewayAddress) },
+            });
+        }
+        current = adapter.Next;
+    }
+    adapters
+}
+
+unsafe fn text_of(text: PWSTR) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    unsafe { text.to_string() }.unwrap_or_default()
+}
+
+unsafe fn unicast_ipv4(first: *const IP_ADAPTER_UNICAST_ADDRESS_LH) -> Vec<Ipv4Addr> {
+    let mut addresses = Vec::new();
+    let mut current = first;
+    while let Some(entry) = unsafe { current.as_ref() } {
+        if let Some(IpAddr::V4(address)) = unsafe { ip_of(&entry.Address) } {
+            addresses.push(address);
+        }
+        current = entry.Next;
+    }
+    addresses
+}
+
+unsafe fn first_gateway(first: *const IP_ADAPTER_GATEWAY_ADDRESS_LH) -> Option<IpAddr> {
+    let mut current = first;
+    let mut found = None;
+    while let Some(entry) = unsafe { current.as_ref() } {
+        // An IPv4 gateway is the one a phone's route goes through; an IPv6 one counts when there is none.
+        match unsafe { ip_of(&entry.Address) } {
+            Some(address @ IpAddr::V4(_)) => return Some(address),
+            Some(address) => found = found.or(Some(address)),
+            None => {}
+        }
+        current = entry.Next;
+    }
+    found
+}
+
+unsafe fn ip_of(address: &SOCKET_ADDRESS) -> Option<IpAddr> {
+    let family = unsafe { address.lpSockaddr.as_ref() }?.sa_family;
+    if family == AF_INET {
+        let v4 = unsafe { &*address.lpSockaddr.cast::<SOCKADDR_IN>() };
+        Some(IpAddr::V4(Ipv4Addr::from(
+            unsafe { v4.sin_addr.S_un.S_addr }.to_ne_bytes(),
+        )))
+    } else if family == AF_INET6 {
+        let v6 = unsafe { &*address.lpSockaddr.cast::<SOCKADDR_IN6>() };
+        Some(IpAddr::V6(Ipv6Addr::from(unsafe { v6.sin6_addr.u.Byte })))
+    } else {
+        None
+    }
+}
+
+pub fn drive_kind(path: &Path) -> DriveKind {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return DriveKind::Other;
+    };
+    let Prefix::Disk(letter) = prefix.kind() else {
+        return DriveKind::Other;
+    };
+    let root: Vec<u16> = format!("{}:\\", char::from(letter))
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    match unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } {
+        DRIVE_FIXED => DriveKind::Fixed,
+        DRIVE_REMOVABLE => DriveKind::Removable,
+        DRIVE_REMOTE => DriveKind::Remote,
+        _ => DriveKind::Other,
+    }
+}
+
+/// A handle the system gave out, closed on drop: the token of this process, or a process we started.
+struct Handle(HANDLE);
+
+impl Handle {
+    fn of_this_process_token() -> Result<Self, String> {
+        let mut handle = HANDLE::default();
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) }
+            .map_err(|e| windows_error("Das Zugriffstoken ist nicht lesbar", &e))?;
+        Ok(Self(handle))
+    }
+
+    /// What `GetTokenInformation` writes for `class`, in 8-byte units.
+    fn information(&self, class: TOKEN_INFORMATION_CLASS) -> Result<Vec<u64>, String> {
+        let mut length = 0u32;
+        // The first call only asks for the size and fails for that very reason.
+        let _ = unsafe { GetTokenInformation(self.0, class, None, 0, &mut length) };
+        let mut buffer = vec![0u64; (length as usize).div_ceil(size_of::<u64>()).max(1)];
+        unsafe {
+            GetTokenInformation(
+                self.0,
+                class,
+                Some(buffer.as_mut_ptr().cast::<c_void>()),
+                length,
+                &mut length,
+            )
+        }
+        .map_err(|e| windows_error("Das Zugriffstoken ist nicht lesbar", &e))?;
+        Ok(buffer)
+    }
+
+    fn sid_text(&self) -> Result<String, String> {
+        let buffer = self.information(TokenUser)?;
+        // SAFETY: the buffer holds a TOKEN_USER that `GetTokenInformation` just wrote.
+        let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+        let mut text = PWSTR::null();
+        unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) }
+            .map_err(|e| windows_error("Die Kennung des Benutzers ist nicht lesbar", &e))?;
+        let sid = unsafe { text_of(text) };
+        // The text is allocated by the system and ours to free.
+        unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+        Ok(sid)
+    }
+
+    fn confirms_as_themselves(&self) -> Result<bool, String> {
+        let kind = self.information(TokenElevationType)?;
+        let elevated = self.information(TokenElevation)?;
+        // SAFETY: the buffers hold what the classes name.
+        let kind = unsafe { *kind.as_ptr().cast::<TOKEN_ELEVATION_TYPE>() };
+        let elevated = unsafe { (*elevated.as_ptr().cast::<TOKEN_ELEVATION>()).TokenIsElevated };
+        Ok(elevated != 0 || kind == TokenElevationTypeLimited)
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub fn current_user() -> Result<UserFacts, String> {
+    let token = Handle::of_this_process_token()?;
+    Ok(UserFacts {
+        sid: token.sid_text()?,
+        confirms_as_themselves: token.confirms_as_themselves()?,
+    })
+}
+
+fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    text.encode_wide().chain(Some(0)).collect()
+}
+
+/// Runs `script` in an elevated PowerShell behind the prompt of the User Account Control, waits for
+/// it and returns its exit code. The prompt asks the user, or another administrator, and may be
+/// cancelled ([CANCELLED]).
+pub fn run_elevated(script: &str) -> Result<u32, String> {
+    let file = wide(powershell_path()?.as_os_str());
+    let parameters = wide(std::ffi::OsStr::new(&script::command_line(script)));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(parameters.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+        if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+            CANCELLED.to_owned()
+        } else {
+            windows_error("Der erhöhte Schritt lässt sich nicht starten", &e)
+        }
+    })?;
+    let process = Handle(info.hProcess);
+    if unsafe { WaitForSingleObject(process.0, ELEVATED_TIMEOUT_MS) } == WAIT_TIMEOUT {
+        return Err("Der erhöhte Schritt wurde nicht rechtzeitig fertig.".to_owned());
+    }
+    let mut code = 0u32;
+    unsafe { GetExitCodeProcess(process.0, &mut code) }
+        .map_err(|e| windows_error("Das Ergebnis des erhöhten Schritts ist nicht lesbar", &e))?;
+    Ok(code)
+}
+
+fn powershell(script: &str) -> Result<Command, String> {
+    let mut command = Command::new(powershell_path()?);
+    command
+        .args(script::POWERSHELL_FLAGS)
+        .arg(script::encoded_command(script))
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+    Ok(command)
+}
+
+/// Runs `script` in a PowerShell of the user without elevation and returns what it printed.
+pub fn read_script(script: &str) -> Result<String, String> {
+    let output = powershell(script)?
+        .output()
+        .map_err(|e| format!("PowerShell lässt sich nicht starten: {e}"))?;
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.status.success() {
+        Ok(printed)
+    } else {
+        Err(format!(
+            "PowerShell meldet einen Fehler: {} {printed}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
+    }
+}
+
+/// Asks the running server to end (`zettel-server stop --setup-file`) and waits until it has.
+pub fn stop_server(executable: &Path, setup_file: &Path) -> Result<(), String> {
+    let output = Command::new(executable)
+        .arg("stop")
+        .arg("--setup-file")
+        .arg(setup_file)
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("zettel-server lässt sich nicht starten: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+}
+
+/// What a test run does where the process is already elevated (the runner of the setup workflow):
+/// the command runs in a PowerShell of its own, without the prompt, and its output is shown.
+#[cfg(test)]
+pub fn run_in_elevated_process(script: &str) -> Result<u32, String> {
+    let output = powershell(script)?
+        .output()
+        .map_err(|e| format!("PowerShell lässt sich nicht starten: {e}"))?;
+    println!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+        .status
+        .code()
+        .and_then(|code| u32::try_from(code).ok())
+        .ok_or_else(|| "PowerShell endete ohne Exitcode.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_adapters_of_this_pc_are_read_and_have_names_and_addresses() {
+        let adapters = raw_adapters().unwrap();
+
+        assert!(adapters.iter().all(|adapter| !adapter.name.is_empty()));
+        assert!(adapters.iter().all(|adapter| adapter.if_index > 0));
+        assert!(adapters.iter().any(|adapter| !adapter.ipv4.is_empty()));
+    }
+
+    #[test]
+    fn the_user_is_a_sid_the_script_accepts() {
+        let user = current_user().unwrap();
+
+        script::Sid::parse(&user.sid).unwrap();
+    }
+
+    #[test]
+    fn the_drive_of_the_temp_folder_is_a_known_kind_and_a_relative_path_has_none() {
+        assert_ne!(drive_kind(&std::env::temp_dir()), DriveKind::Remote);
+        assert_eq!(drive_kind(Path::new("relativ")), DriveKind::Other);
+        assert_eq!(drive_kind(Path::new(r"\\server\share\x")), DriveKind::Other);
+    }
+
+    #[test]
+    fn powershell_is_the_one_of_the_system_folder() {
+        let path = powershell_path().unwrap();
+
+        assert!(path.is_file(), "{}", path.display());
+        assert!(path.starts_with(std::env::var_os("SystemRoot").unwrap()));
+    }
+
+    #[test]
+    fn a_script_without_elevation_answers_with_what_it_prints_and_a_failing_one_is_an_error() {
+        assert_eq!(read_script("Write-Output 'hello'").unwrap().trim(), "hello");
+        assert!(read_script("exit 3").is_err());
+    }
+
+    /// A long command line gets through ShellExecute (the verb is "open" here: nothing is elevated).
+    #[test]
+    fn a_command_as_long_as_the_install_script_runs_through_shell_execute() {
+        let padded = format!(
+            "{}\nexit 7",
+            "# padding to the length of the real command\n".repeat(70)
+        );
+        let file = wide(powershell_path().unwrap().as_os_str());
+        let parameters = wide(std::ffi::OsStr::new(&script::command_line(&padded)));
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            lpVerb: w!("open"),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(parameters.as_ptr()),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        assert!(script::command_line(&padded).len() > 6_000);
+
+        unsafe { ShellExecuteExW(&mut info) }.unwrap();
+        let process = Handle(info.hProcess);
+        unsafe { WaitForSingleObject(process.0, 60_000) };
+        let mut code = 0u32;
+        unsafe { GetExitCodeProcess(process.0, &mut code) }.unwrap();
+
+        assert_eq!(code, 7);
+    }
+}

@@ -25,6 +25,7 @@ mod paths;
 mod picked_files;
 mod process;
 mod sandbox;
+mod server_setup;
 mod sidecar;
 mod tenants;
 #[cfg(test)]
@@ -208,6 +209,12 @@ pub fn run() {
             picked_files::pick_files,
             picked_files::choose_save_target,
             core_events::watch_core_server,
+            server_setup::server_setup_adapters,
+            server_setup::server_setup_default_folder,
+            server_setup::server_setup_check_folder,
+            server_setup::server_setup_state,
+            server_setup::server_setup_install,
+            server_setup::server_setup_remove,
         ])
         .build(context)
         .expect("error while building tauri application")

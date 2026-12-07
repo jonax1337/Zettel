@@ -297,6 +297,9 @@ mod tests {
     const SERVER_PATH: Rule =
         Rule::NoPath("a path of the server, fetched over the link into this app's downloads");
     const KEPT_SEND: Rule = Rule::NoPath("the id of a kept send (is_id); the folder is Rust's");
+    const SERVER_FOLDER: Rule = Rule::NoPath(
+        "the data folder of the server: server_setup::folder judges it (a folder of a local fixed disk outside the app's and synchronized folders, empty or a server's); Rust lists it for emptiness and creates it, no file is read, and the elevated step still needs a prompt",
+    );
 
     /// Every argument of a command that is or holds text, with its rule. A new command or argument
     /// fails `every_path_argument_of_every_command_has_a_rule` until it is listed here.
@@ -413,6 +416,8 @@ mod tests {
             "file_name",
             Rule::NoPath("a file name the save dialog suggests; only its last part is used"),
         ),
+        ("server_setup_check_folder", "path", SERVER_FOLDER),
+        ("server_setup_install", "data_dir", SERVER_FOLDER),
         ("add_tenant", "label", TEXT),
         ("add_tenant", "path", Rule::Chosen),
         ("set_active_tenant", "id", TEXT),
