@@ -14,8 +14,10 @@ const invoke = vi.hoisted(() =>
   }),
 );
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+const relaunchApp = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("./relaunch", () => ({ relaunchApp }));
 
-import { carryOverStoredMode, runningConnectionMode } from "./connection-mode";
+import { carryOverStoredMode, runningConnectionMode, startAfterCarryOver } from "./connection-mode";
 
 function memoryStore(entries: Record<string, string> = {}) {
   const items = new Map(Object.entries(entries));
@@ -32,6 +34,7 @@ const STORED_CONNECTED = { "zettel.connection_mode": "connected" };
 beforeEach(() => {
   Object.assign(rust, { next: "local", paired: true });
   invoke.mockClear();
+  relaunchApp.mockReset();
 });
 
 afterEach(() => {
@@ -109,5 +112,37 @@ describe("carrying a mode the webview stored over to Rust", () => {
     await expect(carryOverStoredMode(memoryStore({ "zettel.server_developer": "1" }))).resolves.toBe(false);
 
     expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("starting the app", () => {
+  it("restarts into the carried-over mode instead of starting this run", async () => {
+    const start = vi.fn();
+
+    await startAfterCarryOver(start, memoryStore(STORED_CONNECTED));
+
+    expect(relaunchApp).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("starts this run when it already is in the chosen mode", async () => {
+    const start = vi.fn();
+
+    await startAfterCarryOver(start, memoryStore());
+
+    expect(start).toHaveBeenCalledOnce();
+    expect(relaunchApp).not.toHaveBeenCalled();
+  });
+
+  it("starts this run after all when the restart fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    relaunchApp.mockRejectedValueOnce(new Error("kein Neustart"));
+    const start = vi.fn();
+
+    await startAfterCarryOver(start, memoryStore(STORED_CONNECTED));
+
+    expect(start).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
   });
 });

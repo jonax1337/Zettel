@@ -8,6 +8,7 @@ import App from "./App.svelte";
 import "./app.css";
 import "./lib/theme.svelte";
 import { isTauri } from "./lib/device/updater";
+import { startAfterCarryOver } from "./lib/device/connection-mode";
 
 // The window starts hidden (tauri.conf.json) so the blank webview and the
 // window-state resize stay invisible; reveal it once the app is mounted, and
@@ -33,13 +34,14 @@ async function revealWindow() {
   }
 }
 
-let app: ReturnType<typeof mount>;
-try {
-  app = mount(App, {
-    target: document.getElementById("app")!,
-  });
-} finally {
-  void revealWindow();
+function mountApp() {
+  try {
+    mount(App, {
+      target: document.getElementById("app")!,
+    });
+  } finally {
+    void revealWindow();
+  }
 }
 
-export default app;
+void startAfterCarryOver(mountApp);

@@ -5,6 +5,7 @@
  * start, which takes effect after a restart.
  */
 import { device } from "./commands";
+import { relaunchApp } from "./relaunch";
 
 export type ConnectionMode = "local" | "connected";
 
@@ -51,4 +52,21 @@ export async function carryOverStoredMode(store: Store = localStorage): Promise<
   }
   store.removeItem(STORED_MODE_KEY);
   return mode !== runningConnectionMode();
+}
+
+/**
+ * Runs `start` (mounting the app) unless this run first has to restart into the mode carried over: a
+ * run in the other mode would do its start-up work (auto-backup, sealing, onboarding) on data the next
+ * run does not use. When the restart fails, this run starts after all.
+ */
+export async function startAfterCarryOver(start: () => void, store: Store = localStorage): Promise<void> {
+  if (await carryOverStoredMode(store)) {
+    try {
+      await relaunchApp();
+      return;
+    } catch (e) {
+      console.error("Restarting into the carried-over connection mode failed", e);
+    }
+  }
+  start();
 }
