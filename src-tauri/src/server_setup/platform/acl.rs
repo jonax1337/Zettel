@@ -584,7 +584,9 @@ mod tests {
 
         let error = restrict_folder(&data, &user).unwrap_err();
 
-        assert!(error.contains(&data.display().to_string()), "{error}");
+        // The folder is named as the system names it (a temp folder under a short user name is resolved).
+        let named = simplify(fs::canonicalize(&data).unwrap());
+        assert!(error.contains(&named.display().to_string()), "{error}");
         assert!(error.contains("Bitte wähle einen Ordner"), "{error}");
     }
 
