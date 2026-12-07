@@ -167,6 +167,7 @@ pub fn run() {
             local_db::open_database,
             connection_mode::next_connection_mode,
             connection_mode::set_connection_mode,
+            connection_mode::carry_over_connection_mode,
             tenants::get_documents_root,
             tenants::list_tenants,
             tenants::choose_tenant_database,

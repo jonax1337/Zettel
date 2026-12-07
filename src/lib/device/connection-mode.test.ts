@@ -1,25 +1,44 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** Rust's side of the mode (`connection_mode.rs`): the mode of the next start, connected only with a pairing. */
-const rust = vi.hoisted(() => ({ next: "local", paired: true, keyStore: null as Promise<void> | null }));
-const invoke = vi.hoisted(() =>
-  vi.fn(async (command: string, args?: { mode: string }) => {
+/**
+ * Rust's side of the mode (`connection_mode.rs`, `core_server.rs`): the mode of the next start, connected only
+ * with a pairing, and whether this run chose one, which a carried-over mode does not replace.
+ */
+const rust = vi.hoisted(() => ({ next: "local", paired: true, chosen: false, keyStore: null as Promise<void> | null }));
+const invoke = vi.hoisted(() => {
+  async function allowed(mode: string) {
+    if (mode !== "connected") return;
+    // A key store that waits (locked, asking for a password) holds a connected choice until it answers.
+    if (rust.keyStore) await rust.keyStore;
+    if (!rust.paired) throw "Verbunden geht erst, wenn die App mit einem Zettel Server gekoppelt ist.";
+  }
+  return vi.fn(async (command: string, args?: { mode: string }) => {
     if (command === "next_connection_mode") return rust.next;
     if (command === "set_connection_mode" && args) {
-      // A key store that waits (locked, asking for a password) holds the choice until it answers.
-      if (rust.keyStore) await rust.keyStore;
-      if (args.mode === "connected" && !rust.paired) throw "Verbunden geht erst, wenn die App mit einem Zettel Server gekoppelt ist.";
-      rust.next = args.mode;
+      await allowed(args.mode);
+      Object.assign(rust, { next: args.mode, chosen: true });
       return undefined;
     }
+    if (command === "carry_over_connection_mode" && args) {
+      await allowed(args.mode);
+      if (rust.chosen) return false;
+      Object.assign(rust, { next: args.mode, chosen: true });
+      return true;
+    }
     throw new Error(`unexpected command ${command}`);
-  }),
-);
+  });
+});
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const relaunchApp = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("./relaunch", () => ({ relaunchApp }));
 
-import { CARRY_OVER_WAIT_MS, carryOverStoredMode, runningConnectionMode, startAfterCarryOver } from "./connection-mode";
+import {
+  CARRY_OVER_WAIT_MS,
+  carryOverStoredMode,
+  runningConnectionMode,
+  setConnectionMode,
+  startAfterCarryOver,
+} from "./connection-mode";
 
 function memoryStore(entries: Record<string, string> = {}) {
   const items = new Map(Object.entries(entries));
@@ -34,7 +53,7 @@ function memoryStore(entries: Record<string, string> = {}) {
 const STORED_CONNECTED = { "zettel.connection_mode": "connected" };
 
 beforeEach(() => {
-  Object.assign(rust, { next: "local", paired: true, keyStore: null });
+  Object.assign(rust, { next: "local", paired: true, chosen: false, keyStore: null });
   invoke.mockClear();
   relaunchApp.mockReset();
 });
@@ -111,6 +130,16 @@ describe("carrying a mode the webview stored over to Rust", () => {
     error.mockRestore();
   });
 
+  it("does not replace a mode chosen in this run", async () => {
+    await setConnectionMode("local", memoryStore());
+    const store = memoryStore(STORED_CONNECTED);
+
+    await expect(carryOverStoredMode(store)).resolves.toBe(false);
+
+    expect(rust.next).toBe("local");
+    expect(store.items.size).toBe(0);
+  });
+
   it("asks Rust nothing when nothing was stored", async () => {
     await expect(carryOverStoredMode(memoryStore({ "zettel.server_developer": "1" }))).resolves.toBe(false);
 
@@ -161,6 +190,26 @@ describe("starting the app", () => {
     expect(rust.next).toBe("connected");
     expect(relaunchApp).not.toHaveBeenCalled();
     expect(start).toHaveBeenCalledOnce();
+    error.mockRestore();
+  });
+
+  it("keeps a mode the user chose while the key store waited, and forgets the stored one", async () => {
+    vi.useFakeTimers();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let answer = () => {};
+    rust.keyStore = new Promise((resolve) => (answer = resolve));
+    const store = memoryStore(STORED_CONNECTED);
+    const outcome = startAfterCarryOver(vi.fn(), store, CARRY_OVER_WAIT_MS);
+    await vi.advanceTimersByTimeAsync(CARRY_OVER_WAIT_MS);
+    await expect(outcome).resolves.toBe("waited");
+
+    await setConnectionMode("local", store);
+    expect(store.items.size).toBe(0);
+    answer();
+    await vi.runAllTimersAsync();
+
+    expect(rust.next).toBe("local");
+    expect(relaunchApp).not.toHaveBeenCalled();
     error.mockRestore();
   });
 

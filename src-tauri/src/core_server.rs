@@ -330,9 +330,39 @@ pub struct CoreServer(Mutex<Option<Arc<CoreClient>>>);
 
 /// Pairing, unpairing and choosing the mode of the next start take turns. Choosing "connected" checks the
 /// pairing and writes the flag in one turn, so no unpairing falls between the check and the write and
-/// leaves a connected start without a pairing.
+/// leaves a connected start without a pairing. Every write of the flag goes through here, so it also
+/// knows whether this run chose a mode yet: a mode carried over from the webview's storage is older than
+/// any choice of this run and does not replace it.
 #[derive(Default)]
-pub struct PairingChanges(Mutex<()>);
+pub struct PairingChanges {
+    turn: Mutex<()>,
+    /// Whether this run wrote the mode of the next start; held while the flag is written.
+    mode_chosen: std::sync::Mutex<bool>,
+}
+
+impl PairingChanges {
+    fn store_mode(&self, data_dir: &Path, mode: ConnectionMode) -> Result<(), String> {
+        let mut chosen = self.mode_chosen.lock().map_err(|e| e.to_string())?;
+        connection_mode::store_in(data_dir, mode)?;
+        *chosen = true;
+        Ok(())
+    }
+
+    /// Writes `mode` unless this run chose one already; whether it wrote.
+    fn store_mode_unless_chosen(
+        &self,
+        data_dir: &Path,
+        mode: ConnectionMode,
+    ) -> Result<bool, String> {
+        let mut chosen = self.mode_chosen.lock().map_err(|e| e.to_string())?;
+        if *chosen {
+            return Ok(false);
+        }
+        connection_mode::store_in(data_dir, mode)?;
+        *chosen = true;
+        Ok(true)
+    }
+}
 
 /// Sends one request of calls (`{module, name, args}`) and returns one result per call.
 #[tauri::command]
@@ -380,7 +410,7 @@ async fn pair_and_keep(
     device_name: &str,
 ) -> Result<ServerInfo, String> {
     let target = parse_link(link).map_err(|e| e.to_string())?;
-    let turn = changes.0.lock().await;
+    let turn = changes.turn.lock().await;
     let checked = store.clone();
     off_runtime(move || checked.check()).await?;
     let stored = pair(&target, device_name, LIMITS.short_timeout).await?;
@@ -409,21 +439,54 @@ pub(crate) async fn choose_mode<R: Runtime>(
     choose_mode_in(changes, KeyStore::of(app), data_dir, mode).await
 }
 
+/// Takes the mode the webview kept before Rust did (`carry_over_connection_mode`) unless this run chose
+/// one already; whether it did.
+pub(crate) async fn carry_over_mode<R: Runtime>(
+    app: &AppHandle<R>,
+    changes: &PairingChanges,
+    data_dir: &Path,
+    mode: ConnectionMode,
+) -> Result<bool, String> {
+    carry_over_mode_in(changes, KeyStore::of(app), data_dir, mode).await
+}
+
 async fn choose_mode_in(
     changes: &PairingChanges,
     store: impl PairingStore,
     data_dir: &Path,
     mode: ConnectionMode,
 ) -> Result<(), String> {
+    write_allowed_mode(changes, store, mode, || changes.store_mode(data_dir, mode)).await
+}
+
+async fn carry_over_mode_in(
+    changes: &PairingChanges,
+    store: impl PairingStore,
+    data_dir: &Path,
+    mode: ConnectionMode,
+) -> Result<bool, String> {
+    write_allowed_mode(changes, store, mode, || {
+        changes.store_mode_unless_chosen(data_dir, mode)
+    })
+    .await
+}
+
+/// Runs `write` for `mode`: local at once (it never connects a start, so it needs neither the pairing
+/// nor a turn, which a locked key store can hold), connected only with a pairing, in one turn.
+async fn write_allowed_mode<T>(
+    changes: &PairingChanges,
+    store: impl PairingStore,
+    mode: ConnectionMode,
+    write: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     if mode == ConnectionMode::Local {
-        // Never connects a start, so it needs neither the pairing nor a turn (a locked key store can hold one).
-        return connection_mode::store_in(data_dir, mode);
+        return write();
     }
-    let _turn = changes.0.lock().await;
+    let _turn = changes.turn.lock().await;
     if off_runtime(move || store.load()).await?.is_none() {
         return Err(connection_mode::NOT_PAIRED.to_owned());
     }
-    connection_mode::store_in(data_dir, mode)
+    write()
 }
 
 /// The paired server's address, read from the key store without asking the server; `None` when the
@@ -513,8 +576,8 @@ async fn unpair(
     store: impl PairingStore,
     data_dir: &Path,
 ) -> Result<(), String> {
-    let _turn = changes.0.lock().await;
-    connection_mode::store_in(data_dir, ConnectionMode::Local)?;
+    let _turn = changes.turn.lock().await;
+    changes.store_mode(data_dir, ConnectionMode::Local)?;
     off_runtime(move || store.remove()).await?;
     server.forget().await;
     events.stop();
@@ -1781,7 +1844,7 @@ pub(crate) mod tests {
             }
         });
         pause.wait(); // Saved; the client for asking the server reads it now.
-        let turn_free = changes.0.try_lock().is_ok();
+        let turn_free = changes.turn.try_lock().is_ok();
         pause.wait();
 
         async_runtime::block_on(pairing_task).unwrap().unwrap();
@@ -1916,6 +1979,58 @@ pub(crate) mod tests {
             connection_mode::stored_in(data.path()),
             ConnectionMode::Local
         );
+    }
+
+    #[test]
+    fn a_carried_over_mode_does_not_replace_one_chosen_in_this_run() {
+        let (pairing, _) = serve(None);
+        let paired = FakeStore::holding(&pairing, "token");
+        let data = crate::testutil::TempDir::new("carry-over-mode");
+        let carry_over = |changes: &PairingChanges, mode| {
+            async_runtime::block_on(carry_over_mode_in(
+                changes,
+                paired.clone(),
+                data.path(),
+                mode,
+            ))
+        };
+
+        // Nothing chosen yet: the stored mode is taken.
+        let fresh = PairingChanges::default();
+        assert_eq!(carry_over(&fresh, ConnectionMode::Connected), Ok(true));
+        assert_eq!(
+            connection_mode::stored_in(data.path()),
+            ConnectionMode::Connected
+        );
+
+        // The user chose local while the carry-over waited: it comes too late, also with the same mode.
+        for late in [ConnectionMode::Connected, ConnectionMode::Local] {
+            let changes = PairingChanges::default();
+            async_runtime::block_on(choose_mode_in(
+                &changes,
+                paired.clone(),
+                data.path(),
+                ConnectionMode::Local,
+            ))
+            .unwrap();
+            assert_eq!(carry_over(&changes, late), Ok(false));
+            assert_eq!(
+                connection_mode::stored_in(data.path()),
+                ConnectionMode::Local
+            );
+        }
+
+        // Unpairing chose local too.
+        let changes = PairingChanges::default();
+        async_runtime::block_on(unpair(
+            &changes,
+            &CoreServer::default(),
+            &CoreEvents::default(),
+            paired.clone(),
+            data.path(),
+        ))
+        .unwrap();
+        assert_eq!(carry_over(&changes, ConnectionMode::Local), Ok(false));
     }
 
     #[test]

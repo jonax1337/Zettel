@@ -36,7 +36,18 @@ function started(runningMode: ConnectionMode, paired = true) {
   return { state: { ...openingState(runningMode), paired } };
 }
 
-beforeEach(() => Object.assign(rust, { next: "local", paired: true }));
+/** The webview's storage, where a mode chosen before Rust kept it may still lie. */
+const storage = new Map<string, string>();
+
+beforeEach(() => {
+  Object.assign(rust, { next: "local", paired: true });
+  storage.clear();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => void storage.set(key, value),
+    removeItem: (key: string) => void storage.delete(key),
+  });
+});
 
 describe("openingState", () => {
   it("is local and unpaired on an install that never chose a mode", () => {
@@ -126,6 +137,14 @@ describe("the restart", () => {
 
     await applyRestart({ ...state, chosenMode: "local" });
     expect(rust.next).toBe("local");
+  });
+
+  it("supersedes a mode the webview stored before Rust kept it, so no later start carries that over", async () => {
+    storage.set("zettel.connection_mode", "connected");
+
+    await applyRestart({ ...started("local").state, chosenMode: "local" });
+
+    expect(storage.size).toBe(0);
   });
 
   it("is asked for by the restart button and keeps the chosen mode when cancelled", () => {

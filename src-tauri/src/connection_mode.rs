@@ -1,6 +1,7 @@
 //! Whether this run of the app keeps its data itself or works on a paired Zettel Server (plan 5.3).
 //! Rust decides it once, before the app is built, from a flag file in the app data folder that only
-//! `set_connection_mode` writes, and builds the app for it: connected, without the SQL plugin, so a
+//! `set_connection_mode`, `carry_over_connection_mode` and unpairing write (`core_server::PairingChanges`),
+//! and builds the app for it: connected, without the SQL plugin, so a
 //! connected app's webview has no SQL at all (`lib.rs`). A choice takes effect at the next start, so the
 //! webview cannot change what the running process allows; the running mode reaches it as a global set
 //! before its first script.
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Runtime, State};
 
-use crate::core_server::{choose_mode, PairingChanges};
+use crate::core_server::{carry_over_mode, choose_mode, PairingChanges};
 use crate::paths::app_data_dir;
 
 pub(crate) const CONNECTED_FLAG_FILE: &str = "connected.flag";
@@ -98,6 +99,17 @@ pub async fn set_connection_mode(
     mode: ConnectionMode,
 ) -> Result<(), String> {
     choose_mode(&app, &changes, &app_data_dir(&app)?, mode).await
+}
+
+/// Takes the mode the webview kept before Rust did, once, unless this run chose one already: that choice
+/// is newer. Whether it took it.
+#[tauri::command]
+pub async fn carry_over_connection_mode(
+    app: AppHandle,
+    changes: State<'_, PairingChanges>,
+    mode: ConnectionMode,
+) -> Result<bool, String> {
+    carry_over_mode(&app, &changes, &app_data_dir(&app)?, mode).await
 }
 
 #[cfg(test)]

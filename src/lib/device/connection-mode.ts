@@ -30,28 +30,34 @@ export function nextConnectionMode(): Promise<ConnectionMode> {
   return device.call("next_connection_mode");
 }
 
-/** Takes effect at the next start; Rust refuses connected without a pairing. */
-export function setConnectionMode(mode: ConnectionMode): Promise<void> {
-  return device.call("set_connection_mode", { mode });
+/**
+ * Takes effect at the next start; Rust refuses connected without a pairing. A mode the webview stored
+ * before Rust kept it is older than this choice, so no later start carries it over.
+ */
+export async function setConnectionMode(mode: ConnectionMode, store: Store = localStorage): Promise<void> {
+  await device.call("set_connection_mode", { mode });
+  store.removeItem(STORED_MODE_KEY);
 }
 
 /**
- * Hands a mode the webview stored itself before Rust kept it over to Rust, once. True when this run
- * started in the other mode and has to restart into it.
+ * Hands a mode the webview stored itself before Rust kept it over to Rust, once; Rust keeps a mode
+ * chosen in this run instead (it is newer). True when this run started in the other mode and has to
+ * restart into it.
  */
 export async function carryOverStoredMode(store: Store = localStorage): Promise<boolean> {
   const stored = store.getItem(STORED_MODE_KEY);
   if (stored === null) return false;
   const mode: ConnectionMode = stored === CONNECTED ? CONNECTED : "local";
+  let carried: boolean;
   try {
-    await setConnectionMode(mode);
+    carried = await device.call("carry_over_connection_mode", { mode });
   } catch (e) {
     console.error(`The stored connection mode "${stored}" was not carried over`, e);
     store.removeItem(STORED_MODE_KEY);
     return false;
   }
   store.removeItem(STORED_MODE_KEY);
-  return mode !== runningConnectionMode();
+  return carried && mode !== runningConnectionMode();
 }
 
 /**
@@ -60,7 +66,10 @@ export async function carryOverStoredMode(store: Store = localStorage): Promise<
  */
 export const CARRY_OVER_WAIT_MS = 10_000;
 
-/** `waited`: the carry-over did not answer in time, this run started in its mode and the stored choice stays for the next start. */
+/**
+ * `waited`: the carry-over did not answer in time and this run started in its mode. A late answer still takes
+ * the stored mode for the next start unless the user chose one first; until it answers, the stored mode stays.
+ */
 export type StartOutcome = "started" | "restarting" | "waited";
 
 const WAITED = Symbol("waited");

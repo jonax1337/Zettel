@@ -4,7 +4,7 @@
  * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
  * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle, and `choose_save_target`, the save dialog whose choice is the only place a paired app writes to; the token stays in this computer's key store)
  * and the files it downloads from there (`download_server_*`, `open_server_file`, `save_server_file`).
- * The mode of the next start (`next_connection_mode`, `set_connection_mode`) is the device's too.
+ * The mode of the next start (`next_connection_mode`, `set_connection_mode`, `carry_over_connection_mode`) is the device's too.
  * Local-only commands (sandbox, tenants, the CLI, `open_database`) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
  *
@@ -86,6 +86,7 @@ export type DeviceCommands = {
   watch_core_server: [NoArgs, void];
   next_connection_mode: [NoArgs, ConnectionMode];
   set_connection_mode: [{ mode: ConnectionMode }, void];
+  carry_over_connection_mode: [{ mode: ConnectionMode }, boolean];
 };
 
 export type LocalOnlyCommands = {
@@ -151,6 +152,7 @@ export const DEVICE_COMMAND_ARGS = {
   watch_core_server: [],
   next_connection_mode: [],
   set_connection_mode: ["mode"],
+  carry_over_connection_mode: ["mode"],
 } as const satisfies ArgNames<DeviceCommands>;
 
 export const LOCAL_ONLY_COMMAND_ARGS = {
