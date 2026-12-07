@@ -299,6 +299,20 @@ mod tests {
         }
     }
 
+    /// The CLI mirrors `APP_IDENTIFIER` to find the same folders as the app.
+    #[test]
+    fn the_identifier_is_the_same_in_the_config_core_and_cli() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let cli = include_str!("../../cli/zettel.py")
+            .lines()
+            .find_map(|line| line.strip_prefix("APP_IDENTIFIER = "))
+            .map(|value| value.trim_matches('"'));
+
+        assert_eq!(config["identifier"], zettel_core::paths::APP_IDENTIFIER);
+        assert_eq!(cli, Some(zettel_core::paths::APP_IDENTIFIER));
+    }
+
     mod lifecycle_migration {
         use crate::testutil::TempDir;
         use rusqlite::Connection;
