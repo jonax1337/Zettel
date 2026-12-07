@@ -1,7 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
+import { renderSVG } from "uqr";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
 import type { CallQueue } from "$lib/db/driver-node";
+import { PAGE_HEADERS } from "./admin-page";
 import type { FailureLimiter } from "./attempts";
 import type { ChangeFeed } from "./changes";
 import { coreCalls } from "./core-calls";
@@ -13,7 +15,9 @@ import { customer, customers, invoices, overview, projects, timeEntries, timer }
 import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
-import type { SetupStore } from "./setup";
+import { describeSetup, parseSetupChange, type SetupStore } from "./setup";
+import { SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER, type SetupLink } from "./setup-link";
+import { SETUP_CSS, SETUP_JS, SETUP_PAGE } from "./setup-page";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
@@ -32,6 +36,8 @@ export type ApiContext = {
   devices: DeviceStore;
   /** Name, address and state of the setup (plan 6.1). */
   setup: SetupStore;
+  /** The link of this start while the setup is open (plan 6.2); null for a server that was set up before, and in companion mode. */
+  setupLink: SetupLink | null;
   codes: PairingCodes;
   limiter: FailureLimiter;
   now: () => number;
@@ -55,8 +61,14 @@ export type ApiContext = {
   stop: () => void;
 };
 
-/** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
-type Access = "public" | readonly Role[];
+/**
+ * "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. The two
+ * setup kinds (plan 6.2) need no device and exist only while the setup is open: "setup-entry" is the page and the
+ * exchange of the link's token, "setup" the rest, with the session key that exchange gave.
+ */
+type Access = "public" | "setup-entry" | "setup" | readonly Role[];
+type SetupAccess = "setup-entry" | "setup";
+const isSetupAccess = (access: Access): access is SetupAccess => access === "setup-entry" || access === "setup";
 type Call = { req: IncomingMessage; params: string[]; query: URLSearchParams; device: Device | null; ctx: ApiContext };
 type Route = { method: string; path: RegExp; access: Access; handle: (call: Call) => Reply | Promise<Reply> };
 
@@ -79,9 +91,42 @@ export function issueCode(ctx: ApiContext, role: Role) {
   return { code: displayCode(code), role, expiresAt: new Date(expiresAt).toISOString(), address, fingerprint, link };
 }
 
+/** `issueCode` with the QR code of its link as SVG, for the pages that show it (admin and setup). */
+export function issueCodeWithQr(ctx: ApiContext, role: Role) {
+  const issued = issueCode(ctx, role);
+  return { ...issued, qrSvg: renderSVG(issued.link, { ecc: "M", border: 2 }) };
+}
+
+/** The role of a pairing code asked for, or the 400 that says which there are. */
+export function requireRole(role: unknown): Role {
+  if (!isRole(role)) throw new HttpError(error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.'));
+  return role;
+}
+
 /** Ends the setup, once; `reason` goes into the log. */
 export function finishSetup(ctx: ApiContext, reason: string): void {
   if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
+}
+
+/**
+ * Ends the setup where a failed write must not undo what happened (a pairing, a restore, the start): the device is
+ * added and its code used, the data is replaced, and an app that gets a 500 would retry in vain. The failure is logged.
+ */
+export function finishSetupOrLog(ctx: Pick<ApiContext, "setup" | "log">, reason: string): void {
+  try {
+    if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
+  } catch (e) {
+    ctx.log(`Die Einrichtung ließ sich nicht abschließen: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** What the admin API and the setup page show of the setup: see `describeSetup`. */
+export const describedSetup = (ctx: ApiContext) => describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing);
+
+/** Applies the name and address a PUT asks for. */
+export function changeSetup(ctx: ApiContext, body: Record<string, unknown>): void {
+  ctx.setup.update(parseSetupChange(body));
+  ctx.log("Name oder Adresse des Servers geändert.");
 }
 
 export function setDeviceLocked(ctx: ApiContext, id: string, locked: boolean): Reply {
@@ -151,22 +196,102 @@ async function pair({ req, ctx }: Call): Promise<Reply> {
   }
   const { device, token } = ctx.devices.add({ name: body.deviceName, role, platform: body.platform }, ctx.now());
   ctx.log(`Gerät gekoppelt: ${device.name} (${device.role}, ${device.id})`);
-  if (role === "desktop") {
-    // The device is added and the code used: a failed write must not turn this pairing into a 500 the app would retry in vain.
-    try {
-      finishSetup(ctx, "die erste Desktop-App ist gekoppelt");
-    } catch (e) {
-      ctx.log(`Die Einrichtung ließ sich nicht abschließen: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
+  if (role === "desktop") finishSetupOrLog(ctx, "die erste Desktop-App ist gekoppelt");
   return { status: 201, body: { token, deviceId: device.id, role } };
 }
 
 async function newCode({ req, ctx }: Call): Promise<Reply> {
-  const { role } = await readJson(req);
-  if (!isRole(role)) return error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.');
-  return { status: 201, body: issueCode(ctx, role) };
+  return { status: 201, body: issueCode(ctx, requireRole((await readJson(req)).role)) };
 }
+
+/** A desktop app that is paired ends the setup, also where writing that down failed: the file is not the truth then. */
+const setupOpen = (ctx: ApiContext) => ctx.setupLink !== null && ctx.setup.state === "open" && !ctx.devices.hasRole("desktop");
+
+/** A header's value as the string it came in (a repeated header arrives joined, which no token or key matches); none when it is missing. */
+const singleHeader = (req: IncomingMessage, name: string): string | undefined => {
+  const value = req.headers[name];
+  return typeof value === "string" ? value : undefined;
+};
+
+/**
+ * Turns away a request whose setup credential is missing, wrong or out of date. A wrong one counts as a failed
+ * attempt and an address with too many gets 429 (a right credential never reaches this, like a device token).
+ */
+function setupCredentialRefused(ctx: ApiContext, req: IncomingMessage, wrong: boolean, refusal: Reply): Reply {
+  const address = ctx.clientAddress(req);
+  const wait = ctx.limiter.retryAfter(address, ctx.now());
+  if (wait > 0) return tooManyAttempts(wait);
+  if (wrong) ctx.limiter.fail(address, ctx.now());
+  return refusal;
+}
+
+const setupExpired = () =>
+  error(401, "SETUP_EXPIRED", "Der Einrichtungslink ist abgelaufen. Den Server neu starten, dann steht ein neuer Link im Protokoll.");
+
+/** The reply that turns a request without a valid session of the setup away, or null for one that has it. */
+function setupSessionRefused(ctx: ApiContext, req: IncomingMessage): Reply | null {
+  const given = singleHeader(req, SETUP_SESSION_HEADER);
+  const check = given === undefined ? "missing" : ctx.setupLink!.checkSession(given, ctx.now());
+  if (check === "ok") return null;
+  if (check === "expired") return setupExpired();
+  // Not counted: a key of 256 bits is not guessed, and a stale tab that keeps asking must not lock its address out of pairing a phone.
+  return error(401, "SETUP_SESSION_INVALID", "Die Sitzung der Einrichtung fehlt oder ist ungültig. Den Link aus dem Protokoll des Servers öffnen.");
+}
+
+/** The first use of the link's token gives the page its session key; the token is not good for anything else. */
+async function exchangeSetupToken({ req, ctx }: Call): Promise<Reply> {
+  await readJson(req);
+  const given = singleHeader(req, SETUP_TOKEN_HEADER);
+  const exchange = given === undefined ? ({ result: "wrong" } as const) : ctx.setupLink!.exchange(given, ctx.now());
+  switch (exchange.result) {
+    case "ok":
+      ctx.log(`Einrichtungslink eingelöst von ${ctx.clientAddress(req)}.`);
+      return { status: 201, body: { sessionKey: exchange.sessionKey, expiresAt: new Date(exchange.expiresAt).toISOString() } };
+    case "used":
+      return error(409, "SETUP_LINK_USED", "Der Einrichtungslink ist schon verwendet worden, ein zweiter Browser kommt damit nicht hinein. Den Server neu starten für einen neuen Link.");
+    case "expired":
+      return setupExpired();
+    case "wrong":
+      return setupCredentialRefused(ctx, req, given !== undefined, error(401, "SETUP_TOKEN_INVALID", "Der Einrichtungslink ist ungültig. Den Link aus dem Protokoll des Servers öffnen."));
+  }
+}
+
+/** What the setup page shows: what the admin API shows, the certificate's fingerprint and the fixed address. */
+const setupInfo = (ctx: ApiContext): Reply => ({
+  status: 200,
+  body: { ...describedSetup(ctx), publicUrl: ctx.pairing.publicUrl, fingerprint: ctx.pairing.fingerprint },
+});
+
+async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
+  const body = await readJson(req);
+  if (body.address !== undefined && !ctx.setup.linkRights(ctx.devices.list().length).address) {
+    return error(409, "SETUP_LOCKED", "Ein Gerät ist schon gekoppelt: Die Adresse lässt sich hier nicht mehr ändern, nur in der Verwaltung des Servers.");
+  }
+  changeSetup(ctx, body);
+  return setupInfo(ctx);
+}
+
+/** One log line per code, with its role and never the code: the log is the trail of who got into the setup. */
+async function issueCodeOverLink({ req, ctx }: Call): Promise<Reply> {
+  const role = requireRole((await readJson(req)).role);
+  const issued = issueCodeWithQr(ctx, role);
+  ctx.log(`Kopplungscode über den Einrichtungslink erzeugt (${role}).`);
+  return { status: 201, body: issued };
+}
+
+async function finishSetupOverLink({ req, ctx }: Call): Promise<Reply> {
+  await readJson(req);
+  finishSetup(ctx, "über den Einrichtungslink");
+  return setupInfo(ctx);
+}
+
+/** A file of the setup page, with the headers of the admin page. */
+const setupAsset = (path: RegExp, type: string, text: string): Route => ({
+  method: "GET",
+  path,
+  access: "setup-entry",
+  handle: () => ({ status: 200, body: null, text, headers: { ...PAGE_HEADERS, "content-type": type } }),
+});
 
 const ROUTES: Route[] = [
   {
@@ -246,6 +371,14 @@ const ROUTES: Route[] = [
       return reply;
     },
   },
+  setupAsset(/^\/setup$/, "text/html; charset=utf-8", SETUP_PAGE),
+  setupAsset(/^\/setup\.js$/, "text/javascript; charset=utf-8", SETUP_JS),
+  setupAsset(/^\/setup\.css$/, "text/css; charset=utf-8", SETUP_CSS),
+  { method: "POST", path: /^\/api\/setup\/session$/, access: "setup-entry", handle: exchangeSetupToken },
+  { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: ({ ctx }) => setupInfo(ctx) },
+  { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
+  { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
+  { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
 ];
 
 /**
@@ -300,12 +433,18 @@ function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device |
 
 async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, url: URL): Promise<Reply> {
   const path = url.pathname;
-  const onPath = ROUTES.filter((route) => route.path.test(path));
+  // A closed setup has no routes: not even a wrong method on one of them is answered differently from any other path.
+  const onPath = ROUTES.filter((route) => route.path.test(path) && (!isSetupAccess(route.access) || setupOpen(ctx)));
   if (onPath.length === 0) return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
   const route = onPath.find((r) => r.method === method);
   if (!route) {
     const allowed = onPath.map((r) => r.method).join(", ");
     return error(405, "METHOD_NOT_ALLOWED", `Erlaubt ist ${allowed}.`, { allow: allowed });
+  }
+  const params = route.path.exec(path)!.slice(1);
+  if (isSetupAccess(route.access)) {
+    const refused = route.access === "setup" ? setupSessionRefused(ctx, req) : null;
+    return refused ?? route.handle({ req, params, query: url.searchParams, device: null, ctx });
   }
   const auth = authenticate(ctx, req);
   if ("reply" in auth) return auth.reply;
@@ -315,7 +454,7 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, u
     if (!route.access.includes(device.role)) return error(403, "FORBIDDEN", "Das darf ein Gerät dieser Rolle nicht.");
   }
   if (device) ctx.devices.seen(device, ctx.now());
-  return route.handle({ req, params: route.path.exec(path)!.slice(1), query: url.searchParams, device, ctx });
+  return route.handle({ req, params, query: url.searchParams, device, ctx });
 }
 
 /** The request target as URL, or null when it is none (`//`, `http://[`). */
@@ -339,7 +478,7 @@ export function send(res: ServerResponse, reply: Reply, fileIdleMs = FILE_IDLE_T
     ...reply.headers,
   });
   if (file) sendFile(res, file, fileIdleMs);
-  else res.end(JSON.stringify(reply.body));
+  else res.end(reply.text ?? JSON.stringify(reply.body));
 }
 
 /** A file transfer that moves no byte for this long is cut: a client that stopped reading must not hold the handle for good. */

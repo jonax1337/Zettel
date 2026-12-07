@@ -27,11 +27,12 @@ import { ServerDatabase } from "./database";
 import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
-import { createApi, type ApiContext } from "./http";
+import { createApi, finishSetupOrLog, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
+import { SetupLink, setupLinkLines } from "./setup-link";
 import { loadCertificate } from "./tls";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
@@ -287,6 +288,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // server open instead of set up, and a file that cannot be read stops the start while everything is intact.
   const setupFile = join(dir.state, SETUP_FILE);
   const setup = isNew ? SetupStore.create(setupFile) : SetupStore.open(setupFile);
+  const devices = DeviceStore.open(devicesFile);
+  // A desktop app that is paired ended the setup, also when writing that down failed back then.
+  if (desktop === undefined && devices.hasRole("desktop")) finishSetupOrLog({ setup, log }, "eine Desktop-App ist schon gekoppelt");
+  // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode, and never
+  // once any device is paired: the log can be read by more than the owner, and a paired server has its owner.
+  const setupLink = desktop === undefined && setup.state === "open" && devices.list().length === 0 ? new SetupLink(now()) : null;
   // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
   const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
   sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
@@ -333,8 +340,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         logoDir: join(dir.documents, "Logo"),
         logosInUse: () => (db.prepare("SELECT logo_path FROM settings WHERE logo_path IS NOT NULL").all() as { logo_path: string }[]).map((row) => row.logo_path),
       },
-      devices: DeviceStore.open(devicesFile),
+      devices,
       setup,
+      setupLink,
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
       now,
@@ -373,6 +381,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : `Adresse für Geräte: ${listeningUrl}`,
     );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
+    if (setupLink) {
+      const guessed = publicUrl === null && setup.address === null && listening.candidates !== null;
+      for (const line of setupLinkLines({ address: pairing.address(), token: setupLink.token, fingerprint: listener.fingerprint, guessed })) log(line);
+    }
     const running = hostProcess;
     const schedule: AutoBackupSchedule | null =
       backups && options.autoBackupEveryMs !== undefined ? scheduleAutoBackups(backups, options.autoBackupEveryMs, log) : null;
