@@ -18,12 +18,15 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::admin::{
-    change_setup, finish_setup, phone_code, read_setup, restore, self_pairing_link, SetupChange,
+    change_setup, device_address, finish_setup, phone_code, read_setup, restore, self_pairing_link,
+    SetupChange,
 };
 use super::admin_client::{AdminClient, LocalServer, BAD_ADDRESS, KEY_REJECTED, LOOPBACK, QUICK};
 use super::setup_file::{self, SetupFile};
 use crate::core_server::tests::FakeStore;
-use crate::core_server::{client_builder, pair_and_keep, CoreServer, PairingChanges};
+use crate::core_server::{
+    client_builder, pair_and_keep, pair_with_local_server, CoreServer, PairingChanges,
+};
 use crate::testutil::TempDir;
 
 const APP_DATA: &str = "ZETTEL_ADMIN_TEST_APP_DATA";
@@ -198,6 +201,44 @@ fn this_app_pairs_itself_over_loopback_as_a_desktop() {
     });
     assert_eq!(meta["role"], json!("desktop"), "{meta}");
     assert_eq!(meta["deviceId"], info["deviceId"], "{meta}");
+}
+
+#[test]
+#[ignore = "needs a running Zettel Server; run by windows-setup.yml"]
+fn pairing_again_keeps_the_pairing_and_asks_for_no_second_device() {
+    let live = Live::start();
+    let (changes, server, store) = (
+        PairingChanges::default(),
+        CoreServer::default(),
+        FakeStore::default(),
+    );
+    let address = device_address(live.local.device_port()).unwrap();
+    let devices = || {
+        let list: Value = block_on(live.admin().get("/api/devices", &QUICK)).unwrap();
+        list["devices"].as_array().unwrap().len()
+    };
+    let pair = || {
+        block_on(pair_with_local_server(
+            &changes,
+            &server,
+            store.clone(),
+            env!("CARGO_PKG_VERSION").to_owned(),
+            &address,
+            "Dieser PC",
+            || self_pairing_link(&live.local),
+        ))
+        .unwrap()
+    };
+    let before = devices();
+
+    let first = pair();
+    let kept = store.kept();
+    let second = pair();
+
+    assert!(!first.already_paired);
+    assert!(second.already_paired);
+    assert_eq!(devices(), before + 1);
+    assert_eq!(store.kept(), kept);
 }
 
 #[test]

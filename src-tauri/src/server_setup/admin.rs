@@ -11,11 +11,13 @@ use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
+use url::Url;
+use zettel_client::pairing::server_address;
 use zettel_client::tls::fingerprint;
 
 use super::admin_client::{LocalServer, LOOPBACK, QUICK, RESTORE};
 use super::supported;
-use crate::core_server::{pair_app, CoreServer, PairingChanges, ServerInfo};
+use crate::core_server::{pair_local_app, CoreServer, LocalPairing, PairingChanges};
 use crate::local_reads::allow_read;
 use crate::paths::app_data_dir;
 use crate::picked_files::PickedFiles;
@@ -98,16 +100,22 @@ pub async fn server_admin_phone_code(app: AppHandle) -> Result<Value, String> {
     phone_code(&local_server(&app)?).await
 }
 
-/// Pairs this app with the server on this PC, as a device of the role "desktop", over `127.0.0.1`.
+/// Pairs this app with the server on this PC, as a device of the role "desktop", over `127.0.0.1`. An
+/// existing pairing stays: the answer says `alreadyPaired` for one to this server that it still accepts,
+/// and another server's is refused (unpairing is the user's step).
 #[tauri::command]
 pub async fn server_admin_pair_this_app(
     app: AppHandle,
     server: State<'_, CoreServer>,
     changes: State<'_, PairingChanges>,
     device_name: String,
-) -> Result<ServerInfo, String> {
-    let link = self_pairing_link(&local_server(&app)?).await?;
-    pair_app(&app, &server, &changes, &link, &device_name).await
+) -> Result<LocalPairing, String> {
+    let local = local_server(&app)?;
+    let address = device_address(local.device_port())?;
+    pair_local_app(&app, &server, &changes, &address, &device_name, || {
+        self_pairing_link(&local)
+    })
+    .await
 }
 
 /// The server this PC was set up with; the first step of every command.
@@ -193,10 +201,20 @@ fn certificate_fingerprint(path: &Path) -> Result<String, String> {
     Ok(fingerprint(certificate.as_ref()))
 }
 
+/// Where devices reach the server from this PC.
+fn device_origin(port: u16) -> String {
+    format!("https://{LOOPBACK}:{port}")
+}
+
+/// `device_origin` as the pairing stores a server's address.
+pub(super) fn device_address(port: u16) -> Result<Url, String> {
+    server_address(&device_origin(port)).map_err(|e| e.to_string())
+}
+
 /// `zettel://pair?u=…&c=…&f=…`, the link of the QR code that `zettel-server pair` shows.
 fn pairing_link(port: u16, code: &str, fingerprint: &str) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("u", &format!("https://{LOOPBACK}:{port}"))
+        .append_pair("u", &device_origin(port))
         .append_pair("c", code)
         .append_pair("f", fingerprint)
         .finish();

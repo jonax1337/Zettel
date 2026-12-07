@@ -21,7 +21,17 @@ import type { EricFilingRecord } from "$lib/db/eric-filings";
 import type { EricClaim, EricResult, EricStatus, EricSubmission, KeptEricFilings } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
-import type { FolderCheck, ServerPairingCode, ServerRestoreReport, ServerSetupChange, ServerSetupInfo, SetupAdapter, SetupState } from "./server-setup";import type { UpdateChannel, UpdateMetadata } from "./updater";
+import type {
+  FolderCheck,
+  ServerLocalPairing,
+  ServerPairingCode,
+  ServerRestoreReport,
+  ServerSetupChange,
+  ServerSetupInfo,
+  SetupAdapter,
+  SetupState,
+} from "./server-setup";
+import type { UpdateChannel, UpdateMetadata } from "./updater";
 import type { FileFilter, PickedByRust, UploadedFile, UploadPurpose } from "./upload";
 
 /** A data set the desktop app can switch to; the built-in one has the id `default`. */
@@ -99,7 +109,7 @@ export type DeviceCommands = {
   server_admin_finish_setup: [NoArgs, ServerSetupInfo];
   server_admin_restore: [{ path: string; password: string | null }, ServerRestoreReport];
   server_admin_phone_code: [NoArgs, ServerPairingCode];
-  server_admin_pair_this_app: [{ deviceName: string }, ServerInfo];
+  server_admin_pair_this_app: [{ deviceName: string }, ServerLocalPairing];
 };
 
 export type LocalOnlyCommands = {

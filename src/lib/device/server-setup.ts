@@ -1,5 +1,6 @@
 /** What the Rust commands of the server setup answer with (`src-tauri/src/server_setup`, Windows only). */
 import type { IntegrityReport } from "$lib/db/seals";
+import type { ServerInfo } from "./server-types";
 
 /** How an adapter is classified; the assistant lists them in this order and preselects the first home network. */
 export type AdapterKind = "home" | "noGateway" | "vpn" | "virtual";
@@ -93,3 +94,6 @@ export type ServerRestoreReport = {
   warnings: string[];
   integrity: IntegrityReport | { error: string };
 };
+
+/** How pairing with the server on this PC ended: `alreadyPaired` when this app was paired to it before and the server still accepts that. */
+export type ServerLocalPairing = { info: ServerInfo; alreadyPaired: boolean };

@@ -291,7 +291,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --lib --locked -- --ignored --test-threads=1 server_setup::admin_live_tests --nocapture 2>&1 | tee "$RUNNER_TEMP/admin-live.log"
-          grep -q 'test result: ok. 6 passed; 0 failed' "$RUNNER_TEMP/admin-live.log"
+          grep -q 'test result: ok. 7 passed; 0 failed' "$RUNNER_TEMP/admin-live.log"
 
       # The server's own reader takes server-setup.json (it names the data folder), and the repeating trigger
       # starts a server that ended: what RestartCount does not do (spike S6).

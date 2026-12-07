@@ -4,8 +4,7 @@
  * (`server-setup.ts`): other systems answer that they are not supported.
  */
 import { device } from "./commands";
-import type { ServerInfo } from "./server-types";
-import type { ServerPairingCode, ServerRestoreReport, ServerSetupChange, ServerSetupInfo } from "./server-setup";
+import type { ServerLocalPairing, ServerPairingCode, ServerRestoreReport, ServerSetupChange, ServerSetupInfo } from "./server-setup";
 
 export function readServerSetup(): Promise<ServerSetupInfo> {
   return device.call("server_admin_setup");
@@ -36,8 +35,9 @@ export function issuePhoneCode(): Promise<ServerPairingCode> {
 
 /**
  * Pairs this app with the server on this PC as a desktop, over 127.0.0.1: a new address of the PC in the Wi-Fi does not
- * disconnect it. Does not choose the connected mode (`setConnectionMode`).
+ * disconnect it. An existing pairing stays: to this server's it answers `alreadyPaired`, another server's it refuses. Does not
+ * choose the connected mode (`setConnectionMode`).
  */
-export function pairThisAppWithLocalServer(deviceName: string): Promise<ServerInfo> {
+export function pairThisAppWithLocalServer(deviceName: string): Promise<ServerLocalPairing> {
   return device.call("server_admin_pair_this_app", { deviceName });
 }
