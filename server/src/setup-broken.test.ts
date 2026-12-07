@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,6 +23,21 @@ function withSetupFile(content: string): void {
   writeFileSync(join(dataDir, "state", "devices.json"), JSON.stringify({ version: 1, devices: [] }));
   writeFileSync(setupFile(), content);
 }
+
+describe("the order of the start", () => {
+  it("writes setup.json of a new server before the migration, so that a failed start leaves it open", async () => {
+    await expect(start(fakeZettelHost("fail"))).rejects.toThrow("Migration fehlgeschlagen");
+
+    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toMatchObject({ state: "open" });
+    expect(existsSync(join(dataDir, "zettel.db"))).toBe(false);
+  });
+
+  it("reads setup.json of an existing server before the migration, so that a corrupt one stops the start first", async () => {
+    withSetupFile("{");
+
+    await expect(start(fakeZettelHost("fail"))).rejects.toThrow("ist beschädigt");
+  });
+});
 
 describe("a setup.json that is not what the server writes", () => {
   it.each([

@@ -283,6 +283,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const devicesFile = join(dir.state, "devices.json");
   // The start that creates the database sets the server up (plan 6.1); a folder the user made empty counts.
   const isNew = desktop === undefined && !existsSync(dir.database) && !existsSync(devicesFile);
+  // Before anything can create the database or consume a staged restore: a crash from here on leaves a new
+  // server open instead of set up, and a file that cannot be read stops the start while everything is intact.
+  const setupFile = join(dir.state, SETUP_FILE);
+  const setup = isNew ? SetupStore.create(setupFile) : SetupStore.open(setupFile);
   // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
   const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
   sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
@@ -293,8 +297,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     stagedRestore = await applyStagedRestore(options, dir);
     await migrateOwnDatabase(options, dir.database);
   }
-  const setupFile = join(dir.state, SETUP_FILE);
-  const setup = isNew ? SetupStore.create(setupFile) : SetupStore.open(setupFile);
   const changes = new ChangeFeed();
   const database = new ServerDatabase(
     () => {
