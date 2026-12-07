@@ -2016,6 +2016,13 @@ pub(crate) mod tests {
                 message: "Der Zettel Server hat mit Fehler 404 geantwortet.".to_owned()
             }
         );
+        let companion = r#"{"error":{"code":"COMPANION_MODE","message":"Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht."}}"#;
+        assert_eq!(
+            state_after("409 Conflict", companion),
+            ConnectionState::Refused {
+                message: "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.".to_owned()
+            }
+        );
     }
 
     #[test]
