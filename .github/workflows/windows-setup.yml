@@ -423,7 +423,7 @@ jobs:
           Write-Host $text
           $lines = $text -split "`n" | Where-Object { $_ }
           # A line of the log that continues the one before it (the setup link's hint) is indented.
-$unstamped = @($lines | Where-Object { $_ -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \S' -and $_ -notmatch '^  \S' })
+          $unstamped = @($lines | Where-Object { $_ -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \S' -and $_ -notmatch '^  \S' })
           $unstamped | ForEach-Object { Write-Host "not stamped: [$_] first characters: $(([int[]][char[]]$_.Substring(0, [Math]::Min(6, $_.Length))) -join ' ')" }
           Check ($unstamped.Count -eq 0) 'every line starts with the time or continues the line before'
           Check (@($lines -match "Zettel Server $([regex]::Escape($env:OLD_VERSION))$").Count -gt 0) 'the log names the version of the server'
