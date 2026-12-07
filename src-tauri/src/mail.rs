@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, WebviewWindow};
 
 use crate::core_download;
+use crate::local_reads::allow_resolve;
 use crate::process::run_blocking;
 use crate::tenants;
 
@@ -49,6 +50,7 @@ pub async fn compose_mail(
     window: WebviewWindow,
     request: MailRequest,
 ) -> Result<MailOutcome, String> {
+    allow_resolve(&app, &[&request.attachment_path]).await?;
     let documents_root = tenants::active_documents_root_for(&app)?;
     // A connected app attaches the copy it downloaded, which lies in its cache, not in the documents.
     let downloads = core_download::downloads_dir(&app).ok();

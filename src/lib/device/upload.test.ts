@@ -2,11 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useCoreTransport } from "$lib/core/transport";
 
 const call = vi.hoisted(() => vi.fn());
-const open = vi.hoisted(() => vi.fn());
 vi.mock("./commands", () => ({ device: { call } }));
-vi.mock("./dialog", () => ({ open }));
 
-import { MAX_PICKED_HERE, pathForCore, pathsForCore, pickedFileOf, pickFile, pickFiles, UPLOAD_PURPOSES, useUploadGate, type PickedFile } from "./upload";
+import { keptLogo, pathForCore, pathsForCore, pickFile, pickFiles, UPLOAD_PURPOSES, useUploadGate, type PickedFile } from "./upload";
 
 const connect = () => useCoreTransport(async () => []);
 const picked = (path: string, handle: string | null = null): PickedFile => ({ path, handle });
@@ -15,36 +13,32 @@ afterEach(() => {
   useCoreTransport(null);
   useUploadGate(null);
   call.mockReset();
-  open.mockReset();
 });
 
 describe("picking files", () => {
-  it("opens the dialog of the webview and keeps the paths while the app keeps its data itself", async () => {
-    open.mockResolvedValue(["/a.pdf", "/b.pdf"]);
-
-    const files = await pickFiles({ multiple: true, filters: [{ name: "Belege", extensions: ["pdf"] }] });
-
-    expect(files).toEqual([picked("/a.pdf"), picked("/b.pdf")]);
-    expect(open).toHaveBeenCalledWith({ title: undefined, multiple: true, directory: false, filters: [{ name: "Belege", extensions: ["pdf"] }] });
-    expect(call).not.toHaveBeenCalled();
-  });
-
-  it("takes a single path and a closed dialog as they come", async () => {
-    open.mockResolvedValueOnce("/a.pdf").mockResolvedValueOnce(null);
-
-    expect(await pickFile()).toEqual(picked("/a.pdf"));
-    expect(await pickFile()).toBeNull();
-  });
-
-  it("lets Rust open the dialog when connected, and keeps the handles it gives", async () => {
-    connect();
+  it.each([
+    ["while the app keeps its data itself", () => undefined],
+    ["when connected", connect],
+  ])("lets Rust open the dialog %s, and keeps the handles it gives", async (_when, setUp) => {
+    setUp();
     call.mockResolvedValue([{ handle: "h1", path: "C:\\Scans\\a.pdf", name: "a.pdf" }]);
 
     const files = await pickFiles({ title: "Beleg wählen", filters: [{ name: "PDF", extensions: ["pdf"] }] });
 
     expect(files).toEqual([picked("C:\\Scans\\a.pdf", "h1")]);
     expect(call).toHaveBeenCalledWith("pick_files", { title: "Beleg wählen", filters: [{ name: "PDF", extensions: ["pdf"] }], multiple: false });
-    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("asks for several files and takes a closed dialog as none", async () => {
+    call.mockResolvedValueOnce([
+      { handle: "h1", path: "/a.pdf", name: "a.pdf" },
+      { handle: "h2", path: "/b.pdf", name: "b.pdf" },
+    ]);
+    call.mockResolvedValueOnce([]);
+
+    expect(await pickFiles({ multiple: true })).toEqual([picked("/a.pdf", "h1"), picked("/b.pdf", "h2")]);
+    expect(await pickFile()).toBeNull();
+    expect(call).toHaveBeenNthCalledWith(1, "pick_files", { title: null, filters: [], multiple: true });
   });
 });
 
@@ -116,24 +110,20 @@ describe("pathForCore", () => {
   });
 });
 
-describe("pickedFileOf", () => {
-  it("keeps the newest files only, so that a long session does not collect every path it ever saw", async () => {
-    connect();
-    call.mockImplementation(async (_command, { handle }) => ({ path: `/srv/${handle}`, name: handle }));
+describe("the logo", () => {
+  it("is copied to Logo/ by the picked file alone: picking it names no other logo, so none goes", async () => {
+    call.mockResolvedValue("C:\\Docs\\Zettel\\Logo\\Logo-00000000000000aa.png");
 
-    for (let n = 0; n <= MAX_PICKED_HERE; n++) await pathForCore(picked(`/lokal/${n}.pdf`, String(n)), "document");
-
-    expect(pickedFileOf("/srv/0")).toBe("/srv/0");
-    expect(pickedFileOf("/srv/1")).toBe("/lokal/1.pdf");
-    expect(pickedFileOf(`/srv/${MAX_PICKED_HERE}`)).toBe(`/lokal/${MAX_PICKED_HERE}.pdf`);
+    expect(await keptLogo(picked("C:\\Bilder\\logo.png", "h1"))).toBe("C:\\Docs\\Zettel\\Logo\\Logo-00000000000000aa.png");
+    expect(call.mock.calls).toEqual([["import_logo", { srcPath: "C:\\Bilder\\logo.png" }]]);
   });
 
-  it("names the file on this computer behind a path the core got, and any other path as it is", async () => {
+  it("goes to the server when connected", async () => {
     connect();
-    call.mockResolvedValue({ path: "/srv/cache/uploads/1/scan.png", name: "scan.png" });
-    await pathForCore(picked("C:\\Scans\\scan.png", "h1"), "document");
+    call.mockResolvedValue({ path: "/srv/documents/Logo/Logo-00000000000000aa.png", name: "logo.png" });
 
-    expect(pickedFileOf("/srv/cache/uploads/1/scan.png")).toBe("C:\\Scans\\scan.png");
-    expect(pickedFileOf("/srv/documents/Eingang/anderer.png")).toBe("/srv/documents/Eingang/anderer.png");
+    expect(await keptLogo(picked("C:\\Bilder\\logo.png", "h1"))).toBe("/srv/documents/Logo/Logo-00000000000000aa.png");
+    expect(call).toHaveBeenCalledWith("upload_to_server", { handle: "h1", purpose: "logo" });
   });
+
 });

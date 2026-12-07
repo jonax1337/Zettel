@@ -30,7 +30,7 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::files::{
-    first_free_path, pdf_versions, resolved, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR,
+    first_free_path, pdf_versions, resolved, INCOMING_INVOICES_DIR, LOGO_DIR, TAX_FILINGS_DIR,
     TRANSACTION_DOCUMENTS_DIR,
 };
 use crate::inbox::INBOX_DIR;
@@ -45,9 +45,6 @@ pub const CURRENT_SCHEMA: u32 = 54;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
-/// Where a backup carries the logo, which the user picks anywhere on the machine;
-/// the server keeps the logos uploaded to it there too.
-const LOGO_DIR: &str = "Logo";
 
 /// A column that holds the absolute path of a document, and the folder of the
 /// documents root that holds such documents (the same names serve as ZIP folders).

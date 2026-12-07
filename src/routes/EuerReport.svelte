@@ -353,6 +353,7 @@
           description={`Anlage EÜR ${current.year}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Der steuerpflichtige Gewinn (Kennzahl 219) muss ${centsToEur(values.resultCent)} lauten.`}
           channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
           protocolForm="euer"
+          table="annual"
           year={current.year}
           record={(entry) => recordAnnualFiling({ ...values, ...entry, kind: "euer", year: current.year })}
           onRecorded={() => report.reload()}
@@ -366,7 +367,7 @@
             description={`Anlage EÜR ${current.year} mit Anlage AVEÜR, steuerpflichtiger Gewinn (Kennzahl 219): ${centsToEur(values.resultCent)}.`}
             noun="Anlage EÜR"
             sentMessage="Anlage EÜR gesendet"
-            prepare={() => annualEricFiling("euer", current.year, values, () => euerSubmission(shown))}
+            prepare={() => annualEricFiling({ kind: "euer", year: current.year, values, isCorrection }, () => euerSubmission(shown))}
             protocolStem={`Anlage-EUER_${current.year}${isCorrection ? "_berichtigt" : ""}_Protokoll`}
             onConsented={loadEricStatus}
             onSent={() => report.reload()}

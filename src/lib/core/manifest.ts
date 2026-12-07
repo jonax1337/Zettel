@@ -29,6 +29,7 @@ export const CORE_MODULES = [
   "db/danger",
   "db/database-copy",
   "db/doc-queries",
+  "db/eric-filings",
   "db/expense-categories",
   "db/expense-discounts",
   "db/expense-payments",
@@ -98,7 +99,7 @@ export type CoreModule = (typeof CORE_MODULES)[number];
  * A new module of that kind has to be placed in one of the two lists.
  */
 export const NOT_CORE: Record<string, string> = {
-  "elster/eric": "ERiC runs on the device; the recording callbacks call the core.",
+  "elster/eric-pending": "Records the sends ERiC made on this device; the sends and their protocols are kept on the device until then.",
   "mail/send": "Hands the message to the mail program of the device and reports through toasts.",
   "overdue-count.svelte": "Counter state of the sidebar.",
   "utils/company-guard": "Navigates and reports through toasts.",

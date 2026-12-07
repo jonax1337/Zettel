@@ -13,12 +13,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::async_runtime::{self, Mutex};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use url::Url;
 use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, PairingTarget};
 use zettel_client::tls::{self, CertificateProblem};
 
 use crate::core_events::CoreEvents;
+use crate::picked_files::{PickedFiles, SaveTargets};
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -343,6 +344,8 @@ pub async fn pair_core_server<R: Runtime>(
     link: String,
     device_name: String,
 ) -> Result<ServerInfo, String> {
+    app.state::<PickedFiles>().forget_reads();
+    app.state::<SaveTargets>().forget();
     let store = KeyStore::of(&app);
     let version = app.package_info().version.to_string();
     pair_and_keep(&server, store, version, &link, &device_name).await
@@ -448,6 +451,8 @@ pub async fn unpair_core_server<R: Runtime>(
     server: State<'_, CoreServer>,
     events: State<'_, CoreEvents>,
 ) -> Result<(), String> {
+    app.state::<PickedFiles>().forget_reads();
+    app.state::<SaveTargets>().forget();
     unpair(&server, &events, KeyStore::of(&app)).await
 }
 
@@ -463,6 +468,11 @@ async fn unpair(
 }
 
 impl CoreServer {
+    /// Whether this app made a client for its pairing since it started (it stays until `forget`).
+    pub(crate) async fn holds_client(&self) -> bool {
+        self.0.lock().await.is_some()
+    }
+
     pub(crate) async fn client<R: Runtime>(
         &self,
         app: &AppHandle<R>,
@@ -715,6 +725,11 @@ impl CoreClient {
             max_reply_bytes: limits.max_reply_bytes,
             poll_timeout: limits.poll_timeout,
         })
+    }
+
+    /// The server's address as `core_server_address` gives it.
+    pub(crate) fn address(&self) -> String {
+        self.server.to_string()
     }
 
     async fn calls(&self, calls: Vec<Value>) -> Result<Vec<Value>, String> {
@@ -1034,11 +1049,11 @@ pub(crate) mod tests {
     };
 
     /// A request as the fake server got it: the request and header lines, and the body.
-    struct Received {
-        head: String,
+    pub(crate) struct Received {
+        pub(crate) head: String,
         body: Value,
         /// The body as it came, for a request that is no JSON.
-        raw: Vec<u8>,
+        pub(crate) raw: Vec<u8>,
     }
 
     /// A one-request HTTPS server with a fresh self-signed certificate. It answers with `reply`
@@ -1122,6 +1137,15 @@ pub(crate) mod tests {
 
     pub(crate) fn json_response(status: &str, body: &str) -> Option<String> {
         response(status, &format!("content-length: {}\r\n", body.len()), body)
+    }
+
+    /// The client of a pairing with a one-request server answering `reply`, and the request it got.
+    pub(crate) fn client_answering(
+        reply: Option<String>,
+    ) -> (CoreClient, mpsc::Receiver<Received>) {
+        let (pairing, received) = serve(reply);
+        let client = CoreClient::new(&pairing, "9.9.9".to_owned(), LIMITS).unwrap();
+        (client, received)
     }
 
     /// The app's state of a paired app whose client asks a one-request server answering `reply`.

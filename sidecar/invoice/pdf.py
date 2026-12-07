@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import io
-import mimetypes
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -13,6 +12,7 @@ from urllib.parse import quote
 
 from .document_view import invoice_view, offer_view, reminder_view
 from .templates import build_env, templates_dir
+from .logo import read_logo
 from .typst_pdf import render_typst_pdf
 from .vat import open_balance_cent, signed_paid_cent, vat_groups
 from .zugferd import render_zugferd_xml, resolve_profile
@@ -20,7 +20,13 @@ from .qr import epc_qr_svg_data_uri, invoice_epc_payload
 
 DEFAULT_PDF_THEME = "classic"
 STYLESHEET_FILENAME = "invoice.css"
-DEFAULT_MIME_TYPE = "image/png"
+LOGO_MIME_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "svg": "image/svg+xml",
+}
 RENDERER_WEASYPRINT = "weasyprint"
 RENDERER_TYPST = "typst"
 # What WeasyPrint may load while it renders. The templates and the stylesheet carry every image as a
@@ -52,17 +58,15 @@ def _logo_data_uri(logo_path: str | None) -> str | None:
     WeasyPrint resolves <img src> against base_url, but users pick logos from
     arbitrary paths (Pictures, OneDrive, network shares). Inlining sidesteps
     file-access surprises and means the rendered HTML is fully self-contained.
+    Only an image goes in: the sheet hands the URI to the webview, so a path to
+    any other file must not come back as its content.
     """
-    if not logo_path:
+    logo = read_logo(logo_path)
+    if logo is None:
         return None
-    p = Path(logo_path).expanduser()
-    if not p.is_file():
-        return None
-    mime, _ = mimetypes.guess_type(p.name)
-    if mime is None:
-        mime = DEFAULT_MIME_TYPE
-    encoded = base64.b64encode(p.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{encoded}"
+    data, logo_format = logo
+    encoded = base64.b64encode(data).decode("ascii")
+    return f"data:{LOGO_MIME_TYPES[logo_format]};base64,{encoded}"
 
 
 def _maybe_epc_qr(invoice: dict[str, Any], company: dict[str, Any]) -> str | None:
@@ -185,10 +189,16 @@ def _embed_xml(pdf_bytes: bytes, xml_str: str, profile: str) -> bytes:
     )
 
 
-def _write_output(payload: dict[str, Any], pdf_bytes: bytes) -> Path:
-    output_path = Path(payload["outputPath"]).expanduser().resolve()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_bytes(pdf_bytes)
+def _write_output(payload: dict[str, Any], pdf_bytes: bytes) -> str:
+    """Write the document to `outputPath` and return that path as given.
+
+    The app stores the path that comes back (`invoices.pdf_path`); resolved, a file on a
+    mapped drive would come back as its share path, which a paired app then refuses.
+    """
+    output_path = payload["outputPath"]
+    target = Path(output_path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(pdf_bytes)
     return output_path
 
 
@@ -229,7 +239,7 @@ def render_invoice_html(payload: dict[str, Any], *, payment_qr: bool = True) -> 
     )
 
 
-def render_reminder_pdf(payload: dict[str, Any]) -> Path:
+def render_reminder_pdf(payload: dict[str, Any]) -> str:
     """Render a payment reminder (Zahlungserinnerung/Mahnung) to PDF/A-3b.
 
     No embedded ZUGFeRD XML — reminders aren't e-invoices per EN16931.
@@ -237,12 +247,12 @@ def render_reminder_pdf(payload: dict[str, Any]) -> Path:
     return _write_output(payload, _render_pdf(payload, render_reminder_html, reminder_view))
 
 
-def render_offer_pdf(payload: dict[str, Any]) -> Path:
+def render_offer_pdf(payload: dict[str, Any]) -> str:
     """Render an offer (Angebot) to PDF/A-3b — no ZUGFeRD XML embedded."""
     return _write_output(payload, _render_pdf(payload, render_offer_html, offer_view))
 
 
-def render_invoice_pdf(payload: dict[str, Any]) -> Path:
+def render_invoice_pdf(payload: dict[str, Any]) -> str:
     """Render an invoice to PDF/A-3 with the ZUGFeRD XML embedded.
 
     payload schema — see sidecar/README.md for the full list of fields.
@@ -262,7 +272,7 @@ _PREVIEW_DOCUMENTS = {
 PREVIEW_KINDS = tuple(_PREVIEW_DOCUMENTS)
 
 
-def render_preview_pdf(kind: str, payload: dict[str, Any]) -> Path:
+def render_preview_pdf(kind: str, payload: dict[str, Any]) -> str:
     """Render an invoice or offer as a watermarked draft PDF for looking at and printing.
 
     It uses the same templates and engine as the issued PDF, but marks every page

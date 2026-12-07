@@ -17,7 +17,7 @@ import { openPath, revealItemInDir } from "./opener";
  * Asks the server for a file only while the link is usable: like a core call, otherwise nothing is
  * sent and the error says why. A request that fails makes the watch ask the server why.
  */
-async function fromServer<T>(ask: () => Promise<T>): Promise<T> {
+export async function fromServer<T>(ask: () => Promise<T>): Promise<T> {
   const reason = blockedReason(await connectionWatch.known());
   if (reason) throw new Error(reason);
   try {

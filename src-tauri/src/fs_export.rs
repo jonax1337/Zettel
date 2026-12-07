@@ -11,21 +11,33 @@
 use std::fs;
 use std::path::PathBuf;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, PdfVersion};
-pub(crate) use zettel_core::files::{new_protocol_path, relative_to_root, FilingForm, PreviewKind};
+pub(crate) use zettel_core::files::{FilingForm, PreviewKind};
 
+use crate::local_reads::{allow_read, allow_resolve, allow_write};
 use crate::paths::context;
+use crate::picked_files::{PickedFiles, SaveTargets};
 
 #[tauri::command]
-pub async fn save_text_file(path: String, content: String) -> Result<String, String> {
+pub async fn save_text_file(
+    targets: State<'_, SaveTargets>,
+    path: String,
+    content: String,
+) -> Result<String, String> {
+    allow_write(&targets, &path)?;
     write_creating_parent(&path, content.as_bytes())
 }
 
 /// Writes bytes as they are, for files that must not be UTF-8 (the UStVA XML).
 #[tauri::command]
-pub async fn save_binary_file(path: String, content: Vec<u8>) -> Result<String, String> {
+pub async fn save_binary_file(
+    targets: State<'_, SaveTargets>,
+    path: String,
+    content: Vec<u8>,
+) -> Result<String, String> {
+    allow_write(&targets, &path)?;
     write_creating_parent(&path, &content)
 }
 
@@ -46,10 +58,12 @@ fn write_creating_parent(path: &str, content: &[u8]) -> Result<String, String> {
 #[tauri::command]
 pub async fn import_filing_protocol(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     src_path: String,
     form: FilingForm,
     year: i32,
 ) -> Result<String, String> {
+    allow_read(&app, &picked, &[&src_path]).await?;
     files::import_filing_protocol(&context(&app)?, &src_path, form, year)
 }
 
@@ -58,43 +72,78 @@ pub async fn import_filing_protocol(
 #[tauri::command]
 pub async fn import_expense_pdf(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     src_path: String,
     vendor_slug: Option<String>,
 ) -> Result<String, String> {
+    allow_read(&app, &picked, &[&src_path]).await?;
     files::import_expense_pdf(&context(&app)?, &src_path, vendor_slug.as_deref())
+}
+
+/// Copies the logo the user picked into `Logo/` below the documents root and returns its path there;
+/// see `zettel_core::files::import_logo`. A connected app uploads it instead (`upload_to_server`).
+#[tauri::command]
+pub async fn import_logo(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    src_path: String,
+) -> Result<String, String> {
+    allow_read(&app, &picked, &[&src_path]).await?;
+    files::import_logo(&context(&app)?, &src_path)
 }
 
 /// Copy the receipt of a Vorgang into `Vorgaenge/<year>/`. Never overwrites.
 #[tauri::command]
 pub async fn import_transaction_document(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     src_path: String,
     year: i32,
 ) -> Result<String, String> {
+    allow_read(&app, &picked, &[&src_path]).await?;
     files::import_transaction_document(&context(&app)?, &src_path, year)
 }
 
 /// Archive an existing generated PDF before it gets overwritten; see
 /// `zettel_core::files::archive_pdf_version`.
+/// Both paths are read and moved, so a paired app asks `allow_read` first: a named file moved into
+/// the documents folder would be readable from there.
 #[tauri::command]
 pub async fn archive_pdf_version(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
     path: String,
     previous: Option<String>,
 ) -> Result<Option<String>, String> {
+    let named: Vec<&str> = std::iter::once(path.as_str())
+        .chain(previous.as_deref().filter(|p| !p.is_empty()))
+        .collect();
+    allow_read(&app, &picked, &named).await?;
     files::archive_pdf_version(&path, previous.as_deref())
 }
 
 /// Puts an archived PDF back in place after the generation that was to
 /// replace it failed.
 #[tauri::command]
-pub async fn restore_pdf_version(archived: String, path: String) -> Result<(), String> {
+pub async fn restore_pdf_version(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    archived: String,
+    path: String,
+) -> Result<(), String> {
+    allow_read(&app, &picked, &[&archived, &path]).await?;
     files::restore_pdf_version(&archived, &path)
 }
 
 /// List all preserved versions of a generated PDF (current + archived),
 /// newest first. `path` is the canonical `<dir>/<name>.pdf`.
 #[tauri::command]
-pub async fn list_pdf_versions(path: String) -> Result<Vec<PdfVersion>, String> {
+pub async fn list_pdf_versions(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    path: String,
+) -> Result<Vec<PdfVersion>, String> {
+    allow_read(&app, &picked, &[&path]).await?;
     files::list_pdf_versions(&path)
 }
 
@@ -125,6 +174,7 @@ pub async fn export_target(app: AppHandle, filename: String) -> Result<String, S
 /// reaches the documents folders, so this one opens previews and nothing else.
 #[tauri::command]
 pub async fn open_pdf_preview(app: AppHandle, path: String) -> Result<(), String> {
+    allow_resolve(&app, &[&path]).await?;
     let file = files::preview_file(&context(&app)?, &path)?;
     app.opener()
         .open_path(file.to_string_lossy(), None::<&str>)
@@ -141,11 +191,7 @@ mod tests {
         let dir = TempDir::new("save-text");
         let target = dir.path().join("a/b/export.csv");
 
-        let saved = tauri::async_runtime::block_on(save_text_file(
-            target.to_string_lossy().into_owned(),
-            "x;y".into(),
-        ))
-        .unwrap();
+        let saved = write_creating_parent(&target.to_string_lossy(), b"x;y").unwrap();
 
         assert_eq!(saved, target.to_string_lossy().into_owned());
         assert_eq!(fs::read_to_string(&target).unwrap(), "x;y");

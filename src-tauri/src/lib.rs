@@ -13,6 +13,7 @@ mod eric;
 mod exchange;
 mod fs_export;
 mod inbox;
+mod local_reads;
 mod mail;
 mod ocr;
 mod paths;
@@ -104,6 +105,8 @@ pub fn run() {
         .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
         .manage(picked_files::PickedFiles::default())
+        .manage(picked_files::SaveTargets::default())
+        .manage(picked_files::UploadedPicks::default())
         .on_webview_event(|webview, event| {
             // Files dropped on the window are registered here, in Rust, not from what the webview reports.
             if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
@@ -124,6 +127,7 @@ pub fn run() {
             sidecar::extract_einvoice_xml,
             sidecar::extract_text_fields,
             ocr::recognize_document_text,
+            ocr::recognize_server_file,
             inbox::open_inbox_folder,
             inbox::inbox_contains,
             inbox::list_inbox,
@@ -142,6 +146,7 @@ pub fn run() {
             year_archive::write_year_archive,
             fs_export::import_expense_pdf,
             fs_export::import_transaction_document,
+            fs_export::import_logo,
             fs_export::archive_pdf_version,
             fs_export::restore_pdf_version,
             fs_export::list_pdf_versions,
@@ -174,6 +179,12 @@ pub fn run() {
             eric::eric_open_privacy_notice,
             eric::eric_validate,
             eric::eric_send,
+            eric::eric_pending_filings,
+            eric::eric_upload_protocol,
+            eric::eric_save_protocol,
+            eric::eric_claim_filing,
+            eric::eric_release_filing,
+            eric::eric_forget_filing,
             core_server::core_calls,
             core_download::download_server_file,
             core_download::download_server_preview,
@@ -191,6 +202,7 @@ pub fn run() {
             core_server::unpair_core_server,
             core_upload::upload_to_server,
             picked_files::pick_files,
+            picked_files::choose_save_target,
             core_events::watch_core_server,
         ])
         .build(tauri::generate_context!())
