@@ -50,21 +50,35 @@ function currentUserSid(): string {
   return userSid;
 }
 
+const SYSTEM_SID = "S-1-5-18";
+const ADMINISTRATORS_SID = "S-1-5-32-544";
+
 /**
  * On Windows the mode of mkdirSync is ignored and a folder inherits its parent's permissions; this
- * gives a new folder exactly the server's user and SYSTEM, both inherited by everything inside.
+ * gives a new folder exactly the server's user and SYSTEM (and `also`), all inherited by everything inside.
  */
-function restrictToUser(path: string): void {
+function restrictToUser(path: string, ...also: string[]): void {
   if (process.platform !== "win32") return;
   const grant = (sid: string) => ["/grant:r", `*${sid}:(OI)(CI)F`];
-  execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...grant(currentUserSid()), ...grant("S-1-5-18")], { stdio: "ignore" });
+  const sids = [currentUserSid(), SYSTEM_SID, ...also];
+  execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...sids.flatMap(grant)], { stdio: "ignore" });
+}
+
+/** Whether a folder takes rights from the folder above it (icacls marks such entries `(I)`). */
+function inheritsRights(path: string): boolean {
+  const listing = execFileSync(windowsTool("icacls.exe"), [path], { encoding: "utf8" });
+  // The listing starts with the path, which may contain "(I)" itself.
+  return listing.split(path).join("").includes("(I)");
 }
 
 /**
  * Creates the data directory and its folders where missing. New folders are private to the server's
  * user (mode 0700, on Windows an ACL with the user and SYSTEM): the database and the documents live
  * here. Existing folders keep their permissions, except `state/`: it holds the device tokens, the
- * admin key and the TLS key and belongs to the server alone, so it is made private on every start.
+ * admin key and the TLS key and belongs to the server alone, so it is made private on every start. On
+ * Windows the same goes for the data directory itself while it still takes rights from the folder above
+ * (below the root of a drive that is "Modify" for every authenticated user), as a setup of an older
+ * version left it: it gets the user, SYSTEM and the Administrators, as the desktop app's setup gives it.
  * In companion mode database and documents are the desktop app's, and the data directory holds only
  * `state/` and `cache/` (with `archives/`).
  */
@@ -74,6 +88,8 @@ export function prepareDataDir(root: string, desktop?: DesktopFiles): DataDir {
   if (newRoot) {
     mkdirSync(dir.root, { recursive: true, mode: 0o700 });
     restrictToUser(dir.root);
+  } else if (process.platform === "win32" && inheritsRights(dir.root)) {
+    restrictToUser(dir.root, ADMINISTRATORS_SID);
   }
   // Inside a folder restricted above they inherit its permissions; inside an existing one they need their own.
   for (const path of desktop ? [dir.state, dir.cache, dir.archives] : [dir.documents, dir.state, dir.cache, dir.archives]) {

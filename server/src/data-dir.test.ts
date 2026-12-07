@@ -60,16 +60,34 @@ describe("prepareDataDir", () => {
     expect(accessEntries(state)).toHaveLength(2);
   });
 
-  it.skipIf(process.platform !== "win32")("leaves the permissions of an existing folder alone", () => {
+  it.skipIf(process.platform !== "win32")("closes an existing data directory that takes its rights from the folder above, on every start", () => {
     const root = join(parent, "vorhanden");
     mkdirSync(root);
     const before = accessEntries(root);
+    expect(before.some((e) => e.includes("(I)"))).toBe(true);
 
     const dir = prepareDataDir(root);
 
-    expect(accessEntries(root)).toEqual(before);
-    expect(before.length).toBeGreaterThan(2);
+    // The user, SYSTEM and the Administrators, nothing inherited.
+    const closed = accessEntries(root);
+    expect(closed).toHaveLength(3);
+    expect(closed.every((e) => !e.includes("(I)"))).toBe(true);
     // Folders it adds inside get their own restriction.
     expect(accessEntries(dir.state)).toHaveLength(2);
+    // A directory that is closed already is left as it is.
+    prepareDataDir(root);
+    expect(accessEntries(root)).toEqual(closed);
+  });
+
+  it.skipIf(process.platform !== "win32")("leaves the rights of a data directory alone that is closed already", () => {
+    const root = join(parent, "geschlossen");
+    mkdirSync(root);
+    execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), [root, "/inheritance:r", "/grant:r", `${userInfo().username}:(OI)(CI)F`], { stdio: "ignore" });
+    const before = accessEntries(root);
+    expect(before).toHaveLength(1);
+
+    prepareDataDir(root);
+
+    expect(accessEntries(root)).toEqual(before);
   });
 });
