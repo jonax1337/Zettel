@@ -59,6 +59,10 @@ export class DeviceStore {
     return this.devices.map(info);
   }
 
+  hasRole(role: Role): boolean {
+    return this.devices.some((device) => device.role === role);
+  }
+
   byToken(token: string): Device | undefined {
     const hash = hashToken(token);
     return this.devices.find((device) => device.tokenHash === hash);

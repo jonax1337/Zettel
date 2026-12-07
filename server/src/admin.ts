@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE, PAGE_HEADERS } from "./admin-page";
 import type { BackupService } from "./backups";
 import { digestOf, matchesDigest } from "./constant-time";
-import { changeSetup, describedSetup, finishSetup, issueCodeWithQr, readJson, replyForError, requestPath, requireRole, send, setDeviceLocked, type ApiContext } from "./http";
+import { changeSetup, describedSetup, finishSetup, finishSetupOrLog, issueCodeWithQr, readJson, replyForError, requestPath, requireRole, send, setDeviceLocked, type ApiContext } from "./http";
 import { error, type Reply } from "./reply";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
@@ -39,7 +39,7 @@ const STATIC: Record<string, { type: string; body: string }> = {
 const COMPANION_BACKUPS = "Im Begleitbetrieb gehören Datenbank und Dokumente der Desktop-App; Backups macht und stellt die App wieder her.";
 
 /** Backups and restore (plan 5.6): the list, a backup now, and a full restore from one. */
-async function backupCall(backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
+async function backupCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
   if (path !== "/api/backups" && path !== "/api/restore") return null;
   if (backups === null) return error(409, "COMPANION", COMPANION_BACKUPS);
   if (method === "GET" && path === "/api/backups") return { status: 200, body: { backups: backups.list() } };
@@ -48,7 +48,10 @@ async function backupCall(backups: BackupService | null, req: IncomingMessage, m
     const { file, password } = await readJson(req);
     if (typeof file !== "string" || file === "") return error(400, "BAD_REQUEST", "file fehlt: der Name eines Backups aus dem Backup-Ordner oder ein absoluter Pfad.");
     if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
-    return { status: 200, body: await backups.restore(file, password ?? null) };
+    const report = await backups.restore(file, password ?? null);
+    // A server that was filled from a backup is set up: the link of its start must not stay a way to a second restore.
+    finishSetupOrLog(ctx, "ein Backup wurde über die Verwaltung wiederhergestellt");
+    return { status: 200, body: report };
   }
   return null;
 }
@@ -70,7 +73,7 @@ async function setupCall(ctx: ApiContext, req: IncomingMessage, method: string, 
 }
 
 async function adminCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply> {
-  const backupReply = await backupCall(backups, req, method, path);
+  const backupReply = await backupCall(ctx, backups, req, method, path);
   if (backupReply) return backupReply;
   const setupReply = await setupCall(ctx, req, method, path);
   if (setupReply) return setupReply;

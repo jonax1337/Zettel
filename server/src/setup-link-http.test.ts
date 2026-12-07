@@ -319,6 +319,21 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
     });
   });
 
+  describe("at the next start", () => {
+    it("gives no link once a phone is paired, though the setup is still open", async () => {
+      await openSession();
+      await pair("phone");
+      expect(linkLines()).toHaveLength(1);
+
+      await server.close();
+      server = await start();
+
+      expect(linkLines()).toHaveLength(1);
+      expect((await web("GET", "/setup")).status).toBe(404);
+      expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "open" });
+    });
+  });
+
   describe("when the setup ends", () => {
     /** Every setup route, with the session that worked until then, and the wrong methods on their paths. */
     async function expectClosed(key: string) {
@@ -356,6 +371,37 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       await pair("desktop");
 
       await expectClosed(key);
+    });
+
+    it("is over with the first desktop app also where that cannot be written down: the file is not the truth then", async () => {
+      // A directory where the temporary file goes: ending the setup fails.
+      mkdirSync(join(dataDir, "state", "setup.json.tmp"));
+      const key = await openSession();
+
+      await pair("desktop");
+
+      expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "open" });
+      await expectClosed(key);
+    });
+
+    it("is over with a full restore through the admin API", async () => {
+      const key = await openSession();
+      const backup = (await admin("POST", "/api/backups")).body.backup.name as string;
+
+      const restored = await admin("POST", "/api/restore", { file: backup });
+
+      expect(restored.status).toBe(200);
+      expect(logged).toContain("Einrichtung abgeschlossen: ein Backup wurde über die Verwaltung wiederhergestellt.");
+      await expectClosed(key);
+    });
+
+    it("is not over with a restore that fails", async () => {
+      const key = await openSession();
+
+      const refused = await admin("POST", "/api/restore", { file: "gibt-es-nicht.zip" });
+
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect((await web("GET", "/api/setup", { headers: asSession(key) })).status).toBe(200);
     });
 
     it("is not over with a phone", async () => {
@@ -501,6 +547,38 @@ describe("a server that has no setup open", () => {
     noLink();
     expect((await get("/setup")).status).toBe(404);
     expect((await get("/api/setup")).status).toBe(404);
+  });
+
+  /** A directory whose setup was left open, with one paired device: what a server that was paired before this start looks like. */
+  function seedPaired(role: "phone" | "desktop") {
+    mkdirSync(join(dataDir, "state"), { recursive: true });
+    const device = { id: "d1", name: "Gerät", role, platform: "android", created: "2026-12-07T12:00:00.000Z", lastSeen: null, tokenHash: "0".repeat(64), locked: false };
+    writeFileSync(join(dataDir, "state", "devices.json"), JSON.stringify({ version: 1, devices: [device] }));
+    writeFileSync(join(dataDir, "state", "setup.json"), JSON.stringify({ version: 1, name: "Alt", address: null, state: "open" }));
+  }
+
+  it("gives no link and ends the setup when a desktop app is paired, though its file says open", async () => {
+    seedPaired("desktop");
+
+    server = await start();
+    const { admin } = apiClient(() => server, () => join(dataDir, "state"));
+
+    noLink();
+    expect((await get("/setup")).status).toBe(404);
+    expect((await get("/api/setup")).status).toBe(404);
+    expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "done" });
+    expect(logged).toContain("Einrichtung abgeschlossen: eine Desktop-App ist schon gekoppelt.");
+  });
+
+  it("gives no link when a phone is paired, and leaves the setup open", async () => {
+    seedPaired("phone");
+
+    server = await start();
+    const { admin } = apiClient(() => server, () => join(dataDir, "state"));
+
+    noLink();
+    expect((await get("/setup")).status).toBe(404);
+    expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "open" });
   });
 
   it("gives none after it was set up with \"Fertig\", also after a restart", async () => {

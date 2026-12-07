@@ -108,6 +108,18 @@ export function finishSetup(ctx: ApiContext, reason: string): void {
   if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
 }
 
+/**
+ * Ends the setup where a failed write must not undo what happened (a pairing, a restore, the start): the device is
+ * added and its code used, the data is replaced, and an app that gets a 500 would retry in vain. The failure is logged.
+ */
+export function finishSetupOrLog(ctx: Pick<ApiContext, "setup" | "log">, reason: string): void {
+  try {
+    if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
+  } catch (e) {
+    ctx.log(`Die Einrichtung ließ sich nicht abschließen: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /** What the admin API and the setup page show of the setup: see `describeSetup`. */
 export const describedSetup = (ctx: ApiContext) => describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing);
 
@@ -184,14 +196,7 @@ async function pair({ req, ctx }: Call): Promise<Reply> {
   }
   const { device, token } = ctx.devices.add({ name: body.deviceName, role, platform: body.platform }, ctx.now());
   ctx.log(`Gerät gekoppelt: ${device.name} (${device.role}, ${device.id})`);
-  if (role === "desktop") {
-    // The device is added and the code used: a failed write must not turn this pairing into a 500 the app would retry in vain.
-    try {
-      finishSetup(ctx, "die erste Desktop-App ist gekoppelt");
-    } catch (e) {
-      ctx.log(`Die Einrichtung ließ sich nicht abschließen: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
+  if (role === "desktop") finishSetupOrLog(ctx, "die erste Desktop-App ist gekoppelt");
   return { status: 201, body: { token, deviceId: device.id, role } };
 }
 
@@ -199,7 +204,8 @@ async function newCode({ req, ctx }: Call): Promise<Reply> {
   return { status: 201, body: issueCode(ctx, requireRole((await readJson(req)).role)) };
 }
 
-const setupOpen = (ctx: ApiContext) => ctx.setupLink !== null && ctx.setup.state === "open";
+/** A desktop app that is paired ends the setup, also where writing that down failed: the file is not the truth then. */
+const setupOpen = (ctx: ApiContext) => ctx.setupLink !== null && ctx.setup.state === "open" && !ctx.devices.hasRole("desktop");
 
 /** A header's value as the string it came in (a repeated header arrives joined, which no token or key matches); none when it is missing. */
 const singleHeader = (req: IncomingMessage, name: string): string | undefined => {
