@@ -15,7 +15,7 @@ pub async fn write_year_archive(
     texts: Vec<ArchiveText>,
     files: Vec<String>,
 ) -> Result<ArchiveSummary, String> {
-    allow_write(&app, &targets, &target).await?;
+    allow_write(&targets, &target)?;
     let named: Vec<&str> = files.iter().map(String::as_str).collect();
     allow_resolve(&app, &named).await?;
     year_archive::write_year_archive(&context(&app)?, &target, &texts, &files)

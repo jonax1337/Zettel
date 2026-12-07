@@ -6,10 +6,12 @@
 //! raw Win32 or NT path (`\\.\`, `\\?\`, `\??\`). Windows opens a share through SMB and answers it
 //! with the user's NTLM credentials before any check could look at the file, so such a path is
 //! judged by its text alone, before anything touches the file system: only inside a folder of
-//! Zettel's that lies on a share itself (a redirected documents folder) is it taken. Unpaired, the app holds the
-//! data of this computer anyway and reads what it is given.
+//! Zettel's that lies on a share itself (a redirected documents folder) is it taken. An app that was
+//! never paired since it started holds the data of this computer anyway and reads what it is given.
+//! Writes go only to a place the user chose in Rust's save dialog, in every mode (`allow_write`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Manager, Runtime};
 use zettel_core::files;
@@ -26,18 +28,16 @@ pub(crate) const NOT_LOCAL: &str = "Eine Datei auf einer Netzwerkfreigabe oder h
 pub(crate) const NOT_CHOSEN: &str =
     "Diesen Speicherort hat Zettel nicht im Dialog bekommen. Bitte wähle ihn noch einmal.";
 
-/// Fails when the app is paired and `path` is not a place the user chose in the save dialog Rust
-/// opened (`choose_save_target`), compared by its text: a webview that was taken over could otherwise
-/// write anywhere or name a share, which Windows answers with the user's NTLM credentials.
-pub(crate) async fn allow_write(
-    app: &AppHandle,
-    targets: &SaveTargets,
-    path: &str,
-) -> Result<(), String> {
-    if !paired(app).await || targets.holds(Path::new(path)) {
-        return Ok(());
+/// Fails when `path` is not a place the user chose in the save dialog Rust opened
+/// (`choose_save_target`), compared by its text, and uses the choice up. In every mode: the webview
+/// can unpair itself, and a webview that was taken over could otherwise write anywhere or name a
+/// share, which Windows answers with the user's NTLM credentials.
+pub(crate) fn allow_write(targets: &SaveTargets, path: &str) -> Result<(), String> {
+    if targets.take(Path::new(path)) {
+        Ok(())
+    } else {
+        Err(NOT_CHOSEN.to_owned())
     }
-    Err(NOT_CHOSEN.to_owned())
 }
 
 /// Fails with the reason when the app is paired and `path` is neither a pick of the user's nor a
@@ -95,8 +95,21 @@ fn inside_by_text(path: &Path, folders: &[PathBuf]) -> bool {
 /// reaches no server and its webview shows no server's data; it counts as unpaired, or every file
 /// dropped on it would be refused. A client made before the key store failed still counts.
 pub(crate) async fn paired<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.state::<CoreServer>().holds_client().await
-        || paired_by(core_server_address(app.clone()).await)
+    let now = app.state::<CoreServer>().holds_client().await
+        || paired_by(core_server_address(app.clone()).await);
+    latched(&WAS_PAIRED, now)
+}
+
+/// Whether this process was ever paired.
+static WAS_PAIRED: AtomicBool = AtomicBool::new(false);
+
+/// Once paired, paired until the app restarts: unpairing is a command of the webview, so it must not
+/// lift the rule for a webview that was taken over.
+fn latched(was_paired: &AtomicBool, now: bool) -> bool {
+    if now {
+        was_paired.store(true, Ordering::Relaxed);
+    }
+    now || was_paired.load(Ordering::Relaxed)
 }
 
 fn paired_by(stored: Result<Option<String>, String>) -> bool {
@@ -327,6 +340,38 @@ mod tests {
                 "{command} writes where it is told"
             );
         }
+    }
+
+    #[test]
+    fn an_app_that_was_paired_stays_paired_after_unpairing_until_it_restarts() {
+        let was_paired = AtomicBool::new(false);
+        assert!(!latched(&was_paired, false));
+        assert!(latched(&was_paired, true));
+        assert!(latched(&was_paired, false), "unpaired by the webview");
+    }
+
+    #[test]
+    fn a_write_needs_a_place_chosen_in_the_dialog_once_in_every_mode() {
+        let targets = SaveTargets::default();
+        let chosen = PathBuf::from("C:/Users/x/Export/EUER_2025.csv");
+        assert_eq!(
+            allow_write(&targets, "C:/Users/x/Export/EUER_2025.csv"),
+            Err(NOT_CHOSEN.to_owned())
+        );
+
+        targets.register(chosen);
+        assert_eq!(
+            allow_write(&targets, "C:/Users/x/Export/EUER_2025.csv"),
+            Ok(())
+        );
+        assert_eq!(
+            allow_write(&targets, "C:/Users/x/Export/EUER_2025.csv"),
+            Err(NOT_CHOSEN.to_owned())
+        );
+        assert_eq!(
+            allow_write(&targets, r"\\zettel-nas\x\EUER_2025.csv"),
+            Err(NOT_CHOSEN.to_owned())
+        );
     }
 
     #[cfg(windows)]

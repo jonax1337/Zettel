@@ -22,24 +22,22 @@ use crate::picked_files::{PickedFiles, SaveTargets};
 
 #[tauri::command]
 pub async fn save_text_file(
-    app: AppHandle,
     targets: State<'_, SaveTargets>,
     path: String,
     content: String,
 ) -> Result<String, String> {
-    allow_write(&app, &targets, &path).await?;
+    allow_write(&targets, &path)?;
     write_creating_parent(&path, content.as_bytes())
 }
 
 /// Writes bytes as they are, for files that must not be UTF-8 (the UStVA XML).
 #[tauri::command]
 pub async fn save_binary_file(
-    app: AppHandle,
     targets: State<'_, SaveTargets>,
     path: String,
     content: Vec<u8>,
 ) -> Result<String, String> {
-    allow_write(&app, &targets, &path).await?;
+    allow_write(&targets, &path)?;
     write_creating_parent(&path, &content)
 }
 

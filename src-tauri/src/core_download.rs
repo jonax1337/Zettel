@@ -199,7 +199,7 @@ pub async fn save_server_file(
     path: String,
     target: String,
 ) -> Result<String, String> {
-    allow_write(&app, &targets, &target).await?;
+    allow_write(&targets, &target)?;
     let file = fetch(&app, &server, &path, SAVED_FILE_NAME).await?;
     let saved = place_at(&file, Path::new(&target));
     discard_folder_of(&file);

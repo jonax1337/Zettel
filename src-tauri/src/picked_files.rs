@@ -270,7 +270,8 @@ impl UploadedPicks {
 }
 
 /// The places the user chose in the save dialog Rust opened (`choose_save_target`), by the path the
-/// dialog gave, for `PICK_TTL`: a paired app writes nowhere else (`local_reads::allow_write`).
+/// dialog gave, for `PICK_TTL`: the export commands write nowhere else, and each choice once
+/// (`local_reads::allow_write`).
 #[derive(Default)]
 pub struct SaveTargets(Mutex<Vec<(PathBuf, Instant)>>);
 
@@ -291,16 +292,25 @@ impl SaveTargets {
         entries.drain(..surplus);
     }
 
-    /// Whether the user chose `path` in the dialog, exactly as the dialog gave it; nothing is
-    /// resolved, so a share named here is not contacted.
-    pub fn holds(&self, path: &Path) -> bool {
-        self.holds_at(path, Instant::now())
+    /// Whether the user chose `path` in the dialog, exactly as the dialog gave it, and uses the
+    /// choice up; nothing is resolved, so a share named here is not contacted.
+    pub fn take(&self, path: &Path) -> bool {
+        self.take_at(path, Instant::now())
     }
 
-    fn holds_at(&self, path: &Path, now: Instant) -> bool {
-        self.entries()
-            .iter()
-            .any(|(target, chosen_at)| !expired(*chosen_at, now) && target == path)
+    fn take_at(&self, path: &Path, now: Instant) -> bool {
+        let mut entries = self.entries();
+        entries.retain(|(_, chosen_at)| !expired(*chosen_at, now));
+        let Some(index) = entries.iter().position(|(target, _)| target == path) else {
+            return false;
+        };
+        entries.remove(index);
+        true
+    }
+
+    /// Forgets every choice; a pairing or unpairing changes what the webview shows.
+    pub fn forget(&self) {
+        self.entries().clear();
     }
 }
 
@@ -622,16 +632,23 @@ mod tests {
     }
 
     #[test]
-    fn a_save_target_holds_as_the_dialog_gave_it_until_it_runs_out() {
+    fn a_save_target_is_used_once_as_the_dialog_gave_it_before_it_runs_out() {
         let targets = SaveTargets::default();
         let start = Instant::now();
         let chosen = PathBuf::from("C:/Users/x/Export/EUER_2025.csv");
         targets.register_at(chosen.clone(), start);
 
-        assert!(targets.holds_at(&chosen, start));
-        assert!(!targets.holds_at(Path::new("C:/Users/x/Export/../EUER_2025.csv"), start));
-        assert!(!targets.holds_at(Path::new("C:/Users/x/geheim.csv"), start));
-        assert!(!targets.holds_at(&chosen, start + PICK_TTL));
+        assert!(!targets.take_at(Path::new("C:/Users/x/Export/../EUER_2025.csv"), start));
+        assert!(!targets.take_at(Path::new("C:/Users/x/geheim.csv"), start));
+        assert!(targets.take_at(&chosen, start));
+        assert!(!targets.take_at(&chosen, start), "one choice, one write");
+
+        targets.register_at(chosen.clone(), start);
+        assert!(!targets.take_at(&chosen, start + PICK_TTL));
+
+        targets.register(chosen.clone());
+        targets.forget();
+        assert!(!targets.take(&chosen));
     }
 
     #[test]

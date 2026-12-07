@@ -19,7 +19,7 @@ use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, 
 use zettel_client::tls::{self, CertificateProblem};
 
 use crate::core_events::CoreEvents;
-use crate::picked_files::PickedFiles;
+use crate::picked_files::{PickedFiles, SaveTargets};
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -345,6 +345,7 @@ pub async fn pair_core_server<R: Runtime>(
     device_name: String,
 ) -> Result<ServerInfo, String> {
     app.state::<PickedFiles>().forget_reads();
+    app.state::<SaveTargets>().forget();
     let store = KeyStore::of(&app);
     let version = app.package_info().version.to_string();
     pair_and_keep(&server, store, version, &link, &device_name).await
@@ -451,6 +452,7 @@ pub async fn unpair_core_server<R: Runtime>(
     events: State<'_, CoreEvents>,
 ) -> Result<(), String> {
     app.state::<PickedFiles>().forget_reads();
+    app.state::<SaveTargets>().forget();
     unpair(&server, &events, KeyStore::of(&app)).await
 }
 
