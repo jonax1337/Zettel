@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { listTenants, type TenantEntry } from "$lib/device/data-set";
   import type { PendingEricFiling } from "$lib/elster/eric";
   import { dataSetName, discardPendingEricFiling, saveEricProtocol } from "$lib/elster/eric-pending";
@@ -19,6 +20,8 @@
   let tenants = $state<TenantEntry[]>([]);
   let discarding = $state<KeptSend | null>(null);
   let confirmOpen = $state(false);
+  /** Sends whose protocol was saved here: discarding them loses nothing more. */
+  const saved = new SvelteSet<string>();
 
   const kept = $derived(sends.filter((send): send is KeptSend => send.id !== null));
 
@@ -32,10 +35,20 @@
   async function save(send: KeptSend) {
     try {
       const path = await saveEricProtocol(send);
-      if (path) toast.success("Übermittlungsprotokoll gespeichert", path);
+      if (path) {
+        saved.add(send.id);
+        toast.success("Übermittlungsprotokoll gespeichert", path);
+      }
     } catch (e) {
       toast.error("Übermittlungsprotokoll nicht gespeichert", errorMessage(e));
     }
+  }
+
+  function protocolNote(send: KeptSend): string {
+    if (send.protocolPath === null) return "";
+    return saved.has(send.id)
+      ? " Das Übermittlungsprotokoll hast du gespeichert."
+      : " Das Übermittlungsprotokoll ist noch nicht gespeichert: Brich ab und wähle „Protokoll speichern…“, sonst ist es weg.";
   }
 
   function askDiscard(send: KeptSend) {
@@ -77,7 +90,7 @@
   bind:open={confirmOpen}
   title="Abgabe verwerfen?"
   description={discarding
-    ? `ELSTER hat die Abgabe mit dem Transferticket ${discarding.transferTicket} angenommen. Zettel vergisst sie auf diesem Rechner, ohne sie zu vermerken. Den Abgabevermerk musst du dann im richtigen Datenbestand (${dataSetName(discarding.dataSet, tenants)}) von Hand eintragen, mit diesem Transferticket; speichere vorher das Übermittlungsprotokoll, sonst ist es weg.`
+    ? `ELSTER hat die Abgabe mit dem Transferticket ${discarding.transferTicket} angenommen. Zettel vergisst sie auf diesem Rechner, ohne sie zu vermerken. Den Abgabevermerk musst du dann im richtigen Datenbestand (${dataSetName(discarding.dataSet, tenants)}) von Hand eintragen, mit diesem Transferticket.${protocolNote(discarding)}`
     : undefined}
   confirmLabel="Verwerfen"
   destructive
