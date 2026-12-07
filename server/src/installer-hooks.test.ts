@@ -26,3 +26,35 @@ describe("the stop of the server in the pre-install hook", () => {
     expect(hookLine("stop --setup-file")).toMatch(/\$\{ZETTEL_STOP_TIMEOUT_MS\}$/);
   });
 });
+
+describe("ending the server in the hooks", () => {
+  const encoded = /^!define ZETTEL_KILL_SERVER_SCRIPT "([A-Za-z0-9+/=]+)"$/m.exec(hooks)?.[1] ?? "";
+  const script = Buffer.from(encoded, "base64").toString("utf16le");
+  const documented = hooks
+    .split("\n")
+    .filter((line) => line.startsWith(";   "))
+    .map((line) => line.slice(4))
+    .join("\n");
+
+  it("takes no process by its file name alone", () => {
+    expect(hooks).not.toMatch(/taskkill [^\n]*zettel-(server|host)/);
+  });
+
+  it("ends only processes that run under the server folder of the installation", () => {
+    expect(script).toContain("$env:ZETTEL_SERVER_DIR");
+    expect(script).toMatch(/\.ExecutablePath\.StartsWith\(\$dir, \[StringComparison\]::OrdinalIgnoreCase\)/);
+    expect(script).toMatch(/Win32_Process/);
+  });
+
+  it("documents the encoded script in plain text next to it", () => {
+    expect(script.length).toBeGreaterThan(0);
+    expect(documented).toBe(script);
+  });
+
+  it("does nothing without a server folder and hands the folder over in an environment variable", () => {
+    const macro = /!macro ZETTEL_KILL_SERVER\n([\s\S]*?)!macroend/.exec(hooks)?.[1] ?? "";
+    expect(macro.split("\n")[0]).toContain('${FileExists} "$INSTDIR\\server"');
+    expect(macro).toContain('SetEnvironmentVariable(t "ZETTEL_SERVER_DIR", t "$INSTDIR\\server")');
+    expect(macro).toContain("-NoProfile");
+  });
+});

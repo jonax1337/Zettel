@@ -36,9 +36,21 @@
 !define ZETTEL_STOP_TIMEOUT_MS 70000
 !define ZETTEL_QUICK_TIMEOUT_MS 30000
 
+; Ends the server and its zettel-host, but only the ones that run from "$INSTDIR\server\": a zettel-server.exe from the archive
+; that the user started somewhere else (taskkill /IM would end it too) is none of the installer's business. Nothing is
+; done when there is no such folder (a first install, or the server was wiped). The folder reaches the script through an
+; environment variable (no quoting of a path with spaces or quotes), and the script is passed encoded, so that nothing
+; depends on a PowerShell profile or the execution policy. The script, which server/src/installer-hooks.test.ts decodes
+; and compares with this text:
+;
+;   $dir = $env:ZETTEL_SERVER_DIR.TrimEnd('\') + '\'
+;   Get-CimInstance Win32_Process | Where-Object { ($_.Name -ieq 'zettel-server.exe' -or $_.Name -ieq 'zettel-host.exe') -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+!define ZETTEL_KILL_SERVER_SCRIPT "JABkAGkAcgAgAD0AIAAkAGUAbgB2ADoAWgBFAFQAVABFAEwAXwBTAEUAUgBWAEUAUgBfAEQASQBSAC4AVAByAGkAbQBFAG4AZAAoACcAXAAnACkAIAArACAAJwBcACcACgBHAGUAdAAtAEMAaQBtAEkAbgBzAHQAYQBuAGMAZQAgAFcAaQBuADMAMgBfAFAAcgBvAGMAZQBzAHMAIAB8ACAAVwBoAGUAcgBlAC0ATwBiAGoAZQBjAHQAIAB7ACAAKAAkAF8ALgBOAGEAbQBlACAALQBpAGUAcQAgACcAegBlAHQAdABlAGwALQBzAGUAcgB2AGUAcgAuAGUAeABlACcAIAAtAG8AcgAgACQAXwAuAE4AYQBtAGUAIAAtAGkAZQBxACAAJwB6AGUAdAB0AGUAbAAtAGgAbwBzAHQALgBlAHgAZQAnACkAIAAtAGEAbgBkACAAJABfAC4ARQB4AGUAYwB1AHQAYQBiAGwAZQBQAGEAdABoACAALQBhAG4AZAAgACQAXwAuAEUAeABlAGMAdQB0AGEAYgBsAGUAUABhAHQAaAAuAFMAdABhAHIAdABzAFcAaQB0AGgAKAAkAGQAaQByACwAIABbAFMAdAByAGkAbgBnAEMAbwBtAHAAYQByAGkAcwBvAG4AXQA6ADoATwByAGQAaQBuAGEAbABJAGcAbgBvAHIAZQBDAGEAcwBlACkAIAB9ACAAfAAgAEYAbwByAEUAYQBjAGgALQBPAGIAagBlAGMAdAAgAHsAIABTAHQAbwBwAC0AUAByAG8AYwBlAHMAcwAgAC0ASQBkACAAJABfAC4AUAByAG8AYwBlAHMAcwBJAGQAIAAtAEYAbwByAGMAZQAgAC0ARQByAHIAbwByAEEAYwB0AGkAbwBuACAAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQAgAH0A"
 !macro ZETTEL_KILL_SERVER
-  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-server.exe' ${ZETTEL_QUICK_TIMEOUT_MS}
-  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-host.exe' ${ZETTEL_QUICK_TIMEOUT_MS}
+  ${If} ${FileExists} "$INSTDIR\server"
+    System::Call 'Kernel32::SetEnvironmentVariable(t "ZETTEL_SERVER_DIR", t "$INSTDIR\server")'
+    !insertmacro ZETTEL_RUN_HIDDEN '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand ${ZETTEL_KILL_SERVER_SCRIPT}' ${ZETTEL_QUICK_TIMEOUT_MS}
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL

@@ -525,11 +525,18 @@ jobs:
           function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
           $before = @(Get-Process -Name 'zettel-server')
           Check ($before.Count -eq 1) "one server runs before the update (pid $($before.Id))"
+          # A zettel-server.exe of another folder (the archive, started by hand): the hooks end only what runs from server\ of the app.
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\decoy-server" -Force | Out-Null
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\decoy-server\zettel-server.exe"
+          $decoy = Start-Process -FilePath "$env:RUNNER_TEMP\decoy-server\zettel-server.exe" -ArgumentList '-n', '3000', '127.0.0.1' -WindowStyle Hidden -PassThru
+          $before = @($before | Where-Object { $_.Id -ne $decoy.Id })
           $endedBefore = @([IO.File]::ReadAllLines($log) | Where-Object { $_ -like '*Wird beendet.*' }).Count
           $oldHash = (Get-FileHash -LiteralPath $env:SERVER_EXE).Hash
           $installer = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\update.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
           $done = Get-Date
           Check ($installer.ExitCode -eq 0) "the installer with the hooks ends well (exit code $($installer.ExitCode))"
+          Check (-not $decoy.HasExited) 'a zettel-server.exe of another folder is still running'
+          $decoy | Stop-Process -Force -ErrorAction SilentlyContinue
           Check ((Get-FileHash -LiteralPath $env:SERVER_EXE).Hash -ne $oldHash) 'zettel-server.exe was replaced'
           Check ((Get-FileHash -LiteralPath $env:SERVER_EXE).Hash -eq (Get-FileHash -LiteralPath "$env:NEXT_APP_DIR\server\zettel-server.exe").Hash) 'it is the file of the next version'
           foreach ($file in 'sidecar\zettel-sidecar.exe', 'jre\bin\java.exe', 'kosit-validator\validator.jar', 'server\zettel-host.exe', 'zettel.exe') {
