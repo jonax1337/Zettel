@@ -7,6 +7,7 @@ import { error, HttpError } from "./reply";
 export const SETUP_FILE = "setup.json";
 const FILE_VERSION = 1;
 export const SERVER_NAME_MAX_LENGTH = 64;
+const FALLBACK_NAME = "Zettel Server";
 
 /** A server is open for setup from the start that creates its database until "Fertig" or the first paired desktop app. */
 export type SetupState = "open" | "done";
@@ -28,18 +29,19 @@ export class SetupStore {
     private data: SetupData,
   ) {}
 
-  /** The setup of an existing data directory; without the file it is done, named after this machine, without an address. */
+  /**
+   * The setup of an existing data directory; without the file it is done, named after this machine, without an
+   * address. A file that is not what `save` writes is refused, not guessed at: the start fails and says so.
+   */
   static open(path: string): SetupStore {
-    if (!existsSync(path)) return new SetupStore(path, { name: hostname(), address: null, state: "done" });
-    const file = JSON.parse(readFileSync(path, "utf8")) as { version: number } & SetupData;
-    if (file.version !== FILE_VERSION) throw new Error(`${path}: unbekannte Version ${file.version}`);
-    return new SetupStore(path, { name: file.name, address: file.address, state: file.state });
+    if (!existsSync(path)) return new SetupStore(path, { name: machineName(), address: null, state: "done" });
+    return new SetupStore(path, readSetupFile(path));
   }
 
   /** A new data directory: open, named after this machine, without an address. */
   static create(path: string): SetupStore {
-    const store = new SetupStore(path, { name: hostname(), address: null, state: "open" });
-    store.save();
+    const store = new SetupStore(path, { name: machineName(), address: null, state: "open" });
+    store.save(store.data);
     return store;
   }
 
@@ -55,16 +57,19 @@ export class SetupStore {
     return this.data.state;
   }
 
+  /** Memory changes only once the file is written, so that a failed write leaves both as they were. */
   update(change: SetupChange): void {
-    this.data = { ...this.data, ...change };
-    this.save();
+    const next = { ...this.data, ...change };
+    this.save(next);
+    this.data = next;
   }
 
   /** Ends the setup for good; false when it was done already. */
   finish(): boolean {
     if (this.data.state === "done") return false;
-    this.data = { ...this.data, state: "done" };
-    this.save();
+    const next: SetupData = { ...this.data, state: "done" };
+    this.save(next);
+    this.data = next;
     return true;
   }
 
@@ -74,11 +79,41 @@ export class SetupStore {
     return { import: open, address: open };
   }
 
-  private save(): void {
+  private save(data: SetupData): void {
     const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ version: FILE_VERSION, ...this.data }, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(temporary, `${JSON.stringify({ version: FILE_VERSION, ...data }, null, 2)}\n`, { mode: 0o600 });
     renameSync(temporary, this.path);
   }
+}
+
+/** The name of this machine as a server name: cleaned like one a user gives, with a fallback for a machine without one. */
+const machineName = () => cleanText(hostname(), SERVER_NAME_MAX_LENGTH) ?? FALLBACK_NAME;
+
+/** The fields of `setup.json` as `save` writes them, or an error that names the file and what to do about it. */
+function readSetupFile(path: string): SetupData {
+  const broken = (problem: string) =>
+    new Error(`${path} ist beschädigt (${problem}). Datei löschen, dann gilt der Server als eingerichtet.`);
+  let file: Partial<SetupData> & { version?: unknown };
+  try {
+    file = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    throw broken("keine gültige JSON-Datei");
+  }
+  if (file === null || typeof file !== "object" || Array.isArray(file)) throw broken("kein JSON-Objekt");
+  if (file.version !== FILE_VERSION) throw new Error(`${path}: unbekannte Version ${file.version}`);
+  const name = cleanText(file.name, SERVER_NAME_MAX_LENGTH);
+  if (name === null) throw broken("name fehlt");
+  if (file.state !== "open" && file.state !== "done") throw broken("state ist weder open noch done");
+  if (file.address !== null && typeof file.address !== "string") throw broken("address fehlt");
+  let address: string | null = null;
+  if (file.address !== null) {
+    try {
+      address = httpsOrigin(file.address, "Adresse");
+    } catch (e) {
+      throw broken((e as Error).message);
+    }
+  }
+  return { name, address, state: file.state };
 }
 
 /** What the admin API shows of the setup. */
