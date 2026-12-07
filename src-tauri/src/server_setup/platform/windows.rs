@@ -467,8 +467,12 @@ mod tests {
     struct TestKey(String);
 
     impl TestKey {
-        fn new() -> Self {
-            Self(format!(r"Software\Zettel-Test-{}", std::process::id()))
+        /// One key for each test: the tests run side by side in one process, and the end of one deletes its key.
+        fn new(test: &str) -> Self {
+            Self(format!(
+                r"Software\Zettel-Test-{}-{test}",
+                std::process::id()
+            ))
         }
 
         fn add(&self, below: &str, value: Option<&str>) {
@@ -491,7 +495,7 @@ mod tests {
 
     #[test]
     fn the_mount_points_of_the_providers_are_read_and_those_without_one_are_left_out() {
-        let key = TestKey::new();
+        let key = TestKey::new("providers");
         key.add(r"OneDrive\Personal", Some(r"C:\Users\Jonas\OneDrive"));
         key.add(
             r"OneDrive\Business1",
@@ -517,7 +521,7 @@ mod tests {
 
     #[test]
     fn no_key_is_no_mount_point_and_this_pcs_own_key_reads_without_an_error() {
-        let key = TestKey::new();
+        let key = TestKey::new("no-key");
 
         assert_eq!(
             mount_points_below(HKEY_CURRENT_USER, &format!(r"{}\OneDrive", key.0)),
