@@ -660,7 +660,7 @@ pub fn downloaded_preview_path(ctx: &Context, name: &str) -> Result<PathBuf, Str
 /// Where the host writes what an export (the year archive, the audit export) packs for a connected
 /// app to download, below the cache directory: the one folder of the cache a device may name as the
 /// target of `write_year_archive` (`archives` of the server's data directory).
-const EXPORT_DIR: &str = "archives";
+pub const EXPORT_DIR: &str = "archives";
 
 /// The file an export is written to, `<cache>/archives/<unique folder>/<filename>`. Each export gets a
 /// folder of its own, so two apps exporting at once do not take each other's file. The server deletes

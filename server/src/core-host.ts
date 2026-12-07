@@ -10,7 +10,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { host as desktopHost } from "$lib/host";
 import { HOST_PATH_ORIGINS } from "$lib/host-path-origins";
 import type { HostProcess } from "./zettel-host";
@@ -39,9 +39,15 @@ export const VALIDATOR_WORK_FOLDER = "zettel-validator";
 /** Path arguments that may be left out: one outside the data set is dropped, not refused. */
 export const HOST_OPTIONAL_PATH_ARGS: ReadonlySet<string> = new Set(["previous"]);
 /** The server's backups folder, below the documents: devices may add to it, never change it (`keptOutOfBackups`). */
-const BACKUPS_DIR = "Backups";
-/** The path argument of a command that a device may point into the backups folder: the backup a restore reads, a new backup. */
-const DEVICE_BACKUP_ARGS: Readonly<Record<string, string>> = { stage_restore: "sourceZip", bundle_backup: "targetZip" };
+export const BACKUPS_DIR = "Backups";
+/**
+ * The path argument of a command that a device may point into the backups folder, and what for: the
+ * backup a restore reads, a new backup under a name no file has yet.
+ */
+export const DEVICE_BACKUP_ARGS: Readonly<Record<string, { arg: string; use: "read" | "new" }>> = {
+  stage_restore: { arg: "sourceZip", use: "read" },
+  bundle_backup: { arg: "targetZip", use: "new" },
+};
 /** Arguments that name a file inside a folder `zettel-host` picks: a bare name. */
 export const HOST_NAME_ARGS: ReadonlySet<string> = new Set(["filename"]);
 /** Arguments without a path or file name. */
@@ -57,11 +63,11 @@ export const HOST_WRITING_DOCUMENT_COMMANDS: ReadonlySet<string> = new Set(["gen
  */
 export const HOST_READING_DOCUMENT_COMMANDS: ReadonlySet<string> = new Set(["generate_pdf_preview", "render_document_html"]);
 /** The fields of a document that name a file; any other field whose name ends in a path-like word is refused. */
-const DOCUMENT_OUTPUT_PATH = "outputPath";
-const DOCUMENT_LOGO_PATH = "company.logoPath";
-const PATH_LIKE_ENDINGS = ["path", "pathname", "file", "filename", "dir", "directory", "folder", "uri", "url", "href", "src"];
+export const DOCUMENT_OUTPUT_PATH = "outputPath";
+export const DOCUMENT_LOGO_PATH = "company.logoPath";
+export const PATH_LIKE_ENDINGS = ["path", "pathname", "file", "filename", "dir", "directory", "folder", "uri", "url", "href", "src"];
 /** Words that end like a path word and are none: a field named after them is no path. */
-const NOT_PATH_LIKE_ENDINGS = ["profile"];
+export const NOT_PATH_LIKE_ENDINGS = ["profile"];
 
 /**
  * Whether a field name ends in a word that says path, file, folder or address, in any spelling a
@@ -83,14 +89,22 @@ export type HostFolders = {
   /** What a connected desktop app uploaded; below `cache`. */
   desktopUploads: string;
 };
-/** A folder paths may lie in, without the folders of it listed in `except`. */
+/**
+ * The folder below the documents that holds the desktop app's other tenants when the documents are its default
+ * ones (`TENANT_DOCUMENTS_SUBDIR` in `core/src/tenants.rs`): no path may lie in it.
+ */
+export const TENANTS_DIR = "Mandanten";
+/** A folder paths may lie in, without the folders of it listed in `except` (nor those themselves). */
 type Root = { given: string; real: string; except?: Root[] };
 
 let connected: { process: HostProcess; own: Root[]; remote: Root[]; archives: Root[]; desktopUploads: Root; backups: string } | null = null;
-const remoteCall = new AsyncLocalStorage<true>();
+const serverCall = new AsyncLocalStorage<true>();
 
-/** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
-export const asRemoteCall = <T>(call: () => T): T => remoteCall.run(true, call);
+/**
+ * Runs `call` as the server's own: its host paths may also name the phones' uploads and change the
+ * backups. Every call not marked so, a device's core call and a phone's request among them, goes as a device's.
+ */
+export const asServerCall = <T>(call: () => T): T => serverCall.run(true, call);
 
 /**
  * The real path of an absolute, normalized `path`; for a file still to be written, through its
@@ -121,7 +135,8 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     connected = null;
     return;
   }
-  const [documents, uploads] = [folders.documents, folders.uploads].map((folder) => root(folder));
+  const documents = root(folders.documents, [join(folders.documents, TENANTS_DIR)]);
+  const uploads = root(folders.uploads);
   const cache = root(folders.cache, [join(folders.cache, VALIDATOR_WORK_FOLDER)]);
   connected = {
     process: next,
@@ -139,7 +154,7 @@ const below = (parent: string, path: string) => {
 };
 
 /** A `.` or `..` segment: the text could name one folder and the file system, after a link, another. */
-const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
+export const DOT_SEGMENT = /(^|[\\/])\.{1,2}([\\/]|$)/;
 /** Device names of Win32, also with an extension (`nul.pdf`). */
 export const WIN32_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
 
@@ -164,7 +179,7 @@ function realPathInside(path: string, roots: Root[]): string | null {
   if (!roots.some((r) => below(r.given, resolved) || below(r.real, resolved))) return null;
   try {
     const real = realPath(resolved);
-    return roots.some((r) => below(r.real, real) && !r.except?.some((folder) => below(folder.real, real))) ? real : null;
+    return roots.some((r) => below(r.real, real) && !r.except?.some((folder) => isAtOrBelowOne(folder.real, real))) ? real : null;
   } catch {
     return null;
   }
@@ -179,9 +194,12 @@ const isInside = (path: string, roots: Root[]): boolean => realPathInside(path, 
  */
 function isStoredPath(path: string): boolean {
   if (path === "" || DOT_SEGMENT.test(path)) return false;
-  if (process.platform !== "win32") return true;
-  return isAbsolute(path) ? !isWin32Ambiguous(path) : !path.includes(":") && !hasWin32Segment(path);
+  return process.platform !== "win32" || isPlainStoredWin32(path);
 }
+
+/** A stored path that Win32 opens as it reads: an absolute one with drive letter and plain names, a relative one without drive, stream or such a name. */
+export const isPlainStoredWin32 = (path: string): boolean =>
+  win32.isAbsolute(path) ? !isWin32Ambiguous(path) : !path.includes(":") && !hasWin32Segment(path);
 
 /** Whether nothing lies at `path` yet; anything but "not found" (no access, an I/O error) counts as taken. */
 function isFree(path: string): boolean {
@@ -193,7 +211,12 @@ function isFree(path: string): boolean {
   }
 }
 
-const isBareName = (name: string) => name !== "." && name !== ".." && /^[^\\/:]+$/.test(name);
+/**
+ * A name for a file in a folder `zettel-host` picks (`is_bare_name` in `path_rules.rs`): no folder, drive or data
+ * stream, no NUL, nothing Win32 trims (a dot or space at the end, so neither `.` nor `..`) and no device name,
+ * on every system alike.
+ */
+export const isBareName = (name: string) => name !== "" && !/[\\/:\0]/.test(name) && !/[. ]$/.test(name) && !WIN32_DEVICE.test(name);
 
 /** The message for an argument a caller may not pass; null when it is fine. */
 export function refusedArgument(name: string, value: unknown, roots: Root[]): string | null {
@@ -269,7 +292,16 @@ export function checkedDocument(command: string, document: unknown, roots: Root[
   return rest;
 }
 
-const isAtOrBelowOne = (parent: string, path: string) => relative(parent, path) === "" || below(parent, path);
+/**
+ * Whether a zone (`isAtOrBelow`, `except`) covers names without regard to case beyond Windows, where `relative`
+ * already ignores it: on macOS, whose APFS ignores it by default, so that a zone misses no other spelling
+ * (`ZONES_FOLD_CASE` in `path_rules.rs`). Roots do not fold: on a case-sensitive volume that would admit a sibling.
+ */
+const ZONES_FOLD_CASE = process.platform === "darwin";
+const isAtOrBelowOne = (parent: string, path: string) => {
+  const [zone, inside] = ZONES_FOLD_CASE ? [parent.toLowerCase(), path.toLowerCase()] : [parent, path];
+  return relative(zone, inside) === "" || below(zone, inside);
+};
 
 /**
  * Whether `path` is one of `roots` or lies below one, decided on the resolved text and on the real
@@ -339,7 +371,7 @@ export function checkedArguments(
  */
 export function keptOutOfBackups(command: string, args: Record<string, unknown>, backups: Root[]): Record<string, unknown> {
   const inBackups = (value: unknown): value is string => typeof value === "string" && isAtOrBelow(value, backups);
-  const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command] === name && (name === "sourceZip" || isFree(path));
+  const allowed = (name: string, path: string) => DEVICE_BACKUP_ARGS[command]?.arg === name && (DEVICE_BACKUP_ARGS[command].use === "read" || isFree(path));
   const refusal = (path: string) => `Im Backup-Ordner des Servers darf ein Gerät nur neue Backups anlegen: ${path}`;
   const kept = { ...args };
   for (const [name, value] of Object.entries(args)) {
@@ -361,23 +393,57 @@ export function keptOutOfBackups(command: string, args: Record<string, unknown>,
   return kept;
 }
 
+/** The folders `layoutProblem` keeps apart: what devices may name, and what is the server's alone. */
+export type Layout = { documents: string; cache: string; state: string; database: string };
+
+/**
+ * Why the documents or the cache overlap the server's state or hold its database (`check_layout` in
+ * `path_rules.rs`, which refuses such a layout as well); null when they lie apart. The roots admit by real
+ * path, so with both apart no path inside them reaches the device tokens or the database.
+ */
+export function layoutProblem({ documents, cache, state, database }: Layout): string | null {
+  for (const folder of [documents, cache, state]) {
+    try {
+      realPath(resolve(folder));
+    } catch {
+      return unresolvedFolder(resolve(folder));
+    }
+  }
+  for (const open of [documents, cache]) {
+    const overlap = [
+      [state, open],
+      [open, state],
+      [database, open],
+    ].find(([inner, outer]) => isAtOrBelow(inner, [root(outer)]));
+    if (overlap) {
+      const [inner, outer] = overlap.map((path) => resolve(path));
+      return `Die Ordner des Servers überschneiden sich: ${inner} liegt in ${outer}. Dokumente und Cache müssen getrennt vom Ordner state und von der Datenbank des Servers liegen.`;
+    }
+  }
+  return null;
+}
+
+/** The message for a folder of the server that does not resolve (`unresolved_folder` in `path_rules.rs`). */
+const unresolvedFolder = (folder: string) => `Der Ordner ${folder} lässt sich nicht auflösen (ein Link ins Leere?).`;
+
 /** The roots of a test, as `useHostProcess` builds them. */
 export const rootsOf = (...paths: string[]): Root[] => paths.map((path) => root(path));
 
 export const host: typeof desktopHost = {
   call(command, ...args) {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
-    const remote = remoteCall.getStore() === true;
+    const own = serverCall.getStore() === true;
     try {
       const checked = checkedArguments(
         command,
         (args[0] ?? {}) as Record<string, unknown>,
-        remote ? connected.remote : connected.own,
+        own ? connected.own : connected.remote,
         connected.desktopUploads,
         connected.archives,
       );
       // Resolved per call: the folder may appear (or be replaced) after the server started.
-      return connected.process.call(command, remote ? keptOutOfBackups(command, checked, rootsOf(connected.backups)) : checked) as never;
+      const payload = own ? checked : keptOutOfBackups(command, checked, rootsOf(connected.backups));
+      return connected.process.call(command, payload, own ? "server" : "device") as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

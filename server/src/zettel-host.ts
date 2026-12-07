@@ -70,6 +70,12 @@ export async function createCertificate(launcher: HostLauncher, dir: string): Pr
   await runOnce(launcher, ["tls-cert", dir], "Zertifikat lässt sich nicht erzeugen");
 }
 
+/**
+ * Who a request of `zettel-host serve` comes from: a connected device's call (the default) or the server's
+ * own. `zettel-host` checks every path against the folders that caller may name (`path_rules.rs`).
+ */
+export type HostCaller = "device" | "server";
+
 /** A running `zettel-host serve`: one JSON line per request on stdin, one per response on stdout. */
 export class HostProcess {
   private readonly pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -98,12 +104,12 @@ export class HostProcess {
     return new HostProcess(child);
   }
 
-  call(command: string, payload: object = {}): Promise<unknown> {
+  call(command: string, payload: object = {}, caller: HostCaller = "device"): Promise<unknown> {
     if (this.exitError) return Promise.reject(this.exitError);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.child.stdin.write(`${JSON.stringify({ id, command, payload })}\n`);
+      this.child.stdin.write(`${JSON.stringify({ id, command, payload, caller })}\n`);
     });
   }
 
