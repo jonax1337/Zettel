@@ -15,7 +15,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use futures_core::future::BoxFuture;
-use rusqlite::OpenFlags;
+use rusqlite::{OpenFlags, OptionalExtension};
 use sqlx::error::BoxDynError;
 use sqlx::migrate::{MigrateDatabase, Migration, MigrationSource, MigrationType, Migrator};
 use sqlx::sqlite::SqlitePool;
@@ -154,21 +154,18 @@ struct Registry;
 
 impl MigrationSource<'static> for Registry {
     fn resolve(self) -> BoxFuture<'static, Result<Vec<Migration>, BoxDynError>> {
-        Box::pin(async move {
-            Ok(build_migrations()
-                .into_iter()
-                .map(|m| {
-                    Migration::new(
-                        m.version,
-                        Cow::Borrowed(m.description),
-                        MigrationType::ReversibleUp,
-                        Cow::Borrowed(m.sql),
-                        false,
-                    )
-                })
-                .collect())
-        })
+        Box::pin(async move { Ok(build_migrations().into_iter().map(sqlx_migration).collect()) })
     }
+}
+
+fn sqlx_migration(m: MigrationDef) -> Migration {
+    Migration::new(
+        m.version,
+        Cow::Borrowed(m.description),
+        MigrationType::ReversibleUp,
+        Cow::Borrowed(m.sql),
+        false,
+    )
 }
 
 /// Brings the database at `db` to the current schema and returns the versions
@@ -206,8 +203,9 @@ pub fn migrate(db: &Path) -> Result<Vec<i64>, String> {
 /// The first bytes of every SQLite database file.
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 
-/// Whether the file at `db` is a database of Zettel's: an SQLite file by its header that a migration
-/// already ran on (its bookkeeping table or a `user_version` above 0), read without writing to it.
+/// Whether the file at `db` is a database of Zettel's: an SQLite file by its header whose bookkeeping
+/// records Zettel's first migration (version 1 with its checksum), read without writing to it. Every
+/// sqlx program keeps `_sqlx_migrations` and many set `user_version`, so neither alone says Zettel.
 /// [`migrate`] writes every migration into any SQLite file it is given, so a file the desktop app is
 /// to migrate at every start is checked with this first.
 pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
@@ -220,13 +218,33 @@ pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
     }
     let conn = rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())?;
-    conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')
-             OR (SELECT user_version FROM pragma_user_version) > 0",
-        [],
-        |row| row.get(0),
-    )
-    .map_err(|e| e.to_string())
+    let bookkeeping: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !bookkeeping {
+        return Ok(false);
+    }
+    let first: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT checksum FROM _sqlx_migrations WHERE version = 1 AND success = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(first.as_deref() == Some(first_migration_checksum().as_ref()))
+}
+
+fn first_migration_checksum() -> Cow<'static, [u8]> {
+    let first = build_migrations()
+        .into_iter()
+        .next()
+        .expect("the registry starts with migration 1");
+    sqlx_migration(first).checksum
 }
 
 /// Versions recorded as applied; none before the first migration created the table.
@@ -280,6 +298,44 @@ mod tests {
         assert_eq!(is_zettel_database(&receipt), Ok(false));
         assert_eq!(is_zettel_database(&empty), Ok(false));
         assert!(is_zettel_database(&dir.path().join("fehlt.db")).is_err());
+    }
+
+    #[test]
+    fn another_programs_database_with_a_schema_version_or_sqlx_bookkeeping_is_none() {
+        let dir = TempDir::new("zettel-database-other-program");
+        let versioned = dir.path().join("versioniert.sqlite");
+        rusqlite::Connection::open(&versioned)
+            .unwrap()
+            .execute_batch("CREATE TABLE notes (text TEXT); PRAGMA user_version = 3;")
+            .unwrap();
+        // What another sqlx program leaves: the same bookkeeping, its own first migration.
+        let other_sqlx = dir.path().join("sqlx.sqlite");
+        let first = &build_migrations()[0];
+        rusqlite::Connection::open(&other_sqlx)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL,
+                     installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL,
+                     checksum BLOB NOT NULL, execution_time BIGINT NOT NULL);
+                 INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+                     VALUES (1, 'initial_schema', 1, x'00ff', 0);
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        // Control: the same bookkeeping with Zettel's checksum.
+        let zettels = dir.path().join("zettel.sqlite");
+        std::fs::copy(&other_sqlx, &zettels).unwrap();
+        rusqlite::Connection::open(&zettels)
+            .unwrap()
+            .execute(
+                "UPDATE _sqlx_migrations SET checksum = ?1 WHERE version = ?2",
+                (first_migration_checksum().as_ref(), first.version),
+            )
+            .unwrap();
+
+        assert_eq!(is_zettel_database(&versioned), Ok(false));
+        assert_eq!(is_zettel_database(&other_sqlx), Ok(false));
+        assert_eq!(is_zettel_database(&zettels), Ok(true));
     }
 
     #[test]
