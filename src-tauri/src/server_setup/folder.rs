@@ -459,17 +459,35 @@ mod tests {
         assert!(check(&dir.path().join("Server")).is_ok());
     }
 
+    /// `base` and folders of `filler` below it, as many as it takes for the path to be exactly `target`
+    /// UTF-16 units long (a name of 40 characters at most: a name too long for the disk fails differently).
+    fn path_of_units(base: &str, filler: &str, target: usize) -> String {
+        let units = |text: &str| text.encode_utf16().count();
+        let sep = std::path::MAIN_SEPARATOR;
+        let mut path = base.to_owned();
+        loop {
+            let left = target - units(&path);
+            let name = left.saturating_sub(1);
+            let chars = (name / units(filler)).min(40);
+            if chars == 0 {
+                path.push_str(&"a".repeat(left));
+                return path;
+            }
+            path.push(sep);
+            path.push_str(&filler.repeat(chars));
+        }
+    }
+
     #[test]
     fn a_path_is_at_most_200_utf_16_units_long() {
         let dir = TempDir::new("folder-long");
         let base = dir.path().to_string_lossy().into_owned();
-        let sep = std::path::MAIN_SEPARATOR;
-        let room = MAX_DATA_PATH_UNITS - base.encode_utf16().count() - 1;
         // A character of the BMP is one unit, one beyond it (an emoji) two.
-        for filler in ["a", "\u{4e2d}", "ü"] {
-            let longest = format!("{base}{sep}{}", filler.repeat(room));
-            let too_long = format!("{longest}{filler}");
+        for filler in ["a", "\u{4e2d}", "ü", "\u{1F600}"] {
+            let longest = path_of_units(&base, filler, MAX_DATA_PATH_UNITS);
+            let too_long = path_of_units(&base, filler, MAX_DATA_PATH_UNITS + 1);
 
+            assert_eq!(longest.encode_utf16().count(), MAX_DATA_PATH_UNITS);
             assert!(
                 check_folder(&longest, &nothing_around(), &fixed).is_ok(),
                 "{filler}"
@@ -480,14 +498,6 @@ mod tests {
                 "{filler}"
             );
         }
-        let emoji = format!("{base}{sep}{}", "\u{1F600}".repeat(room / 2));
-        let one_more = format!("{emoji}\u{1F600}");
-        assert_eq!(emoji.encode_utf16().count(), MAX_DATA_PATH_UNITS - room % 2);
-        assert!(check_folder(&emoji, &nothing_around(), &fixed).is_ok());
-        assert_eq!(
-            check_folder(&one_more, &nothing_around(), &fixed),
-            Err(FolderProblem::TooLong)
-        );
     }
 
     #[test]
