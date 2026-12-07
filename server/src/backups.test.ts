@@ -207,6 +207,7 @@ describe("restore over the admin API", () => {
     const restored = await restore(inCache);
 
     expect([restored.status, restored.body.kept]).toEqual([200, null]);
+    expect(restored.body.warnings).toEqual([expect.stringMatching(/^Das Backup ließ sich nicht in den Backup-Ordner kopieren/)]);
     expect(await customersOverHttp()).toEqual(["Acme GmbH"]);
     expect(readFileSync(taken, "utf8")).toBe("schon da");
     expect(logged.some((line) => line.startsWith("Warnung: Das Backup ließ sich nicht in den Backup-Ordner kopieren") && line.includes(inCache))).toBe(true);

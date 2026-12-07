@@ -90,6 +90,9 @@ export type RestoreReport = {
 export const INTEGRITY_FINDINGS_EXIT_CODE = 2;
 
 const IMPORT_PREFIX = "import";
+/** The note on a backup read where it lies because its copy into the Backup folder failed. */
+const copyFailed = (reason: string, given: string) =>
+  `Das Backup ließ sich nicht in den Backup-Ordner kopieren (${reason}); es wird direkt von ${given} gelesen und nicht als ${IMPORT_PREFIX}-…zip aufbewahrt.`;
 
 const kindOf = (name: string): BackupKind =>
   name.startsWith("auto-")
@@ -253,7 +256,8 @@ export class BackupService {
       this.deps.changes.publish(CHANGE_TOPICS);
       // After the replacement, not inside it: the data set is restored whatever the check finds.
       const integrity = await checkIntegrity(this.deps.database.core);
-      const report: RestoreReport = { ...restored, kept, integrity };
+      const warnings = copyFailure === null ? restored.warnings : [copyFailed(copyFailure, given), ...restored.warnings];
+      const report: RestoreReport = { ...restored, warnings, kept, integrity };
       this.deps.log(`Backup wiederhergestellt: ${file} (vorher gesichert als ${report.safetyBackup}).`);
       for (const line of describeIntegrity(integrity)) this.deps.log(line);
       return report;
@@ -279,7 +283,7 @@ export class BackupService {
       // A file that was there is not this copy's; a partial copy is.
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") rmSync(join(this.folder, name), { force: true });
       const copyFailure = e instanceof Error ? e.message : String(e);
-      this.deps.log(`Warnung: Das Backup ließ sich nicht in den Backup-Ordner kopieren (${copyFailure}); es wird direkt von ${given} gelesen und nicht als ${IMPORT_PREFIX}-…zip aufbewahrt.`);
+      this.deps.log(`Warnung: ${copyFailed(copyFailure, given)}`);
       return { zip: given, kept: null, copyFailure };
     }
     return { zip: join(this.folder, name), kept: name, copyFailure: null };
