@@ -13,8 +13,6 @@ on:
       - 'server/**'
       - 'src-tauri/installer-hooks.nsh'
       - '.github/workflows/windows-setup.yml'
-  push:
-    branches: [feat/windows-server-setup]
   workflow_dispatch:
 
 permissions:
