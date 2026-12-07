@@ -18,6 +18,7 @@ import { INTEGRITY_PROBLEM_TEXT, verifyInvoiceChain, type IntegrityReport } from
 import { maybeRunAutoBackup, type AutoBackupOutcome } from "$lib/utils/auto-backup";
 import { backupTimestamp, writeSafetyBackup } from "$lib/utils/backup";
 import type { ChangeFeed } from "./changes";
+import { asServerCall } from "./core-host";
 import type { ServerDatabase } from "./database";
 import type { Log } from "./log";
 import { error, HttpError } from "./reply";
@@ -186,7 +187,7 @@ export class BackupService {
 
   /** A backup now, as `manual-<time>.zip`: the app's safety backup, unencrypted. */
   async create(): Promise<BackupInfo> {
-    const target = await this.deps.database.core.exclusive(() => writeSafetyBackup("manual", new Date(this.deps.now())));
+    const target = await this.deps.database.core.exclusive(() => asServerCall(() => writeSafetyBackup("manual", new Date(this.deps.now()))));
     return this.info(basename(target));
   }
 
@@ -194,7 +195,7 @@ export class BackupService {
   async autoBackup(): Promise<AutoBackupOutcome> {
     const { database, now } = this.deps;
     try {
-      const outcome = await database.core.exclusive(() => maybeRunAutoBackup({ nowMs: now(), fallbackIntervalDays: DEFAULT_AUTO_BACKUP_DAYS }));
+      const outcome = await database.core.exclusive(() => asServerCall(() => maybeRunAutoBackup({ nowMs: now(), fallbackIntervalDays: DEFAULT_AUTO_BACKUP_DAYS })));
       // It notes the time of the backup in the settings.
       if (outcome.status === "ran") this.deps.changes.publish(["settings"]);
       return outcome;
@@ -280,14 +281,14 @@ export class BackupService {
       const staged = join(state, PENDING_DIR, STAGED_DATABASE);
       const backupSchema = schemaOf(staged);
       const { latest } = await migrateDatabase(launcher, staged);
-      const safetyBackup = await writeSafetyBackup("pre-restore", new Date(now()));
+      const safetyBackup = await asServerCall(() => writeSafetyBackup("pre-restore", new Date(now())));
       writeFileSync(requestFile(state), JSON.stringify({ safetyBackup }));
       database.disconnect();
       const { applied, warnings } = await applyRestore(launcher, root);
       if (!applied) throw new Error("Die vorbereitete Wiederherstellung war nicht mehr da; der Datenbestand ist unverändert.");
       return { restored: file, safetyBackup, schema: { backup: backupSchema, current: latest }, warnings };
     } catch (e) {
-      await this.deps.host.call("discard_pending_restore", {}).catch(() => undefined);
+      await this.deps.host.call("discard_pending_restore", {}, "server").catch(() => undefined);
       if (e instanceof HttpError) throw e;
       throw new HttpError(error(500, "RESTORE_FAILED", `Die Wiederherstellung ist fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`));
     } finally {

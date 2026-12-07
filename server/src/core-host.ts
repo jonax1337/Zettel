@@ -98,10 +98,13 @@ export const TENANTS_DIR = "Mandanten";
 type Root = { given: string; real: string; except?: Root[] };
 
 let connected: { process: HostProcess; own: Root[]; remote: Root[]; archives: Root[]; desktopUploads: Root; backups: string } | null = null;
-const remoteCall = new AsyncLocalStorage<true>();
+const serverCall = new AsyncLocalStorage<true>();
 
-/** Runs `call` as a call from another machine: its host paths may not reach the phones' uploads. */
-export const asRemoteCall = <T>(call: () => T): T => remoteCall.run(true, call);
+/**
+ * Runs `call` as the server's own: its host paths may also name the phones' uploads and change the
+ * backups. Every call not marked so, a device's core call and a phone's request among them, goes as a device's.
+ */
+export const asServerCall = <T>(call: () => T): T => serverCall.run(true, call);
 
 /**
  * The real path of an absolute, normalized `path`; for a file still to be written, through its
@@ -405,18 +408,18 @@ export const rootsOf = (...paths: string[]): Root[] => paths.map((path) => root(
 export const host: typeof desktopHost = {
   call(command, ...args) {
     if (!connected) return Promise.reject(new Error("zettel-host läuft nicht."));
-    const remote = remoteCall.getStore() === true;
+    const own = serverCall.getStore() === true;
     try {
       const checked = checkedArguments(
         command,
         (args[0] ?? {}) as Record<string, unknown>,
-        remote ? connected.remote : connected.own,
+        own ? connected.own : connected.remote,
         connected.desktopUploads,
         connected.archives,
       );
       // Resolved per call: the folder may appear (or be replaced) after the server started.
-      const payload = remote ? keptOutOfBackups(command, checked, rootsOf(connected.backups)) : checked;
-      return connected.process.call(command, payload, remote ? "device" : "server") as never;
+      const payload = own ? checked : keptOutOfBackups(command, checked, rootsOf(connected.backups));
+      return connected.process.call(command, payload, own ? "server" : "device") as never;
     } catch (refusal) {
       return Promise.reject(refusal);
     }

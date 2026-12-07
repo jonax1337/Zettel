@@ -154,7 +154,7 @@ async function applyStagedRestore(options: ServerOptions, { root, state }: DataD
 /** Discards a staged restore the start did not apply; one left behind is refused again at the next start. */
 async function discardStagedRestore(host: HostProcess, log: Log): Promise<void> {
   try {
-    await host.call("discard_pending_restore", {});
+    await host.call("discard_pending_restore", {}, "server");
   } catch (e) {
     log(`Die verworfene Wiederherstellung ließ sich nicht wegräumen: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -344,7 +344,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
     hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
     if (stagedRestore === "discard") await discardStagedRestore(hostProcess, log);
-    const documents = String(await hostProcess.call("get_documents_root", {}));
+    const documents = String(await hostProcess.call("get_documents_root", {}, "server"));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
     log(`Dokumente: ${documents}`);
     const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });

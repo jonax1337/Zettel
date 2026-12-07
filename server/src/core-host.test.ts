@@ -18,7 +18,7 @@ import {
   HOST_STORED_PATH_ARGS,
   HOST_VALUE_ARGS,
   HOST_WRITING_DOCUMENT_COMMANDS,
-  asRemoteCall,
+  asServerCall,
   host,
   isAtOrBelow,
   isPathLikeField,
@@ -397,6 +397,19 @@ describe("host.call on the server", () => {
 
   afterEach(() => useHostProcess(null));
 
+  it("sends a call it is not told is the server's own as a device's, which names no phone upload", async () => {
+    const photo = join(base, "uploads", "id", "foto.jpg");
+
+    await expect(host.call("add_to_inbox", { paths: [photo] })).rejects.toThrow(/nicht im Datenbestand/);
+    await host.call("list_inbox", {});
+    await asServerCall(() => host.call("add_to_inbox", { paths: [photo] }));
+
+    expect(forwarded.mock.calls).toEqual([
+      ["list_inbox", {}, "device"],
+      ["add_to_inbox", { paths: [photo] }, "server"],
+    ]);
+  });
+
   it("keeps the documents of the desktop app's other tenants out of reach, the folder itself included", async () => {
     const other = join(documents, TENANTS_DIR, "abc", "Rechnungen", "RE-1.pdf");
     mkdirSync(join(other, ".."), { recursive: true });
@@ -404,7 +417,7 @@ describe("host.call on the server", () => {
     const refused = [
       host.call("list_pdf_versions", { path: other }),
       host.call("list_pdf_versions", { path: join(documents, TENANTS_DIR) }),
-      asRemoteCall(() => host.call("list_pdf_versions", { path: other })),
+      host.call("list_pdf_versions", { path: other }),
     ];
 
     for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand/);
@@ -420,8 +433,8 @@ describe("host.call on the server", () => {
     await host.call("render_document_html", { payload: documentOf("", join(documents, "logo.png")) });
 
     expect(forwarded.mock.calls).toEqual([
-      ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }, "server"],
-      ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: join(documents, "logo.png") } } }, "server"],
+      ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }, "device"],
+      ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: join(documents, "logo.png") } } }, "device"],
     ]);
   });
 
@@ -455,7 +468,7 @@ describe("host.call on the server", () => {
     expect(forwarded).not.toHaveBeenCalled();
 
     await host.call("validate_einvoice_xml", { xmlPath: inside });
-    expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside }, "server");
+    expect(forwarded).toHaveBeenCalledWith("validate_einvoice_xml", { xmlPath: inside }, "device");
   });
 
   it("keeps the work folder of the validator and everything below it out of reach of a device, but not the rest of the cache", async () => {
@@ -466,7 +479,7 @@ describe("host.call on the server", () => {
     const refused = [
       host.call("validate_einvoice_xml", { xmlPath: join(work, "run-0123456789abcdef", "rechnung.xml") }),
       host.call("validate_einvoice_xml", { xmlPath: join(base, "cache", "Abkürzung", "rechnung.xml") }),
-      asRemoteCall(() => host.call("validate_einvoice_pdf", { pdfPath: join(work, "x.pdf") })),
+      host.call("validate_einvoice_pdf", { pdfPath: join(work, "x.pdf") }),
     ];
 
     for (const call of refused) await expect(call).rejects.toThrow(outside);
@@ -474,7 +487,7 @@ describe("host.call on the server", () => {
 
     const preview = join(base, "cache", "pdf-preview", "Vorschau-Rechnung-1.pdf");
     await host.call("extract_zugferd", { pdfPath: preview });
-    expect(forwarded).toHaveBeenCalledWith("extract_zugferd", { pdfPath: preview }, "server");
+    expect(forwarded).toHaveBeenCalledWith("extract_zugferd", { pdfPath: preview }, "device");
   });
 
   it("names the work folder of the validator as the core does", () => {
@@ -488,7 +501,7 @@ describe("host.call on the server", () => {
 
     await host.call("write_year_archive", archive);
 
-    expect(forwarded.mock.calls).toEqual([["write_year_archive", archive, "server"]]);
+    expect(forwarded.mock.calls).toEqual([["write_year_archive", archive, "device"]]);
   });
 
   describe("a file a desktop app uploaded", () => {
@@ -578,8 +591,8 @@ describe("host.call on the server", () => {
       await host.call("archive_pdf_version", { path, previous: join(base, "anderer-rechner", "RE-1.pdf") });
 
       expect(forwarded.mock.calls).toEqual([
-        ["archive_pdf_version", { path, previous: null }, "server"],
-        ["archive_pdf_version", { path, previous: null }, "server"],
+        ["archive_pdf_version", { path, previous: null }, "device"],
+        ["archive_pdf_version", { path, previous: null }, "device"],
       ]);
     });
 
@@ -591,8 +604,8 @@ describe("host.call on the server", () => {
       await host.call("render_document_html", { payload: documentOf("", uploaded("logo.png")) });
 
       expect(forwarded.mock.calls).toEqual([
-        ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }, "server"],
-        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }, "server"],
+        ["generate_invoice", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null }, outputPath: output } }, "device"],
+        ["render_document_html", { payload: { invoice: { number: "RE-1" }, company: { companyName: "Firma", logoPath: null } } }, "device"],
       ]);
     });
 
@@ -614,8 +627,8 @@ describe("host.call on the server", () => {
     it("takes a new backup and is read by a restore, nothing else", async () => {
       const added = { snapshotPath: join(base, "cache", "kopie.db"), targetZip: join(backups(), "pre-wipe-2026-12-07_12-00-00.zip"), invoiceCount: null, dbSchemaVersion: 1, password: null };
 
-      await asRemoteCall(() => host.call("bundle_backup", added));
-      await asRemoteCall(() => host.call("stage_restore", { sourceZip: existing(), sections: null, password: null }));
+      await host.call("bundle_backup", added);
+      await host.call("stage_restore", { sourceZip: existing(), sections: null, password: null });
 
       // zettel-host applies the device's rules again (path_rules.rs).
       expect(forwarded.mock.calls.map(([command, , caller]) => [command, caller])).toEqual([
@@ -633,13 +646,13 @@ describe("host.call on the server", () => {
         () => host.call("archive_pdf_version", { path: existing(), previous: null }),
       ];
 
-      for (const call of refused) await expect(asRemoteCall(call)).rejects.toThrow(/nur neue Backups anlegen/);
+      for (const call of refused) await expect(call()).rejects.toThrow(/nur neue Backups anlegen/);
       expect(forwarded).not.toHaveBeenCalled();
     });
 
     it("is left out where a device may only point at it: a previous PDF, a logo", async () => {
-      await asRemoteCall(() => host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: existing() }));
-      await asRemoteCall(() => host.call("render_document_html", { payload: documentOf("", existing()) }));
+      await host.call("archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: existing() });
+      await host.call("render_document_html", { payload: documentOf("", existing()) });
 
       expect(forwarded.mock.calls).toEqual([
         ["archive_pdf_version", { path: join(documents, "Rechnungen", "RE-1.pdf"), previous: null }, "device"],
@@ -655,15 +668,15 @@ describe("host.call on the server", () => {
       symlinkSync(backups(), alias, "junction");
       const throughAlias = join(alias, "pre-restore-2026-12-07_12-00-00.zip");
 
-      await expect(asRemoteCall(bundleTo(throughAlias))).rejects.toThrow(/nur neue Backups anlegen/);
-      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: throughAlias, previous: null }))).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(bundleTo(throughAlias)()).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(host.call("archive_pdf_version", { path: throughAlias, previous: null })).rejects.toThrow(/nur neue Backups anlegen/);
       expect(forwarded).not.toHaveBeenCalled();
     });
 
     it("is not reached in another spelling where the file system ignores case", async (context) => {
       if (!existsSync(join(documents, "BACKUPS"))) context.skip();
 
-      await expect(asRemoteCall(bundleTo(join(documents, "backups", "pre-restore-2026-12-07_12-00-00.zip")))).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(bundleTo(join(documents, "backups", "pre-restore-2026-12-07_12-00-00.zip"))()).rejects.toThrow(/nur neue Backups anlegen/);
       expect(forwarded).not.toHaveBeenCalled();
     });
 
@@ -672,19 +685,19 @@ describe("host.call on the server", () => {
       // Win32 drops the trailing dot, so zettel-host opens Backups\… where Node finds nothing.
       const dotted = join(documents, "Backups.", "pre-restore-2026-12-07_12-00-00.zip");
 
-      await expect(asRemoteCall(bundleTo(dotted))).rejects.toThrow();
-      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: dotted, previous: null }))).rejects.toThrow();
+      await expect(bundleTo(dotted)()).rejects.toThrow();
+      await expect(host.call("archive_pdf_version", { path: dotted, previous: null })).rejects.toThrow();
       expect(forwarded).not.toHaveBeenCalled();
     });
 
     it("is itself no target of a device", async () => {
-      await expect(asRemoteCall(bundleTo(backups()))).rejects.toThrow(/nur neue Backups anlegen/);
-      await expect(asRemoteCall(() => host.call("archive_pdf_version", { path: backups(), previous: null }))).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(bundleTo(backups())()).rejects.toThrow(/nur neue Backups anlegen/);
+      await expect(host.call("archive_pdf_version", { path: backups(), previous: null })).rejects.toThrow(/nur neue Backups anlegen/);
       expect(forwarded).not.toHaveBeenCalled();
     });
 
-    it("stays the server's own for its own calls", async () => {
-      await host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip: existing(), invoiceCount: null, dbSchemaVersion: 1, password: null });
+    it("stays the server's own for the calls it marks as its own", async () => {
+      await asServerCall(() => host.call("bundle_backup", { snapshotPath: join(base, "cache", "kopie.db"), targetZip: existing(), invoiceCount: null, dbSchemaVersion: 1, password: null }));
 
       expect(forwarded.mock.calls.map(([, , caller]) => caller)).toEqual(["server"]);
     });
