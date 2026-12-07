@@ -202,13 +202,18 @@ fn is_path_like(name: &str) -> bool {
             .any(|ending| lower.ends_with(ending))
 }
 
+/// The path the sidecar writes: `output` as written, made of the parts that were checked (no `.` or
+/// `..`; `checked_inside` resolves it only to decide). Not the resolved path: a documents folder on a
+/// mapped drive would come back as a share, which paired gates refuse by its text, and the stored
+/// `pdf_path` would change its spelling.
 fn output_allowed(output: &Path, folders: &[PathBuf]) -> Result<PathBuf, String> {
-    checked_inside(output, folders).ok_or_else(|| {
-        format!(
+    if checked_inside(output, folders).is_none() {
+        return Err(format!(
             "Zettel schreibt Belege nur in den Dokumente-Ordner, nicht nach {}.",
             output.display()
-        )
-    })
+        ));
+    }
+    Ok(output.components().collect())
 }
 
 /// Runs a sidecar request on a blocking thread: the sidecar takes seconds.
@@ -402,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sidecar_writes_exactly_the_path_that_was_checked() {
+    fn the_sidecar_writes_the_path_that_was_checked_as_it_was_written() {
         let dir = TempDir::new("sidecar-output-checked");
         let documents = dir.path().join("Zettel");
         fs::create_dir_all(&documents).unwrap();
@@ -423,10 +428,46 @@ mod tests {
 
         assert_eq!(
             checked[OUTPUT_FIELD],
-            json!(zettel_core::files::resolved(&documents)
-                .join("Rechnungen")
-                .join("RE-2026-0001.pdf"))
+            json!(documents.join("Rechnungen").join("RE-2026-0001.pdf"))
         );
+    }
+
+    #[test]
+    fn every_command_that_writes_its_document_checks_the_output_path() {
+        let source = include_str!("sidecar.rs");
+        for (command, output) in [
+            ("generate_invoice", "Output::Written"),
+            ("generate_offer", "Output::Written"),
+            ("generate_reminder", "Output::Written"),
+            ("generate_xrechnung", "Output::Written"),
+            ("generate_pdf_preview", "Output::Ignored"),
+            ("render_document_html", "Output::Ignored"),
+        ] {
+            let body = &source[source.find(&format!("pub async fn {command}(")).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(
+                body.contains(output),
+                "{command} takes its document as {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_field_is_named_as_zettel_host_names_it() {
+        let host = include_str!("../host/src/path_rules.rs");
+        let list = |name: &str| {
+            let start = host
+                .find(&format!("pub const {name}: &[&str] = &["))
+                .unwrap();
+            let list = &host[start..start + host[start..].find("];").unwrap()];
+            list.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(list("PATH_LIKE_ENDINGS"), PATH_LIKE_ENDINGS);
+        assert_eq!(list("NOT_PATH_LIKE_ENDINGS"), NOT_PATH_LIKE_ENDINGS);
     }
 
     #[test]
