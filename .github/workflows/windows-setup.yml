@@ -248,12 +248,18 @@ jobs:
       # change is covered by a unit test that takes the right away from the owner (Unit tests above).
       #
       # The server closes the data directory of an older setup, which took its rights from the folder above, when
-      # it starts: those two of its tests run here, on Windows, where the folder rights exist. The others count the
-      # entries icacls lists, which differ on an elevated runner (a folder made there gets entries of the token's
-      # default rights), so they run on a developer's PC only.
+      # it starts: those five of its tests run here, on Windows, where the folder rights exist (the closing, the
+      # one that is closed already, a data directory that is a link, the silence when it closes as it should, the
+      # warning about files of another owner). The others count the entries icacls lists or need an owner who may
+      # not change the rights, which differ on an elevated runner (a folder made there gets entries of the token's
+      # default rights, and the administrator may change anything), so they run on a developer's PC only. 5 passed:
+      # a filter that matches fewer tests, or none, also exits 0.
       - name: The server closes an old data directory
-        shell: pwsh
-        run: pnpm exec vitest run server/src/data-dir.test.ts -t "an existing data directory|closed already"
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run server/src/data-dir.test.ts -t "an existing data directory|closed already" 2>&1 | tee "$RUNNER_TEMP/data-dir.log"
+          grep -Eq 'Tests +5 passed' "$RUNNER_TEMP/data-dir.log"
 
       # A junction (or symbolic link) inside a data folder refuses the folder, and nothing is changed: the rights
       # of what it leads to stay as they were. The folders are made below C:\ and take the grant of the
@@ -266,6 +272,16 @@ jobs:
           set -euo pipefail
           cargo test --lib --locked -- --ignored below_the_drive_root --nocapture 2>&1 | tee "$RUNNER_TEMP/junction.log"
           grep -q 'test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/junction.log"
+
+      # The default place of the server data (%LOCALAPPDATA%\Zettel Server) is accepted: the folders above it are the
+      # user's own, as Windows sets them up. 1 passed: a filter that matches no test also exits 0.
+      - name: The default data folder passes the check of its parents
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --lib --locked -- --ignored default_place_of_the_server_data --nocapture 2>&1 | tee "$RUNNER_TEMP/parents.log"
+          grep -q 'test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/parents.log"
 
       # The owner check of the files the app reads from the data folder (admin.json, cert.pem): a file given to
       # another account is refused, and so is a data folder with such a file in it. Giving a file to somebody else
