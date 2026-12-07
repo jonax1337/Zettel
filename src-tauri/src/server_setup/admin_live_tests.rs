@@ -357,9 +357,9 @@ fn a_backup_is_restored_by_its_path() {
         .join("Backups")
         .join(name);
 
-    let report = block_on(restore(&live.local, path.to_str().unwrap(), None)).unwrap();
+    let report = block_on(restore(&live.local, &path, None)).unwrap();
     let nowhere = live.local.data_dir().join("none.zip");
-    let missing = block_on(restore(&live.local, nowhere.to_str().unwrap(), None)).err();
+    let missing = block_on(restore(&live.local, &nowhere, None)).err();
 
     assert!(report["safetyBackup"].is_string(), "{report}");
     assert!(report["schema"]["current"].is_number(), "{report}");

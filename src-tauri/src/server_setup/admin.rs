@@ -18,7 +18,7 @@ use zettel_client::tls::fingerprint;
 use super::admin_client::{LocalServer, LOOPBACK, QUICK, RESTORE};
 use super::supported;
 use crate::core_server::{pair_local_app, CoreServer, LocalPairing, PairingChanges};
-use crate::local_reads::allow_read;
+use crate::local_reads::allow_restore;
 use crate::paths::app_data_dir;
 use crate::picked_files::PickedFiles;
 
@@ -80,9 +80,9 @@ pub async fn server_admin_finish_setup(app: AppHandle) -> Result<Value, String> 
 }
 
 /// Restores the server's data set from a backup file of this PC (`password` for an encrypted one); the
-/// answer is the server's report. The server first keeps what it held as a backup of its own. A paired
-/// app takes only a file the user picked or one of Zettel's own folders (`allow_read`), as it does for every
-/// file it hands on.
+/// answer is the server's report. The server first keeps what it held as a backup of its own. The app, paired or
+/// not, takes only a file the user picked or one inside Zettel's own folders, never a share (`allow_restore`),
+/// and sends the server the path it checked.
 #[tauri::command]
 pub async fn server_admin_restore(
     app: AppHandle,
@@ -90,8 +90,8 @@ pub async fn server_admin_restore(
     path: String,
     password: Option<String>,
 ) -> Result<Value, String> {
-    allow_read(&app, &picked, &[&path]).await?;
-    restore(&local_server(&app)?, &path, password).await
+    let file = allow_restore(&app, &picked, &path).await?;
+    restore(&local_server(&app)?, &file, password).await
 }
 
 /// A one-time code for a phone, with the link and the QR code (SVG) the server renders for it.
@@ -145,7 +145,7 @@ pub(super) async fn finish_setup(local: &LocalServer) -> Result<Value, String> {
 
 pub(super) async fn restore(
     local: &LocalServer,
-    path: &str,
+    path: &Path,
     password: Option<String>,
 ) -> Result<Value, String> {
     let file = backup_file(path)?;
@@ -166,15 +166,12 @@ pub(super) async fn phone_code(local: &LocalServer) -> Result<Value, String> {
         .await
 }
 
-/// The path of a backup file as the server takes it. The server also takes the name of a backup in its own
-/// folder; here the file is always one the user picked, so a path.
-fn backup_file(path: &str) -> Result<&str, String> {
-    let path = path.trim();
-    if Path::new(path).is_absolute() {
-        Ok(path)
-    } else {
-        Err(RELATIVE_BACKUP.to_owned())
-    }
+/// The path of a backup file as the server takes it, as it is: `allow_restore` has trimmed and checked it. The
+/// server also takes the name of a backup in its own folder; here the file is always a path.
+fn backup_file(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .filter(|_| path.is_absolute())
+        .ok_or_else(|| RELATIVE_BACKUP.to_owned())
 }
 
 /// The link that pairs this app with the server on this PC: its address is `127.0.0.1` and the port of the
@@ -305,10 +302,11 @@ mod tests {
         let absolute = std::env::temp_dir().join("zettel.zip");
         let absolute = absolute.to_str().unwrap();
 
-        assert_eq!(backup_file(&format!("  {absolute} ")), Ok(absolute));
+        assert_eq!(backup_file(Path::new(absolute)), Ok(absolute));
+        // Not trimmed here: what was checked is what is sent.
         for relative in ["zettel.zip", "Backups/zettel.zip", "", "  "] {
             assert_eq!(
-                backup_file(relative),
+                backup_file(Path::new(relative)),
                 Err(RELATIVE_BACKUP.to_owned()),
                 "{relative}"
             );
