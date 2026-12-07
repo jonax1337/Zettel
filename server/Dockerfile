@@ -31,7 +31,7 @@ COPY sidecar /opt/zettel/sidecar/
 COPY kosit-validator /opt/zettel/kosit-validator/
 COPY jre /opt/zettel/jre/
 # The licence of the project and of what it ships (the EUPL text of the validator's Schematron lies in kosit-validator/).
-COPY LICENSE THIRD_PARTY_LICENSES.md /opt/zettel/
+COPY LICENSE LICENSE.node THIRD_PARTY_LICENSES.md /opt/zettel/
 ENV PATH=/opt/zettel:$PATH
 # The home of the user is the data volume: fontconfig's cache for a missing system cache goes elsewhere.
 ENV XDG_CACHE_HOME=/tmp/cache

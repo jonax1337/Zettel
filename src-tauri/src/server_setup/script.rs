@@ -34,7 +34,9 @@ const READ: &str = include_str!("read.ps1");
 #[cfg(any(windows, test))]
 pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-EncodedCommand"];
 
-pub const NOT_BUNDLED: &str = "Dieser Zettel-Installer enthält den Server nicht.";
+/// Shown when `server/zettel-server.exe` is not beside the app: the MSI and a build made by hand (`pnpm tauri:build`
+/// without the overlay of plan 6.6) do not have it.
+pub const NOT_BUNDLED: &str = "Dieser Zettel enthält den Server nicht. Der Server kommt nur mit dem Installer „…-setup.exe“ mit, nicht mit der MSI-Datei.";
 /// The longest path of the server the setup takes, in UTF-16 units (`MAX_PATH`): the task and the rule
 /// name the program by it, and Windows does not take a longer one there.
 const MAX_EXECUTABLE_PATH_UNITS: usize = 260;
@@ -685,6 +687,22 @@ mod tests {
         assert!(READ.contains("Get-NetFirewallRule -Name $RuleName"));
     }
 
+    /// The server of the installer has its sidecar, JRE and validator in the folder of the app, one above its own folder, and a
+    /// task has no console: both reach it as options of `serve`.
+    #[test]
+    fn the_task_gives_the_server_the_folder_of_the_app_and_a_log_file() {
+        let action = INSTALL
+            .lines()
+            .find(|line| line.contains("New-ScheduledTaskAction"))
+            .unwrap();
+
+        assert!(action.contains(
+            "serve --data {0} --port {1} --resources {2} --log-file {3}' -f (Quote-Argument $Data), $Port, (Quote-Argument $resources), (Quote-Argument $log)"
+        ));
+        assert!(INSTALL.contains("$resources = Split-Path -Parent (Split-Path -Parent $Exe)"));
+        assert!(INSTALL.contains(r"$log = Join-Path (Join-Path $Data 'state') 'server.log'"));
+    }
+
     /// The task is ours by the file name of the server, not by the path it was installed at (an
     /// app that was installed again elsewhere owns what the one before it made); `state.rs` decides the same way.
     #[test]
@@ -906,6 +924,37 @@ mod windows_tests {
         for (name, script) in scripts {
             assert_eq!(parse_errors(&script), "", "{name}");
         }
+    }
+
+    /// The server reads its command line like any Windows program (`CommandLineToArgvW`): a folder at the root of a drive,
+    /// whose path ends in a backslash, must come out as it went in.
+    #[test]
+    fn the_arguments_of_the_task_come_back_as_they_were_given() {
+        let function = INSTALL
+            .lines()
+            .find(|line| line.starts_with("function Quote-Argument"))
+            .unwrap();
+        let probe = format!(
+            r#"{function}
+            Add-Type -Namespace Zettel -Name Native -MemberDefinition '[DllImport("shell32.dll", SetLastError = true)] public static extern IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string line, out int count);'
+            foreach ($path in 'C:\', 'D:\Zettel\', 'C:\Program Files\Zettel', 'C:\Programme (x86)\Zettel Server\') {{
+              $line = 'server.exe --resources ' + (Quote-Argument $path) + ' --log-file x'
+              $count = 0
+              $argv = [Zettel.Native]::CommandLineToArgvW($line, [ref]$count)
+              $parsed = 0..($count - 1) | ForEach-Object {{ [Runtime.InteropServices.Marshal]::PtrToStringUni([Runtime.InteropServices.Marshal]::ReadIntPtr($argv, $_ * [IntPtr]::Size)) }}
+              if (($parsed -join '|') -ne ('server.exe|--resources|' + $path + '|--log-file|x')) {{ 'FAILED: ' + $line + ' => ' + ($parsed -join '|') }}
+            }}"#
+        );
+
+        let output = Command::new(powershell_path().unwrap())
+            .args(POWERSHELL_FLAGS[..2].iter().copied())
+            .arg("-Command")
+            .arg(probe)
+            .output()
+            .unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     }
 
     #[test]

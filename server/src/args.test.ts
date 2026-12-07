@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ADMIN_PORT } from "./admin";
-import { DEFAULT_LISTEN, DEFAULT_PORT, parseCommand, USAGE } from "./args";
+import { DEFAULT_LISTEN, DEFAULT_PORT, logFileOf, parseCommand, USAGE } from "./args";
 
 describe("parseCommand", () => {
   it("serves HTTPS on all interfaces, port 8420 and the admin page on 8421 by default", () => {
@@ -31,6 +31,20 @@ describe("parseCommand", () => {
       desktop: undefined,
       autoBackup: true,
     });
+  });
+
+  it("takes the folder of the bundled resources and a log file", () => {
+    expect(parseCommand(["serve", "--data", "d", "--resources", "/app", "--log-file", "/d/state/server.log"])).toMatchObject({
+      resources: "/app",
+      logFile: "/d/state/server.log",
+    });
+    expect(parseCommand(["serve", "--data", "d"])).toMatchObject({ resources: undefined, logFile: undefined });
+  });
+
+  it("starts the task of a server-setup.json", () => {
+    expect(parseCommand(["start", "--setup-file", "s.json"])).toEqual({ command: "start", setupFile: "s.json" });
+    expect(() => parseCommand(["start"])).toThrow("start braucht --setup-file");
+    expect(() => parseCommand(["start", "--data", "d"])).toThrow("start braucht --setup-file");
   });
 
   it("takes the desktop app's database and documents together, for companion mode", () => {
@@ -84,7 +98,22 @@ describe("parseCommand", () => {
 
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
-    expect(() => parseCommand(["start", "--data", "d"])).toThrow(USAGE);
+    expect(() => parseCommand(["launch", "--data", "d"])).toThrow(USAGE);
     expect(() => parseCommand(["serve", "--data", "d", "--port", "70000"])).toThrow("Ungültiger Port: 70000");
+  });
+});
+
+describe("logFileOf", () => {
+  it("finds the log file of serve, also in a command line that parseCommand rejects", () => {
+    expect(logFileOf(["serve", "--data", "d", "--log-file", "/var/log/z.log"])).toBe("/var/log/z.log");
+    expect(logFileOf(["serve", "--log-file=/var/log/z.log", "--unbekannt", "--port", "x"])).toBe("/var/log/z.log");
+    expect(() => parseCommand(["serve", "--unbekannt", "--log-file", "/var/log/z.log"])).toThrow();
+  });
+
+  it("is none without the file, without its value and for any other command", () => {
+    expect(logFileOf(["serve", "--data", "d"])).toBeUndefined();
+    expect(logFileOf(["serve", "--data", "d", "--log-file"])).toBeUndefined();
+    expect(logFileOf(["stop", "--data", "d", "--log-file", "z.log"])).toBeUndefined();
+    expect(logFileOf([])).toBeUndefined();
   });
 });
