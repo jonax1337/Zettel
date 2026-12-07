@@ -53,14 +53,16 @@ jobs:
         run: cargo build -p zettel-host --release --locked
 
       # The server executable the way server.yml builds it (server/scripts/package.mjs). Sidecar, validator
-      # and JRE are stubs here: the checks need neither, and package.mjs only looks for the files.
+      # and JRE are stubs here: the checks need neither, and package.mjs only looks for the files. The folder
+      # has a space in its name, as "C:\Program Files\Zettel\server" has: the task's Execute, the rule's Program, the
+      # stop command and the checks below must all cope with it.
       - name: Build zettel-server
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/stub/sidecar" "$RUNNER_TEMP/stub/validator" "$RUNNER_TEMP/stub/jre/bin"
           touch "$RUNNER_TEMP/stub/sidecar/zettel-sidecar.exe" "$RUNNER_TEMP/stub/validator/validator.jar" "$RUNNER_TEMP/stub/validator/scenarios.xml" "$RUNNER_TEMP/stub/jre/bin/java.exe"
-          node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host.exe --sidecar "$RUNNER_TEMP/stub/sidecar" --validator "$RUNNER_TEMP/stub/validator" --jre "$RUNNER_TEMP/stub/jre" --out "$RUNNER_TEMP/server" | tee "$RUNNER_TEMP/package.log"
+          node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host.exe --sidecar "$RUNNER_TEMP/stub/sidecar" --validator "$RUNNER_TEMP/stub/validator" --jre "$RUNNER_TEMP/stub/jre" --out "$RUNNER_TEMP/Zettel Test/server" | tee "$RUNNER_TEMP/package.log"
           executable="$(tail -n 1 "$RUNNER_TEMP/package.log" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).executable')"
           echo "SERVER_EXE=$(cygpath -w "$executable")" >> "$GITHUB_ENV"
 

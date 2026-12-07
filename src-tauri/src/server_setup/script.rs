@@ -6,7 +6,7 @@
 //! a port that is a number); each of them is checked where it is made.
 
 use std::num::NonZeroU16;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -35,6 +35,7 @@ const READ: &str = include_str!("read.ps1");
 pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-EncodedCommand"];
 
 pub const NOT_BUNDLED: &str = "Dieser Zettel-Installer enthält den Server nicht.";
+const VERBATIM_PATH: &str = "Der Pfad des Servers beginnt mit \\\\?\\. So nimmt ihn die Aufgabenplanung nicht, und die Firewall-Regel würde an einen Pfad gebunden, den kein Programm so nennt.";
 
 /// What the elevated scripts report by their exit code: the step that failed (the `$Step` lines).
 const STEP_FAILURES: [(u32, &str); 7] = [
@@ -85,7 +86,9 @@ impl Sid {
     }
 }
 
-/// The `zettel-server.exe` the task starts: an existing file of that name at an absolute path.
+/// The `zettel-server.exe` the task starts: an existing file of that name at an absolute path that is
+/// not a verbatim one (`\\?\`): the Task Scheduler and the firewall name a program by its plain path,
+/// and the ownership check compares them with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerExecutable(PathBuf);
 
@@ -96,6 +99,10 @@ impl ServerExecutable {
             .is_some_and(|name| name.eq_ignore_ascii_case(SERVER_EXECUTABLE_NAME));
         if !path.is_absolute() || !named_right || !path.is_file() {
             return Err(NOT_BUNDLED.to_owned());
+        }
+        if matches!(path.components().next(), Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim())
+        {
+            return Err(VERBATIM_PATH.to_owned());
         }
         Ok(Self(path.to_owned()))
     }
@@ -473,6 +480,23 @@ mod tests {
             ServerExecutable::new(dir.path()),
             Err(NOT_BUNDLED.to_owned())
         );
+    }
+
+    /// `resource_dir()` of Tauri is verbatim on Windows; such a path must not get as far as the task and the rule.
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_path_is_no_executable_for_the_task_and_the_rule() {
+        let dir = TempDir::new("script-verbatim");
+        let plain = dir.path().join(SERVER_EXECUTABLE_NAME);
+        fs::write(&plain, b"MZ").unwrap();
+        let verbatim = PathBuf::from(format!(r"\\?\{}", plain.display()));
+        assert!(verbatim.is_file());
+
+        assert_eq!(
+            ServerExecutable::new(&verbatim),
+            Err(VERBATIM_PATH.to_owned())
+        );
+        assert!(ServerExecutable::new(&plain).is_ok());
     }
 
     #[test]

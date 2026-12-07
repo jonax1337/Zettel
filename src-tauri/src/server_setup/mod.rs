@@ -16,7 +16,7 @@ mod state;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
-use zettel_core::paths::{documents_dir, DOCUMENTS_SUBDIR};
+use zettel_core::paths::{documents_dir, simplify, DOCUMENTS_SUBDIR};
 use zettel_core::tenants::{load_config, TenantConfig, SANDBOX_DOCUMENTS_SUBDIR};
 
 use crate::paths::{app_config_dir, app_data_dir};
@@ -42,6 +42,14 @@ fn supported() -> Result<(), String> {
     } else {
         Err(platform::UNSUPPORTED.to_owned())
     }
+}
+
+/// `server/zettel-server.exe` below the resource folder. Tauri names that folder with the verbatim prefix
+/// (`\\?\`) on Windows; the Task Scheduler, the firewall and the ownership check know the plain path.
+fn server_executable_in(resources: PathBuf) -> PathBuf {
+    SERVER_RESOURCE
+        .iter()
+        .fold(simplify(resources), |path, part| path.join(part))
 }
 
 /// The folders of the databases of all tenants (`tenants.json`): the folder of a database is the app's,
@@ -87,9 +95,7 @@ fn place(app: &AppHandle) -> Result<Place, String> {
         .map_err(|e| format!("Der Ressourcenordner der App ist nicht zu ermitteln: {e}"))?;
     Ok(Place {
         app_data_dir: data_dir,
-        server_executable: SERVER_RESOURCE
-            .iter()
-            .fold(resources, |path, part| path.join(part)),
+        server_executable: server_executable_in(resources),
         surroundings: Surroundings {
             app_folders,
             synced_roots: synced_roots(&platform::Real)?,
@@ -197,6 +203,26 @@ mod tests {
             vec![PathBuf::from("/kunden/a"), PathBuf::from("/cloud")]
         };
         assert_eq!(folders, expected);
+    }
+
+    #[test]
+    fn the_server_is_looked_for_below_the_resources_by_the_plain_path() {
+        let plain = |text: &str| PathBuf::from(text).join("server").join("zettel-server.exe");
+
+        assert_eq!(
+            server_executable_in(PathBuf::from(r"C:\Program Files\Zettel")),
+            plain(r"C:\Program Files\Zettel")
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                server_executable_in(PathBuf::from(r"\\?\C:\Program Files\Zettel")),
+                plain(r"C:\Program Files\Zettel")
+            );
+            assert_eq!(
+                server_executable_in(PathBuf::from(r"\\?\UNC\pc\share\Zettel")),
+                plain(r"\\pc\share\Zettel")
+            );
+        }
     }
 
     #[test]
