@@ -31,9 +31,8 @@ pub async fn add_to_inbox(
     picked: State<'_, PickedFiles>,
     paths: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    for path in &paths {
-        allow_read(&app, &picked, path).await?;
-    }
+    let named: Vec<&str> = paths.iter().map(String::as_str).collect();
+    allow_read(&app, &picked, &named).await?;
     inbox::add_to_inbox(&context(&app)?, &paths)
 }
 
@@ -44,7 +43,7 @@ pub async fn inbox_contains(
     picked: State<'_, PickedFiles>,
     path: String,
 ) -> Result<bool, String> {
-    allow_read(&app, &picked, &path).await?;
+    allow_read(&app, &picked, &[&path]).await?;
     inbox::inbox_contains(&context(&app)?, &path)
 }
 

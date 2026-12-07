@@ -114,7 +114,7 @@ pub async fn extract_zugferd(
     picked: State<'_, PickedFiles>,
     pdf_path: String,
 ) -> Result<Value, String> {
-    allow_read(&app, &picked, &pdf_path).await?;
+    allow_read(&app, &picked, &[&pdf_path]).await?;
     on_sidecar(app, move |sidecar| sidecar.extract_zugferd(&pdf_path)).await
 }
 
@@ -124,7 +124,7 @@ pub async fn extract_text_pdf(
     picked: State<'_, PickedFiles>,
     pdf_path: String,
 ) -> Result<Value, String> {
-    allow_read(&app, &picked, &pdf_path).await?;
+    allow_read(&app, &picked, &[&pdf_path]).await?;
     on_sidecar(app, move |sidecar| sidecar.extract_text_pdf(&pdf_path)).await
 }
 
@@ -135,7 +135,7 @@ pub async fn extract_einvoice_xml(
     picked: State<'_, PickedFiles>,
     xml_path: String,
 ) -> Result<Value, String> {
-    allow_read(&app, &picked, &xml_path).await?;
+    allow_read(&app, &picked, &[&xml_path]).await?;
     on_sidecar(app, move |sidecar| sidecar.extract_einvoice_xml(&xml_path)).await
 }
 
@@ -152,7 +152,7 @@ pub async fn parse_bank_statement(
     path: String,
     format: String,
 ) -> Result<Value, String> {
-    allow_read(&app, &picked, &path).await?;
+    allow_read(&app, &picked, &[&path]).await?;
     on_sidecar(app, move |sidecar| {
         sidecar.parse_bank_statement(&path, &format)
     })

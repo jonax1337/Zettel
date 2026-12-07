@@ -48,7 +48,7 @@ pub async fn recognize_document_text(
     path: String,
 ) -> Result<RecognizedText, String> {
     // Also where the system has no text recognition: `recognize` would still tell whether the file exists.
-    allow_read(&app, &picked, &path).await?;
+    allow_read(&app, &picked, &[&path]).await?;
     run_blocking(move || recognize(&path)).await
 }
 

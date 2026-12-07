@@ -40,17 +40,22 @@ pub(crate) fn allow_write(targets: &SaveTargets, path: &str) -> Result<(), Strin
     }
 }
 
-/// Fails with the reason when the app is paired and `path` is neither a pick of the user's nor a
-/// file inside Zettel's folders (the documents, the downloads from the server, the kept ERiC sends).
+/// Fails with the reason when the app is paired and one of `paths` is neither a pick of the user's
+/// nor a file inside Zettel's folders (the documents, the downloads from the server, the kept ERiC
+/// sends). The pairing is looked up once for all of them.
 pub(crate) async fn allow_read(
     app: &AppHandle,
     picked: &PickedFiles,
-    path: &str,
+    paths: &[&str],
 ) -> Result<(), String> {
-    if !paired(app).await {
+    if paths.is_empty() || !paired(app).await {
         return Ok(());
     }
-    readable_when_paired(Path::new(path), picked, &zettel_folders(app)?).map_err(str::to_owned)
+    let folders = zettel_folders(app)?;
+    paths
+        .iter()
+        .try_for_each(|path| readable_when_paired(Path::new(path), picked, &folders))
+        .map_err(str::to_owned)
 }
 
 /// For commands whose core confines their paths to a folder of Zettel's by resolving them: resolving
@@ -95,6 +100,9 @@ fn inside_by_text(path: &Path, folders: &[PathBuf]) -> bool {
 /// reaches no server and its webview shows no server's data; it counts as unpaired, or every file
 /// dropped on it would be refused. A client made before the key store failed still counts.
 pub(crate) async fn paired<R: Runtime>(app: &AppHandle<R>) -> bool {
+    if WAS_PAIRED.load(Ordering::Relaxed) {
+        return true;
+    }
     let now = app.state::<CoreServer>().holds_client().await
         || paired_by(core_server_address(app.clone()).await);
     latched(&WAS_PAIRED, now)

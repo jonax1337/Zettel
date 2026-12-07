@@ -63,7 +63,7 @@ pub async fn import_filing_protocol(
     form: FilingForm,
     year: i32,
 ) -> Result<String, String> {
-    allow_read(&app, &picked, &src_path).await?;
+    allow_read(&app, &picked, &[&src_path]).await?;
     files::import_filing_protocol(&context(&app)?, &src_path, form, year)
 }
 
@@ -76,7 +76,7 @@ pub async fn import_expense_pdf(
     src_path: String,
     vendor_slug: Option<String>,
 ) -> Result<String, String> {
-    allow_read(&app, &picked, &src_path).await?;
+    allow_read(&app, &picked, &[&src_path]).await?;
     files::import_expense_pdf(&context(&app)?, &src_path, vendor_slug.as_deref())
 }
 
@@ -88,7 +88,7 @@ pub async fn import_transaction_document(
     src_path: String,
     year: i32,
 ) -> Result<String, String> {
-    allow_read(&app, &picked, &src_path).await?;
+    allow_read(&app, &picked, &[&src_path]).await?;
     files::import_transaction_document(&context(&app)?, &src_path, year)
 }
 
@@ -103,9 +103,9 @@ pub async fn archive_pdf_version(
     path: String,
     previous: Option<String>,
 ) -> Result<Option<String>, String> {
-    allow_read(&app, &picked, &path).await?;
-    if let Some(previous) = previous.as_deref().filter(|p| !p.is_empty()) {
-        allow_read(&app, &picked, previous).await?;
+    match previous.as_deref().filter(|p| !p.is_empty()) {
+        Some(previous) => allow_read(&app, &picked, &[&path, previous]).await?,
+        None => allow_read(&app, &picked, &[&path]).await?,
     }
     files::archive_pdf_version(&path, previous.as_deref())
 }
@@ -119,8 +119,7 @@ pub async fn restore_pdf_version(
     archived: String,
     path: String,
 ) -> Result<(), String> {
-    allow_read(&app, &picked, &archived).await?;
-    allow_read(&app, &picked, &path).await?;
+    allow_read(&app, &picked, &[&archived, &path]).await?;
     files::restore_pdf_version(&archived, &path)
 }
 
@@ -132,7 +131,7 @@ pub async fn list_pdf_versions(
     picked: State<'_, PickedFiles>,
     path: String,
 ) -> Result<Vec<PdfVersion>, String> {
-    allow_read(&app, &picked, &path).await?;
+    allow_read(&app, &picked, &[&path]).await?;
     files::list_pdf_versions(&path)
 }
 

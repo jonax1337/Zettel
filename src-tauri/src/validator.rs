@@ -22,7 +22,7 @@ pub async fn validate_einvoice_pdf(
     picked: State<'_, PickedFiles>,
     pdf_path: String,
 ) -> Result<ValidationReport, String> {
-    allow_read(&app, &picked, &pdf_path).await?;
+    allow_read(&app, &picked, &[&pdf_path]).await?;
     let ctx = context(&app)?;
     run_blocking(move || validator::validate_einvoice_pdf(&ctx, &resolve_launch(&app)?, &pdf_path))
         .await
@@ -34,7 +34,7 @@ pub async fn validate_einvoice_xml(
     picked: State<'_, PickedFiles>,
     xml_path: String,
 ) -> Result<ValidationReport, String> {
-    allow_read(&app, &picked, &xml_path).await?;
+    allow_read(&app, &picked, &[&xml_path]).await?;
     let ctx = context(&app)?;
     run_blocking(move || validator::validate_einvoice_xml(&ctx, &xml_path)).await
 }
