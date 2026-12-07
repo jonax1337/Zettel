@@ -11,12 +11,14 @@
 use std::fs;
 use std::path::PathBuf;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, PdfVersion};
 pub(crate) use zettel_core::files::{FilingForm, PreviewKind};
 
+use crate::local_reads::allow_read;
 use crate::paths::context;
+use crate::picked_files::PickedFiles;
 
 #[tauri::command]
 pub async fn save_text_file(path: String, content: String) -> Result<String, String> {
@@ -46,10 +48,12 @@ fn write_creating_parent(path: &str, content: &[u8]) -> Result<String, String> {
 #[tauri::command]
 pub async fn import_filing_protocol(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     src_path: String,
     form: FilingForm,
     year: i32,
 ) -> Result<String, String> {
+    allow_read(&app, &picked, &src_path).await?;
     files::import_filing_protocol(&context(&app)?, &src_path, form, year)
 }
 
@@ -58,9 +62,11 @@ pub async fn import_filing_protocol(
 #[tauri::command]
 pub async fn import_expense_pdf(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     src_path: String,
     vendor_slug: Option<String>,
 ) -> Result<String, String> {
+    allow_read(&app, &picked, &src_path).await?;
     files::import_expense_pdf(&context(&app)?, &src_path, vendor_slug.as_deref())
 }
 
@@ -68,9 +74,11 @@ pub async fn import_expense_pdf(
 #[tauri::command]
 pub async fn import_transaction_document(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     src_path: String,
     year: i32,
 ) -> Result<String, String> {
+    allow_read(&app, &picked, &src_path).await?;
     files::import_transaction_document(&context(&app)?, &src_path, year)
 }
 

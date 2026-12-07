@@ -87,6 +87,7 @@ pub(crate) fn reaches_beyond(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
 
     use super::*;
@@ -118,6 +119,60 @@ mod tests {
             readable(&documents.join("..").join("Privat").join("geheim.pdf")),
             Err(NOT_PICKED)
         );
+    }
+
+    /// The host commands whose path argument `src/lib/host-path-origins.ts` marks as `upload`: run
+    /// locally, they read a file the webview names. With them the text recognition of this computer.
+    const GATED: &[&str] = &[
+        "extract_zugferd",
+        "extract_text_pdf",
+        "extract_einvoice_xml",
+        "parse_bank_statement",
+        "inbox_contains",
+        "add_to_inbox",
+        "import_expense_pdf",
+        "import_transaction_document",
+        "import_filing_protocol",
+        "validate_einvoice_xml",
+        "validate_einvoice_pdf",
+        "recognize_document_text",
+    ];
+
+    #[test]
+    fn every_command_that_reads_a_file_the_webview_names_asks_here_first() {
+        let origins = include_str!("../../src/lib/host-path-origins.ts");
+        let table = &origins[origins.find("HOST_PATH_ORIGINS = {").unwrap()..];
+        let uploads: BTreeSet<&str> = table
+            .lines()
+            .filter(|line| line.contains("\"upload\""))
+            .filter_map(|line| line.trim().split(':').next())
+            .collect();
+        let host_commands: BTreeSet<&str> = GATED
+            .iter()
+            .copied()
+            .filter(|command| *command != "recognize_document_text")
+            .collect();
+        assert_eq!(uploads, host_commands);
+
+        let sources = [
+            include_str!("sidecar.rs"),
+            include_str!("inbox.rs"),
+            include_str!("fs_export.rs"),
+            include_str!("validator.rs"),
+            include_str!("ocr.rs"),
+        ]
+        .concat();
+        for command in GATED {
+            let start = sources
+                .find(&format!("pub async fn {command}("))
+                .unwrap_or_else(|| panic!("{command} is no command of these modules"));
+            let body = &sources[start..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(
+                body.contains("allow_read("),
+                "{command} reads without asking"
+            );
+        }
     }
 
     #[cfg(windows)]

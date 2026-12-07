@@ -10,11 +10,13 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 use zettel_core::sidecar::SidecarLaunch;
 
 use crate::fs_export::PreviewKind;
+use crate::local_reads::allow_read;
 use crate::paths::context;
+use crate::picked_files::PickedFiles;
 use crate::process::run_blocking;
 
 fn dev_project_root() -> PathBuf {
@@ -107,18 +109,33 @@ pub async fn generate_xrechnung(app: AppHandle, payload: Value) -> Result<Value,
 }
 
 #[tauri::command]
-pub async fn extract_zugferd(app: AppHandle, pdf_path: String) -> Result<Value, String> {
+pub async fn extract_zugferd(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    pdf_path: String,
+) -> Result<Value, String> {
+    allow_read(&app, &picked, &pdf_path).await?;
     on_sidecar(app, move |sidecar| sidecar.extract_zugferd(&pdf_path)).await
 }
 
 #[tauri::command]
-pub async fn extract_text_pdf(app: AppHandle, pdf_path: String) -> Result<Value, String> {
+pub async fn extract_text_pdf(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    pdf_path: String,
+) -> Result<Value, String> {
+    allow_read(&app, &picked, &pdf_path).await?;
     on_sidecar(app, move |sidecar| sidecar.extract_text_pdf(&pdf_path)).await
 }
 
 /// A standalone e-invoice XML file (CII or UBL) mapped like an embedded one.
 #[tauri::command]
-pub async fn extract_einvoice_xml(app: AppHandle, xml_path: String) -> Result<Value, String> {
+pub async fn extract_einvoice_xml(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    xml_path: String,
+) -> Result<Value, String> {
+    allow_read(&app, &picked, &xml_path).await?;
     on_sidecar(app, move |sidecar| sidecar.extract_einvoice_xml(&xml_path)).await
 }
 
@@ -131,9 +148,11 @@ pub async fn extract_text_fields(app: AppHandle, text: String) -> Result<Value, 
 #[tauri::command]
 pub async fn parse_bank_statement(
     app: AppHandle,
+    picked: State<'_, PickedFiles>,
     path: String,
     format: String,
 ) -> Result<Value, String> {
+    allow_read(&app, &picked, &path).await?;
     on_sidecar(app, move |sidecar| {
         sidecar.parse_bank_statement(&path, &format)
     })

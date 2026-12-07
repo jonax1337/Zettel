@@ -1,10 +1,12 @@
 //! Tauri commands for the `Eingang` folder; the logic lives in `zettel_core::inbox`.
 
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use zettel_core::inbox::{self, InboxFile};
 
+use crate::local_reads::allow_read;
 use crate::paths::context;
+use crate::picked_files::PickedFiles;
 
 /// Opens the folder, created on first use, in the file manager. Opened from
 /// here because a tenant's documents root may lie outside the opener's scope.
@@ -24,13 +26,25 @@ pub async fn list_inbox(app: AppHandle) -> Result<Vec<InboxFile>, String> {
 /// Copies dropped files into the folder; returns the new paths. Files Zettel
 /// cannot read, and files already lying in the folder, are skipped.
 #[tauri::command]
-pub async fn add_to_inbox(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
+pub async fn add_to_inbox(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    for path in &paths {
+        allow_read(&app, &picked, path).await?;
+    }
     inbox::add_to_inbox(&context(&app)?, &paths)
 }
 
 /// Whether `path` is a receipt lying in the folder, e.g. one dragged from there onto Zettel.
 #[tauri::command]
-pub async fn inbox_contains(app: AppHandle, path: String) -> Result<bool, String> {
+pub async fn inbox_contains(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    path: String,
+) -> Result<bool, String> {
+    allow_read(&app, &picked, &path).await?;
     inbox::inbox_contains(&context(&app)?, &path)
 }
 
