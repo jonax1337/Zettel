@@ -79,6 +79,19 @@ describe("fileLog", () => {
     expect(readFileSync(path, "utf8")).toContain("eine Zeile");
   });
 
+  it("keeps appending when the earlier file cannot be replaced", () => {
+    const path = join(dir, "server.log");
+    mkdirSync(`${path}.1`); // a folder where the earlier file would go: renaming onto it fails on every system
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const log = fileLog(path, 100);
+
+    for (const n of [1, 2, 3, 4, 5]) log(`Zeile ${n} ${"x".repeat(30)}`);
+
+    expect(readFileSync(path, "utf8").split("\n").filter(Boolean)).toHaveLength(5);
+    expect(readFileSync(path, "utf8")).toMatch(/Zeile 1 .*\n.*Zeile 5 /s);
+    expect(stdout).not.toHaveBeenCalled();
+  });
+
   it("is limited to a megabyte by default", () => {
     expect(LOG_FILE_MAX_BYTES).toBe(1_048_576);
   });

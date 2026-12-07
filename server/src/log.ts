@@ -61,8 +61,12 @@ export function fileLog(path: string, maxBytes = LOG_FILE_MAX_BYTES): Log {
     folderMade = true;
     try {
       if (size > 0 && size + bytes > maxBytes) {
-        renameSync(path, `${path}.1`);
-        size = 0;
+        try {
+          renameSync(path, `${path}.1`);
+          size = 0;
+        } catch {
+          // The earlier file cannot be replaced (an editor holds it open, say): the log keeps growing, and no line is lost.
+        }
       }
       appendFileSync(path, text);
       size += bytes;
