@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .logo import read_logo
 from .templates import templates_dir
 
 TYPST_TEMPLATE = "document.typ"
@@ -14,16 +15,6 @@ TYPST_TEMPLATE = "document.typ"
 # the invoice XML afterwards requires a PDF/A-3 base.
 PDF_STANDARD = "a-3b"
 LOGO_STEM = "logo"
-SVG_SNIFF_BYTES = 1024
-
-# Typst picks the decoder from the file extension, so the logo is staged under
-# the extension of its actual content; a misnamed file would fail otherwise.
-_IMAGE_SIGNATURES = (
-    (b"\x89PNG\r\n\x1a\n", "png"),
-    (b"\xff\xd8\xff", "jpg"),
-    (b"GIF87a", "gif"),
-    (b"GIF89a", "gif"),
-)
 
 
 class TypstRenderError(RuntimeError):
@@ -67,28 +58,13 @@ def _stage_logo(logo_path: str | None, root: Path) -> str | None:
     """Copy the logo into the compile root, the only place Typst reads files from.
 
     Users pick logos from arbitrary folders (Pictures, OneDrive, network shares),
-    so the path is resolved here rather than handed to the template."""
-    if not logo_path:
+    so the path is resolved here rather than handed to the template. Typst picks the decoder
+    from the file extension, so the logo is staged under the extension of its actual content;
+    a misnamed file would fail otherwise."""
+    logo = read_logo(logo_path)
+    if logo is None:
         return None
-    source = Path(logo_path).expanduser()
-    if not source.is_file():
-        return None
-    data = source.read_bytes()
-    logo_format = image_format(data)
-    if logo_format is None:
-        return None
+    data, logo_format = logo
     staged = root / f"{LOGO_STEM}.{logo_format}"
     staged.write_bytes(data)
     return f"/{staged.name}"
-
-
-def image_format(data: bytes) -> str | None:
-    """The format of an image by its first bytes, or None for anything that is not one."""
-    for signature, image_format in _IMAGE_SIGNATURES:
-        if data.startswith(signature):
-            return image_format
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "webp"
-    if b"<svg" in data[:SVG_SNIFF_BYTES]:
-        return "svg"
-    return None

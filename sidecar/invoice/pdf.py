@@ -12,7 +12,8 @@ from urllib.parse import quote
 
 from .document_view import invoice_view, offer_view, reminder_view
 from .templates import build_env, templates_dir
-from .typst_pdf import image_format, render_typst_pdf
+from .logo import read_logo
+from .typst_pdf import render_typst_pdf
 from .vat import open_balance_cent, signed_paid_cent, vat_groups
 from .zugferd import render_zugferd_xml, resolve_profile
 from .qr import epc_qr_svg_data_uri, invoice_epc_payload
@@ -60,15 +61,10 @@ def _logo_data_uri(logo_path: str | None) -> str | None:
     Only an image goes in: the sheet hands the URI to the webview, so a path to
     any other file must not come back as its content.
     """
-    if not logo_path:
+    logo = read_logo(logo_path)
+    if logo is None:
         return None
-    p = Path(logo_path).expanduser()
-    if not p.is_file():
-        return None
-    data = p.read_bytes()
-    logo_format = image_format(data)
-    if logo_format is None:
-        return None
+    data, logo_format = logo
     encoded = base64.b64encode(data).decode("ascii")
     return f"data:{LOGO_MIME_TYPES[logo_format]};base64,{encoded}"
 

@@ -25,7 +25,9 @@ const LOGO_STEM: &str = "Logo";
 const LOGO_HASH_DIGITS: usize = 16;
 /// What `logo_extension` names a logo.
 const LOGO_EXTENSIONS: [&str; 3] = ["png", "jpg", "svg"];
-const SVG_SNIFF_BYTES: usize = 1024;
+/// How far into a file the root element of an SVG may start (comments, a doctype or an XML
+/// declaration can come first); `invoice/logo.py` in the sidecar takes the same rule.
+const SVG_SNIFF_BYTES: usize = 64 * 1024;
 const VAT_RETURNS_DIR: &str = "UStVA";
 const EUER_RETURNS_DIR: &str = "EUER";
 const ANNUAL_VAT_RETURNS_DIR: &str = "USt";
@@ -427,9 +429,53 @@ fn logo_extension(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"\xff\xd8\xff") {
         return Some("jpg");
     }
-    let head = String::from_utf8_lossy(&data[..data.len().min(SVG_SNIFF_BYTES)]);
-    let markup = head.trim_start_matches('\u{feff}').trim_start();
-    (markup.starts_with('<') && markup.contains("<svg")).then_some("svg")
+    is_svg(data).then_some("svg")
+}
+
+/// Whether the first element of `data`, after an optional BOM, XML declaration, comments and
+/// doctype, is `<svg`, starting within the first [`SVG_SNIFF_BYTES`]. The sidecar's `is_svg`
+/// decides the same; both run the cases of `sidecar/tests/fixtures/svg-sniff.json`.
+fn is_svg(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(SVG_SNIFF_BYTES)];
+    let mut rest = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    loop {
+        let text = rest.iter().position(|b| !b.is_ascii_whitespace());
+        rest = &rest[text.unwrap_or(rest.len())..];
+        let skipped = if rest.starts_with(b"<?") {
+            after(rest, 2, b"?>")
+        } else if rest.starts_with(b"<!--") {
+            after(rest, 4, b"-->")
+        } else if rest.starts_with(b"<!DOCTYPE") {
+            after_doctype(rest)
+        } else {
+            return rest.starts_with(b"<svg")
+                && rest
+                    .get(4)
+                    .is_some_and(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/');
+        };
+        match skipped {
+            Some(next) => rest = next,
+            None => return false,
+        }
+    }
+}
+
+/// What follows the first `end` at or after `start`.
+fn after<'a>(data: &'a [u8], start: usize, end: &[u8]) -> Option<&'a [u8]> {
+    let at = data
+        .get(start..)?
+        .windows(end.len())
+        .position(|window| window == end)?;
+    Some(&data[start + at + end.len()..])
+}
+
+/// What follows the doctype at the start of `data`; one with an internal subset ends after its `]`.
+fn after_doctype(data: &[u8]) -> Option<&[u8]> {
+    let close = data.iter().position(|&b| b == b'>' || b == b'[')?;
+    if data[close] == b'>' {
+        return Some(&data[close + 1..]);
+    }
+    after(after(data, close, b"]")?, 0, b">")
 }
 
 /// `<dir>/<base>.<ext>`, or `<dir>/<base>-<n>.<ext>` for the first free `n >= 2`.
@@ -826,6 +872,34 @@ mod tests {
 
         assert!(Path::new(&logo).is_file());
         assert!(saved.is_file() && other_machine.is_file() && own.is_file());
+    }
+
+    #[test]
+    fn an_svg_is_known_by_its_root_element_as_the_sidecar_knows_it() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../sidecar/tests/fixtures/svg-sniff.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let pad = usize::try_from(case["pad"].as_u64().unwrap()).unwrap();
+            let content = format!(
+                "{}{}{}",
+                case["before"].as_str().unwrap(),
+                "x".repeat(pad),
+                case["after"].as_str().unwrap()
+            );
+            let svg = case["svg"].as_bool().unwrap();
+
+            assert_eq!(is_svg(content.as_bytes()), svg, "{}", case["name"]);
+            assert_eq!(
+                logo_extension(content.as_bytes()) == Some("svg"),
+                svg,
+                "{}",
+                case["name"]
+            );
+        }
     }
 
     #[test]
