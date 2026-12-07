@@ -20,10 +20,12 @@
   import {
     applyRestart,
     askRestart,
+    askUnpair,
     canChooseConnected,
     canPair,
     canRestart,
     cancelRestart,
+    cancelUnpair,
     infoFromWatch,
     openingState,
     unpaired,
@@ -163,7 +165,9 @@
       </div>
       <div class="mt-3 flex gap-2">
         <Button type="button" variant="outline" disabled={busy} onclick={checkServer}>Server prüfen</Button>
-        <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
+        <Button type="button" variant="outline" disabled={busy} onclick={() => (section = askUnpair(section))}>
+          Kopplung entfernen
+        </Button>
       </div>
     {:else if canPair(section)}
       <PairingForm onPaired={paired} />
@@ -195,6 +199,17 @@
     <ServerDevices ownId={info.deviceId} />
   {/if}
 </SettingsShell>
+
+<ConfirmDialog
+  bind:open={section.unpairOpen}
+  title="Kopplung entfernen?"
+  description={`Dieser Rechner vergisst die Kopplung mit ${address ?? "dem Zettel Server"}. Um wieder zu koppeln, brauchst du einen neuen Kopplungscode vom Server. Dort bleibt das Gerät eingetragen, bis du es in der Geräteverwaltung sperrst.${connected ? " Danach fragt Zettel nach dem Neustart, ab dem es wieder mit den Daten auf diesem Rechner arbeitet." : ""}`}
+  confirmLabel="Kopplung entfernen"
+  cancelLabel="Abbrechen"
+  destructive
+  onConfirm={unpair}
+  onCancel={() => (section = cancelUnpair(section))}
+/>
 
 <ConfirmDialog
   bind:open={section.restartOpen}

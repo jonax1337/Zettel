@@ -18,10 +18,12 @@ import type { ConnectionMode } from "$lib/device/connection-mode";
 import {
   applyRestart,
   askRestart,
+  askUnpair,
   canChooseConnected,
   canPair,
   canRestart,
   cancelRestart,
+  cancelUnpair,
   infoFromWatch,
   openingState,
   unpaired,
@@ -69,6 +71,24 @@ describe("canRestart", () => {
 });
 
 describe("unpairing", () => {
+  it("is asked first and keeps the pairing when cancelled", () => {
+    const { state } = started("local");
+
+    const asked = askUnpair(state);
+    expect(asked.unpairOpen).toBe(true);
+
+    expect(cancelUnpair(asked)).toEqual(state);
+  });
+
+  it("closes the question before it asks for the restart, so no two dialogs are open", () => {
+    const { state } = started("connected");
+
+    const next = unpaired(askUnpair(state));
+
+    expect(next).toMatchObject({ unpairOpen: false, restartOpen: true });
+    expect(unpaired(askUnpair(started("local").state))).toMatchObject({ unpairOpen: false, restartOpen: false });
+  });
+
   it("shows the local mode Rust chose with the unpairing and needs no restart while the app runs locally", () => {
     const { state } = started("local");
 
