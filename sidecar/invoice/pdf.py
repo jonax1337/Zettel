@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import io
-import mimetypes
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -13,14 +12,20 @@ from urllib.parse import quote
 
 from .document_view import invoice_view, offer_view, reminder_view
 from .templates import build_env, templates_dir
-from .typst_pdf import render_typst_pdf
+from .typst_pdf import image_format, render_typst_pdf
 from .vat import open_balance_cent, signed_paid_cent, vat_groups
 from .zugferd import render_zugferd_xml, resolve_profile
 from .qr import epc_qr_svg_data_uri, invoice_epc_payload
 
 DEFAULT_PDF_THEME = "classic"
 STYLESHEET_FILENAME = "invoice.css"
-DEFAULT_MIME_TYPE = "image/png"
+LOGO_MIME_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "svg": "image/svg+xml",
+}
 RENDERER_WEASYPRINT = "weasyprint"
 RENDERER_TYPST = "typst"
 # What WeasyPrint may load while it renders. The templates and the stylesheet carry every image as a
@@ -52,17 +57,20 @@ def _logo_data_uri(logo_path: str | None) -> str | None:
     WeasyPrint resolves <img src> against base_url, but users pick logos from
     arbitrary paths (Pictures, OneDrive, network shares). Inlining sidesteps
     file-access surprises and means the rendered HTML is fully self-contained.
+    Only an image goes in: the sheet hands the URI to the webview, so a path to
+    any other file must not come back as its content.
     """
     if not logo_path:
         return None
     p = Path(logo_path).expanduser()
     if not p.is_file():
         return None
-    mime, _ = mimetypes.guess_type(p.name)
-    if mime is None:
-        mime = DEFAULT_MIME_TYPE
-    encoded = base64.b64encode(p.read_bytes()).decode("ascii")
-    return f"data:{mime};base64,{encoded}"
+    data = p.read_bytes()
+    logo_format = image_format(data)
+    if logo_format is None:
+        return None
+    encoded = base64.b64encode(data).decode("ascii")
+    return f"data:{LOGO_MIME_TYPES[logo_format]};base64,{encoded}"
 
 
 def _maybe_epc_qr(invoice: dict[str, Any], company: dict[str, Any]) -> str | None:

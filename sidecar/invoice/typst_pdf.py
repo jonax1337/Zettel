@@ -74,15 +74,16 @@ def _stage_logo(logo_path: str | None, root: Path) -> str | None:
     if not source.is_file():
         return None
     data = source.read_bytes()
-    image_format = _image_format(data)
-    if image_format is None:
+    logo_format = image_format(data)
+    if logo_format is None:
         return None
-    staged = root / f"{LOGO_STEM}.{image_format}"
+    staged = root / f"{LOGO_STEM}.{logo_format}"
     staged.write_bytes(data)
     return f"/{staged.name}"
 
 
-def _image_format(data: bytes) -> str | None:
+def image_format(data: bytes) -> str | None:
+    """The format of an image by its first bytes, or None for anything that is not one."""
     for signature, image_format in _IMAGE_SIGNATURES:
         if data.startswith(signature):
             return image_format
