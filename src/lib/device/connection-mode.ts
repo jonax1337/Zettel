@@ -5,8 +5,6 @@
 export type ConnectionMode = "local" | "connected";
 
 const MODE_KEY = "zettel.connection_mode";
-/** Until 5.13 the connected mode sat behind this developer switch. */
-const RETIRED_DEVELOPER_SWITCH_KEY = "zettel.server_developer";
 const CONNECTED: ConnectionMode = "connected";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -19,13 +17,4 @@ export function storedConnectionMode(store: Store = localStorage): ConnectionMod
 export function setConnectionMode(mode: ConnectionMode, store: Store = localStorage): void {
   if (mode === CONNECTED) store.setItem(MODE_KEY, CONNECTED);
   else store.removeItem(MODE_KEY);
-}
-
-/**
- * Removes the key of the retired developer switch. The mode key alone decides now: whoever had the
- * switch on and chose connected stays connected, and every way of switching it off had cleared the
- * mode key already.
- */
-export function retireDeveloperSwitch(store: Store = localStorage): void {
-  store.removeItem(RETIRED_DEVELOPER_SWITCH_KEY);
 }

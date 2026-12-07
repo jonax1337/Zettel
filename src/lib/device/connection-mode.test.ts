@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { retireDeveloperSwitch, setConnectionMode, storedConnectionMode } from "./connection-mode";
+import { setConnectionMode, storedConnectionMode } from "./connection-mode";
 
 function memoryStore(initial: Record<string, string> = {}) {
   const items = new Map<string, string>(Object.entries(initial));
@@ -29,38 +29,5 @@ describe("connection mode", () => {
     const store = memoryStore({ "zettel.connection_mode": "remote" });
 
     expect(storedConnectionMode(store)).toBe("local");
-  });
-});
-
-describe("retireDeveloperSwitch", () => {
-  const SWITCH = "zettel.server_developer";
-  const MODE = "zettel.connection_mode";
-
-  it("keeps an install that had the switch on and chose connected connected", () => {
-    const store = memoryStore({ [SWITCH]: "1", [MODE]: "connected" });
-
-    retireDeveloperSwitch(store);
-
-    expect(storedConnectionMode(store)).toBe("connected");
-    expect(store.getItem(SWITCH)).toBeNull();
-  });
-
-  it("keeps an install that had the switch on and stayed local local", () => {
-    const store = memoryStore({ [SWITCH]: "1" });
-
-    retireDeveloperSwitch(store);
-
-    expect(storedConnectionMode(store)).toBe("local");
-    expect(store.getItem(SWITCH)).toBeNull();
-  });
-
-  it("changes nothing for an install without the switch, however often it runs", () => {
-    const store = memoryStore();
-
-    retireDeveloperSwitch(store);
-    retireDeveloperSwitch(store);
-
-    expect(storedConnectionMode(store)).toBe("local");
-    expect(store.items.size).toBe(0);
   });
 });
