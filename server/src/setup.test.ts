@@ -105,6 +105,17 @@ describe("what a paired device does to the setup", () => {
     expect(logged).toContain("Einrichtung abgeschlossen: die erste Desktop-App ist gekoppelt.");
   });
 
+  it("pairs a desktop app also when the setup cannot be written, and stays open in memory and on disk", async () => {
+    // A directory where the temporary file goes: the write fails.
+    mkdirSync(join(dataDir, "state", "setup.json.tmp"));
+
+    await pairDevice("desktop");
+
+    expect(logged.some((line) => line.startsWith("Die Einrichtung ließ sich nicht abschließen:"))).toBe(true);
+    expect(await setupOf()).toMatchObject({ state: "open" });
+    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toMatchObject({ state: "open" });
+  });
+
   it("is closed by \"Fertig\" in the admin API, once", async () => {
     const first = await admin("POST", "/api/setup/done", {});
     const second = await admin("POST", "/api/setup/done", {});

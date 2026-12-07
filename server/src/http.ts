@@ -148,7 +148,14 @@ async function pair({ req, ctx }: Call): Promise<Reply> {
   }
   const { device, token } = ctx.devices.add({ name: body.deviceName, role, platform: body.platform }, ctx.now());
   ctx.log(`Gerät gekoppelt: ${device.name} (${device.role}, ${device.id})`);
-  if (role === "desktop") finishSetup(ctx, "die erste Desktop-App ist gekoppelt");
+  if (role === "desktop") {
+    // The device is added and the code used: a failed write must not turn this pairing into a 500 the app would retry in vain.
+    try {
+      finishSetup(ctx, "die erste Desktop-App ist gekoppelt");
+    } catch (e) {
+      ctx.log(`Die Einrichtung ließ sich nicht abschließen: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   return { status: 201, body: { token, deviceId: device.id, role } };
 }
 
