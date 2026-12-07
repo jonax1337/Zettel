@@ -105,6 +105,7 @@ pub fn run() {
         .plugin(sql_plugin())
         .manage(core_server::CoreServer::default())
         .manage(picked_files::PickedFiles::default())
+        .manage(picked_files::SaveTargets::default())
         .manage(picked_files::UploadedPicks::default())
         .on_webview_event(|webview, event| {
             // Files dropped on the window are registered here, in Rust, not from what the webview reports.
@@ -200,6 +201,7 @@ pub fn run() {
             core_server::unpair_core_server,
             core_upload::upload_to_server,
             picked_files::pick_files,
+            picked_files::choose_save_target,
             core_events::watch_core_server,
         ])
         .build(tauri::generate_context!())

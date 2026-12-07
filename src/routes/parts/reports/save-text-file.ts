@@ -1,13 +1,10 @@
-import { save } from "$lib/device/dialog";
+import { chooseSaveTarget } from "$lib/device/dialog";
 import { saveBinaryFile, saveTextFile } from "$lib/device/save-file";
 
 type SaveDialogOptions = { defaultPath: string; filterName: string; extension: string };
 
 async function askTargetPath(options: SaveDialogOptions): Promise<string | null> {
-  return await save({
-    defaultPath: options.defaultPath,
-    filters: [{ name: options.filterName, extensions: [options.extension] }],
-  });
+  return await chooseSaveTarget(options.defaultPath, [{ name: options.filterName, extensions: [options.extension] }]);
 }
 
 /** Asks where to save, then writes the bytes unchanged (for files that must not be UTF-8). */

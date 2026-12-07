@@ -15,7 +15,9 @@ use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, sanitize_segment};
 
 use crate::core_server::CoreServer;
+use crate::local_reads::allow_write;
 use crate::paths::context;
+use crate::picked_files::SaveTargets;
 
 /// Below the cache folder of the app.
 const DOWNLOAD_DIR: &str = "server-files";
@@ -193,9 +195,11 @@ pub async fn reveal_download(app: AppHandle, path: String) -> Result<(), String>
 pub async fn save_server_file(
     app: AppHandle,
     server: State<'_, CoreServer>,
+    targets: State<'_, SaveTargets>,
     path: String,
     target: String,
 ) -> Result<String, String> {
+    allow_write(&app, &targets, &target).await?;
     let file = fetch(&app, &server, &path, SAVED_FILE_NAME).await?;
     let saved = place_at(&file, Path::new(&target));
     discard_folder_of(&file);

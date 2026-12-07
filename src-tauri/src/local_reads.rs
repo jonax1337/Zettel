@@ -17,11 +17,28 @@ use zettel_core::files;
 use crate::core_download::downloads_dir;
 use crate::core_server::{core_server_address, CoreServer};
 use crate::paths::context;
-use crate::picked_files::PickedFiles;
+use crate::picked_files::{PickedFiles, SaveTargets};
 
 pub(crate) const NOT_PICKED: &str =
     "Diese Datei hat Zettel nicht zum Lesen bekommen. Bitte wähle sie noch einmal aus.";
 pub(crate) const NOT_LOCAL: &str = "Eine Datei auf einer Netzwerkfreigabe oder hinter einem Gerätepfad liest Zettel nur, wenn du sie hier auswählst oder ablegst, solange die App mit einem Zettel Server gekoppelt ist.";
+
+pub(crate) const NOT_CHOSEN: &str =
+    "Diesen Speicherort hat Zettel nicht im Dialog bekommen. Bitte wähle ihn noch einmal.";
+
+/// Fails when the app is paired and `path` is not a place the user chose in the save dialog Rust
+/// opened (`choose_save_target`), compared by its text: a webview that was taken over could otherwise
+/// write anywhere or name a share, which Windows answers with the user's NTLM credentials.
+pub(crate) async fn allow_write(
+    app: &AppHandle,
+    targets: &SaveTargets,
+    path: &str,
+) -> Result<(), String> {
+    if !paired(app).await || targets.holds(Path::new(path)) {
+        return Ok(());
+    }
+    Err(NOT_CHOSEN.to_owned())
+}
 
 /// Fails with the reason when the app is paired and `path` is neither a pick of the user's nor a
 /// file inside Zettel's folders (the documents, the downloads from the server, the kept ERiC sends).
@@ -225,6 +242,14 @@ mod tests {
         "write_year_archive",
     ];
 
+    /// Commands that write where the webview names: only to a place the user chose in Rust's dialog.
+    const WRITES: &[&str] = &[
+        "save_text_file",
+        "save_binary_file",
+        "save_server_file",
+        "write_year_archive",
+    ];
+
     /// The backup's files come from the dialog; a named exception in SECURITY.md.
     const EXCEPTED: &[&str] = &["bundle_backup", "stage_restore"];
 
@@ -266,6 +291,7 @@ mod tests {
             include_str!("validator.rs"),
             include_str!("ocr.rs"),
             include_str!("year_archive.rs"),
+            include_str!("core_download.rs"),
         ]
         .concat();
         for command in GATED.iter().chain(GATED_STORED) {
@@ -288,6 +314,17 @@ mod tests {
             assert!(
                 body.contains("allow_resolve("),
                 "{command} resolves a share"
+            );
+        }
+        for command in WRITES {
+            let start = sources
+                .find(&format!("pub async fn {command}("))
+                .unwrap_or_else(|| panic!("{command} is no command of these modules"));
+            let body = &sources[start..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(
+                body.contains("allow_write("),
+                "{command} writes where it is told"
             );
         }
     }

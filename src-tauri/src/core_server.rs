@@ -13,12 +13,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::async_runtime::{self, Mutex};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use url::Url;
 use zettel_client::pairing::{normalize_fingerprint, parse_link, server_address, PairingTarget};
 use zettel_client::tls::{self, CertificateProblem};
 
 use crate::core_events::CoreEvents;
+use crate::picked_files::PickedFiles;
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -343,6 +344,7 @@ pub async fn pair_core_server<R: Runtime>(
     link: String,
     device_name: String,
 ) -> Result<ServerInfo, String> {
+    app.state::<PickedFiles>().forget_reads();
     let store = KeyStore::of(&app);
     let version = app.package_info().version.to_string();
     pair_and_keep(&server, store, version, &link, &device_name).await
@@ -448,6 +450,7 @@ pub async fn unpair_core_server<R: Runtime>(
     server: State<'_, CoreServer>,
     events: State<'_, CoreEvents>,
 ) -> Result<(), String> {
+    app.state::<PickedFiles>().forget_reads();
     unpair(&server, &events, KeyStore::of(&app)).await
 }
 

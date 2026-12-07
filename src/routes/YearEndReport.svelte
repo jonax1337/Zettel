@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { link, router } from "svelte-spa-router";
-  import { save } from "$lib/device/dialog";
+  import { chooseSaveTarget } from "$lib/device/dialog";
   import { writeExport } from "$lib/device/download";
   import { isSandboxActive } from "$lib/device/data-set";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
@@ -52,7 +52,7 @@
     return facts.data?.euer.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
   }
 
-  const askZipTarget = (defaultPath: string) => save({ defaultPath, filters: [{ name: "ZIP", extensions: ["zip"] }] });
+  const askZipTarget = (defaultPath: string) => chooseSaveTarget(defaultPath, [{ name: "ZIP", extensions: ["zip"] }]);
 
   async function saveArchive(year: number) {
     const filename = `Zettel_Jahresarchiv_${year}.zip`;

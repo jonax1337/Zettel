@@ -16,18 +16,30 @@ use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, PdfVersion};
 pub(crate) use zettel_core::files::{FilingForm, PreviewKind};
 
-use crate::local_reads::allow_read;
+use crate::local_reads::{allow_read, allow_write};
 use crate::paths::context;
-use crate::picked_files::PickedFiles;
+use crate::picked_files::{PickedFiles, SaveTargets};
 
 #[tauri::command]
-pub async fn save_text_file(path: String, content: String) -> Result<String, String> {
+pub async fn save_text_file(
+    app: AppHandle,
+    targets: State<'_, SaveTargets>,
+    path: String,
+    content: String,
+) -> Result<String, String> {
+    allow_write(&app, &targets, &path).await?;
     write_creating_parent(&path, content.as_bytes())
 }
 
 /// Writes bytes as they are, for files that must not be UTF-8 (the UStVA XML).
 #[tauri::command]
-pub async fn save_binary_file(path: String, content: Vec<u8>) -> Result<String, String> {
+pub async fn save_binary_file(
+    app: AppHandle,
+    targets: State<'_, SaveTargets>,
+    path: String,
+    content: Vec<u8>,
+) -> Result<String, String> {
+    allow_write(&app, &targets, &path).await?;
     write_creating_parent(&path, &content)
 }
 
@@ -169,11 +181,7 @@ mod tests {
         let dir = TempDir::new("save-text");
         let target = dir.path().join("a/b/export.csv");
 
-        let saved = tauri::async_runtime::block_on(save_text_file(
-            target.to_string_lossy().into_owned(),
-            "x;y".into(),
-        ))
-        .unwrap();
+        let saved = write_creating_parent(&target.to_string_lossy(), b"x;y").unwrap();
 
         assert_eq!(saved, target.to_string_lossy().into_owned());
         assert_eq!(fs::read_to_string(&target).unwrap(), "x;y");
