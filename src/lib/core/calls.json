@@ -78,6 +78,7 @@
     "wipeTables"
   ],
   "db/eric-filings": [
+    "filingWithTicket",
     "recordEricFiling"
   ],
   "db/expense-categories": [

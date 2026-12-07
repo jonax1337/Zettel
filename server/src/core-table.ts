@@ -146,6 +146,7 @@ export const CORE_TABLE: ReadonlyMap<string, ReadonlyMap<string, CoreFunction>> 
     ["wipeTables", db_danger.wipeTables],
   ])],
   ["db/eric-filings", new Map<string, CoreFunction>([
+    ["filingWithTicket", db_ericFilings.filingWithTicket],
     ["recordEricFiling", db_ericFilings.recordEricFiling],
   ])],
   ["db/expense-categories", new Map<string, CoreFunction>([
