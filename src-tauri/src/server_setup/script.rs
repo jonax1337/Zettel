@@ -677,6 +677,26 @@ mod tests {
         assert!(failure_message(26).contains("nichts geändert"));
     }
 
+    /// A failure after the checks takes back what the run made or left of the old setup.
+    #[test]
+    fn a_failed_install_takes_back_what_it_made() {
+        let install = INSTALL.lines().map(str::trim).collect::<Vec<_>>();
+        let position = |text: &str| install.iter().position(|line| line.starts_with(text));
+        let catch = position("} catch {").unwrap();
+        let rollback = install[catch..]
+            .iter()
+            .position(|line| line.contains("Remove-Setup"))
+            .map(|offset| catch + offset)
+            .expect("the catch block takes the setup back");
+
+        assert!(install[catch..rollback]
+            .iter()
+            .any(|line| line.starts_with("if ($Checked)")));
+        assert!(position("$Checked = $true") > position("Assert-OurRule"));
+        assert!(position("$Checked = $true") < position("Remove-Setup"));
+        assert!(position("exit $Step") > Some(rollback));
+    }
+
     #[test]
     fn the_task_is_checked_to_be_ours_before_anything_is_changed() {
         let install = INSTALL.lines().map(str::trim).collect::<Vec<_>>();

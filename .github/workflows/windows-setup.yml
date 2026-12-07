@@ -158,6 +158,29 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::the_longest_install_command_line_runs_through_runas --nocapture
 
+      # A failure in the middle of the install (injected: the start of the task throws) takes back the rule and
+      # the task the run made: no rule that opens the port and no task is left.
+      - name: A failed install is taken back
+        shell: pwsh
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          Push-Location src-tauri
+          cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::a_failed_install_leaves_neither_a_rule_nor_a_task --nocapture
+          $code = $LASTEXITCODE
+          Pop-Location
+          $task = Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue
+          $rule = Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "the test failed with exit code $code" }
+          if ($task) { throw 'the failed install left its task' }
+          if ($rule) { throw 'the failed install left its rule' }
+          Write-Host 'ok: the failed install left neither a rule nor a task'
+
       # An app that was installed again elsewhere owns what the one before it made: the task and the rule of
       # the old place (same names, the server by its file name) are replaced by the install that follows.
       - name: An older setup from another place

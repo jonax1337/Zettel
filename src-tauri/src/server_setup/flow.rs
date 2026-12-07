@@ -194,12 +194,12 @@ pub fn install(
     Ok(now)
 }
 
-/// Takes the task of this app and the rule away (one prompt, none when there is no task of ours: a
-/// rule alone is no reason to ask) and the file; the data folder stays. A server that runs is asked
+/// Takes the task of this app and the rule away (one prompt, none when there is neither a task nor a
+/// rule of ours) and the file; the data folder stays. A server that runs is asked
 /// to end first, so that it closes its database. A task at the place of ours that is not ours stops it.
 pub fn remove(place: &Place, run_elevated: RunElevated) -> Result<SetupState, String> {
     let (user, facts) = read_own_facts(place)?;
-    if facts.task_is_ours(&user) == Some(true) {
+    if facts.task_is_ours(&user) == Some(true) || facts.rule_is_ours() == Some(true) {
         if setup_file::read(&place.app_data_dir)?.is_some() {
             // The task is ended by the elevated step in any case; this is for a clean shutdown, so a failure is no reason to stop.
             let _ = place.system.stop_server(
@@ -404,22 +404,35 @@ mod tests {
         assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), Some(file));
     }
 
+    /// What a failed install may leave behind: its rule, and no task (it made none, or removed it again).
     #[test]
-    fn a_rule_alone_does_not_start_the_elevated_removal() {
-        let dir = TempDir::new("flow-rule-only");
+    fn a_rule_of_ours_without_a_task_is_removed_by_the_elevated_step() {
+        let dir = TempDir::new("flow-rule-ours-only");
         let place = bundled_place(&dir, None, OUR_RULE);
         setup_file::write(
             &place.app_data_dir,
             &SetupFile::new("D:\\Server".to_owned(), 8420, "x"),
         )
         .unwrap();
+        let (runs, script) = (Cell::new(0), std::cell::RefCell::new(String::new()));
+
+        let state = remove(&place, &recording(&runs, &script)).unwrap();
+
+        assert_eq!(runs.get(), 1);
+        assert!(script.borrow().contains("Remove-Setup"));
+        assert_eq!(state.setup, None);
+    }
+
+    #[test]
+    fn a_rule_that_is_not_ours_stays_and_asks_for_nothing() {
+        let dir = TempDir::new("flow-rule-foreign-only");
+        let place = bundled_place(&dir, None, Some(r"C:\Windows\System32\whoami.exe"));
 
         let state = remove(&place, &must_not_run).unwrap();
 
-        assert_eq!(state.setup, None);
         assert!(
             state.rule.is_some(),
-            "the rule is not ours to remove without a task"
+            "a rule of another program is not ours to remove"
         );
     }
 
@@ -721,6 +734,27 @@ mod on_a_runner {
             user,
         )
         .unwrap()
+    }
+
+    /// The install text with a failure injected after the rule and the task are made (the start does not
+    /// work): it ends at step 24, and the run takes back the rule and the task it made.
+    #[test]
+    #[ignore = "changes the tasks and the firewall of the machine; run by windows-setup.yml"]
+    fn a_failed_install_leaves_neither_a_rule_nor_a_task() {
+        let Some((place, data, port)) = from_environment() else {
+            println!("ZETTEL_SETUP_TEST_* is not set: nothing is done.");
+            return;
+        };
+        let user = Sid::parse(&platform::current_user_sid().unwrap()).unwrap();
+        const START: &str = "Start-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName";
+        let script = install_script(&place, &data, port, &user);
+        assert!(script.contains(START));
+
+        let outcome = platform::run_in_elevated_process(&script.replace(START, "throw 'injected'"));
+
+        assert_eq!(outcome, Ok(Elevated::Exited(24)));
+        let state = super::state(&place).unwrap();
+        assert_eq!((state.task, state.rule), (None, None));
     }
 
     #[test]
