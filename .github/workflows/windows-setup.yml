@@ -300,8 +300,9 @@ jobs:
 
       # The data folder was made below the root of C:, which gives every authenticated user "Modify" on what it
       # inherits. After the install it has rights of its own (protected, nothing from C:) for the user, the system
-      # and the administrators, and so has everything the server made in it. The control is a folder made the plain
-      # way next to it: it must fail the same test, or the test could not fail at all. Compared by SID, not by name.
+      # and the administrators, and nothing the server made in it has an entry for anyone else (the server narrows its
+      # own subfolders further, to the user and SYSTEM). The control is a folder made the plain way next to it: it must
+      # fail the same tests, or they could not fail at all. Compared by SID, not by name.
       - name: The data folder is closed to everyone else
         shell: pwsh
         run: |
@@ -311,6 +312,8 @@ jobs:
           $allowed = @($me, 'S-1-5-18', 'S-1-5-32-544') | Sort-Object
           function Sids($acl) { @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) }
           function SameAs($a, $b) { ($a -join ',') -eq ($b -join ',') }
+          # Whether a file or folder has an entry for anyone but those three.
+          function HasOthers([string]$path) { (Sids (Get-Acl -LiteralPath $path) | Where-Object { $allowed -notcontains $_ }).Count -gt 0 }
           # The folder itself: protected, only the three, nothing inherited.
           function ClosedFolder([string]$path) {
             $acl = Get-Acl -LiteralPath $path
@@ -321,7 +324,9 @@ jobs:
           Check (-not (ClosedFolder $env:SETUP_CONTROL)) 'control: a plain folder below C:\ is not closed (the test can fail)'
           $control = Get-Acl -LiteralPath $env:SETUP_CONTROL
           Check (-not $control.AreAccessRulesProtected) 'control: it inherits from C:\'
-          Check ((Sids $control | Where-Object { $allowed -notcontains $_ }).Count -gt 0) 'control: it has a principal that is not the user, the system or the administrators'
+          Check (HasOthers $env:SETUP_CONTROL) 'control: it has a principal that is not the user, the system or the administrators'
+          Set-Content -LiteralPath (Join-Path $env:SETUP_CONTROL 'child.txt') -Value 'x'
+          Check (HasOthers (Join-Path $env:SETUP_CONTROL 'child.txt')) 'control: a file made in it has one too (the check of the files can fail)'
           Write-Host '--- data folder:'
           icacls $env:SETUP_DATA
           Check (ClosedFolder $env:SETUP_DATA) 'data folder is protected, has exactly the user, SYSTEM and Administrators, and nothing inherited'
@@ -332,12 +337,9 @@ jobs:
           foreach ($name in 'state\admin.json', 'state\tls\cert.pem') {
             Check (Test-Path -LiteralPath (Join-Path $env:SETUP_DATA $name)) "$name exists"
           }
-          $wrong = @($below | Where-Object {
-            $acl = Get-Acl -LiteralPath $_.FullName
-            $acl.AreAccessRulesProtected -or -not (SameAs (Sids $acl) $allowed) -or ($acl.Access | Where-Object { -not $_.IsInherited })
-          })
+          $wrong = @($below | Where-Object { HasOthers $_.FullName })
           $wrong | ForEach-Object { Write-Host "wrong: $($_.FullName)"; icacls $_.FullName }
-          Check ($wrong.Count -eq 0) 'every file and folder the server made has only those three, inherited'
+          Check ($wrong.Count -eq 0) 'nothing the server made has an entry for anyone else (the server narrows its own subfolders to the user and SYSTEM)'
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
       # The admin client of the app (plan 6.7) against this server, through server-setup.json and state/admin.json as
