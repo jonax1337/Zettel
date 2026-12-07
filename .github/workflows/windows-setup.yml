@@ -11,6 +11,7 @@ on:
     paths:
       - 'src-tauri/src/server_setup/**'
       - 'src-tauri/src/local_reads.rs'
+      - 'src-tauri/src/core_server.rs'
       - 'src-tauri/core/src/paths.rs'
       - 'server/**'
       - 'src-tauri/installer-hooks.nsh'
