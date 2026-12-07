@@ -60,20 +60,25 @@ describe("prepareDataDir", () => {
     expect(accessEntries(state)).toHaveLength(2);
   });
 
+  /** The system's icacls, by full path. */
+  const icacls = (...args: string[]) => execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), args, { stdio: "ignore" });
+
   it.skipIf(process.platform !== "win32")("closes an existing data directory that takes its rights from the folder above, on every start", () => {
+    // What the root of a drive does: the folder above grants "Everyone" (S-1-1-0) to what is made in it.
+    icacls(parent, "/grant", "*S-1-1-0:(OI)(CI)M");
     const root = join(parent, "vorhanden");
     mkdirSync(root);
     const before = accessEntries(root);
-    expect(before.some((e) => e.includes("(I)"))).toBe(true);
+    expect(before.some((e) => e.includes("(I)")), before.join(" | ")).toBe(true);
 
     const dir = prepareDataDir(root);
 
-    // The user, SYSTEM and the Administrators, nothing inherited.
+    // The user, SYSTEM and the Administrators, nothing inherited (what else the system adds on its own varies).
     const closed = accessEntries(root);
-    expect(closed).toHaveLength(3);
-    expect(closed.every((e) => !e.includes("(I)"))).toBe(true);
+    expect(closed.some((e) => e.includes("(I)")), closed.join(" | ")).toBe(false);
+    expect(closed.some((e) => e.toLowerCase().includes(userInfo().username.toLowerCase())), closed.join(" | ")).toBe(true);
     // Folders it adds inside get their own restriction.
-    expect(accessEntries(dir.state)).toHaveLength(2);
+    expect(accessEntries(dir.state).some((e) => e.includes("(I)"))).toBe(false);
     // A directory that is closed already is left as it is.
     prepareDataDir(root);
     expect(accessEntries(root)).toEqual(closed);
@@ -82,9 +87,9 @@ describe("prepareDataDir", () => {
   it.skipIf(process.platform !== "win32")("leaves the rights of a data directory alone that is closed already", () => {
     const root = join(parent, "geschlossen");
     mkdirSync(root);
-    execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), [root, "/inheritance:r", "/grant:r", `${userInfo().username}:(OI)(CI)F`], { stdio: "ignore" });
+    icacls(root, "/inheritance:r", "/grant:r", `${userInfo().username}:(OI)(CI)F`);
     const before = accessEntries(root);
-    expect(before).toHaveLength(1);
+    expect(before.some((e) => e.includes("(I)"))).toBe(false);
 
     prepareDataDir(root);
 
