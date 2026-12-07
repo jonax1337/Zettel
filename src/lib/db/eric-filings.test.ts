@@ -14,9 +14,9 @@ vi.mock("$lib/documents", () => ({
   },
 }));
 
-import { listAnnualFilings } from "./annual-filings";
+import { ANNUAL_FILING_CHANNEL_LABELS, listAnnualFilings } from "./annual-filings";
 import { recordEricFiling, type EricFilingRecord, type EricReceipt } from "./eric-filings";
-import { listVatFilings, recordVatFiling } from "./vat-filings";
+import { listVatFilings, recordVatFiling, VAT_FILING_CHANNEL_LABELS } from "./vat-filings";
 import { listZmFilings } from "./zm-filings";
 import { ustvaFilingRecord } from "$lib/elster/eric";
 import type { UstvaXmlInput } from "$lib/elster/ustva-xml";
@@ -64,6 +64,8 @@ describe("recordEricFiling", () => {
         note: null,
       },
     ]);
+    const [recorded] = await listVatFilings(NOVEMBER);
+    expect(VAT_FILING_CHANNEL_LABELS[recorded.channel]).toBe("aus Zettel an ELSTER gesendet");
   });
 
   it("records a send whose answer got lost only once, and copies its protocol only once", async () => {
@@ -145,6 +147,8 @@ describe("recordEricFiling", () => {
     ]);
     expect(await listAnnualFilings("vat_return", 2025)).toMatchObject([{ channel: "eric", transferTicket: "ust", resultCent: 179_976 }]);
     expect(await listAnnualFilings("euer", 2025)).toMatchObject([{ channel: "eric", transferTicket: "euer" }]);
+    const [ust] = await listAnnualFilings("vat_return", 2025);
+    expect(ANNUAL_FILING_CHANNEL_LABELS[ust.channel]).toBe("aus Zettel an ELSTER gesendet");
   });
 
   it("files a ZM with its lines", async () => {
