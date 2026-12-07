@@ -416,7 +416,7 @@ mod tests {
             app_folders: vec![],
             synced_roots: vec![],
         };
-        let name = "O\u{2019}Brien's $(calc) `x` & y; z";
+        let name = "O\u{2019}Brien's $calc `x` & y; z";
         let text = format!(
             "{}{}{name}",
             dir.path().display(),

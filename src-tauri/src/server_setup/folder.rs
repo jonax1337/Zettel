@@ -83,7 +83,7 @@ impl FolderProblem {
             Self::NotAbsolute => {
                 "Bitte gib den vollständigen Pfad eines Ordners an, zum Beispiel C:\\Zettel-Server."
             }
-            Self::Unclean => "Der Pfad enthält Zeichen oder Teile, die Windows nicht als Ordnername nimmt (.. , . , Sonderzeichen wie % : * ?, reservierte Namen wie CON, NUL oder COM1 oder einen Namen, der mit Punkt oder Leerzeichen endet).",
+            Self::Unclean => "Der Pfad enthält Zeichen oder Teile, die Windows nicht als Ordnername nimmt (.. , . , Sonderzeichen wie % : * ? oder $(, reservierte Namen wie CON, NUL oder COM1 oder einen Namen, der mit Punkt oder Leerzeichen endet).",
             Self::DriveRoot => "Bitte wähle einen Ordner auf der Platte, nicht die Platte selbst.",
             Self::NotOnLocalDisk => "Der Server läuft ohne gespeichertes Kennwort und erreicht Netzlaufwerke und Freigaben nicht. Bitte wähle einen Ordner auf einer lokalen Festplatte.",
             Self::NotOnFixedDisk => "Bitte wähle einen Ordner auf einer fest eingebauten Platte: Ein Wechseldatenträger kann beim Start des Rechners fehlen.",
@@ -204,12 +204,14 @@ fn plain_path(text: &str) -> Result<PathBuf, FolderProblem> {
 }
 
 /// A name Windows takes for a folder: none of the characters it forbids (also the colon of an NTFS
-/// stream), no `%` (the Task Scheduler and `cmd` expand a variable between two), no dot or space at
-/// the end and no name of a device.
+/// stream), no `%` (the Task Scheduler and `cmd` expand a variable between two) and no `$(` (a
+/// subexpression, where a path ends up in a PowerShell text), no dot or space at the end and no name of a
+/// device.
 fn is_plain_name(name: &str) -> bool {
     !name
         .chars()
         .any(|c| c.is_control() || "<>:\"|?*%".contains(c))
+        && !name.contains("$(")
         && !name.ends_with(['.', ' '])
         && !is_device_name(name)
 }
@@ -566,6 +568,29 @@ mod tests {
                 Err(FolderProblem::Unclean),
                 "{name:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_subexpression_in_a_name_is_refused_but_a_dollar_sign_is_not() {
+        let dir = TempDir::new("folder-subexpression");
+        for name in ["$(calc)", "a$(b", "x$(", "$(Get-Date).txt"] {
+            assert_eq!(
+                check_folder(
+                    &format!(
+                        "{}{}{name}",
+                        dir.path().display(),
+                        std::path::MAIN_SEPARATOR
+                    ),
+                    &nothing_around(),
+                    &fixed
+                ),
+                Err(FolderProblem::Unclean),
+                "{name:?}"
+            );
+        }
+        for name in ["$calc", "a$", "$ (x)", "(a)", "a$b", "$"] {
+            assert!(check(&dir.path().join(name)).is_ok(), "{name:?}");
         }
     }
 
