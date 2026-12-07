@@ -21,7 +21,10 @@ const GIGABYTE = 1024 ** 3;
 export const MAX_BACKUP_UPLOAD_BYTES = 8 * GIGABYTE;
 /** What the volume must have left beyond twice the upload: the restore unpacks it next to the file. */
 export const FREE_SPACE_RESERVE_BYTES = GIGABYTE;
+/** An upload that is still arriving. */
 const PART_SUFFIX = ".part";
+/** An upload that arrived whole and waits for `restore`: no backup yet, neither listed nor readable as one, until the restore starts. */
+const UPLOADED_SUFFIX = ".upload";
 const ZIP_SIGNATURE = Buffer.from("PK\x03\x04", "latin1");
 /** The magic of an encrypted backup (`crypto.rs`). */
 const ENCRYPTED_SIGNATURE = Buffer.from("ZETTEL-ENC-1", "latin1");
@@ -61,10 +64,12 @@ function freeName(folder: string, stem: string): string {
   return name;
 }
 
-/** Deletes the uploads an earlier run left half received; returns their names. */
+/** Deletes the uploads an earlier run left half received or never restored; returns their names. */
 export function removeLeftoverUploads(folder: string): string[] {
   if (!existsSync(folder)) return [];
-  const leftovers = readdirSync(folder).filter((name) => name.startsWith(`${IMPORT_PREFIX}-`) && name.endsWith(`.zip${PART_SUFFIX}`));
+  const leftovers = readdirSync(folder).filter(
+    (name) => name.startsWith(`${IMPORT_PREFIX}-`) && [PART_SUFFIX, UPLOADED_SUFFIX].some((suffix) => name.endsWith(`.zip${suffix}`)),
+  );
   for (const name of leftovers) rmSync(join(folder, name), { force: true });
   return leftovers;
 }
@@ -83,14 +88,19 @@ export class SetupImport {
     return join(this.deps.folder, name);
   }
 
-  /** `POST /api/setup/backup`: the file as body, stored as `import-<time>.zip`. */
+  /** Where the upload stored as `name` waits for the restore. */
+  private waiting(name: string) {
+    return this.path(`${name}${UPLOADED_SUFFIX}`);
+  }
+
+  /** `POST /api/setup/backup`: the file as body, stored as `import-<time>.zip.upload` and called `import-<time>.zip`. */
   async upload(req: IncomingMessage): Promise<Reply> {
     const size = announcedSize(req);
     if (this.busy) refuseUnread(req, error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen."));
     this.busy = true;
     try {
       // The new upload replaces the one that waited, which also gives its room back.
-      if (this.stored !== null) rmSync(this.path(this.stored), { force: true });
+      if (this.stored !== null) rmSync(this.waiting(this.stored), { force: true });
       this.stored = null;
       mkdirSync(this.deps.folder, { recursive: true });
       const free = await this.deps.freeBytes(this.deps.folder);
@@ -118,7 +128,7 @@ export class SetupImport {
       if (!isBackup(head)) {
         return error(415, "UNSUPPORTED_FILE", "Das ist kein Zettel-Backup: Erwartet wird die ZIP-Datei eines Backups, auch verschlüsselt.");
       }
-      renameSync(part, this.path(name));
+      renameSync(part, this.waiting(name));
       this.stored = name;
       this.deps.log(`Backup über den Einrichtungslink hochgeladen: ${name} (${sizeText(size)}).`);
       return { status: 201, body: { name, size } };
@@ -130,7 +140,7 @@ export class SetupImport {
   /**
    * `POST /api/setup/restore`: restores the backup that was uploaded as `name`, and nothing else (`BackupService` would take
    * any file of the Backup folder or any path). A backup that is refused or whose restore fails is removed, with the password
-   * wrong too: nothing stays of it.
+   * wrong too: nothing stays of it. The upload gets its `.zip` name only now, when the restore starts.
    */
   async restore(name: string, password: string | null): Promise<Reply> {
     if (this.busy) return error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen.");
@@ -138,9 +148,11 @@ export class SetupImport {
     this.busy = true;
     const importedBefore = this.deps.setup.imported;
     let replaced = false;
+    let file = name;
     try {
       this.markImported();
-      const report = await this.deps.backups.restore(name, password, {
+      file = this.becomeBackup(name);
+      const report = await this.deps.backups.restore(file, password, {
         ownsFile: true,
         // The file is no longer the one that waits: it is the source of the data now.
         onKept: () => {
@@ -150,13 +162,27 @@ export class SetupImport {
       });
       return { status: 200, body: { ...report, text: formatRestore(report) } };
     } catch (e) {
-      // The service removed the file unless the data set came from it (`onKept`) or the restore never started.
-      if (!existsSync(this.path(name))) this.stored = null;
-      if (!replaced) this.setImported(importedBefore);
+      if (!replaced) {
+        this.setImported(importedBefore);
+        this.waitAgainOrForget(name, file);
+      }
       throw e;
     } finally {
       this.busy = false;
     }
+  }
+
+  /** The uploaded file as a backup of the folder, under its own name unless one of that name appeared meanwhile (an earlier import is never replaced). */
+  private becomeBackup(name: string): string {
+    const file = existsSync(this.path(name)) ? freeName(this.deps.folder, name.slice(0, -".zip".length)) : name;
+    renameSync(this.waiting(name), this.path(file));
+    return file;
+  }
+
+  /** The restore replaced nothing: a file the service never touched waits again, and one it removed is forgotten. */
+  private waitAgainOrForget(name: string, file: string): void {
+    if (existsSync(this.path(file))) renameSync(this.path(file), this.waiting(name));
+    if (!existsSync(this.waiting(name))) this.stored = null;
   }
 
   /**

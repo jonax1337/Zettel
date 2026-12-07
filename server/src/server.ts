@@ -382,7 +382,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (backups) {
       // Before the first request: an upload that was half received when the last run ended is no backup.
       const leftovers = removeLeftoverUploads(backupFolder(documents));
-      if (leftovers.length > 0) log(`Nicht vollständig hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
+      if (leftovers.length > 0) log(`Nicht eingespielte hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
       if (setupLink) ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf });
     }
     const port = await listen(server, options.port, listener.address);

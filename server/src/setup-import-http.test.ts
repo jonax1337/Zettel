@@ -17,6 +17,9 @@ import { migrateDatabase } from "./zettel-host";
 const T0 = Date.UTC(2026, 11, 7, 12);
 const ZIP_MAGIC = Buffer.from("PK\x03\x04", "latin1");
 const FIRST_NAME = "import-2026-12-07_12-00-00.zip";
+const SECOND_NAME = "import-2026-12-07_12-00-00-2.zip";
+/** An upload that arrived whole waits under this name until its restore starts. */
+const waiting = (name: string) => `${name}.upload`;
 /** What the volume has free, for the server under test; the tests that look at the space set it. */
 let freeBytes = Number.MAX_SAFE_INTEGER;
 
@@ -106,8 +109,8 @@ describe("the upload", () => {
 
     expect(await client.upload(body)).toMatchObject({ status: 201, body: { name: FIRST_NAME, size: body.length } });
 
-    expect(filesInFolder()).toEqual([FIRST_NAME]);
-    expect(readFileSync(join(folder(), FIRST_NAME))).toEqual(body);
+    expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
+    expect(readFileSync(join(folder(), waiting(FIRST_NAME)))).toEqual(body);
   });
 
   it("takes an encrypted backup by its signature", async () => {
@@ -120,14 +123,17 @@ describe("the upload", () => {
 
     expect((await client.upload(second)).body.name).toBe(FIRST_NAME);
 
-    expect(filesInFolder()).toEqual([FIRST_NAME]);
-    expect(readFileSync(join(folder(), FIRST_NAME))).toEqual(second);
+    expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
+    expect(readFileSync(join(folder(), waiting(FIRST_NAME)))).toEqual(second);
   });
 
-  it("is a file of the Backup folder like any other, listed as an import", async () => {
-    await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("x")]));
+  it("is no backup of the folder while it waits: not listed, and a backup with its name only once the restore starts", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    expect((await admin("GET", "/api/backups")).body.backups).toEqual([]);
 
-    expect((await admin("GET", "/api/backups")).body.backups).toMatchObject([{ name: FIRST_NAME, kind: "import" }]);
+    await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect((await admin("GET", "/api/backups")).body.backups).toMatchObject([{ kind: "pre-restore" }, { name: FIRST_NAME, kind: "import" }]);
   });
 
   it("takes a file of exactly the limit through the size check, and refuses one byte more", async () => {
@@ -245,7 +251,7 @@ describe("an upload that does not arrive whole", () => {
     await until(() => filesInFolder().length === 0);
 
     expect((await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("ganz")]))).status).toBe(201);
-    expect(filesInFolder()).toEqual([FIRST_NAME]);
+    expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
   });
 
   it("is the only one at a time: a second answers 409 at once and the first still arrives", async () => {
@@ -258,7 +264,7 @@ describe("an upload that does not arrive whole", () => {
 
     expect(second).toMatchObject({ status: 409, body: { error: { code: "IMPORT_BUSY" } } });
     expect((await first.answer).status).toBe(201);
-    expect(filesInFolder()).toEqual([FIRST_NAME]);
+    expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
   });
 });
 
@@ -282,9 +288,9 @@ describe("the restore", () => {
     await client.upload(await backupWith("Acme GmbH"));
     await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
 
-    expect((await client.upload(await backupWith("Beta KG"))).body.name).toBe("import-2026-12-07_12-00-00-2.zip");
+    expect((await client.upload(await backupWith("Beta KG"))).body.name).toBe(SECOND_NAME);
 
-    expect(filesInFolder()).toEqual(["import-2026-12-07_12-00-00-2.zip", FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
+    expect(filesInFolder()).toEqual([waiting(SECOND_NAME), FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
   });
 
   it("is 422 for a backup the host refuses, and the file is gone", async () => {
@@ -319,9 +325,20 @@ describe("the restore", () => {
     expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(500);
     await client.upload(await backupWith("Beta KG"));
 
-    expect(filesInFolder()).toEqual(["import-2026-12-07_12-00-00-2.zip", FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
+    expect(filesInFolder()).toEqual([waiting(SECOND_NAME), FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
     expect(customerNames()).toEqual(["Acme GmbH"]);
     expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(409);
+  });
+
+  it("takes another name for the backup when a file of the upload's name appeared meanwhile, and never replaces that file", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    writeFileSync(join(folder(), FIRST_NAME), "von Hand");
+
+    const restored = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect(restored).toMatchObject({ status: 200, body: { restored: SECOND_NAME, kept: SECOND_NAME } });
+    expect(readFileSync(join(folder(), FIRST_NAME), "utf8")).toBe("von Hand");
+    expect(customerNames()).toEqual(["Acme GmbH"]);
   });
 
   it("is 409 for a name nobody uploaded, also for a backup that lies in the folder, and removes nothing", async () => {
@@ -392,10 +409,26 @@ describe("a server that took a backup over the link", () => {
     await restoreAcme();
     await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("kein Backup, nur der Anfang")]));
 
-    const refused = await client.call("POST", "/api/setup/restore", { name: "import-2026-12-07_12-00-00-2.zip" });
+    const refused = await client.call("POST", "/api/setup/restore", { name: SECOND_NAME });
 
     expect(refused.status).toBe(422);
     expect(importedFlag()).toBe(true);
+    expect(customerNames()).toEqual(["Acme GmbH"]);
+  });
+
+  it("puts a file the restore never started on back to waiting, so that it can be restored once the refusal is gone", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    const backups = server.backups!;
+    const restore = backups.restore.bind(backups);
+    backups.restore = async () => {
+      throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
+    };
+
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(409);
+    expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
+    backups.restore = restore;
+
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(200);
     expect(customerNames()).toEqual(["Acme GmbH"]);
   });
 
@@ -408,7 +441,7 @@ describe("a server that took a backup over the link", () => {
 
     expect(failed).toMatchObject({ status: 500, body: { error: { code: "SETUP_WRITE_FAILED" } } });
     expect(customerNames()).toEqual([]);
-    expect(filesInFolder()).toEqual([FIRST_NAME]);
+    expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
     expect(importedFlag()).toBe(false);
     rmSync(join(dataDir, "state", "setup.json.tmp"), { recursive: true });
     expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(200);
@@ -417,16 +450,18 @@ describe("a server that took a backup over the link", () => {
 });
 
 describe("at the start", () => {
-  it("deletes the import files that were left half received, and nothing else", async () => {
+  it("deletes the import files that were left half received or never restored, and nothing else", async () => {
     await server.close();
     mkdirSync(folder(), { recursive: true });
     const kept = ["manual-2026-01-01_00-00-00.zip", "import-2026-01-01_00-00-00.zip", "andere.zip.part", "import-notizen.txt"];
-    for (const name of [...kept, "import-2026-12-06_10-00-00.zip.part", "import-2026-12-06_10-00-00-2.zip.part"]) writeFileSync(join(folder(), name), "x");
+    for (const name of [...kept, "import-2026-12-06_10-00-00.zip.part", "import-2026-12-06_10-00-00-2.zip.part", "import-2026-12-06_11-00-00.zip.upload"]) writeFileSync(join(folder(), name), "x");
 
     server = await start();
 
     expect(filesInFolder()).toEqual([...kept].sort());
-    expect(logged).toContain("Nicht vollständig hochgeladene Backups gelöscht: import-2026-12-06_10-00-00-2.zip.part, import-2026-12-06_10-00-00.zip.part");
+    expect(logged).toContain(
+      "Nicht eingespielte hochgeladene Backups gelöscht: import-2026-12-06_10-00-00-2.zip.part, import-2026-12-06_10-00-00.zip.part, import-2026-12-06_11-00-00.zip.upload",
+    );
   });
 
   it("does not touch the folder of a companion's desktop app", async () => {
