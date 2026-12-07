@@ -206,6 +206,7 @@ const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 /// Whether the file at `db` is a database of Zettel's: an SQLite file by its header whose bookkeeping
 /// records Zettel's first migration (version 1 with its checksum), read without writing to it. Every
 /// sqlx program keeps `_sqlx_migrations` and many set `user_version`, so neither alone says Zettel.
+/// It leaves nothing beside the file ([`open_unchanged`]), which may lie in a synced folder.
 /// [`migrate`] writes every migration into any SQLite file it is given, so a file the desktop app is
 /// to migrate at every start is checked with this first.
 pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
@@ -216,8 +217,7 @@ pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
         Err(e) => return Err(e.to_string()),
     }
-    let conn = rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| e.to_string())?;
+    let conn = open_unchanged(db)?;
     let bookkeeping: bool = conn
         .query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
@@ -237,6 +237,45 @@ pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     Ok(first.as_deref() == Some(first_migration_checksum().as_ref()))
+}
+
+/// Opens `db` read-only without leaving files beside it. Read-only alone makes a `-wal` and `-shm` in
+/// journal mode `wal`; `immutable=1` makes none but reads the main file only. So where a `-wal` lies
+/// already (a program has the database open or did not close it), the database is read through it.
+fn open_unchanged(db: &Path) -> Result<rusqlite::Connection, String> {
+    let mut wal = db.as_os_str().to_owned();
+    wal.push("-wal");
+    let opened = if Path::new(&wal).exists() {
+        rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    } else {
+        rusqlite::Connection::open_with_flags(
+            immutable_uri(db)?,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )
+    };
+    opened.map_err(|e| e.to_string())
+}
+
+/// A `file:` URI for `db` with `immutable=1`, every byte but plain ones and separators percent-encoded.
+fn immutable_uri(db: &Path) -> Result<String, String> {
+    let path = db
+        .to_str()
+        .ok_or_else(|| format!("Der Pfad {} ist kein gültiger Text.", db.display()))?
+        .replace('\\', "/");
+    let mut uri = String::from("file://");
+    if !path.starts_with('/') {
+        uri.push('/');
+    }
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+                uri.push(char::from(byte))
+            }
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    uri.push_str("?immutable=1");
+    Ok(uri)
 }
 
 fn first_migration_checksum() -> Cow<'static, [u8]> {
@@ -300,6 +339,84 @@ mod tests {
         assert!(is_zettel_database(&dir.path().join("fehlt.db")).is_err());
     }
 
+    /// The file may lie in a synced folder: looking leaves nothing beside it, also in journal mode `wal`.
+    #[test]
+    fn looking_at_a_database_leaves_no_files_beside_it() {
+        let dir = TempDir::new("zettel-database-no-side-files");
+        let db = dir.path().join("zettel.db");
+        bookkept_database(&db, &first_migration_checksum());
+        let journal: String = rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("PRAGMA journal_mode = wal", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal, "wal");
+        let beside = || {
+            let mut names: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(beside(), ["zettel.db"]);
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+
+        assert_eq!(beside(), ["zettel.db"]);
+    }
+
+    /// What a program that has the database open wrote is still in its `-wal`, not in the file.
+    #[test]
+    fn a_database_open_elsewhere_is_read_with_its_wal() {
+        let dir = TempDir::new("zettel-database-open-elsewhere");
+        let db = dir.path().join("zettel.db");
+        let open = rusqlite::Connection::open(&db).unwrap();
+        let _: String = open
+            .query_row("PRAGMA journal_mode = wal", [], |row| row.get(0))
+            .unwrap();
+        open.execute_batch("PRAGMA wal_autocheckpoint = 0;")
+            .unwrap();
+        record_first_migration(&open, &first_migration_checksum());
+        assert!(dir.path().join("zettel.db-wal").exists());
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+        drop(open);
+    }
+
+    /// The bookkeeping sqlx keeps, with `checksum` for version 1.
+    fn bookkept_database(db: &Path, checksum: &[u8]) {
+        record_first_migration(&rusqlite::Connection::open(db).unwrap(), checksum);
+    }
+
+    fn record_first_migration(conn: &rusqlite::Connection, checksum: &[u8]) {
+        conn.execute_batch(
+            "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL,
+                 installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL,
+                 checksum BLOB NOT NULL, execution_time BIGINT NOT NULL);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+                 VALUES (1, 'initial_schema', 1, ?1, 0)",
+            [checksum],
+        )
+        .unwrap();
+    }
+
+    /// `#` and `%` would end or escape the path of the URI the file is opened by (`?` too, which
+    /// Windows does not allow in a name).
+    #[test]
+    fn a_path_with_uri_characters_is_read_as_that_file() {
+        let dir = TempDir::new("zettel-database-uri-characters");
+        let folder = dir.path().join("Büro #1 50% & mehr");
+        std::fs::create_dir(&folder).unwrap();
+        let db = folder.join("zettel.db");
+        bookkept_database(&db, &first_migration_checksum());
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+    }
+
     #[test]
     fn another_programs_database_with_a_schema_version_or_sqlx_bookkeeping_is_none() {
         let dir = TempDir::new("zettel-database-other-program");
@@ -310,28 +427,10 @@ mod tests {
             .unwrap();
         // What another sqlx program leaves: the same bookkeeping, its own first migration.
         let other_sqlx = dir.path().join("sqlx.sqlite");
-        let first = &build_migrations()[0];
-        rusqlite::Connection::open(&other_sqlx)
-            .unwrap()
-            .execute_batch(
-                "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL,
-                     installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL,
-                     checksum BLOB NOT NULL, execution_time BIGINT NOT NULL);
-                 INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
-                     VALUES (1, 'initial_schema', 1, x'00ff', 0);
-                 PRAGMA user_version = 1;",
-            )
-            .unwrap();
+        bookkept_database(&other_sqlx, &[0x00, 0xff]);
         // Control: the same bookkeeping with Zettel's checksum.
         let zettels = dir.path().join("zettel.sqlite");
-        std::fs::copy(&other_sqlx, &zettels).unwrap();
-        rusqlite::Connection::open(&zettels)
-            .unwrap()
-            .execute(
-                "UPDATE _sqlx_migrations SET checksum = ?1 WHERE version = ?2",
-                (first_migration_checksum().as_ref(), first.version),
-            )
-            .unwrap();
+        bookkept_database(&zettels, &first_migration_checksum());
 
         assert_eq!(is_zettel_database(&versioned), Ok(false));
         assert_eq!(is_zettel_database(&other_sqlx), Ok(false));
