@@ -33,11 +33,12 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** The token and the fingerprint the log names for the setup link. */
+/** The token and the fingerprint the log names for the setup link: of the last start, the only one whose link works. */
 function linkFrom(log) {
-  const token = LINK_LINE.exec(log)?.[1];
-  expect(token, `Im Protokoll steht kein Einrichtungslink:\n${log}`);
-  const fingerprint = FINGERPRINT_LINE.exec(log.slice(log.search(LINK_LINE)))?.[1];
+  const last = [...log.matchAll(new RegExp(LINK_LINE, "g"))].at(-1);
+  expect(last, `Im Protokoll steht kein Einrichtungslink:\n${log}`);
+  const token = last[1];
+  const fingerprint = FINGERPRINT_LINE.exec(log.slice(last.index))?.[1];
   expect(fingerprint, `Unter dem Einrichtungslink steht kein Fingerabdruck des Zertifikats:\n${log}`);
   return { token, fingerprint };
 }
