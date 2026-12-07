@@ -102,6 +102,9 @@ jobs:
             rust-target: x86_64-pc-windows-msvc
             artifact-name: zettel-windows-x86_64
             eric-platform: windows-x86_64
+            # The server in the installer (plan 6.6): only for Windows, so the overlay is not tauri.windows.conf.json,
+            # which Tauri merges in every Windows build, `tauri dev` too (resources belong to the bundle configs).
+            tauri-overlay: --config src-tauri/tauri.bundle-windows.conf.json
           - os: macos-15
             rust-target: aarch64-apple-darwin
             artifact-name: zettel-macos-arm64
@@ -255,6 +258,26 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
+      # ---------- The server in the Windows installer (plan 6.6) ----------
+      # `zettel-server.exe` (a Windows program without a console window) and `zettel-host.exe` go to
+      # server/release/installer, which tauri.bundle-windows.conf.json puts into the installer as `server/`. The
+      # executable is a copy of the Node in server/.node-version, which is not the Node of the rest of this job.
+
+      - name: Use the Node of the server (Windows)
+        if: matrix.os == 'windows-latest'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: server/.node-version
+
+      - name: Build zettel-host (Windows)
+        if: matrix.os == 'windows-latest'
+        working-directory: src-tauri
+        run: cargo build -p zettel-host --release --locked --target ${{ matrix.rust-target }}
+
+      - name: Build the server for the installer (Windows)
+        if: matrix.os == 'windows-latest'
+        run: node server/scripts/package.mjs --zettel-host src-tauri/target/${{ matrix.rust-target }}/release/zettel-host.exe --installer server/release/installer
+
       - name: Build Tauri app (Linux — .deb only)
         if: matrix.os == 'ubuntu-22.04'
         env:
@@ -274,7 +297,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Compiled in for filing through ERiC (src-tauri/src/eric); a build without it hides the feature.
           ERIC_HERSTELLER_ID: ${{ secrets.ERIC_HERSTELLER_ID }}
-        run: pnpm tauri build --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }} --bundles nsis
+        run: pnpm tauri build --config src-tauri/tauri.bundle.conf.json ${{ matrix.tauri-overlay }} --target ${{ matrix.rust-target }} --bundles nsis
 
       - name: Build Tauri app
         if: matrix.os != 'ubuntu-22.04' && !(matrix.os == 'windows-latest' && needs.prepare.outputs.prerelease == 'true')
@@ -283,7 +306,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Compiled in for filing through ERiC (src-tauri/src/eric); a build without it hides the feature.
           ERIC_HERSTELLER_ID: ${{ secrets.ERIC_HERSTELLER_ID }}
-        run: pnpm tauri build --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }}
+        run: pnpm tauri build --config src-tauri/tauri.bundle.conf.json ${{ matrix.tauri-overlay }} --target ${{ matrix.rust-target }}
 
       # ---------- Upload ----------
 

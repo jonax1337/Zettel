@@ -1,10 +1,10 @@
 /**
- * `zettel-server stop` (plan 6.1) against a server in its own process: the bundle of `main.ts` runs the command,
+ * `zettel-server stop` (plan 6.1), `start` and the log file of `serve` (plan 6.6) against a server in its own process: the bundle of `main.ts` runs the command,
  * a second bundle of `serve` (`testing/stoppable-server.ts`) is the server, because `--zettel-host` takes one path
  * and the stand-in for zettel-host is a script.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -39,14 +39,18 @@ afterEach(async () => {
 
 afterAll(() => rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
-type ServerProcess = { dataDir: string; pid: number; hostPid: () => number; log: string[]; exited: Promise<number | null> };
+type ServerProcess = { dataDir: string; pid: number; hostPid: () => number; hostArgs: () => string[]; log: string[]; exited: Promise<number | null> };
 
 /** Starts the server on a new data directory and resolves when it listens (its admin address is the last line of the start). */
-async function startServerProcess(): Promise<ServerProcess> {
+async function startServerProcess({ logFile, resources }: { logFile?: string; resources?: string } = {}): Promise<ServerProcess> {
   const folder = mkdtempSync(join(tempDir, "run-"));
   const dataDir = join(folder, "daten");
   const hostPidFile = join(folder, "host.pid");
-  const child = spawn(process.execPath, [serverBundle, dataDir, FAKE_HOST], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, FAKE_HOST_PID: hostPidFile } });
+  const hostArgsFile = join(folder, "host-args.json");
+  const child = spawn(process.execPath, [serverBundle, dataDir, FAKE_HOST, logFile ?? "", resources ?? ""], {
+    stdio: ["ignore", "pipe", "inherit"],
+    env: { ...process.env, FAKE_HOST_PID: hostPidFile, FAKE_HOST_ARGS: hostArgsFile },
+  });
   running = child;
   const log: string[] = [];
   const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
@@ -56,8 +60,19 @@ async function startServerProcess(): Promise<ServerProcess> {
       if (line.includes("Verwaltung auf")) ready();
     });
     void exited.then((code) => failed(new Error(`Server beendet (${code}) vor dem Start`)));
+    // With a log file nothing is written to stdout: the same line is looked for in the file.
+    if (logFile) void waitForLine(logFile, "Verwaltung auf").then(() => ready(), failed);
   });
-  return { dataDir, pid: child.pid!, hostPid: () => Number(readFileSync(hostPidFile, "utf8")), log, exited };
+  return { dataDir, pid: child.pid!, hostPid: () => Number(readFileSync(hostPidFile, "utf8")), hostArgs: () => JSON.parse(readFileSync(hostArgsFile, "utf8")) as string[], log, exited };
+}
+
+async function waitForLine(file: string, text: string): Promise<string> {
+  for (let i = 0; i < 1600; i++) {
+    const content = existsSync(file) ? readFileSync(file, "utf8") : "";
+    if (content.includes(text)) return content;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`${text} steht nach 80 s nicht in ${file}`);
 }
 
 function runCli(...args: string[]): Promise<{ code: number | null; output: string }> {
@@ -123,4 +138,51 @@ describe("zettel-server stop", () => {
     expect(running?.exitCode).toBeNull();
     expect(isRunning(server.hostPid())).toBe(true);
   });
+});
+
+describe("zettel-server start", () => {
+  it("does nothing without the server-setup.json, and says so", async () => {
+    const start = await runCli("start", "--setup-file", join(tempDir, "no-such-server-setup.json"));
+
+    expect(start).toMatchObject({ code: 0, output: expect.stringContaining("Nichts zu starten") });
+  });
+
+  it("fails when the file names no task", async () => {
+    const setupFile = join(tempDir, "no-task-server-setup.json");
+    writeFileSync(setupFile, JSON.stringify({ version: 1, dataDir: join(tempDir, "nowhere"), port: 8420 }));
+
+    const start = await runCli("start", "--setup-file", setupFile);
+
+    expect(start).toMatchObject({ code: 1, output: expect.stringContaining("nennt keine Aufgabe") });
+  });
+
+  it("fails with the reason when the task cannot be started", async () => {
+    const setupFile = join(tempDir, "no-such-task-server-setup.json");
+    writeFileSync(setupFile, JSON.stringify({ version: 1, dataDir: join(tempDir, "nowhere"), port: 8420, task: "\\Zettel\\Server S-1-5-21-0-0-0-0" }));
+
+    const start = await runCli("start", "--setup-file", setupFile);
+
+    expect(start.code).toBe(1);
+    expect(start.output).toMatch(process.platform === "win32" ? /schtasks/ : /nur unter Windows/);
+  });
+});
+
+describe("zettel-server serve --log-file", () => {
+  it("writes the log of the server to the file, readable, and ends on stop", async () => {
+    const logFile = join(tempDir, "log-run", "state", "server.log");
+    mkdirSync(join(tempDir, "log-run", "state"), { recursive: true });
+    const resources = join(tempDir, "Programme", "Zettel");
+    const server = await startServerProcess({ logFile, resources });
+
+    expect(server.hostArgs()).toEqual(["serve", "--data", server.dataDir, "--resources", resources]);
+    await runCli("stop", "--data", server.dataDir);
+    await server.exited;
+
+    const lines = readFileSync(logFile, "utf8").split("\n").filter(Boolean);
+    expect(lines.every((line) => /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \S/.test(line))).toBe(true);
+    expect(lines.map((line) => line.slice(25))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^Zettel Server \d/), expect.stringContaining("Bereit auf"), expect.stringContaining("Wird beendet.")]),
+    );
+    expect(server.log).toEqual([]);
+  }, 90_000);
 });

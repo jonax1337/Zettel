@@ -685,6 +685,22 @@ mod tests {
         assert!(READ.contains("Get-NetFirewallRule -Name $RuleName"));
     }
 
+    /// The server of the installer has its sidecar, JRE and validator in the folder of the app, one above its own folder, and a
+    /// task has no console: both reach it as options of `serve`.
+    #[test]
+    fn the_task_gives_the_server_the_folder_of_the_app_and_a_log_file() {
+        let action = INSTALL
+            .lines()
+            .find(|line| line.contains("New-ScheduledTaskAction"))
+            .unwrap();
+
+        assert!(
+            action.contains(r#"serve --data "{0}" --port {1} --resources "{2}" --log-file "{3}""#)
+        );
+        assert!(INSTALL.contains("$resources = Split-Path -Parent (Split-Path -Parent $Exe)"));
+        assert!(INSTALL.contains(r"$log = Join-Path (Join-Path $Data 'state') 'server.log'"));
+    }
+
     /// The task is ours by the file name of the server, not by the path it was installed at (an
     /// app that was installed again elsewhere owns what the one before it made); `state.rs` decides the same way.
     #[test]

@@ -1,4 +1,5 @@
 // node server/scripts/package.mjs --zettel-host <path> --sidecar <dir> --validator <dir> --jre <dir> [--out <dir>]
+// node server/scripts/package.mjs --zettel-host <path> --installer <dir>
 // The server as a release archive: one executable (Node single executable application with the
 // bundle inside), zettel-host next to it, where the server looks for it, and beside zettel-host, where
 // it looks for them, the frozen Python sidecar (`sidecar/dist/zettel-sidecar`, built by
@@ -9,25 +10,40 @@
 //   Windows  zettel-server-<version>-windows-x86_64.zip
 //   macOS    zettel-server-<version>-macos-arm64.tar.gz
 //   Linux    zettel-server-<version>-linux-x86_64.tar.gz
-import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+// `--installer <dir>` (Windows) makes only what the installer of the desktop app puts under `server/` (plan 6.6):
+// `zettel-server.exe` as a Windows application without a console window, and `zettel-host.exe`. Sidecar, validator
+// and JRE are the installer's own resources then, which the server is given with `--resources`.
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { inject } from "postject";
-import { build } from "vite";
-import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
+import { buildServerExecutable, requireShippedNode, run } from "./server-executable.mjs";
 
 const here = import.meta.dirname;
 const serverDir = resolve(here, "..");
-const { values } = parseArgs({ options: { "zettel-host": { type: "string" }, sidecar: { type: "string" }, validator: { type: "string" }, jre: { type: "string" }, out: { type: "string" } } });
-if (!values["zettel-host"] || !values.sidecar || !values.validator || !values.jre) {
-  throw new Error("Aufruf: node server/scripts/package.mjs --zettel-host <Pfad> --sidecar <sidecar/dist/zettel-sidecar> --validator <tools/kosit-validator> --jre <tools/jre> [--out <Verzeichnis>]");
+const { values } = parseArgs({
+  options: { "zettel-host": { type: "string" }, sidecar: { type: "string" }, validator: { type: "string" }, jre: { type: "string" }, out: { type: "string" }, installer: { type: "string" } },
+});
+const USAGE =
+  "Aufruf: node server/scripts/package.mjs --zettel-host <Pfad> --sidecar <sidecar/dist/zettel-sidecar> --validator <tools/kosit-validator> --jre <tools/jre> [--out <Verzeichnis>]\n" +
+  "        node server/scripts/package.mjs --zettel-host <Pfad> --installer <Verzeichnis>   (nur Windows)";
+if (!values["zettel-host"]) throw new Error(USAGE);
+requireShippedNode();
+
+/** The two executables of the `server/` folder of the Windows installer, and nothing else. */
+async function packageForInstaller(folder) {
+  if (process.platform !== "win32") throw new Error("--installer gibt es nur unter Windows: nur der Windows-Installer bringt den Server mit.");
+  const server = join(folder, "zettel-server.exe");
+  const host = join(folder, "zettel-host.exe");
+  await buildServerExecutable({ work: join(folder, "work"), target: server, windowed: true });
+  copyFileSync(resolve(values["zettel-host"]), host);
+  console.log(JSON.stringify({ executable: server, host }));
 }
 
-const shippedNode = readFileSync(join(serverDir, ".node-version"), "utf8").trim();
-if (process.version !== `v${shippedNode}`) {
-  throw new Error(`Gebaut wird mit Node ${shippedNode} (server/.node-version), nicht ${process.version}: die Datei ist eine Kopie dieses Node.`);
+if (values.installer !== undefined) {
+  await packageForInstaller(resolve(values.installer));
+  process.exit(0);
 }
+if (!values.sidecar || !values.validator || !values.jre) throw new Error(USAGE);
 
 const EUPL_TEXT = "EUPL-1.2.txt";
 const PLATFORMS = { win32: "windows", darwin: "macos", linux: "linux" };
@@ -53,49 +69,12 @@ const jreFolder = bundledFolder("jre", [join("bin", exe("java"))], "den Ordner t
 const { version } = JSON.parse(readFileSync(join(serverDir, "package.json"), "utf8"));
 const name = `zettel-server-${version}-${PLATFORMS[process.platform]}-${ARCHS[process.arch]}`;
 const out = resolve(values.out ?? join(serverDir, "release"));
-const work = join(out, "work");
 const stage = join(out, name);
-rmSync(work, { recursive: true, force: true });
 rmSync(stage, { recursive: true, force: true });
-mkdirSync(work, { recursive: true });
 mkdirSync(stage, { recursive: true });
 
-const run = (command, args) => execFileSync(command, args, { stdio: "inherit" });
-
-/** signtool of the newest Windows SDK; null when none is installed. */
-function signtool() {
-  const kits = "C:\\Program Files (x86)\\Windows Kits\\10\\bin";
-  if (!existsSync(kits)) return null;
-  const versions = readdirSync(kits).filter((d) => /^10\./.test(d)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  return [...versions.reverse(), ""].map((v) => join(kits, v, "x64", "signtool.exe")).find(existsSync) ?? null;
-}
-
-await build(serverBuildConfig(join(work, "bundle")));
-const blob = join(work, "sea-prep.blob");
-const seaConfig = join(work, "sea-config.json");
-writeFileSync(
-  seaConfig,
-  JSON.stringify({ main: join(work, "bundle", BUNDLE_NAME), output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }),
-);
-run(process.execPath, ["--experimental-sea-config", seaConfig]);
-
 const server = join(stage, exe("zettel-server"));
-copyFileSync(process.execPath, server);
-chmodSync(server, 0o755);
-// Node's own signature would no longer match after the injection (spike S4).
-if (process.platform === "darwin") run("codesign", ["--remove-signature", server]);
-if (process.platform === "win32") {
-  const tool = signtool();
-  if (tool) run(tool, ["remove", "/s", server]);
-  else console.warn("signtool fehlt (Windows SDK): die Datei behält die nun ungültige Signatur von Node.");
-}
-await inject(server, "NODE_SEA_BLOB", readFileSync(blob), {
-  sentinelFuse: "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
-  machoSegmentName: process.platform === "darwin" ? "NODE_SEA" : undefined,
-  overwrite: true,
-});
-// Apple silicon runs no unsigned code; an ad hoc signature until there is a Developer ID.
-if (process.platform === "darwin") run("codesign", ["--sign", "-", server]);
+await buildServerExecutable({ work: join(out, "work"), target: server });
 
 const zettelHost = join(stage, exe("zettel-host"));
 copyFileSync(resolve(values["zettel-host"]), zettelHost);
@@ -115,5 +94,4 @@ const archive = join(out, process.platform === "win32" ? `${name}.zip` : `${name
 rmSync(archive, { force: true });
 const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 run(tar, process.platform === "win32" ? ["-a", "-c", "-f", archive, "-C", out, name] : ["-c", "-z", "-f", archive, "-C", out, name]);
-rmSync(work, { recursive: true, force: true });
 console.log(JSON.stringify({ archive, executable: server }));

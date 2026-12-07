@@ -11,6 +11,8 @@ Stand dieser Fassung (Release 0.30):
 
 ## Herunterladen
 
+**Windows:** Der Installer der Desktop-App bringt den Server mit (`server\zettel-server.exe` im Programmordner, dazu Sidecar, Validator und JRE des Installers); es gibt dafür keine Auswahl. Er läuft erst, wenn du ihn unter Einstellungen → Zettel Server einrichtest, und jedes Update der App ersetzt ihn mit: Der Installer hält den eingerichteten Server an, tauscht die Dateien und startet ihn wieder. Beim Deinstallieren der App entfernt Windows (nach einer Benutzerkontensteuerung-Frage) Aufgabe und Firewall-Regel; dein Datenordner bleibt. Läuft der Server aus dem Installer als Aufgabe, steht sein Protokoll in `<Datenordner>\state\server.log` (kein Konsolenfenster; ab 1 MiB beginnt eine neue Datei, die volle heißt `server.log.1`; die Datei enthält den Einrichtungslink, `state/` gehört nur dir). Das Archiv unten brauchst du unter Windows nur, wenn der Server ohne die Desktop-App laufen soll.
+
 Jedes Release auf GitHub hat neben den Installern der Desktop-App den Server in derselben Version:
 
 | System | Datei |

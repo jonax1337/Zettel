@@ -12,6 +12,7 @@ mod platform;
 mod script;
 mod setup_file;
 mod state;
+mod uninstall;
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +30,9 @@ use folder::Surroundings;
 use platform::System;
 use state::SetupState;
 
-/// The server among the resources of the app (installed by plan 6.6).
+pub use uninstall::{is_requested as removal_requested, run as run_removal};
+
+/// The server among the resources of the app (the installer puts it there, plan 6.6).
 const SERVER_RESOURCE: [&str; 2] = ["server", script::SERVER_EXECUTABLE_NAME];
 /// The environment variables that name the folders of OneDrive.
 const ONEDRIVE_VARIABLES: [&str; 3] = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"];
@@ -87,6 +90,10 @@ fn surroundings_of(app: &AppHandle) -> Result<Surroundings, String> {
         documents_root_of_run(app)?,
     ];
     app_folders.extend(tenant_database_folders(&load_config(&data_dir)?));
+    // The installer empties `server/` of it at every update (plan 6.6): a data folder there would go with it.
+    app_folders.push(simplify(app.path().resource_dir().map_err(|e| {
+        format!("Der Ressourcenordner der App ist nicht zu ermitteln: {e}")
+    })?));
     if let Some(documents) = documents {
         app_folders.push(documents.join(DOCUMENTS_SUBDIR));
         app_folders.push(documents.join(SANDBOX_DOCUMENTS_SUBDIR));

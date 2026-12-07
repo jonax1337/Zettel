@@ -26,7 +26,11 @@ try {
   }
   # RestartCount does not start a server that ended again (S6); a trigger that repeats every minute does.
   $restart = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(-1) -RepetitionInterval (New-TimeSpan -Minutes 1)
-  $action = New-ScheduledTaskAction -Execute $Exe -Argument ('serve --data "{0}" --port {1}' -f $Data, $Port) -WorkingDirectory (Split-Path -Parent $Exe)
+  # The server is in server\ below the folder of the app, whose sidecar, JRE and validator zettel-host needs (--resources); a task
+  # has no console, so the log goes to a file in the private state folder of the data folder.
+  $resources = Split-Path -Parent (Split-Path -Parent $Exe)
+  $log = Join-Path (Join-Path $Data 'state') 'server.log'
+  $action = New-ScheduledTaskAction -Execute $Exe -Argument ('serve --data "{0}" --port {1} --resources "{2}" --log-file "{3}"' -f $Data, $Port, $resources, $log) -WorkingDirectory (Split-Path -Parent $Exe)
   $principal = New-ScheduledTaskPrincipal -UserId $Sid -LogonType $logon -RunLevel Limited
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
   Register-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Action $action -Trigger @($start, $restart) -Principal $principal -Settings $settings | Out-Null

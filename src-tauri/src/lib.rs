@@ -90,6 +90,10 @@ pub(crate) fn clear_cache_files(app: &tauri::AppHandle) {
 pub fn run() {
     let context = tauri::generate_context!();
     let identifier = &context.config().identifier;
+    // The uninstaller's hook takes the server away (plan 6.6) before anything of the app is built or shown.
+    if server_setup::removal_requested(std::env::args_os()) {
+        std::process::exit(server_setup::run_removal(identifier));
+    }
     // Apply any pending restore BEFORE the SQL plugin opens the DB and the data set of the run is read.
     backup::apply_pending_restore_blocking(identifier);
     let mode = connection_mode::at_start(identifier);

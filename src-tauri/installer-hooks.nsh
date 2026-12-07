@@ -1,23 +1,53 @@
 ; NSIS pre-install hook: force-clean stale bundled resources before copying.
 ;
 ; Root cause (Tauri NSIS bug, see tauri-apps/tauri#15134): the bundled
-; `sidecar/`, `cli/`, `jre/`, and `kosit-validator/` resource directories contain
-; unversioned files (PyInstaller-frozen exes + DLLs, raw JRE/validator assets).
+; `sidecar/`, `cli/`, `jre/`, `kosit-validator/` and `server/` resource directories contain
+; unversioned files (PyInstaller-frozen exes + DLLs, raw JRE/validator assets, the Node
+; executable of the server, which carries the version information of node.exe).
 ; NSIS's default SetOverwrite logic sometimes skips re-copying files it
 ; considers "unchanged" for directories like these, so across several
 ; releases only zettel.exe got updated while sidecar/jre/kosit-validator
 ; silently stayed on whatever version was first installed — for months.
 ;
-; Fix: unconditionally kill any running sidecar or CLI process and wipe these
-; four resource directories before the installer copies the fresh ones.
+; Fix: unconditionally kill any running sidecar, CLI or server process and wipe these
+; five resource directories before the installer copies the fresh ones.
 ; This makes every install/update byte-for-byte reproducible regardless of
 ; what NSIS's heuristics decide to skip.
+;
+; The server (plan 6.6) is only there on Windows, and runs only where the user set it up (a task of the
+; Task Scheduler, `server-setup.json` in the app data folder). An update does not run the uninstaller, so
+; the task and the firewall rule stay; the update stops the server before it replaces it and starts the
+; task again after. The installer runs as the user (currentUser), and a user may start and end their own
+; task without an administrator.
+
+; Runs a command without a window and gives up on it after half a minute (a server that does not
+; answer `stop` must not hold up an update). nsExec leaves its result on the stack: it is dropped, and $0
+; is the caller's again.
+!macro ZETTEL_RUN_HIDDEN command
+  Push $0
+  nsExec::Exec /TIMEOUT=30000 '${command}'
+  Pop $0
+  Pop $0
+!macroend
+
+!macro ZETTEL_KILL_SERVER
+  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-server.exe'
+  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-host.exe'
+!macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ; Ask the server to end through its own command, which closes its database; `stop` reads the
+  ; folder of the data from `server-setup.json` (NSIS reads no JSON). Only then is it killed.
+  ${If} ${FileExists} "$INSTDIR\server\zettel-server.exe"
+  ${AndIf} ${FileExists} "$APPDATA\${BUNDLEID}\server-setup.json"
+    !insertmacro ZETTEL_RUN_HIDDEN '"$INSTDIR\server\zettel-server.exe" stop --setup-file "$APPDATA\${BUNDLEID}\server-setup.json"'
+  ${EndIf}
+
   ; The sidecar may still run if the app wasn't fully closed, the CLI if a
-  ; script is calling it; Windows can't delete a running exe.
+  ; script is calling it, the server and its zettel-host if one is left; Windows can't delete a running exe.
   nsExec::Exec 'taskkill /F /IM zettel-sidecar.exe'
   nsExec::Exec 'taskkill /F /IM zettel-cli.exe'
+  !insertmacro ZETTEL_KILL_SERVER
   Sleep 500
 
   ; Wipe stale bundled resources so the fresh copies always win.
@@ -25,4 +55,40 @@
   RMDir /r "$INSTDIR\cli"
   RMDir /r "$INSTDIR\jre"
   RMDir /r "$INSTDIR\kosit-validator"
+  RMDir /r "$INSTDIR\server"
+
+  ; The task of the server starts it again every minute, so one may have come back between the stop and the
+  ; wipe: end it and wipe once more.
+  ${If} ${FileExists} "$INSTDIR\server"
+    !insertmacro ZETTEL_KILL_SERVER
+    Sleep 1000
+    RMDir /r "$INSTDIR\server"
+  ${EndIf}
+!macroend
+
+; The task starts the new server within a minute by itself; this makes it the next second.
+!macro NSIS_HOOK_POSTINSTALL
+  ${If} ${FileExists} "$INSTDIR\server\zettel-server.exe"
+  ${AndIf} ${FileExists} "$APPDATA\${BUNDLEID}\server-setup.json"
+    !insertmacro ZETTEL_RUN_HIDDEN '"$INSTDIR\server\zettel-server.exe" start --setup-file "$APPDATA\${BUNDLEID}\server-setup.json"'
+  ${EndIf}
+!macroend
+
+; Uninstalling takes the server away: the task and the firewall rule go (one prompt of the User Account
+; Control), through the app itself (`zettel.exe --remove-server`, the same steps as "Entfernen" in the settings), and the
+; data folder of the server stays. An update (`/UPDATE`) keeps all of it. The uninstaller goes on when the
+; removal fails or the prompt is declined, and says what is left.
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+    ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      Push $0
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-server' $0
+      ${If} $0 <> 0
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Der Zettel-Server konnte nicht entfernt werden. Die Aufgabe 'Server ...' im Ordner 'Zettel' der Aufgabenplanung und die Windows-Firewall-Regel 'Zettel Server' bleiben bestehen. Bitte entferne sie dort selbst. Die Daten des Servers sind nicht betroffen." /SD IDOK
+      ${EndIf}
+      Pop $0
+    ${EndIf}
+    !insertmacro ZETTEL_KILL_SERVER
+    Sleep 500
+  ${EndIf}
 !macroend

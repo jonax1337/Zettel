@@ -33,6 +33,20 @@ describe("parseCommand", () => {
     });
   });
 
+  it("takes the folder of the bundled resources and a log file", () => {
+    expect(parseCommand(["serve", "--data", "d", "--resources", "/app", "--log-file", "/d/state/server.log"])).toMatchObject({
+      resources: "/app",
+      logFile: "/d/state/server.log",
+    });
+    expect(parseCommand(["serve", "--data", "d"])).toMatchObject({ resources: undefined, logFile: undefined });
+  });
+
+  it("starts the task of a server-setup.json", () => {
+    expect(parseCommand(["start", "--setup-file", "s.json"])).toEqual({ command: "start", setupFile: "s.json" });
+    expect(() => parseCommand(["start"])).toThrow("start braucht --setup-file");
+    expect(() => parseCommand(["start", "--data", "d"])).toThrow("start braucht --setup-file");
+  });
+
   it("takes the desktop app's database and documents together, for companion mode", () => {
     expect(parseCommand(["serve", "--data", "d", "--db", "/app/zettel.db", "--documents", "/docs/Zettel"])).toMatchObject({
       desktop: { database: "/app/zettel.db", documents: "/docs/Zettel" },
@@ -84,7 +98,7 @@ describe("parseCommand", () => {
 
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
-    expect(() => parseCommand(["start", "--data", "d"])).toThrow(USAGE);
+    expect(() => parseCommand(["launch", "--data", "d"])).toThrow(USAGE);
     expect(() => parseCommand(["serve", "--data", "d", "--port", "70000"])).toThrow("Ungültiger Port: 70000");
   });
 });

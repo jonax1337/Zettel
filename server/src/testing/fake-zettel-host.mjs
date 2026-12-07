@@ -176,6 +176,10 @@ let exportCount = 0;
 
 const ANSWERS = {
   get_documents_root: ({ documents }) => documents,
+  // The folder of --resources, which the real host hands to the sidecar, the validator and the JRE.
+  get_resource_dir: ({ resources }) => resources ?? null,
+  // What the real host does when it has something to report besides its answers.
+  write_stderr: (_, { text }) => process.stderr.write(`${text}\n`) && null,
   list_inbox: ({ documents }) => listInbox(documents),
   add_to_inbox: (ctx, { paths }) => {
     for (const path of paths) readSource(ctx, path);
@@ -218,8 +222,9 @@ const ANSWERS = {
 const textsOf = (value) =>
   typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
 
-function serve(documents, data) {
+function serve(documents, data, resources) {
   if (process.env.FAKE_HOST_PID) writeFileSync(process.env.FAKE_HOST_PID, String(process.pid));
+  if (process.env.FAKE_HOST_ARGS) writeFileSync(process.env.FAKE_HOST_ARGS, JSON.stringify(args));
   const pending = pendingHostCommands();
   // One answer after the other, in the order of the requests, also when one of them takes a while.
   let answered = Promise.resolve();
@@ -244,7 +249,7 @@ function serve(documents, data) {
         response = { id, success: false, error: { code: "UNKNOWN_COMMAND", message: `Unbekannter Host-Befehl: ${command}` } };
       } else {
         try {
-          response = { id, success: true, result: await ANSWERS[command]({ documents, data, command }, payload) };
+          response = { id, success: true, result: await ANSWERS[command]({ documents, data, resources, command }, payload) };
         } catch (e) {
           response = { id, success: false, error: { code: "FAILED", message: e.message } };
         }
@@ -291,8 +296,16 @@ function tlsCert(dir) {
 if (args[0] === "migrate") await migrate(args[1]);
 else if (args[0] === "tls-cert") tlsCert(args[1]);
 else if (args[0] === "apply-restore" && args[1] === "--data" && args.length === 3) await applyRestore(args[2]);
-else if (args[0] === "serve" && args[1] === "--data" && (args.length === 3 || (args.length === 5 && args[3] === "--documents"))) {
-  serve(args[4] ?? join(args[2], "documents"), args[2]);
+else if (args[0] === "serve" && args[1] === "--data" && args.length >= 3) {
+  // `--documents <dir>` and `--resources <dir>`, each at most once, in any order after --data.
+  const options = new Map();
+  for (let i = 3; i < args.length; i += 2) options.set(args[i], args[i + 1]);
+  const known = [...options.keys()].every((name) => name === "--documents" || name === "--resources");
+  if (!known || options.size * 2 + 3 !== args.length) {
+    process.stderr.write(`unexpected arguments: ${args.join(" ")}\n`);
+    process.exit(2);
+  }
+  serve(options.get("--documents") ?? join(args[2], "documents"), args[2], options.get("--resources"));
 }
 else {
   process.stderr.write(`unexpected arguments: ${args.join(" ")}\n`);
