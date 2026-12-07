@@ -84,25 +84,45 @@ pub async fn import_transaction_document(
 
 /// Archive an existing generated PDF before it gets overwritten; see
 /// `zettel_core::files::archive_pdf_version`.
+/// Both paths are read and moved, so a paired app asks `allow_read` first: a named file moved into
+/// the documents folder would be readable from there.
 #[tauri::command]
 pub async fn archive_pdf_version(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
     path: String,
     previous: Option<String>,
 ) -> Result<Option<String>, String> {
+    allow_read(&app, &picked, &path).await?;
+    if let Some(previous) = previous.as_deref().filter(|p| !p.is_empty()) {
+        allow_read(&app, &picked, previous).await?;
+    }
     files::archive_pdf_version(&path, previous.as_deref())
 }
 
 /// Puts an archived PDF back in place after the generation that was to
 /// replace it failed.
 #[tauri::command]
-pub async fn restore_pdf_version(archived: String, path: String) -> Result<(), String> {
+pub async fn restore_pdf_version(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    archived: String,
+    path: String,
+) -> Result<(), String> {
+    allow_read(&app, &picked, &archived).await?;
+    allow_read(&app, &picked, &path).await?;
     files::restore_pdf_version(&archived, &path)
 }
 
 /// List all preserved versions of a generated PDF (current + archived),
 /// newest first. `path` is the canonical `<dir>/<name>.pdf`.
 #[tauri::command]
-pub async fn list_pdf_versions(path: String) -> Result<Vec<PdfVersion>, String> {
+pub async fn list_pdf_versions(
+    app: AppHandle,
+    picked: State<'_, PickedFiles>,
+    path: String,
+) -> Result<Vec<PdfVersion>, String> {
+    allow_read(&app, &picked, &path).await?;
     files::list_pdf_versions(&path)
 }
 

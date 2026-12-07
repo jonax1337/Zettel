@@ -5,7 +5,8 @@
 //! beyond this computer the user did not pick: a network share (`\\server\share`), a device or a
 //! raw Win32 or NT path (`\\.\`, `\\?\`, `\??\`). Windows opens a share through SMB and answers it
 //! with the user's NTLM credentials before any check could look at the file, so such a path is
-//! refused by its text alone, before anything touches the file system. Unpaired, the app holds the
+//! judged by its text alone, before anything touches the file system: only inside a folder of
+//! Zettel's that lies on a share itself (a redirected documents folder) is it taken. Unpaired, the app holds the
 //! data of this computer anyway and reads what it is given.
 
 use std::path::{Path, PathBuf};
@@ -32,12 +33,44 @@ pub(crate) async fn allow_read(
     if !paired(app).await {
         return Ok(());
     }
-    let folders = [
+    readable_when_paired(Path::new(path), picked, &zettel_folders(app)?).map_err(str::to_owned)
+}
+
+/// For commands whose core confines their paths to a folder of Zettel's by resolving them: resolving
+/// a share already contacts it, so a paired app refuses such a path by its text first, unless it lies
+/// inside one of Zettel's folders by its text (a documents folder on a share).
+pub(crate) async fn allow_resolve(app: &AppHandle, paths: &[&str]) -> Result<(), String> {
+    let beyond: Vec<&Path> = paths
+        .iter()
+        .map(Path::new)
+        .filter(|path| reaches_beyond(path))
+        .collect();
+    if beyond.is_empty() || !paired(app).await {
+        return Ok(());
+    }
+    let folders = zettel_folders(app)?;
+    if beyond.iter().all(|path| inside_by_text(path, &folders)) {
+        Ok(())
+    } else {
+        Err(NOT_LOCAL.to_owned())
+    }
+}
+
+/// The documents, the downloads from the server and the kept ERiC sends.
+fn zettel_folders(app: &AppHandle) -> Result<[PathBuf; 3], String> {
+    Ok([
         context(app)?.documents_root()?,
         downloads_dir(app)?,
         crate::eric::pending_dir(app)?,
-    ];
-    readable_when_paired(Path::new(path), picked, &folders).map_err(str::to_owned)
+    ])
+}
+
+/// Whether `path` lies inside one of `folders` by its text alone, with no `..` to leave it.
+fn inside_by_text(path: &Path, folders: &[PathBuf]) -> bool {
+    !path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+        && folders.iter().any(|folder| path.starts_with(folder))
 }
 
 /// Whether the app is paired with a server: it holds a client for one, or the key store has a pairing.
@@ -70,7 +103,13 @@ pub(crate) fn readable_when_paired(
         return Ok(());
     }
     if reaches_beyond(path) {
-        return Err(NOT_LOCAL);
+        // Resolving it would contact the share; one inside a folder of Zettel's by its text is a
+        // documents folder that lies on a share anyway.
+        return if inside_by_text(path, folders) {
+            Ok(())
+        } else {
+            Err(NOT_LOCAL)
+        };
     }
     let file = files::resolved(path);
     if folders
@@ -170,6 +209,25 @@ mod tests {
         "recognize_document_text",
     ];
 
+    /// Commands with a path the data set stores (`server` in `host-path-origins.ts`) that read or move
+    /// the file it names, so they ask `allow_read` too.
+    const GATED_STORED: &[&str] = &[
+        "archive_pdf_version",
+        "restore_pdf_version",
+        "list_pdf_versions",
+    ];
+
+    /// Commands that `zettel_core` confines to a folder by resolving the path (`checked_inbox_file`
+    /// in `inbox.rs`, `below_root` in `year_archive.rs`); they only refuse a share by its text.
+    const CONFINED: &[&str] = &[
+        "remove_inbox_file",
+        "set_aside_inbox_file",
+        "write_year_archive",
+    ];
+
+    /// The backup's files come from the dialog; a named exception in SECURITY.md.
+    const EXCEPTED: &[&str] = &["bundle_backup", "stage_restore"];
+
     #[test]
     fn every_command_that_reads_a_file_the_webview_names_asks_here_first() {
         let origins = include_str!("../../src/lib/host-path-origins.ts");
@@ -185,6 +243,21 @@ mod tests {
             .filter(|command| *command != "recognize_document_text")
             .collect();
         assert_eq!(uploads, host_commands);
+        let others: BTreeSet<&str> = table
+            .lines()
+            .filter(|line| line.contains("{ ") && !line.contains("\"upload\""))
+            .filter_map(|line| line.trim().split(':').next())
+            .collect();
+        let classified: BTreeSet<&str> = GATED_STORED
+            .iter()
+            .chain(CONFINED)
+            .chain(EXCEPTED)
+            .copied()
+            .collect();
+        assert_eq!(
+            others, classified,
+            "every path command is gated or named here"
+        );
 
         let sources = [
             include_str!("sidecar.rs"),
@@ -192,9 +265,10 @@ mod tests {
             include_str!("fs_export.rs"),
             include_str!("validator.rs"),
             include_str!("ocr.rs"),
+            include_str!("year_archive.rs"),
         ]
         .concat();
-        for command in GATED {
+        for command in GATED.iter().chain(GATED_STORED) {
             let start = sources
                 .find(&format!("pub async fn {command}("))
                 .unwrap_or_else(|| panic!("{command} is no command of these modules"));
@@ -205,19 +279,61 @@ mod tests {
                 "{command} reads without asking"
             );
         }
+        for command in CONFINED {
+            let start = sources
+                .find(&format!("pub async fn {command}("))
+                .unwrap_or_else(|| panic!("{command} is no command of these modules"));
+            let body = &sources[start..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(
+                body.contains("allow_resolve("),
+                "{command} resolves a share"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_is_known_by_its_text_inside_a_folder_of_zettels_only() {
+        let folders = [
+            PathBuf::from(r"\\zettel-nas\belege"),
+            PathBuf::from(r"C:\Zettel"),
+        ];
+
+        assert!(inside_by_text(
+            Path::new(r"\\zettel-nas\belege\Eingang\a.pdf"),
+            &folders
+        ));
+        assert!(!inside_by_text(
+            Path::new(r"\\zettel-nas\belege\..\privat\a.pdf"),
+            &folders
+        ));
+        assert!(!inside_by_text(
+            Path::new(r"\\zettel-nas\privat\a.pdf"),
+            &folders
+        ));
+        assert!(!inside_by_text(
+            Path::new(r"\\?\UNC\zettel-nas\belege\a.pdf"),
+            &folders
+        ));
     }
 
     #[cfg(windows)]
     #[test]
     fn a_path_beyond_this_computer_is_refused_by_its_text() {
         let picked = PickedFiles::default();
-        // Even a share inside a folder of Zettel's by its text: the folder list is not consulted.
+        // A documents folder on a share: what lies inside it by its text is read, nothing else there.
         let folders = [PathBuf::from(r"\\zettel-nas\belege")];
+        assert_eq!(
+            readable_when_paired(Path::new(r"\\zettel-nas\belege\a.pdf"), &picked, &folders),
+            Ok(())
+        );
 
         for path in [
-            r"\\zettel-nas\belege\a.pdf",
-            "//zettel-nas/belege/a.pdf",
-            r"/\zettel-nas\belege\a.pdf",
+            r"\\zettel-nas\belege\..\privat\a.pdf",
+            r"\\zettel-nas\privat\a.pdf",
+            "//zettel-nas/privat/a.pdf",
+            r"/\zettel-nas\privat\a.pdf",
             r"\\?\UNC\zettel-nas\belege\a.pdf",
             r"\\?\C:\Users\x\geheim.pdf",
             r"\\.\PhysicalDrive0",

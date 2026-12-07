@@ -4,7 +4,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use zettel_core::inbox::{self, InboxFile};
 
-use crate::local_reads::allow_read;
+use crate::local_reads::{allow_read, allow_resolve};
 use crate::paths::context;
 use crate::picked_files::PickedFiles;
 
@@ -51,11 +51,13 @@ pub async fn inbox_contains(
 /// Called once an expense holds its own copy of the receipt.
 #[tauri::command]
 pub async fn remove_inbox_file(app: AppHandle, path: String) -> Result<(), String> {
+    allow_resolve(&app, &[&path]).await?;
     inbox::remove_inbox_file(&context(&app)?, &path)
 }
 
 /// Nothing is deleted: the user empties `Aussortiert` when they want to.
 #[tauri::command]
 pub async fn set_aside_inbox_file(app: AppHandle, path: String) -> Result<String, String> {
+    allow_resolve(&app, &[&path]).await?;
     inbox::set_aside_inbox_file(&context(&app)?, &path)
 }
