@@ -268,9 +268,11 @@ jobs:
           test "$(docker compose exec -T zettel sha256sum "$INVOICE" | cut -d' ' -f1)" = "$invoice_sum"
 
           # After the restart: no link, and the name, the certificate and the data of the backup are there.
+          # The start is over with "Verwaltung auf"; a link would come right behind it, so a short settle follows.
+          started() { ready sh -c "docker compose logs --no-log-prefix | tail -n +$(($1 + 1)) | grep -qF 'Verwaltung auf'"; sleep 2; }
           before="$(docker compose logs --no-log-prefix | wc -l)"
           docker compose restart
-          ready sh -c "docker compose logs --no-log-prefix | tail -n +$((before + 1)) | grep -qF 'Bereit auf'"
+          started "$before"
           docker compose logs --no-log-prefix | tail -n +"$((before + 1))" > "$RUNNER_TEMP/restart.log"
           cat "$RUNNER_TEMP/restart.log"
           node "$scripts/smoke-setup.mjs" restarted --port "$PORT" --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/restart.log"
