@@ -233,9 +233,18 @@ fn read_entry(dir: &Path, id: &str) -> Result<Option<Stored>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    serde_json::from_slice(&text)
-        .map(Some)
-        .map_err(|e| format!("{}: {e}", path.display()))
+    let stored: Stored =
+        serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    // The name is joined to the send's folder: only one `protocol_file_name` makes is taken.
+    if let Some(name) = &stored.protocol {
+        if !is_protocol_name(name) {
+            return Err(format!(
+                "{}: unerwarteter Name des Protokolls „{name}“",
+                path.display()
+            ));
+        }
+    }
+    Ok(Some(stored))
 }
 
 fn pending(dir: &Path, id: String, stored: Stored) -> PendingFiling {
@@ -372,6 +381,11 @@ fn protocol_file_name(stem: &str) -> String {
         .filter(|stem| !stem.is_empty())
         .unwrap_or_else(|| DEFAULT_PROTOCOL_STEM.to_owned());
     format!("{stem}.{PROTOCOL_EXTENSION}")
+}
+
+fn is_protocol_name(name: &str) -> bool {
+    name.strip_suffix(&format!(".{PROTOCOL_EXTENSION}"))
+        .is_some_and(|stem| protocol_file_name(stem) == name)
 }
 
 fn new_id() -> String {
@@ -646,6 +660,26 @@ mod tests {
 
         assert_eq!(list(dir.path()).unwrap(), Kept::default());
         assert!(unfinished.join(FILING_FILE).is_file());
+    }
+
+    #[test]
+    fn a_protocol_name_that_leaves_the_folder_is_refused() {
+        let dir = TempDir::new("eric-pending-protocol-name");
+        let kept = keep(dir.path(), &sent("x"), &receipt(Some(b"%PDF"))).unwrap();
+        let id = kept.id.clone().unwrap();
+        let filing = dir.path().join(&id).join(FILING_FILE);
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(&filing).unwrap()).unwrap();
+
+        for name in ["../../geheim.pdf", "C:/Users/x/geheim.pdf", "x.exe", ""] {
+            stored["protocol"] = json!(name);
+            fs::write(&filing, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+            assert!(protocol_of(dir.path(), &id).is_err(), "{name}");
+            let listed = list(dir.path()).unwrap();
+            assert_eq!(listed.filings, vec![], "{name}");
+            assert_eq!(listed.unreadable.len(), 1, "{name}");
+        }
     }
 
     #[test]
