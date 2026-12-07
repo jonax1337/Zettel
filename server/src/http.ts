@@ -152,10 +152,14 @@ const ROUTES: Route[] = [
     path: /^\/api\/v1\/meta$/,
     access: "public",
     // Without a token only the versions; with one also name, version, time zone and the device's role and id.
-    handle: ({ device, ctx }) => ({
-      status: 200,
-      body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role, deviceId: device.id } : { apiVersions: API_VERSIONS },
-    }),
+    // A desktop app reads this to learn whether its link works; in companion mode it never does, so it hears why.
+    handle: ({ device, ctx }) =>
+      ctx.companion && device?.role === "desktop"
+        ? companionMode()
+        : {
+            status: 200,
+            body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role, deviceId: device.id } : { apiVersions: API_VERSIONS },
+          },
   },
   { method: "POST", path: /^\/api\/v1\/pair$/, access: "public", handle: pair },
   { method: "GET", path: /^\/api\/v1\/devices$/, access: DESKTOP, handle: ({ ctx }) => ({ status: 200, body: { devices: ctx.devices.list() } }) },

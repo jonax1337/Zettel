@@ -49,6 +49,7 @@
   import SettingsMail from "./routes/settings/Mail.svelte";
   import SettingsAppearance from "./routes/settings/Appearance.svelte";
   import SettingsData from "./routes/settings/Data.svelte";
+  import SettingsServer from "./routes/settings/Server.svelte";
   import SettingsUpdates from "./routes/settings/Updates.svelte";
   import SettingsAdvanced from "./routes/settings/Advanced.svelte";
   import Export from "./routes/Export.svelte";
@@ -148,6 +149,7 @@
     "/settings/mail": SettingsMail,
     "/settings/appearance": SettingsAppearance,
     "/settings/data": SettingsData,
+    "/settings/server": SettingsServer,
     "/settings/updates": SettingsUpdates,
     "/settings/advanced": SettingsAdvanced,
     "/export": Export,

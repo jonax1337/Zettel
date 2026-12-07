@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { errorMessage } from "$lib/utils/error-message";
-  import { Button, CheckField, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
+  import { Button, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
   import PairingForm from "$lib/components/PairingForm.svelte";
+  import SettingsShell from "./SettingsShell.svelte";
   import ServerDevices from "./ServerDevices.svelte";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
@@ -25,8 +26,6 @@
     cancelRestart,
     infoFromWatch,
     openingState,
-    restartTarget,
-    switchDeveloper,
     unpaired,
   } from "./server-section-state";
 
@@ -41,6 +40,8 @@
   let info = $state<ServerInfo | null>(null);
   let infoError = $state<string | null>(null);
   let busy = $state(false);
+  // Until the key store has answered, the pairing is not known: no pairing form that a paired app would only see flash.
+  let pairingKnown = $state(false);
 
   const modes = $derived(
     MODES.map((mode) => ({ ...mode, disabled: mode.value === "connected" && !canChooseConnected(section) })),
@@ -56,7 +57,7 @@
 
   onMount(() => {
     loadNextMode();
-    if (section.developer) loadPairing();
+    loadPairing();
   });
 
   async function loadNextMode() {
@@ -71,13 +72,15 @@
     try {
       address = await coreServerAddress();
       section.paired = address !== null;
-      if (address) await loadInfo();
     } catch (e) {
       toast.error("Kopplung konnte nicht gelesen werden", errorMessage(e));
+    } finally {
+      pairingKnown = true;
     }
   }
 
-  // Connected, the watch knows the server: a visit to this page must not ask it, which a locked device pays for.
+  // Connected, the watch knows the server. Locally nothing asks it on a visit either: a locked or unknown device pays for
+  // every request with the server's failed-attempt limit, so only "Server prüfen" asks.
   $effect(() => {
     if (!connected) return;
     ({ info, error: infoError } = infoFromWatch(connectionWatch.view));
@@ -96,17 +99,6 @@
 
   /** The user's own check: asks the server now. */
   const checkServer = () => (connected ? connectionWatch.refresh() : loadInfo());
-
-  async function toggleDeveloper(on: boolean) {
-    try {
-      section = await switchDeveloper(section, on);
-    } catch (e) {
-      section.developer = !on;
-      toast.error("Betriebsart konnte nicht gespeichert werden", errorMessage(e));
-      return;
-    }
-    if (on) loadPairing();
-  }
 
   async function paired(result: ServerInfo) {
     address = result.address;
@@ -146,21 +138,15 @@
   }
 </script>
 
-<FormSection
-  level={3}
-  title="Zettel Server (in Entwicklung)"
-  description="Entwicklerfunktion: Die App arbeitet dann mit den Daten eines Zettel Servers statt mit denen auf diesem Rechner. Was Dateien liest oder schreibt (PDF, Belege, Backups, Exporte), geht verbunden noch nicht."
+<SettingsShell
+  page="/settings/server"
+  description="Arbeite mit den Daten eines Zettel Servers, den du selbst betreibst, etwa zusammen mit der Handy-App."
 >
-  <CheckField
-    bind:checked={section.developer}
-    label="Verbindung zu einem Zettel Server erlauben"
-    hint="Ohne diesen Schalter arbeitet Zettel wie bisher nur mit den Daten auf diesem Rechner. Ausschalten behält die Kopplung: Sie bleibt bis zum Entkoppeln gespeichert."
-    onCheckedChange={toggleDeveloper}
-  />
-
-  {#if section.developer}
-    {#if section.paired}
-      <div class="mt-4 space-y-1 text-sm">
+  <FormSection level={3} title="Kopplung">
+    {#if !pairingKnown}
+      <p class="text-sm text-muted-foreground">Lade Kopplung…</p>
+    {:else if section.paired}
+      <div class="space-y-1 text-sm">
         <p>Gekoppelt mit <code>{address}</code></p>
         {#if info}
           <p class="text-muted-foreground">
@@ -168,6 +154,8 @@
           </p>
         {:else if infoError}
           <p class="text-destructive">{infoError}</p>
+        {:else if !connected}
+          <p class="text-muted-foreground">Lokal fragt Zettel den Server nur, wenn du „Server prüfen“ wählst.</p>
         {/if}
         {#if notice}<p class="text-muted-foreground">{notice}</p>{/if}
       </div>
@@ -176,14 +164,18 @@
         <Button type="button" variant="outline" disabled={busy} onclick={unpair}>Kopplung entfernen</Button>
       </div>
     {:else if canPair(section)}
-      <div class="mt-4">
-        <PairingForm onPaired={paired} />
-      </div>
+      <PairingForm onPaired={paired} />
     {:else}
-      <p class="mt-4 text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
+      <p class="text-sm text-muted-foreground">Koppeln geht nach dem Neustart wieder.</p>
     {/if}
+  </FormSection>
 
-    <div class="mt-5 space-y-2">
+  <FormSection
+    level={3}
+    title="Lokal oder verbunden"
+    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder, nur ihre Struktur zieht ein Programm-Update nach. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von docs/server-betrieb.md)."
+  >
+    <div class="space-y-2">
       <Field label="Betriebsart" hint={modeHint}>
         <Segmented
           bind:value={() => section.chosenMode, (mode) => (section.chosenMode = mode as ConnectionMode)}
@@ -195,17 +187,17 @@
         <Button type="button" variant="outline" onclick={() => (section = askRestart(section))}>Neu starten</Button>
       {/if}
     </div>
-  {/if}
-</FormSection>
+  </FormSection>
 
-{#if section.developer && section.paired && info}
-  <ServerDevices ownId={info.deviceId} />
-{/if}
+  {#if section.paired && info}
+    <ServerDevices ownId={info.deviceId} />
+  {/if}
+</SettingsShell>
 
 <ConfirmDialog
   bind:open={section.restartOpen}
   title="Zettel neu starten?"
-  description={restartTarget(section) === "local"
+  description={section.chosenMode === "local"
     ? "Zettel startet neu und arbeitet dann wieder mit den Daten auf diesem Rechner."
     : "Zettel startet neu und arbeitet dann mit den Daten des Zettel Servers."}
   confirmLabel="Neu starten"

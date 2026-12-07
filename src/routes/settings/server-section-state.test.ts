@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-import { serverDeveloperSwitch, type ConnectionMode } from "$lib/device/connection-mode";
+import type { ConnectionMode } from "$lib/device/connection-mode";
 import {
   applyRestart,
   askRestart,
@@ -24,38 +24,29 @@ import {
   cancelRestart,
   infoFromWatch,
   openingState,
-  restartTarget,
-  switchDeveloper,
   unpaired,
   type ServerSectionState,
 } from "./server-section-state";
 
-function memoryStore() {
-  const items = new Map<string, string>();
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-    removeItem: (key: string) => void items.delete(key),
-  };
-}
-
-/** A run in `runningMode` as it starts: the switch on, Rust keeping the same mode for the next start. */
+/** A run in `runningMode` as it starts: Rust keeping the same mode for the next start. */
 function started(runningMode: ConnectionMode, paired = true) {
-  const store = memoryStore();
-  store.setItem("zettel.server_developer", "1");
   Object.assign(rust, { next: runningMode, paired });
-  return { store, state: { ...openingState(runningMode, store), paired } };
+  return { state: { ...openingState(runningMode), paired } };
 }
 
 beforeEach(() => Object.assign(rust, { next: "local", paired: true }));
 
 describe("openingState", () => {
-  it("stands in the running mode for the next one until it is read", async () => {
-    expect(openingState("local", memoryStore())).toMatchObject({ chosenMode: "local", developer: false });
+  it("is local and unpaired on an install that never chose a mode", () => {
+    const state = openingState("local");
+
+    expect(state).toMatchObject({ runningMode: "local", chosenMode: "local", paired: false });
+    expect(canChooseConnected(state)).toBe(false);
+    expect(canRestart(state)).toBe(false);
   });
 
-  it("shows the section of a connected run even with the switch off, so leaving stays a choice", async () => {
-    expect(openingState("connected", memoryStore())).toMatchObject({ chosenMode: "connected", developer: true });
+  it("stands in the running mode for the next one until it is read", () => {
+    expect(openingState("connected").chosenMode).toBe("connected");
   });
 });
 
@@ -74,56 +65,6 @@ describe("canRestart", () => {
   it("allows connected only once paired", async () => {
     expect(canRestart(state({ chosenMode: "connected", paired: false }))).toBe(false);
     expect(canRestart(state({ chosenMode: "connected", paired: true }))).toBe(true);
-  });
-});
-
-describe("the developer switch", () => {
-  it("takes effect at once when the app runs locally", async () => {
-    const { store, state } = started("local");
-
-    const next = await switchDeveloper({ ...state, developer: false }, false, store);
-
-    expect(next).toMatchObject({ developer: false, leaving: false, restartOpen: false });
-    expect(serverDeveloperSwitch(store)).toBe(false);
-  });
-
-  it("asks for a restart instead of switching off while connected", async () => {
-    const { store, state } = started("connected");
-
-    const next = await switchDeveloper({ ...state, developer: false }, false, store);
-
-    expect(next).toMatchObject({ leaving: true, restartOpen: true });
-    expect(serverDeveloperSwitch(store)).toBe(true);
-    expect(rust.next).toBe("connected");
-  });
-
-  it("keeps the switch on when the restart is cancelled", async () => {
-    const { store, state } = started("connected");
-    const asked = await switchDeveloper({ ...state, developer: false }, false, store);
-
-    const next = cancelRestart(asked);
-
-    expect(next).toMatchObject({ developer: true, leaving: false, restartOpen: false });
-  });
-
-  it("forgets that it was going off when turned on again, so a later restart does not switch it off", async () => {
-    const { store, state } = started("connected");
-    const asked = await switchDeveloper({ ...state, developer: false }, false, store);
-    const dismissed = { ...asked, restartOpen: false };
-
-    const on = await switchDeveloper({ ...dismissed, developer: true }, true, store);
-    await applyRestart({ ...on, chosenMode: "local" }, store);
-
-    expect(on.leaving).toBe(false);
-    expect(serverDeveloperSwitch(store)).toBe(true);
-    expect(rust.next).toBe("local");
-  });
-
-  it("offers the stored mode again when turned on", async () => {
-    const { store, state } = started("connected");
-    const on = await switchDeveloper({ ...state, developer: true, chosenMode: "local" }, true, store);
-
-    expect(on.chosenMode).toBe("connected");
   });
 });
 
@@ -153,38 +94,29 @@ describe("unpairing", () => {
 
     const cancelled = cancelRestart(await unpaired(state));
 
-    expect(cancelled.developer).toBe(true);
+    expect(cancelled.restartOpen).toBe(false);
     expect(canPair(cancelled)).toBe(false);
     expect(canRestart(cancelled)).toBe(true);
   });
 });
 
 describe("the restart", () => {
-  it("switches the developer switch off when it was going off", async () => {
-    const { store, state } = started("connected");
-    const asked = await switchDeveloper({ ...state, developer: false }, false, store);
+  it("stores the chosen mode for the next start", async () => {
+    const { state } = started("local");
 
-    await applyRestart(asked, store);
-
-    expect(restartTarget(asked)).toBe("local");
-    expect(serverDeveloperSwitch(store)).toBe(false);
-    expect(rust.next).toBe("local");
-  });
-
-  it("applies the chosen mode otherwise", async () => {
-    const { store, state } = started("local");
-
-    await applyRestart({ ...state, chosenMode: "connected" }, store);
+    await applyRestart({ ...state, chosenMode: "connected" });
     expect(rust.next).toBe("connected");
-    expect(restartTarget({ ...state, chosenMode: "connected" })).toBe("connected");
 
-    await applyRestart({ ...state, chosenMode: "local" }, store);
+    await applyRestart({ ...state, chosenMode: "local" });
     expect(rust.next).toBe("local");
-    expect(serverDeveloperSwitch(store)).toBe(true);
   });
 
-  it("is asked for by the restart button", async () => {
-    expect(askRestart(started("local").state).restartOpen).toBe(true);
+  it("is asked for by the restart button and keeps the chosen mode when cancelled", () => {
+    const { state } = started("local");
+    const asked = askRestart({ ...state, chosenMode: "connected" });
+
+    expect(asked.restartOpen).toBe(true);
+    expect(cancelRestart(asked)).toMatchObject({ restartOpen: false, chosenMode: "connected" });
   });
 });
 
