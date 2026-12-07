@@ -1,6 +1,6 @@
 /**
  * What the settings page for the Zettel Server decides: when a restart applies the chosen mode,
- * what unpairing while connected asks for, and what a cancelled restart keeps. The component holds
+ * what unpairing asks first and asks for while connected, and what a cancelled restart keeps. The component holds
  * the state and shows it; the mode of the next start is kept in Rust (`device/connection-mode.ts`).
  */
 import type { ConnectionView } from "$lib/device/connection-state";
@@ -16,6 +16,8 @@ export type ServerSectionState = {
   paired: boolean;
   chosenMode: ConnectionMode;
   restartOpen: boolean;
+  /** Unpairing is asked first: coming back needs a new pairing code from the server. */
+  unpairOpen: boolean;
   /**
    * Unpaired during a connected run: the pages' data source is fixed to the server for this run,
    * so a new pairing could not take effect and waits for the restart.
@@ -41,6 +43,7 @@ export function openingState(runningMode: ConnectionMode): ServerSectionState {
     paired: false,
     chosenMode: runningMode,
     restartOpen: false,
+    unpairOpen: false,
     pairingAfterRestart: false,
   };
 }
@@ -69,13 +72,25 @@ export function cancelRestart(state: ServerSectionState): ServerSectionState {
   return { ...state, restartOpen: false };
 }
 
-/** After unpairing the next start is local (Rust stored that with the unpairing); while connected it still needs the restart. */
+export function askUnpair(state: ServerSectionState): ServerSectionState {
+  return { ...state, unpairOpen: true };
+}
+
+export function cancelUnpair(state: ServerSectionState): ServerSectionState {
+  return { ...state, unpairOpen: false };
+}
+
+/**
+ * After unpairing the next start is local (Rust stored that with the unpairing); while connected it still
+ * needs the restart, asked once the question about unpairing is closed.
+ */
 export function unpaired(state: ServerSectionState): ServerSectionState {
   const connected = state.runningMode === "connected";
   return {
     ...state,
     paired: false,
     chosenMode: "local",
+    unpairOpen: false,
     restartOpen: connected,
     pairingAfterRestart: connected,
   };

@@ -4,7 +4,7 @@ use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime};
 use tauri_plugin_window_state::StateFlags;
 
 use connection_mode::ConnectionMode;
-use local_db::DatabaseOfRun;
+use data_set::DataSetOfRun;
 
 mod backup;
 mod connection_mode;
@@ -12,6 +12,7 @@ mod core_download;
 mod core_events;
 mod core_server;
 mod core_upload;
+mod data_set;
 mod eric;
 mod exchange;
 mod fs_export;
@@ -33,17 +34,18 @@ mod validator;
 mod year_archive;
 
 /// Locally the webview works on this computer's database through the SQL plugin, which Rust opens and
-/// migrates for it (`local_db.rs`); connected, the plugin is not there, so the webview has no SQL.
+/// migrates for it (`local_db.rs`); connected, the plugin is not there, so the webview has no SQL. The
+/// data set of the run is there in both modes: it also names the documents folder.
 fn with_data_source<R: Runtime>(
     builder: tauri::Builder<R>,
     mode: ConnectionMode,
-    database: DatabaseOfRun,
+    data_set: DataSetOfRun,
 ) -> tauri::Builder<R> {
-    let builder = builder.plugin(connection_mode::plugin(mode));
+    let builder = builder
+        .plugin(connection_mode::plugin(mode))
+        .manage(data_set);
     match mode {
-        ConnectionMode::Local => builder
-            .plugin(tauri_plugin_sql::Builder::default().build())
-            .manage(database),
+        ConnectionMode::Local => builder.plugin(tauri_plugin_sql::Builder::default().build()),
         ConnectionMode::Connected => builder,
     }
 }
@@ -85,22 +87,23 @@ pub(crate) fn clear_cache_files(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Apply any pending restore BEFORE the SQL plugin opens the DB.
-    backup::apply_pending_restore_blocking();
-
     let context = tauri::generate_context!();
     let identifier = &context.config().identifier;
+    // Apply any pending restore BEFORE the SQL plugin opens the DB and the data set of the run is read.
+    backup::apply_pending_restore_blocking(identifier);
     let mode = connection_mode::at_start(identifier);
-    let database = DatabaseOfRun::at_start(identifier);
-    with_data_source(tauri::Builder::default(), mode, database)
+    let data_set = DataSetOfRun::at_start(identifier);
+    with_data_source(tauri::Builder::default(), mode, data_set)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(window_state_plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(core_server::CoreServer::default())
+        .manage(core_server::PairingChanges::default())
         .manage(picked_files::PickedFiles::default())
         .manage(picked_files::SaveTargets::default())
+        .manage(tenants::TenantDatabases::default())
         .manage(picked_files::UploadedPicks::default())
         .on_webview_event(|webview, event| {
             // Files dropped on the window are registered here, in Rust, not from what the webview reports.
@@ -158,13 +161,16 @@ pub fn run() {
             validator::validate_einvoice_xml,
             validator::validate_einvoice_pdf,
             sandbox::is_sandbox,
+            sandbox::next_sandbox,
             sandbox::set_sandbox,
             tenants::get_active_db_url,
             local_db::open_database,
             connection_mode::next_connection_mode,
             connection_mode::set_connection_mode,
+            connection_mode::carry_over_connection_mode,
             tenants::get_documents_root,
             tenants::list_tenants,
+            tenants::choose_tenant_database,
             tenants::add_tenant,
             tenants::set_active_tenant,
             tenants::relocate_active_tenant,
@@ -224,7 +230,11 @@ mod tests {
         with_data_source(
             mock_builder(),
             mode,
-            DatabaseOfRun::resolved_in(data.path()),
+            DataSetOfRun::of(data_set::DataSet::resolved_in(
+                data.path(),
+                data.path(),
+                None,
+            )),
         )
         .build(mock_context(noop_assets()))
         .unwrap()

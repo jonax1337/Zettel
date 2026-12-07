@@ -368,6 +368,7 @@ mod tests {
             cache_dir: root.join("cache"),
             snapshot_dir: root.join("cache"),
             resource_dir: None,
+            database: root.join("zettel.db"),
             documents: Documents::Fixed(root.join("documents")),
         }
     }

@@ -107,6 +107,7 @@ impl Data {
             cache_dir: self.root.join("cache"),
             snapshot_dir: self.root.join("cache"),
             resource_dir: None,
+            database: self.root.join("zettel.db"),
             documents: Documents::Fixed(self.root.join("documents")),
         }
     }

@@ -10,9 +10,12 @@
 //! move this crate along (docs/server-und-mobile.md, "Risiken").
 
 use std::borrow::Cow;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 
 use futures_core::future::BoxFuture;
+use rusqlite::{OpenFlags, OptionalExtension};
 use sqlx::error::BoxDynError;
 use sqlx::migrate::{MigrateDatabase, Migration, MigrationSource, MigrationType, Migrator};
 use sqlx::sqlite::SqlitePool;
@@ -151,21 +154,18 @@ struct Registry;
 
 impl MigrationSource<'static> for Registry {
     fn resolve(self) -> BoxFuture<'static, Result<Vec<Migration>, BoxDynError>> {
-        Box::pin(async move {
-            Ok(build_migrations()
-                .into_iter()
-                .map(|m| {
-                    Migration::new(
-                        m.version,
-                        Cow::Borrowed(m.description),
-                        MigrationType::ReversibleUp,
-                        Cow::Borrowed(m.sql),
-                        false,
-                    )
-                })
-                .collect())
-        })
+        Box::pin(async move { Ok(build_migrations().into_iter().map(sqlx_migration).collect()) })
     }
+}
+
+fn sqlx_migration(m: MigrationDef) -> Migration {
+    Migration::new(
+        m.version,
+        Cow::Borrowed(m.description),
+        MigrationType::ReversibleUp,
+        Cow::Borrowed(m.sql),
+        false,
+    )
 }
 
 /// Brings the database at `db` to the current schema and returns the versions
@@ -200,6 +200,92 @@ pub fn migrate(db: &Path) -> Result<Vec<i64>, String> {
     })
 }
 
+/// The first bytes of every SQLite database file.
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+
+/// Whether the file at `db` is a database of Zettel's: an SQLite file by its header whose bookkeeping
+/// records Zettel's first migration (version 1 with its checksum), read without writing to it. Every
+/// sqlx program keeps `_sqlx_migrations` and many set `user_version`, so neither alone says Zettel.
+/// It leaves nothing beside the file ([`open_unchanged`]), which may lie in a synced folder.
+/// [`migrate`] writes every migration into any SQLite file it is given, so a file the desktop app is
+/// to migrate at every start is checked with this first.
+pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
+    let mut header = [0u8; SQLITE_HEADER.len()];
+    match File::open(db).and_then(|mut file| file.read_exact(&mut header)) {
+        Ok(()) if &header == SQLITE_HEADER => {}
+        Ok(()) => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    }
+    let conn = open_unchanged(db)?;
+    let bookkeeping: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !bookkeeping {
+        return Ok(false);
+    }
+    let first: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT checksum FROM _sqlx_migrations WHERE version = 1 AND success = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(first.as_deref() == Some(first_migration_checksum().as_ref()))
+}
+
+/// Opens `db` read-only without leaving files beside it. Read-only alone makes a `-wal` and `-shm` in
+/// journal mode `wal`; `immutable=1` makes none but reads the main file only. So where a `-wal` lies
+/// already (a program has the database open or did not close it), the database is read through it.
+fn open_unchanged(db: &Path) -> Result<rusqlite::Connection, String> {
+    let mut wal = db.as_os_str().to_owned();
+    wal.push("-wal");
+    let opened = if Path::new(&wal).exists() {
+        rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    } else {
+        rusqlite::Connection::open_with_flags(
+            immutable_uri(db)?,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )
+    };
+    opened.map_err(|e| e.to_string())
+}
+
+/// A `file:` URI for `db` with `immutable=1`, every byte but plain ones and separators percent-encoded.
+fn immutable_uri(db: &Path) -> Result<String, String> {
+    let path = db
+        .to_str()
+        .ok_or_else(|| format!("Der Pfad {} ist kein gültiger Text.", db.display()))?
+        .replace('\\', "/");
+    let mut uri = String::from("file://");
+    if !path.starts_with('/') {
+        uri.push('/');
+    }
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+                uri.push(char::from(byte))
+            }
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    uri.push_str("?immutable=1");
+    Ok(uri)
+}
+
+fn first_migration_checksum() -> Cow<'static, [u8]> {
+    let first = build_migrations()
+        .into_iter()
+        .next()
+        .expect("the registry starts with migration 1");
+    sqlx_migration(first).checksum
+}
+
 /// Versions recorded as applied; none before the first migration created the table.
 async fn applied(pool: &SqlitePool) -> Result<Vec<i64>, String> {
     let exists: bool = sqlx::query_scalar(
@@ -222,6 +308,134 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use sqlx::sqlite::SqliteConnectOptions;
+
+    #[test]
+    fn a_migrated_file_is_a_zettel_database() {
+        let dir = TempDir::new("zettel-database-migrated");
+        let db = dir.path().join("zettel.db");
+        migrate(&db).unwrap();
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+    }
+
+    #[test]
+    fn another_sqlite_file_or_a_file_of_another_kind_is_none_and_stays_unchanged() {
+        let dir = TempDir::new("zettel-database-foreign");
+        let foreign = dir.path().join("fremd.sqlite");
+        rusqlite::Connection::open(&foreign)
+            .unwrap()
+            .execute_batch("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('x');")
+            .unwrap();
+        let before = std::fs::read(&foreign).unwrap();
+        let receipt = dir.path().join("beleg.pdf");
+        std::fs::write(&receipt, b"%PDF-1.7 ein Beleg").unwrap();
+        let empty = dir.path().join("leer.db");
+        std::fs::write(&empty, b"").unwrap();
+
+        assert_eq!(is_zettel_database(&foreign), Ok(false));
+        assert_eq!(std::fs::read(&foreign).unwrap(), before);
+        assert_eq!(is_zettel_database(&receipt), Ok(false));
+        assert_eq!(is_zettel_database(&empty), Ok(false));
+        assert!(is_zettel_database(&dir.path().join("fehlt.db")).is_err());
+    }
+
+    /// The file may lie in a synced folder: looking leaves nothing beside it, also in journal mode `wal`.
+    #[test]
+    fn looking_at_a_database_leaves_no_files_beside_it() {
+        let dir = TempDir::new("zettel-database-no-side-files");
+        let db = dir.path().join("zettel.db");
+        bookkept_database(&db, &first_migration_checksum());
+        let journal: String = rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("PRAGMA journal_mode = wal", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal, "wal");
+        let beside = || {
+            let mut names: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(beside(), ["zettel.db"]);
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+
+        assert_eq!(beside(), ["zettel.db"]);
+    }
+
+    /// What a program that has the database open wrote is still in its `-wal`, not in the file.
+    #[test]
+    fn a_database_open_elsewhere_is_read_with_its_wal() {
+        let dir = TempDir::new("zettel-database-open-elsewhere");
+        let db = dir.path().join("zettel.db");
+        let open = rusqlite::Connection::open(&db).unwrap();
+        let _: String = open
+            .query_row("PRAGMA journal_mode = wal", [], |row| row.get(0))
+            .unwrap();
+        open.execute_batch("PRAGMA wal_autocheckpoint = 0;")
+            .unwrap();
+        record_first_migration(&open, &first_migration_checksum());
+        assert!(dir.path().join("zettel.db-wal").exists());
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+        drop(open);
+    }
+
+    /// The bookkeeping sqlx keeps, with `checksum` for version 1.
+    fn bookkept_database(db: &Path, checksum: &[u8]) {
+        record_first_migration(&rusqlite::Connection::open(db).unwrap(), checksum);
+    }
+
+    fn record_first_migration(conn: &rusqlite::Connection, checksum: &[u8]) {
+        conn.execute_batch(
+            "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL,
+                 installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL,
+                 checksum BLOB NOT NULL, execution_time BIGINT NOT NULL);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+                 VALUES (1, 'initial_schema', 1, ?1, 0)",
+            [checksum],
+        )
+        .unwrap();
+    }
+
+    /// `#` and `%` would end or escape the path of the URI the file is opened by (`?` too, which
+    /// Windows does not allow in a name).
+    #[test]
+    fn a_path_with_uri_characters_is_read_as_that_file() {
+        let dir = TempDir::new("zettel-database-uri-characters");
+        let folder = dir.path().join("Büro #1 50% & mehr");
+        std::fs::create_dir(&folder).unwrap();
+        let db = folder.join("zettel.db");
+        bookkept_database(&db, &first_migration_checksum());
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+    }
+
+    #[test]
+    fn another_programs_database_with_a_schema_version_or_sqlx_bookkeeping_is_none() {
+        let dir = TempDir::new("zettel-database-other-program");
+        let versioned = dir.path().join("versioniert.sqlite");
+        rusqlite::Connection::open(&versioned)
+            .unwrap()
+            .execute_batch("CREATE TABLE notes (text TEXT); PRAGMA user_version = 3;")
+            .unwrap();
+        // What another sqlx program leaves: the same bookkeeping, its own first migration.
+        let other_sqlx = dir.path().join("sqlx.sqlite");
+        bookkept_database(&other_sqlx, &[0x00, 0xff]);
+        // Control: the same bookkeeping with Zettel's checksum.
+        let zettels = dir.path().join("zettel.sqlite");
+        bookkept_database(&zettels, &first_migration_checksum());
+
+        assert_eq!(is_zettel_database(&versioned), Ok(false));
+        assert_eq!(is_zettel_database(&other_sqlx), Ok(false));
+        assert_eq!(is_zettel_database(&zettels), Ok(true));
+    }
 
     #[test]
     fn migration_versions_are_contiguous_from_one() {

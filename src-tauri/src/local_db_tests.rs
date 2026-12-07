@@ -13,7 +13,8 @@ use tauri::Manager;
 use tauri_plugin_sql::{DbInstances, DbPool, Migration, MigrationKind};
 use zettel_core::migrations::build_migrations;
 
-use super::{copy_targets, open, open_once, permits, CopyTargets, DatabaseOfRun};
+use super::{copy_targets, open, open_once, permits, CopyTargets};
+use crate::data_set::DataSet;
 use crate::testutil::TempDir;
 
 /// `_sqlx_migrations` row: version, description, installed_on, success, checksum.
@@ -462,7 +463,7 @@ mod database_of_run {
         let data = TempDir::new("run-db");
         let config = data.path().join("config");
         let foreign = data.path().join("fremd.db");
-        let run = DatabaseOfRun::resolved_in(data.path());
+        let run = DataSet::resolved_in(data.path(), &config, None);
         let pools = DbInstances::default();
 
         tauri::async_runtime::block_on(async {

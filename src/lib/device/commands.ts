@@ -4,7 +4,7 @@
  * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
  * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle, and `choose_save_target`, the save dialog whose choice is the only place a paired app writes to; the token stays in this computer's key store)
  * and the files it downloads from there (`download_server_*`, `open_server_file`, `save_server_file`).
- * The mode of the next start (`next_connection_mode`, `set_connection_mode`) is the device's too.
+ * The mode of the next start (`next_connection_mode`, `set_connection_mode`, `carry_over_connection_mode`) is the device's too.
  * Local-only commands (sandbox, tenants, the CLI, `open_database`) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
  *
@@ -30,6 +30,9 @@ export type TenantEntry = {
   path: string;
   current: boolean;
 };
+
+/** What a tenant's database is chosen as in Rust's dialog: a new file or an existing database of Zettel's. */
+export type DatabaseChoice = "new" | "existing";
 
 type NoArgs = Record<never, never>;
 
@@ -83,12 +86,15 @@ export type DeviceCommands = {
   watch_core_server: [NoArgs, void];
   next_connection_mode: [NoArgs, ConnectionMode];
   set_connection_mode: [{ mode: ConnectionMode }, void];
+  carry_over_connection_mode: [{ mode: ConnectionMode }, boolean];
 };
 
 export type LocalOnlyCommands = {
   is_sandbox: [NoArgs, boolean];
+  next_sandbox: [NoArgs, boolean];
   set_sandbox: [{ enabled: boolean }, void];
   list_tenants: [NoArgs, TenantEntry[]];
+  choose_tenant_database: [{ choice: DatabaseChoice; fileName: string | null }, string | null];
   add_tenant: [{ label: string; path: string }, string];
   set_active_tenant: [{ id: string }, void];
   relocate_active_tenant: [{ path: string; label: string }, void];
@@ -147,12 +153,15 @@ export const DEVICE_COMMAND_ARGS = {
   watch_core_server: [],
   next_connection_mode: [],
   set_connection_mode: ["mode"],
+  carry_over_connection_mode: ["mode"],
 } as const satisfies ArgNames<DeviceCommands>;
 
 export const LOCAL_ONLY_COMMAND_ARGS = {
   is_sandbox: [],
+  next_sandbox: [],
   set_sandbox: ["enabled"],
   list_tenants: [],
+  choose_tenant_database: ["choice", "fileName"],
   add_tenant: ["label", "path"],
   set_active_tenant: ["id"],
   relocate_active_tenant: ["path", "label"],

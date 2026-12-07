@@ -651,6 +651,7 @@ mod tests {
             cache_dir: root.join("cache"),
             snapshot_dir: root.to_path_buf(),
             resource_dir,
+            database: root.join("zettel.db"),
             documents: crate::Documents::Fixed(root.join("documents")),
         }
     }

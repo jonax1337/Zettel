@@ -54,7 +54,7 @@ impl TenantConfig {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Tenant {
     pub id: String,
     pub label: String,
@@ -97,54 +97,77 @@ pub fn sandbox_active(data_dir: &Path) -> bool {
     data_dir.join(SANDBOX_FLAG_FILE).exists()
 }
 
-enum ActiveDb {
-    Default,
-    Sandbox,
-    Custom(Tenant),
+/// The active data set as the sandbox flag and `tenants.json` in the app-data dir name it, read at
+/// once. Sandbox hat Vorrang vor dem aktiven Tenant: it decides database and documents while it is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveDataSet {
+    pub sandbox: bool,
+    /// The active custom tenant with a usable DB path; `None` for the built-in default.
+    pub tenant: Option<Tenant>,
 }
 
-/// Sandbox hat Vorrang vor dem aktiven Tenant.
-fn resolve_active(dir: &Path) -> ActiveDb {
-    if sandbox_active(dir) {
-        return ActiveDb::Sandbox;
+impl ActiveDataSet {
+    pub fn read(data_dir: &Path) -> Self {
+        Self {
+            sandbox: sandbox_active(data_dir),
+            tenant: load_config_or_default(data_dir)
+                .active_custom_tenant()
+                .cloned(),
+        }
     }
-    load_config_or_default(dir)
-        .active_custom_tenant()
-        .cloned()
-        .map_or(ActiveDb::Default, ActiveDb::Custom)
+
+    /// The id of the active tenant (`default` for the built-in one), also while the sandbox is on.
+    pub fn tenant_id(&self) -> &str {
+        self.tenant.as_ref().map_or(DEFAULT_ID, |tenant| &tenant.id)
+    }
+
+    /// Aktive DB-URL inkl. Sandbox-Vorrang — Quelle der Wahrheit für `client.ts`.
+    pub fn url(&self) -> String {
+        match (&self.tenant, self.sandbox) {
+            (_, true) => SANDBOX_DB_URL.to_string(),
+            (Some(tenant), false) => db_url_for_path(&tenant.path),
+            (None, false) => DEFAULT_DB_URL.to_string(),
+        }
+    }
+
+    /// Folder below `documents_dir` for the DB's PDFs and backups. Every DB
+    /// numbers its documents independently, so sandbox and custom tenants get
+    /// folders of their own; a shared one would let them overwrite each other's
+    /// PDFs (and archive them as versions of the wrong document).
+    pub fn documents_root(&self, documents_dir: &Path) -> PathBuf {
+        let production_root = documents_dir.join(DOCUMENTS_SUBDIR);
+        match (&self.tenant, self.sandbox) {
+            (_, true) => documents_dir.join(SANDBOX_DOCUMENTS_SUBDIR),
+            (Some(tenant), false) => production_root
+                .join(TENANT_DOCUMENTS_SUBDIR)
+                .join(sanitize_segment(&tenant.id)),
+            (None, false) => production_root,
+        }
+    }
+
+    /// Datei, die das SQL-Plugin für die DB öffnete. Spiegelt dessen
+    /// `path_mapper`: der Teil nach `sqlite:` wird an `config_dir` angehängt,
+    /// ein absoluter Tenant-Pfad ersetzt ihn also.
+    pub fn db_file(&self, config_dir: &Path) -> PathBuf {
+        let url = self.url();
+        let file = url.split_once(':').map_or(url.as_str(), |(_, file)| file);
+        config_dir.join(file)
+    }
 }
 
-/// Aktive DB-URL inkl. Sandbox-Vorrang — Quelle der Wahrheit für `client.ts`.
+/// See [`ActiveDataSet::url`].
 pub fn resolve_active_url(dir: &Path) -> String {
-    match resolve_active(dir) {
-        ActiveDb::Default => DEFAULT_DB_URL.to_string(),
-        ActiveDb::Sandbox => SANDBOX_DB_URL.to_string(),
-        ActiveDb::Custom(tenant) => db_url_for_path(&tenant.path),
-    }
+    ActiveDataSet::read(dir).url()
 }
 
-/// Folder below `documents_dir` for the active DB's PDFs and backups. Every
-/// DB numbers its documents independently, so sandbox and custom tenants get
-/// folders of their own; a shared one would let them overwrite each other's
-/// PDFs (and archive them as versions of the wrong document).
+/// See [`ActiveDataSet::documents_root`].
 pub fn active_documents_root(data_dir: &Path, documents_dir: &Path) -> PathBuf {
-    let production_root = documents_dir.join(DOCUMENTS_SUBDIR);
-    match resolve_active(data_dir) {
-        ActiveDb::Default => production_root,
-        ActiveDb::Sandbox => documents_dir.join(SANDBOX_DOCUMENTS_SUBDIR),
-        ActiveDb::Custom(tenant) => production_root
-            .join(TENANT_DOCUMENTS_SUBDIR)
-            .join(sanitize_segment(&tenant.id)),
-    }
+    ActiveDataSet::read(data_dir).documents_root(documents_dir)
 }
 
-/// Datei, die das SQL-Plugin für die aktive DB öffnet. Spiegelt dessen
-/// `path_mapper`: der Teil nach `sqlite:` wird an `config_dir` angehängt,
-/// ein absoluter Tenant-Pfad ersetzt ihn also.
+/// See [`ActiveDataSet::db_file`].
 pub fn active_db_file(data_dir: &Path, config_dir: &Path) -> PathBuf {
-    let url = resolve_active_url(data_dir);
-    let file = url.split_once(':').map_or(url.as_str(), |(_, file)| file);
-    config_dir.join(file)
+    ActiveDataSet::read(data_dir).db_file(config_dir)
 }
 
 fn now_millis() -> u128 {
@@ -243,6 +266,19 @@ mod tests {
             active_documents_root(data.path(), documents.path()),
             documents.path().join("Zettel").join("Mandanten").join(id)
         );
+    }
+
+    #[test]
+    fn the_sandbox_keeps_the_tenant_it_stands_in_for() {
+        let dir = TempDir::new("tenants-sandbox-tenant");
+        let cfg = config_with_active_custom_tenant();
+        write_config(dir.path(), &cfg).unwrap();
+        fs::write(dir.path().join(SANDBOX_FLAG_FILE), b"1").unwrap();
+
+        let active = ActiveDataSet::read(dir.path());
+
+        assert_eq!(active.url(), SANDBOX_DB_URL);
+        assert_eq!(active.tenant_id(), cfg.tenants[0].id);
     }
 
     #[test]

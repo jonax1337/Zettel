@@ -33,12 +33,11 @@ impl Machine {
             ctx: Context {
                 snapshot_dir: data.clone(),
                 data_dir: data,
+                database: config.join("zettel.db"),
                 config_dir: config,
                 cache_dir: root.join("AppCache"),
                 resource_dir: None,
-                documents: Documents::FollowActiveDataSet {
-                    documents_dir: Some(documents_dir),
-                },
+                documents: Documents::DataSetOfRun(Some(documents_dir.join("Zettel"))),
             },
         }
     }
@@ -57,6 +56,7 @@ impl Machine {
                 cache_dir: data.join("cache"),
                 snapshot_dir: data.join("cache"),
                 resource_dir: None,
+                database: data.join("zettel.db"),
                 documents: Documents::Fixed(data.join("documents")),
             },
         }
@@ -459,9 +459,7 @@ fn a_restore_without_a_documents_folder_still_replaces_the_database_and_says_so(
     let root = TempDir::new("portable-no-documents");
     let app = Machine::desktop(root.path()).with_invoice("RE-2026-0008");
     let mut other = Machine::desktop(&root.path().join("ohne-dokumente"));
-    other.ctx.documents = Documents::FollowActiveDataSet {
-        documents_dir: None,
-    };
+    other.ctx.documents = Documents::DataSetOfRun(None);
     let zip = app.write_backup("manual.zip", None);
 
     let outcome = other.restore(&zip, None).unwrap();
@@ -474,6 +472,29 @@ fn a_restore_without_a_documents_folder_still_replaces_the_database_and_says_so(
     assert_eq!(other.invoices()[0].0, "RE-2026-0008");
 }
 
+/// The desktop app's data set stays the one of its start (`Context::database`, `Documents::DataSetOfRun`): a
+/// restore staged after another tenant was chosen for the next start still replaces the open database.
+#[test]
+fn a_restore_staged_after_another_tenant_was_chosen_replaces_the_data_set_of_the_run() {
+    let root = TempDir::new("portable-staged-run");
+    let app = Machine::desktop(root.path()).with_invoice("RE-2026-0010");
+    let zip = app.write_backup("manual.zip", None);
+    let mut cfg = tenants::TenantConfig::default();
+    let other = root
+        .path()
+        .join("anderer.db")
+        .to_string_lossy()
+        .into_owned();
+    cfg.active = Some(cfg.push_tenant("Anderer".into(), other));
+    tenants::write_config(&app.ctx.data_dir, &cfg).unwrap();
+
+    stage_restore(&app.ctx, &zip.to_string_lossy(), None, None).unwrap();
+
+    let staged = read_staged_restore(&app.ctx.data_dir).unwrap();
+    assert_eq!(staged.target_db, Some(app.database.clone()));
+    assert_eq!(staged.documents_root, Some(app.documents.clone()));
+}
+
 #[test]
 fn a_restore_that_cannot_place_the_database_is_an_error_that_keeps_the_staging() {
     let root = TempDir::new("portable-unplaceable");
@@ -484,7 +505,7 @@ fn a_restore_that_cannot_place_the_database_is_an_error_that_keeps_the_staging()
     let blocker = root.path().join("keine-datei");
     fs::write(&blocker, b"x").unwrap();
     let mut broken = Machine::server(root.path());
-    broken.ctx.config_dir = blocker;
+    broken.ctx.database = blocker.join("zettel.db");
 
     let error = broken.restore(&zip, None).unwrap_err();
 

@@ -1297,6 +1297,7 @@ mod tests {
             snapshot_dir: dir.path().join("data"),
             cache_dir: dir.path().join("cache"),
             resource_dir: None,
+            database: dir.path().join("data").join("zettel.db"),
             documents: crate::Documents::Fixed(dir.path().join("documents")),
         }
     }
