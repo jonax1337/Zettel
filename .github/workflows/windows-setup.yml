@@ -3,7 +3,9 @@ name: Windows setup
 # The Windows steps of setting up a server from the desktop app (plan 6.5): the firewall rule and the task
 # of the Task Scheduler, made by the one elevated command that src-tauri/src/server_setup builds, then
 # the server answering, then the removal. ci.yml runs only under Linux and server.yml does not see
-# src-tauri/src, so nothing else runs these steps. Not covered: the UAC prompt (the runner is elevated and
+# src-tauri/src, so nothing else runs these steps. The data folder is made below the root of C:, where a new
+# folder inherits "Modify" for the authenticated users, and must come out closed to everyone but the user, the system
+# and the administrators. Not covered: the UAC prompt (the runner is elevated and
 # never asks), the task for a user whose prompt another administrator confirms, a reboot, a phone in the WLAN.
 on:
   pull_request:
@@ -77,14 +79,30 @@ jobs:
           $port = $listener.LocalEndpoint.Port
           $listener.Stop()
           "SETUP_PORT=$port" >> $env:GITHUB_ENV
-          "SETUP_DATA=$env:LOCALAPPDATA\Zettel Server CI" >> $env:GITHUB_ENV
+          "SETUP_DATA=C:\Zettel Server CI" >> $env:GITHUB_ENV
+          "SETUP_CONTROL=C:\Zettel Control CI" >> $env:GITHUB_ENV
           "SETUP_APP_DATA=$env:RUNNER_TEMP\app-data" >> $env:GITHUB_ENV
+          # The control for the check of the data folder: a folder made the plain way below the root of C:.
+          New-Item -ItemType Directory -Path 'C:\Zettel Control CI' | Out-Null
+          icacls C:\
+          icacls 'C:\Zettel Control CI'
           Write-Host "port $port, runner elevated: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
 
       # The tests of the module itself (adapters, folders, scripts, state) and the parse of every script by PowerShell.
       - name: Unit tests
         working-directory: src-tauri
         run: cargo test --lib --locked server_setup
+
+      # The owner check of the files the app reads from the data folder (admin.json, cert.pem): a file given to
+      # another account is refused, and so is a data folder with such a file in it. Giving a file to somebody else
+      # needs the privilege to restore, which this elevated runner has and a developer's shell has not.
+      - name: Files of another owner are refused
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --lib --locked -- --ignored of_another_owner --nocapture 2>&1 | tee "$RUNNER_TEMP/owner.log"
+          grep -q 'test result: ok. 4 passed; 0 failed' "$RUNNER_TEMP/owner.log"
 
       # What the app must never touch: a task of the old name in its own folder, one in another folder and one
       # at the root, a rule of the old name, a rule that has the new name's prefix. They stay through the
@@ -280,6 +298,48 @@ jobs:
           if ($answer.StatusCode -ne 200) { throw "status $($answer.StatusCode)" }
           Get-CimInstance Win32_Process -Filter "Name='zettel-server.exe' OR Name='zettel-host.exe'" | Select-Object Name, ProcessId, SessionId | Format-Table
 
+      # The data folder was made below the root of C:, which gives every authenticated user "Modify" on what it
+      # inherits. After the install it has rights of its own (protected, nothing from C:) for the user, the system
+      # and the administrators, and so has everything the server made in it. The control is a folder made the plain
+      # way next to it: it must fail the same test, or the test could not fail at all. Compared by SID, not by name.
+      - name: The data folder is closed to everyone else
+        shell: pwsh
+        run: |
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $allowed = @($me, 'S-1-5-18', 'S-1-5-32-544') | Sort-Object
+          function Sids($acl) { @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) }
+          function SameAs($a, $b) { ($a -join ',') -eq ($b -join ',') }
+          # The folder itself: protected, only the three, nothing inherited.
+          function ClosedFolder([string]$path) {
+            $acl = Get-Acl -LiteralPath $path
+            $acl.AreAccessRulesProtected -and (SameAs (Sids $acl) $allowed) -and -not ($acl.Access | Where-Object { $_.IsInherited })
+          }
+          Write-Host '--- control, a folder made the plain way:'
+          icacls $env:SETUP_CONTROL
+          Check (-not (ClosedFolder $env:SETUP_CONTROL)) 'control: a plain folder below C:\ is not closed (the test can fail)'
+          $control = Get-Acl -LiteralPath $env:SETUP_CONTROL
+          Check (-not $control.AreAccessRulesProtected) 'control: it inherits from C:\'
+          Check ((Sids $control | Where-Object { $allowed -notcontains $_ }).Count -gt 0) 'control: it has a principal that is not the user, the system or the administrators'
+          Write-Host '--- data folder:'
+          icacls $env:SETUP_DATA
+          Check (ClosedFolder $env:SETUP_DATA) 'data folder is protected, has exactly the user, SYSTEM and Administrators, and nothing inherited'
+          $owner = (Get-Acl -LiteralPath $env:SETUP_DATA).GetOwner([Security.Principal.SecurityIdentifier]).Value
+          Check ($allowed -contains $owner) "data folder is owned by one of them ($owner)"
+          $below = @(Get-ChildItem -LiteralPath $env:SETUP_DATA -Recurse -Force)
+          Check ($below.Count -gt 0) "the server made files in it ($($below.Count))"
+          foreach ($name in 'state\admin.json', 'state\tls\cert.pem') {
+            Check (Test-Path -LiteralPath (Join-Path $env:SETUP_DATA $name)) "$name exists"
+          }
+          $wrong = @($below | Where-Object {
+            $acl = Get-Acl -LiteralPath $_.FullName
+            $acl.AreAccessRulesProtected -or -not (SameAs (Sids $acl) $allowed) -or ($acl.Access | Where-Object { -not $_.IsInherited })
+          })
+          $wrong | ForEach-Object { Write-Host "wrong: $($_.FullName)"; icacls $_.FullName }
+          Check ($wrong.Count -eq 0) 'every file and folder the server made has only those three, inherited'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
       # The admin client of the app (plan 6.7) against this server, through server-setup.json and state/admin.json as
       # the app reads them: it pairs itself over 127.0.0.1 and meta names the role desktop, a wrong key gets 401, any
       # other address than 127.0.0.1 is refused with the right key. The log is checked for the count: a filter that
@@ -372,3 +432,5 @@ jobs:
           }
           Get-NetFirewallRule -Name "ZettelServer-$me", 'ZettelServer', 'ZettelServer-Decoy' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Remove-Item -LiteralPath 'C:\Zettel Server CI', 'C:\Zettel Control CI' -Recurse -Force -ErrorAction SilentlyContinue

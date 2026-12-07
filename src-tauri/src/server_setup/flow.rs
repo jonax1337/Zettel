@@ -48,6 +48,19 @@ impl MadeFolders {
         Ok(Self(missing))
     }
 
+    /// Gives the data folder and each folder made on the way to it the rights of a data folder, the outermost
+    /// first: the setup made them, so nobody else may reach them. A data folder that was there before gets the
+    /// rights too, and so does what is in it.
+    fn restrict(&self, system: &dyn System, user: &Sid, data: &Path) -> Result<(), String> {
+        if self.0.is_empty() {
+            return system.restrict_folder(data, user);
+        }
+        self.0
+            .iter()
+            .rev()
+            .try_for_each(|folder| system.restrict_folder(folder, user))
+    }
+
     /// Removes what was made, the innermost first. A folder that holds something by now stays: `remove_dir`
     /// refuses to remove it.
     fn take_back(self) {
@@ -168,8 +181,8 @@ pub fn state(place: &Place) -> Result<SetupState, String> {
     ))
 }
 
-/// Sets the server up: the data folder (made by the user, so that it is theirs), then the one elevated
-/// step (firewall rule, task, start), then `server-setup.json`.
+/// Sets the server up: the data folder (made by the user, so that it is theirs, and closed to everyone but the
+/// user, the system and the administrators), then the one elevated step (firewall rule, task, start), then `server-setup.json`.
 pub fn install(
     place: &Place,
     data_dir: &str,
@@ -198,6 +211,12 @@ pub fn install(
     }
     let script = script::install_script(&executable, &data, port, &user)?;
     let made = MadeFolders::create(data.path())?;
+    // As the user and before the prompt: the folder is the user's, and nobody else may have rights to it
+    // that the folder above grants (below the root of a drive, every authenticated user gets "Modify").
+    if let Err(message) = made.restrict(place.system.as_ref(), &user, data.path()) {
+        made.take_back();
+        return Err(message);
+    }
 
     match run_elevated(&script) {
         Ok(Elevated::Exited(0)) => {}
@@ -623,6 +642,73 @@ mod tests {
         install_ending_as(&dir, &data, Ok(Elevated::Exited(22))).unwrap_err();
 
         assert!(data.is_dir());
+    }
+
+    /// A place whose system notes the folders it is asked to restrict, and refuses them when `refusal` is set.
+    fn restricting(
+        dir: &TempDir,
+        refusal: Option<&str>,
+    ) -> (Place, std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>) {
+        let mut place = bundled_place(dir, None, None);
+        let exe = place.server_executable.to_string_lossy().into_owned();
+        let mut system = Fake::with_facts(facts(Some((&exe, USER)), Some(&exe)));
+        system.restrict_error = refusal.map(str::to_owned);
+        let restricted = system.restricted.clone();
+        place.system = Box::new(system);
+        (place, restricted)
+    }
+
+    #[test]
+    fn every_folder_the_install_makes_is_restricted_before_the_prompt_the_outermost_first() {
+        let dir = TempDir::new("flow-restrict-new");
+        let parent = dir.path().join("neu");
+        let data = parent.join("Zettel Server");
+        let (place, restricted) = restricting(&dir, None);
+
+        install(&place, &data.to_string_lossy(), 8420, &|_| {
+            assert_eq!(
+                *restricted.lock().unwrap(),
+                [parent.clone(), data.clone()],
+                "the folders are restricted when the prompt comes"
+            );
+            Ok(Elevated::Exited(0))
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_data_folder_that_was_there_is_restricted_too() {
+        let dir = TempDir::new("flow-restrict-existing");
+        let data = dir.path().join("Zettel Server");
+        fs::create_dir(&data).unwrap();
+        let (place, restricted) = restricting(&dir, None);
+
+        install(&place, &data.to_string_lossy(), 8420, &|_| {
+            Ok(Elevated::Exited(0))
+        })
+        .unwrap();
+
+        assert_eq!(*restricted.lock().unwrap(), [data]);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_restricted_is_refused_before_the_prompt_and_the_folders_made_go() {
+        let dir = TempDir::new("flow-restrict-refused");
+        let parent = dir.path().join("neu");
+        let made = parent.join("Zettel Server");
+        let there = dir.path().join("Vorhanden");
+        fs::create_dir(&there).unwrap();
+        let (place, _) = restricting(&dir, Some("gehört dir nicht"));
+
+        for (folder, left) in [(&made, false), (&there, true)] {
+            let error =
+                install(&place, &folder.to_string_lossy(), 8420, &must_not_run).unwrap_err();
+
+            assert_eq!(error, "gehört dir nicht");
+            assert_eq!(folder.exists(), left, "{folder:?}");
+        }
+        assert!(!parent.exists());
+        assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), None);
     }
 
     #[test]

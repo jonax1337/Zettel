@@ -40,6 +40,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
+#[cfg(test)]
+pub use super::acl::set_owner;
+pub use super::acl::{read_trusted, restrict_folder};
 use super::{Elevated, InFlight};
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
@@ -356,7 +359,7 @@ pub fn current_user_sid() -> Result<String, String> {
     Handle::of_this_process_token()?.sid_text()
 }
 
-fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+pub(super) fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     text.encode_wide().chain(Some(0)).collect()
 }

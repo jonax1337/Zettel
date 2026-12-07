@@ -16,6 +16,7 @@ use zettel_client::pairing::server_address;
 use zettel_client::tls::fingerprint;
 
 use super::admin_client::{LocalServer, LOOPBACK, QUICK, RESTORE};
+use super::platform;
 use super::supported;
 use crate::core_server::{check_pinned, pair_local_app, CoreServer, LocalPairing, PairingChanges};
 use crate::local_reads::allow_restore;
@@ -194,7 +195,13 @@ pub(super) async fn self_pairing_link(local: &LocalServer) -> Result<String, Str
 }
 
 fn certificate_fingerprint(path: &Path) -> Result<String, String> {
-    let pem = std::fs::read(path).map_err(|_| NO_CERTIFICATE.to_owned())?;
+    let pem = platform::read_trusted(path).map_err(|e| {
+        if platform::is_foreign_owner(&e) {
+            e.to_string()
+        } else {
+            NO_CERTIFICATE.to_owned()
+        }
+    })?;
     let certificate = CertificateDer::from_pem_slice(&pem)
         .map_err(|_| format!("{} enthält kein Zertifikat.", path.display()))?;
     Ok(fingerprint(certificate.as_ref()))
@@ -332,6 +339,26 @@ mod tests {
         assert!(certificate_fingerprint(&text)
             .unwrap_err()
             .ends_with("enthält kein Zertifikat."));
+    }
+
+    /// An elevated process can give a file to another owner: run by windows-setup.yml.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "gives a file to another owner, which needs an elevated process; run by windows-setup.yml"]
+    fn a_certificate_file_of_another_owner_is_refused() {
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let folder = TempDir::new("admin-cert-owner");
+        let path = folder.path().join("cert.pem");
+        std::fs::write(&path, certified.cert.pem()).unwrap();
+        assert!(
+            certificate_fingerprint(&path).is_ok(),
+            "control: the file is the user's"
+        );
+
+        platform::set_owner(&path, "S-1-1-0").unwrap();
+        let error = certificate_fingerprint(&path).unwrap_err();
+
+        assert!(error.contains("gehört einem anderen Benutzer"), "{error}");
     }
 
     #[test]
