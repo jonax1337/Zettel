@@ -80,6 +80,8 @@ pub use other::*;
 pub struct Fake {
     pub facts: String,
     pub sync_roots: Vec<PathBuf>,
+    /// What reading the adapters answers instead of none, when set.
+    pub adapters_error: Option<String>,
 }
 
 #[cfg(test)]
@@ -90,6 +92,7 @@ impl Fake {
         Self {
             facts,
             sync_roots: vec![],
+            adapters_error: None,
         }
     }
 }
@@ -112,7 +115,7 @@ impl System for Fake {
     }
 
     fn raw_adapters(&self) -> Result<Vec<RawAdapter>, String> {
-        Ok(vec![])
+        self.adapters_error.clone().map_or(Ok(vec![]), Err)
     }
 
     fn sync_roots(&self) -> Result<Vec<PathBuf>, String> {

@@ -143,15 +143,29 @@ pub fn adapters(system: &dyn System) -> Result<Vec<Adapter>, String> {
     Ok(adapters::offered(&system.raw_adapters()?, &profiles))
 }
 
+/// The state from the facts. The profile of the home network is a hint, not a fact of the setup: when the
+/// adapters cannot be read it is left out (and said on the error output) instead of failing the call.
+fn state_from(place: &Place, user: &Sid, facts: Facts, setup: Option<SetupFile>) -> SetupState {
+    let home = match place.system.raw_adapters() {
+        Ok(raw) => adapters::home_profile(&adapters::offered(&raw, &facts.profiles)),
+        Err(e) => {
+            eprintln!("[server_setup] the profile of the home network is left out: {e}");
+            None
+        }
+    };
+    facts.into_state(user, home, setup)
+}
+
 /// What is set up now. A task that is not ours is shown as such (`ours: false`), not refused.
 pub fn state(place: &Place) -> Result<SetupState, String> {
     let user = user_of(place.system.as_ref())?;
     let facts = read_facts(place.system.as_ref(), &user)?;
-    let home = adapters::home_profile(&adapters::offered(
-        &place.system.raw_adapters()?,
-        &facts.profiles,
-    ));
-    Ok(facts.into_state(&user, home, setup_file::read(&place.app_data_dir)?))
+    Ok(state_from(
+        place,
+        &user,
+        facts,
+        setup_file::read(&place.app_data_dir)?,
+    ))
 }
 
 /// Sets the server up: the data folder (made by the user, so that it is theirs), then the one elevated
@@ -189,7 +203,14 @@ pub fn install(
             return Err(message);
         }
     }
-    let mut now = state(place)?;
+    // The step is done: what is read now only confirms it, and `server-setup.json` is written whatever it
+    // held (a file that cannot be read is no reason to fail an install that went through).
+    let mut now = state_from(
+        place,
+        &user,
+        read_facts(place.system.as_ref(), &user)?,
+        None,
+    );
     if now.task.is_none() || now.rule.is_none() {
         return Err("Die Einrichtung ist unvollständig: Aufgabe oder Firewall-Regel fehlen nach dem erhöhten Schritt.".to_owned());
     }
@@ -205,13 +226,22 @@ pub fn install(
     Ok(now)
 }
 
+/// The setup file when it can be read. One that cannot be (it is not JSON) counts as none, with a line on the
+/// error output: it must not keep the removal from removing it.
+fn setup_file_if_readable(app_data_dir: &Path) -> Option<SetupFile> {
+    setup_file::read(app_data_dir).unwrap_or_else(|e| {
+        eprintln!("[server_setup] the setup file counts as absent: {e}");
+        None
+    })
+}
+
 /// Takes the task of this app and the rule away (one prompt, none when there is neither a task nor a
 /// rule of ours) and the file; the data folder stays. A server that runs is asked
 /// to end first, so that it closes its database. A task at the place of ours that is not ours stops it.
 pub fn remove(place: &Place, run_elevated: RunElevated) -> Result<SetupState, String> {
     let (user, facts) = read_own_facts(place)?;
     if facts.task_is_ours(&user) == Some(true) || facts.rule_is_ours() == Some(true) {
-        if setup_file::read(&place.app_data_dir)?.is_some() {
+        if setup_file_if_readable(&place.app_data_dir).is_some() {
             // The task is ended by the elevated step in any case; this is for a clean shutdown, so a failure is no reason to stop.
             let _ = place.system.stop_server(
                 &place.server_executable,
@@ -586,6 +616,58 @@ mod tests {
         assert_eq!(error, UNFINISHED);
         assert!(data.is_dir());
         assert_eq!(setup_file::read(&dir.path().join("appdata")).unwrap(), None);
+    }
+
+    /// The elevated step went through: nothing unrelated may turn that into a failure.
+    #[test]
+    fn an_install_that_went_through_does_not_fail_on_the_adapters_or_an_old_setup_file() {
+        let dir = TempDir::new("flow-after-success");
+        let mut place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
+        let mut system = Fake::with_facts(facts(
+            Some((place.server_executable.to_str().unwrap(), USER)),
+            Some(place.server_executable.to_str().unwrap()),
+        ));
+        system.adapters_error = Some("GetAdaptersAddresses: Fehler 5".to_owned());
+        place.system = Box::new(system);
+        fs::create_dir_all(&place.app_data_dir).unwrap();
+        fs::write(
+            setup_file::path_in(&place.app_data_dir),
+            "{ das ist kein JSON",
+        )
+        .unwrap();
+        let data = dir.path().join("Zettel Server");
+
+        let state = install(&place, &data.to_string_lossy(), 8420, &|_| {
+            Ok(Elevated::Exited(0))
+        })
+        .unwrap();
+
+        assert_eq!(state.home_profile, None);
+        let file = state.setup.unwrap();
+        assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), Some(file));
+    }
+
+    #[test]
+    fn a_removal_does_not_fail_on_a_setup_file_that_is_not_json() {
+        let dir = TempDir::new("flow-remove-broken-file");
+        let place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
+        fs::create_dir_all(&place.app_data_dir).unwrap();
+        fs::write(
+            setup_file::path_in(&place.app_data_dir),
+            "{ das ist kein JSON",
+        )
+        .unwrap();
+        let runs = Cell::new(0);
+
+        let state = remove(&place, &|_| {
+            runs.set(runs.get() + 1);
+            Ok(Elevated::Exited(0))
+        })
+        .unwrap();
+
+        assert_eq!(runs.get(), 1);
+        assert_eq!(state.setup, None);
+        assert!(!setup_file::path_in(&place.app_data_dir).exists());
     }
 
     #[test]
