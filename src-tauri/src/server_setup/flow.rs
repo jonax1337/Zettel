@@ -112,7 +112,7 @@ fn read_facts(system: &dyn System, user: &Sid) -> Result<Facts, String> {
 fn read_own_facts(place: &Place) -> Result<(Sid, Facts), String> {
     let user = user_of(place.system.as_ref())?;
     let facts = read_facts(place.system.as_ref(), &user)?;
-    if facts.task_is_ours(&place.server_executable, &user) == Some(false) {
+    if facts.task_is_ours(&user) == Some(false) {
         return Err(foreign_task_message(&user));
     }
     Ok((user, facts))
@@ -132,12 +132,7 @@ pub fn state(place: &Place) -> Result<SetupState, String> {
         &place.system.raw_adapters()?,
         &facts.profiles,
     ));
-    Ok(facts.into_state(
-        &place.server_executable,
-        &user,
-        home,
-        setup_file::read(&place.app_data_dir)?,
-    ))
+    Ok(facts.into_state(&user, home, setup_file::read(&place.app_data_dir)?))
 }
 
 /// Sets the server up: the data folder (made by the user, so that it is theirs), then the one elevated
@@ -192,7 +187,7 @@ pub fn install(
 /// to end first, so that it closes its database. A task at the place of ours that is not ours stops it.
 pub fn remove(place: &Place, run_elevated: RunElevated) -> Result<SetupState, String> {
     let (user, facts) = read_own_facts(place)?;
-    if facts.task_is_ours(&place.server_executable, &user) == Some(true) {
+    if facts.task_is_ours(&user) == Some(true) {
         if setup_file::read(&place.app_data_dir)?.is_some() {
             // The task is ended by the elevated step in any case; this is for a clean shutdown, so a failure is no reason to stop.
             let _ = place.system.stop_server(
@@ -200,7 +195,7 @@ pub fn remove(place: &Place, run_elevated: RunElevated) -> Result<SetupState, St
                 &setup_file::path_in(&place.app_data_dir),
             );
         }
-        match run_elevated(&script::remove_script(&place.server_executable, &user)?)? {
+        match run_elevated(&script::remove_script(&user))? {
             Elevated::Exited(0) => {}
             Elevated::Exited(code) => return Err(script::failure_message(code)),
             Elevated::Unfinished => return Err(UNFINISHED.to_owned()),
@@ -215,8 +210,6 @@ mod tests {
     use std::cell::Cell;
     use std::path::Path;
 
-    use base64::engine::general_purpose::STANDARD;
-    use base64::Engine;
     use serde_json::json;
 
     use super::*;
@@ -397,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn our_own_task_is_removed_by_one_elevated_step_that_names_the_server_it_expects() {
+    fn our_own_task_is_removed_by_one_elevated_step() {
         let dir = TempDir::new("flow-own-remove");
         let place = bundled_place(&dir, Some(("", USER)), true);
         let (runs, script) = (Cell::new(0), std::cell::RefCell::new(String::new()));
@@ -406,9 +399,29 @@ mod tests {
 
         assert_eq!(runs.get(), 1);
         assert!(script.borrow().contains("Remove-Setup"));
-        assert!(script
-            .borrow()
-            .contains(&STANDARD.encode(place.server_executable.to_str().unwrap())));
+    }
+
+    /// The server of an app that was installed in another place before.
+    const OLD_PLACE: &str = r"D:\Alter Ort\server\Zettel-Server.exe";
+
+    #[test]
+    fn a_task_of_ours_from_another_place_is_replaced_by_an_install_and_taken_away_by_a_removal() {
+        let dir = TempDir::new("flow-other-place");
+        let place = bundled_place(&dir, Some((OLD_PLACE, USER)), true);
+        let data = dir.path().join("Zettel Server");
+        let (runs, script) = (Cell::new(0), std::cell::RefCell::new(String::new()));
+
+        let state = install(
+            &place,
+            &data.to_string_lossy(),
+            8420,
+            &recording(&runs, &script),
+        )
+        .unwrap();
+        remove(&place, &recording(&runs, &script)).unwrap();
+
+        assert!(state.task.unwrap().ours);
+        assert_eq!(runs.get(), 2);
     }
 
     #[test]
@@ -636,7 +649,7 @@ mod on_a_runner {
             &user,
         )
         .unwrap();
-        let remove_script = script::remove_script(&place.server_executable, &user).unwrap();
+        let remove_script = script::remove_script(&user);
         assert_eq!(
             platform::run_in_elevated_process(&install_script),
             Ok(Elevated::Exited(25))

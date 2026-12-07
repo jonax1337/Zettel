@@ -155,14 +155,16 @@ pub fn task_full_name(user: &Sid) -> String {
     format!("{TASK_FOLDER}{}", task_name(user))
 }
 
-/// The header lines every script has: where the task is and what the rule is called. The task and the
-/// rule have the SID in their names, so that no other task and no other rule can be taken for them.
+/// The header lines every script has: where the task is and what the rule is called, and the file name
+/// of the server by which both are known as ours. The task and the rule have the SID in their names,
+/// so that no other task and no other rule can be taken for them.
 fn identity<'a>(task: &'a str, rule: &'a str, user: &'a Sid) -> Vec<(&'static str, Value<'a>)> {
     vec![
         ("TaskPath", Value::Text(TASK_FOLDER)),
         ("TaskName", Value::Text(task)),
         ("RuleName", Value::Text(rule)),
         ("Sid", Value::Text(user.as_str())),
+        ("ExeName", Value::Text(SERVER_EXECUTABLE_NAME)),
     ]
 }
 
@@ -209,13 +211,10 @@ pub fn longest_install_command_line() -> String {
     ))
 }
 
-/// The elevated command of the removal. `executable` is the server of this installation, which the
-/// task must start for the script to remove it; it need not exist.
-pub fn remove_script(executable: &Path, user: &Sid) -> Result<String, String> {
+/// The elevated command of the removal: the task of `user` and the rule, when they are ours.
+pub fn remove_script(user: &Sid) -> String {
     let (task, rule) = (task_name(user), rule_name(user));
-    let mut values = identity(&task, &rule, user);
-    values.push(("Exe", Value::Text(utf8(executable)?)));
-    Ok(assemble(&values, &[COMMON, TASK, REMOVE]))
+    assemble(&identity(&task, &rule, user), &[COMMON, TASK, REMOVE])
 }
 
 /// The command that reads what is set up; it runs without elevation.
@@ -290,8 +289,8 @@ mod tests {
     }
 
     /// Where the values of the install script stand in its header (`identity`, then these).
-    const EXE_LINE: usize = 6;
-    const DATA_LINE: usize = 7;
+    const EXE_LINE: usize = 7;
+    const DATA_LINE: usize = 8;
 
     fn port() -> NonZeroU16 {
         NonZeroU16::new(8420).unwrap()
@@ -508,13 +507,14 @@ mod tests {
         let script = install_script(&exe, &data, port(), &user()).unwrap();
 
         let header = header_lines(&script);
-        assert_eq!(header.len(), 8);
+        assert_eq!(header.len(), 9);
         assert_eq!(decoded(header[0]), TASK_FOLDER);
         assert_eq!(decoded(header[1]), format!("Server {USER}"));
         assert_eq!(decoded(header[2]), format!("ZettelServer-{USER}"));
         assert_eq!(decoded(header[3]), USER);
-        assert_eq!(decoded(header[4]), RULE_DISPLAY_NAME);
-        assert_eq!(header[5], "$Port = 8420");
+        assert_eq!(decoded(header[4]), SERVER_EXECUTABLE_NAME);
+        assert_eq!(decoded(header[5]), RULE_DISPLAY_NAME);
+        assert_eq!(header[6], "$Port = 8420");
         assert_eq!(Path::new(&decoded(header[EXE_LINE])), exe.path());
         assert_eq!(Path::new(&decoded(header[DATA_LINE])), data.path());
         assert!(body_of(&script).contains("New-NetFirewallRule"));
@@ -545,19 +545,18 @@ mod tests {
     }
 
     #[test]
-    fn the_removal_and_the_read_script_take_the_names_of_the_user_and_for_the_removal_the_server() {
-        let exe = Path::new(r"C:\Program Files\Zettel\server\zettel-server.exe");
-
-        let removal = remove_script(exe, &user()).unwrap();
+    fn the_removal_and_the_read_script_take_the_names_of_the_user_and_the_file_name_of_the_server()
+    {
+        let removal = remove_script(&user());
         let read = read_script(&user());
 
-        let header = header_lines(&removal);
-        assert_eq!(header.len(), 5);
-        assert_eq!(decoded(header[1]), format!("Server {USER}"));
-        assert_eq!(Path::new(&decoded(header[4])), exe);
-        let header = header_lines(&read);
-        assert_eq!(header.len(), 4);
-        assert_eq!(decoded(header[2]), format!("ZettelServer-{USER}"));
+        for script in [&removal, &read] {
+            let header = header_lines(script);
+            assert_eq!(header.len(), 5);
+            assert_eq!(decoded(header[1]), format!("Server {USER}"));
+            assert_eq!(decoded(header[2]), format!("ZettelServer-{USER}"));
+            assert_eq!(decoded(header[4]), SERVER_EXECUTABLE_NAME);
+        }
     }
 
     #[test]
@@ -640,6 +639,23 @@ mod tests {
         assert!(READ.contains("Get-NetFirewallRule -Name $RuleName"));
     }
 
+    /// The task is ours by the file name of the server, not by the path it was installed at (an
+    /// app that was installed again elsewhere owns what the one before it made); `state.rs` decides the same way.
+    #[test]
+    fn the_ownership_is_the_file_name_of_the_server_and_not_its_folder() {
+        let decisive = |line: &&str| !line.trim().starts_with('#');
+
+        assert!(TASK
+            .lines()
+            .filter(decisive)
+            .any(|line| line.contains("Test-ServerProgram ([string]$actions[0].Execute)")));
+        assert!(TASK
+            .lines()
+            .filter(decisive)
+            .all(|line| !line.contains("-eq $Exe")));
+        assert!(TASK.contains("[StringComparison]::OrdinalIgnoreCase"));
+    }
+
     #[test]
     fn the_task_is_checked_to_be_ours_before_anything_is_changed() {
         let install = INSTALL.lines().map(str::trim).collect::<Vec<_>>();
@@ -696,7 +712,7 @@ mod tests {
         let data = folder_at(&dir.path().join("Server").to_string_lossy());
 
         let install = install_script(&exe, &data, port(), &user()).unwrap();
-        let removal = remove_script(exe.path(), &user()).unwrap();
+        let removal = remove_script(&user());
 
         // CreateProcess takes 32767 characters, the command line is the script in UTF-16 as base64.
         assert!(
@@ -800,7 +816,7 @@ mod windows_tests {
                 "install",
                 install_script(&exe, &data, NonZeroU16::new(8420).unwrap(), &user).unwrap(),
             ),
-            ("remove", remove_script(exe.path(), &user).unwrap()),
+            ("remove", remove_script(&user)),
             ("read", read_script(&user)),
         ];
 

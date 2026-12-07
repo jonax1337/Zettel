@@ -5,10 +5,8 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
-use std::path::Path;
-
 use super::adapters::{ConnectionProfile, NetworkProfile};
-use super::script::Sid;
+use super::script::{Sid, SERVER_EXECUTABLE_NAME};
 use super::setup_file::SetupFile;
 
 const TASK_RUNNING: &str = "Running";
@@ -103,29 +101,34 @@ pub fn parse_facts(output: &str) -> Result<Facts, String> {
         .map_err(|e| format!("Der Zustand der Einrichtung ist unlesbar: {e}"))
 }
 
-/// Whether two texts name the same file: Windows takes no notice of the case.
-fn same_file_name(a: &str, b: &Path) -> bool {
-    a.to_lowercase() == b.to_string_lossy().to_lowercase()
+/// Whether a program of a task or a rule is the server. Only its file name counts, in whatever folder
+/// (an app installed again elsewhere owns what the one before it made), and Windows takes no notice of the
+/// case. `task.ps1` (`Test-ServerProgram`) decides the same way.
+fn is_server(program: &str) -> bool {
+    program
+        .rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case(SERVER_EXECUTABLE_NAME))
 }
 
 impl Facts {
-    /// Whether the task found at the place of ours is ours; `None` when there is none.
-    pub fn task_is_ours(&self, executable: &Path, user: &Sid) -> Option<bool> {
+    /// Whether the task found at the place of ours is ours: one action, the server, as this user; `None`
+    /// when there is none.
+    pub fn task_is_ours(&self, user: &Sid) -> Option<bool> {
         let task = self.task.as_ref()?;
         Some(
-            matches!(task.actions.as_slice(), [only] if same_file_name(only, executable))
+            matches!(task.actions.as_slice(), [only] if is_server(only))
                 && task.user_id.eq_ignore_ascii_case(user.as_str()),
         )
     }
 
     pub fn into_state(
         self,
-        executable: &Path,
         user: &Sid,
         home_profile: Option<NetworkProfile>,
         setup: Option<SetupFile>,
     ) -> SetupState {
-        let ours = self.task_is_ours(executable, user);
+        let ours = self.task_is_ours(user);
         let running = self
             .task
             .as_ref()
@@ -165,14 +168,13 @@ mod tests {
     use super::*;
 
     const USER: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
-    const EXECUTABLE: &str = r"C:\Program Files\Zettel\server\zettel-server.exe";
 
     fn user() -> Sid {
         Sid::parse(USER).unwrap()
     }
 
     fn state_of(facts: Facts, home: Option<NetworkProfile>) -> SetupState {
-        facts.into_state(Path::new(EXECUTABLE), &user(), home, None)
+        facts.into_state(&user(), home, None)
     }
 
     fn read(json: &str) -> Facts {
@@ -218,9 +220,9 @@ mod tests {
     }
 
     #[test]
-    fn a_task_is_ours_only_for_this_server_and_this_user() {
+    fn a_task_is_ours_only_for_a_server_started_as_this_user() {
         let ours = |actions: &str, user_id: &str| {
-            read(&set_up_at_boot(actions, user_id)).task_is_ours(Path::new(EXECUTABLE), &user())
+            read(&set_up_at_boot(actions, user_id)).task_is_ours(&user())
         };
 
         assert_eq!(ours(OUR_ACTIONS, USER), Some(true));
@@ -229,7 +231,23 @@ mod tests {
             ours(&OUR_ACTIONS.to_uppercase(), &USER.to_lowercase()),
             Some(true)
         );
-        assert_eq!(ours(r#"["C:\\Tools\\other.exe"]"#, USER), Some(false));
+        // The file name decides, not the folder: the app may have been installed again elsewhere.
+        assert_eq!(
+            ours(r#"["D:\\Neuer Ort\\server\\zettel-server.exe"]"#, USER),
+            Some(true)
+        );
+        assert_eq!(ours(r#"["C:/Zettel/Zettel-Server.EXE"]"#, USER), Some(true));
+        assert_eq!(ours(r#"["zettel-server.exe"]"#, USER), Some(true));
+        for other in [
+            r#"["C:\\Tools\\other.exe"]"#,
+            r#"["C:\\Tools\\zettel-server.exe.bat"]"#,
+            r#"["C:\\Tools\\my-zettel-server.exe"]"#,
+            r#"["C:\\zettel-server.exe\\run.cmd"]"#,
+            r#"["\"C:\\Zettel\\zettel-server.exe\""]"#,
+            r#"[""]"#,
+        ] {
+            assert_eq!(ours(other, USER), Some(false), "{other}");
+        }
         assert_eq!(ours("[]", USER), Some(false));
         assert_eq!(
             ours(
@@ -240,10 +258,7 @@ mod tests {
         );
         assert_eq!(ours(OUR_ACTIONS, "S-1-5-21-1-2-3-500"), Some(false));
         assert_eq!(ours(OUR_ACTIONS, ""), Some(false));
-        assert_eq!(
-            read(NOTHING_SET_UP).task_is_ours(Path::new(EXECUTABLE), &user()),
-            None
-        );
+        assert_eq!(read(NOTHING_SET_UP).task_is_ours(&user()), None);
         assert!(
             !state_of(read(&set_up_at_boot("[]", USER)), None)
                 .task

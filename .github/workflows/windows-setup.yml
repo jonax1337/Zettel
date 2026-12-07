@@ -132,6 +132,18 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::the_longest_install_command_line_runs_through_runas --nocapture
 
+      # An app that was installed again elsewhere owns what the one before it made: the task and the rule of
+      # the old place (same names, the server by its file name) are replaced by the install that follows.
+      - name: An older setup from another place
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $old = "$env:RUNNER_TEMP\Old Place\server\Zettel-Server.exe"
+          Register-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -Action (New-ScheduledTaskAction -Execute $old) -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)) -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType S4U -RunLevel Limited) | Out-Null
+          New-NetFirewallRule -Name "ZettelServer-$me" -DisplayName 'Zettel Server' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program $old | Out-Null
+          Write-Host "task and rule of $old are in place"
+
       # The elevated command of the app, run in this already elevated process: the same text that
       # would run behind the prompt.
       - name: Set up
