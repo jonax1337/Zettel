@@ -7,6 +7,10 @@
 //!   (`cargo build -p zettel-host`) let each test start a server of its own on a fresh data folder with
 //!   Node (`ZETTEL_NODE` names it when it is not on the PATH).
 //!
+//! The first mode changes that server (restores a backup, finishes the setup, pairs devices): it runs only
+//! with `ZETTEL_ADMIN_TEST_DESTRUCTIVE=1`, which `windows-setup.yml` sets for the runner's own throwaway server,
+//! so a developer's app data folder in the variable is never touched by accident.
+//!
 //! Without either the test fails: a wiring that rotted must not look like a pass.
 
 use std::fs::{self, File};
@@ -30,6 +34,7 @@ use crate::core_server::{
 use crate::testutil::TempDir;
 
 const APP_DATA: &str = "ZETTEL_ADMIN_TEST_APP_DATA";
+const DESTRUCTIVE: &str = "ZETTEL_ADMIN_TEST_DESTRUCTIVE";
 const BUNDLE: &str = "ZETTEL_SERVER_BUNDLE";
 const HOST: &str = "ZETTEL_HOST";
 const NODE: &str = "ZETTEL_NODE";
@@ -37,6 +42,41 @@ const START_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn block_on<T>(work: impl std::future::Future<Output = T>) -> T {
     tauri::async_runtime::block_on(work)
+}
+
+/// The app data folder of the server that already runs, when one is named; only with the consent that the
+/// tests change it.
+fn existing_server(
+    app_data: Option<std::ffi::OsString>,
+    destructive: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    match (app_data, destructive) {
+        (None, _) => Ok(None),
+        (Some(app_data), Some("1")) => Ok(Some(PathBuf::from(app_data))),
+        (Some(_), _) => Err(format!(
+            "{APP_DATA} names a server these tests would change (restore, finish the setup, pair devices): set {DESTRUCTIVE}=1 only for a throwaway one"
+        )),
+    }
+}
+
+#[test]
+fn a_running_server_is_used_only_with_the_consent_to_change_it() {
+    let folder = Some(std::ffi::OsString::from(
+        "C:/Users/x/AppData/Roaming/digital.laux.zettel",
+    ));
+
+    assert_eq!(existing_server(None, None), Ok(None));
+    assert_eq!(existing_server(None, Some("1")), Ok(None));
+    assert_eq!(
+        existing_server(folder.clone(), Some("1")),
+        Ok(Some(PathBuf::from(
+            "C:/Users/x/AppData/Roaming/digital.laux.zettel"
+        )))
+    );
+    for consent in [None, Some(""), Some("0"), Some("true")] {
+        let refused = existing_server(folder.clone(), consent).unwrap_err();
+        assert!(refused.contains(DESTRUCTIVE), "{consent:?}: {refused}");
+    }
 }
 
 /// The server a test talks to: the one the runner started, or one this test started and stops again.
@@ -59,12 +99,16 @@ impl Drop for OwnServer {
 
 impl Live {
     fn start() -> Self {
-        match std::env::var_os(APP_DATA) {
-            Some(app_data) => Self {
-                local: LocalServer::locate(&PathBuf::from(app_data)).unwrap(),
+        match existing_server(
+            std::env::var_os(APP_DATA),
+            std::env::var(DESTRUCTIVE).ok().as_deref(),
+        ) {
+            Ok(Some(app_data)) => Self {
+                local: LocalServer::locate(&app_data).unwrap(),
                 _own: None,
             },
-            None => Self::spawn(),
+            Ok(None) => Self::spawn(),
+            Err(refusal) => panic!("{refusal}"),
         }
     }
 

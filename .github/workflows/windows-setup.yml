@@ -288,6 +288,7 @@ jobs:
         working-directory: src-tauri
         env:
           ZETTEL_ADMIN_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_ADMIN_TEST_DESTRUCTIVE: "1"
         run: |
           set -euo pipefail
           cargo test --lib --locked -- --ignored --test-threads=1 server_setup::admin_live_tests --nocapture 2>&1 | tee "$RUNNER_TEMP/admin-live.log"
