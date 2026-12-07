@@ -136,11 +136,11 @@ export class SetupImport {
     if (name !== this.stored) return error(409, "NOT_UPLOADED", "Dieses Backup ist nicht hochgeladen worden. Zuerst die Datei hochladen.");
     this.busy = true;
     try {
-      const report = await this.deps.backups.restore(name, password, { ownsFile: true });
-      this.stored = null;
+      // Replaced or not, the file is no longer the one that waits: it is the source of the data now, or gone.
+      const report = await this.deps.backups.restore(name, password, { ownsFile: true, onKept: () => (this.stored = null) });
       return { status: 200, body: { ...report, text: formatRestore(report) } };
     } catch (e) {
-      // The service removed the file unless the data set already came from it, or the restore never started.
+      // The service removed the file unless the data set came from it (`onKept`) or the restore never started.
       if (!existsSync(this.path(name))) this.stored = null;
       throw e;
     } finally {

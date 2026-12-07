@@ -253,8 +253,10 @@ export class BackupService {
    *
    * `ownsFile`: the file lies in the Backup folder as a copy made for this restore (an upload). Like the copy of a
    * backup given by path it is listed as its `kept`, and removed when the data set did not come from it.
+   * `onKept` runs the moment the data set is replaced: from then on the file is the source of the current data and
+   * stays, whatever fails afterwards.
    */
-  async restore(file: string, password: string | null, { ownsFile = false } = {}): Promise<RestoreReport> {
+  async restore(file: string, password: string | null, { ownsFile = false, onKept }: { ownsFile?: boolean; onKept?: () => void } = {}): Promise<RestoreReport> {
     const given = this.resolve(file);
     if (this.restoring) throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
     this.restoring = true;
@@ -266,6 +268,7 @@ export class BackupService {
         restored = await this.deps.database.replace(async () => {
           const done = await this.replaceDataSet(zip, file, password, copyFailure);
           replaced = true;
+          onKept?.();
           return done;
         });
       } catch (e) {

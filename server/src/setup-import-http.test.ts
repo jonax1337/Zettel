@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { error, HttpError } from "./reply";
 import { startServer, type RunningServer, type ServerOptions } from "./server";
 import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "./setup-import";
 import { apiClient } from "./testing/api-client";
@@ -302,6 +303,23 @@ describe("the restore", () => {
     expect(restored).toMatchObject({ status: 422, body: { error: { code: "BACKUP_REJECTED" } } });
     expect(filesInFolder()).toEqual([]);
     expect(customerNames()).toEqual([]);
+  });
+
+  it("keeps its file once the data came from it, whatever fails afterwards, so that no later upload deletes the source of the data", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    const backups = server.backups!;
+    const restore = backups.restore.bind(backups);
+    backups.restore = async (...args) => {
+      await restore(...args);
+      throw new HttpError(error(500, "RESTORE_FAILED", "Danach ist etwas gescheitert."));
+    };
+
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(500);
+    await client.upload(await backupWith("Beta KG"));
+
+    expect(filesInFolder()).toEqual(["import-2026-12-07_12-00-00-2.zip", FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
+    expect(customerNames()).toEqual(["Acme GmbH"]);
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(409);
   });
 
   it("is 409 for a name nobody uploaded, also for a backup that lies in the folder, and removes nothing", async () => {
