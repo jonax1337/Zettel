@@ -3,6 +3,16 @@
  * QR code. Plain HTML and script, no framework; every text from the server goes in as text, the QR
  * code as an image.
  */
+/** What every page the server serves carries (admin and setup page): scripts and styles only from its own address, nothing framed. */
+export const PAGE_HEADERS = {
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "cache-control": "no-store",
+};
+
 export const ADMIN_PAGE = `<!doctype html>
 <html lang="de">
 <head>

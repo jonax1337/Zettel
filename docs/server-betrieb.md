@@ -82,9 +82,26 @@ Der Befehl fragt die Verwaltung des laufenden Servers. Der beendet sich wie bei 
 
 - **Rechte:** Neue Ordner gehören nur dem Benutzer des Servers (Linux und macOS Modus `0700`, Windows nur dieser Benutzer und SYSTEM). `state/` macht der Server bei jedem Start wieder privat.
 - **Benutzer:** Den Server unter einem eigenen Benutzer laufen lassen, nicht als Administrator oder root.
-- **Name und Adresse:** Der Server schreibt `state/setup.json`, wenn ein Start die Datenbank neu anlegt (vorher weder `zettel.db` noch `state/devices.json`), mit dem Rechnernamen als Namen (er steht in `GET /api/v1/meta`), ohne Adresse und mit dem Zustand `open`. Ein Verzeichnis ohne die Datei, jeder Server bis 0.30, gilt als eingerichtet. Die gespeicherte Adresse steht in neuen Kopplungslinks, `--public-url` geht vor. Ein gekoppeltes Gerät schließt Import und Adresse für die Einrichtung im Browser aus (kommt noch), die erste gekoppelte Desktop-App beendet die Einrichtung. Die Verwaltung ändert Name und Adresse jederzeit (`PUT /api/setup`).
+- **Name und Adresse:** Der Server schreibt `state/setup.json`, wenn ein Start die Datenbank neu anlegt (vorher weder `zettel.db` noch `state/devices.json`), mit dem Rechnernamen als Namen (er steht in `GET /api/v1/meta`), ohne Adresse und mit dem Zustand `open`. Ein Verzeichnis ohne die Datei, jeder Server bis 0.30, gilt als eingerichtet. Die gespeicherte Adresse steht in neuen Kopplungslinks, `--public-url` geht vor. Ein gekoppeltes Gerät schließt die Adresse für die [Einrichtung im Browser](#einrichtung-im-browser) aus (und künftig das Einspielen eines Backups), die erste gekoppelte Desktop-App beendet die Einrichtung. Die Verwaltung ändert Name und Adresse jederzeit (`PUT /api/setup`).
 - **Tokens:** Geräte-Tokens liegen nicht in der Datenbank. Sie geraten so weder in Backups noch in Exporte.
 - **Ort:** Unter Windows braucht das Datenverzeichnis einen Laufwerksbuchstaben; ein verbundenes Netzlaufwerk geht, ein Pfad wie `\\nas\freigabe` nicht. Dateipfade außerhalb von `documents/` und `cache/` nimmt der Server von Geräten nicht an.
+
+## Einrichtung im Browser
+
+Legt ein Start die Datenbank neu an (ein neues oder leeres Datenverzeichnis), ist der Server für die Einrichtung offen und schreibt dazu eine Zeile ins Protokoll (im Container `docker logs <Container>`):
+
+```
+Einrichtung im Browser: https://192.168.1.10:8420/setup#token=…
+```
+
+Den Link im Browser öffnen, ohne Terminal und ohne Kopplung. Die Seite zeigt Name und Adresse des Servers, den Fingerabdruck seines Zertifikats, den QR-Code zum Koppeln des Handys, den Link zum Koppeln der Desktop-App (unter Einstellungen → Zettel Server einfügen) und „Fertig“.
+
+- **Zertifikat:** Der Browser warnt vor dem eigenen Zertifikat des Servers. Den Fingerabdruck auf der Seite (und unter dem Link im Protokoll) mit dem in der Warnung vergleichen, dann bestätigen. Hinter einem Reverse Proxy mit echtem Zertifikat warnt nichts.
+- **Adresse:** Die Seite schlägt die Adresse vor, unter der du sie geöffnet hast; sie steht danach in den Kopplungscodes. Im Container rät der Server nur die Adresse des Containers: Die Zeile im Protokoll sagt dann, dass du Adresse und Port des Hosts einsetzen sollst, damit der Link im Browser aufgeht. `--public-url` legt die Adresse beim Start fest, die Seite zeigt sie dann nur an.
+- **Einmal, 24 Stunden:** Der Link gilt für einen Browser; ein zweiter bekommt „schon verwendet“ (409). Er gilt höchstens 24 Stunden ab dem Start. Ein Neustart des Servers gibt einen neuen Link aus, der alte geht nicht mehr. Wer die Seite neu lädt, bleibt im selben Tab drin.
+- **Handy zuerst:** Nach dem ersten gekoppelten Gerät lässt sich die Adresse auf der Seite nicht mehr ändern; Codes erzeugt sie weiter, damit danach auch die Desktop-App ohne Terminal dazukommt.
+- **Abschluss:** „Fertig“ und die erste gekoppelte Desktop-App schließen die Einrichtung. Danach antwortet der Server unter `/setup` mit 404 und gibt auch nach einem Neustart keinen Link mehr aus. Weitere Geräte koppelt die Desktop-App oder `zettel-server pair`, Name und Adresse ändert die Verwaltung (`PUT /api/setup`).
+- **Wer es nicht sieht:** Ein Datenverzeichnis aus einer früheren Version, der Begleitbetrieb und jeder Server mit abgeschlossener Einrichtung haben weder Link noch Seite. Ein Backup der Desktop-App spielt weiter `zettel-server restore` ein (Umzug); auf der Seite geht das noch nicht.
 
 ## Geräte koppeln und verwalten
 

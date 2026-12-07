@@ -1,15 +1,13 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { renderSVG } from "uqr";
-import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE } from "./admin-page";
+import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE, PAGE_HEADERS } from "./admin-page";
 import type { BackupService } from "./backups";
-import { isRole } from "./devices";
-import { finishSetup, issueCode, readJson, replyForError, requestPath, send, setDeviceLocked, type ApiContext } from "./http";
+import { digestOf, matchesDigest } from "./constant-time";
+import { changeSetup, describedSetup, finishSetup, issueCodeWithQr, readJson, replyForError, requestPath, requireRole, send, setDeviceLocked, type ApiContext } from "./http";
 import { error, type Reply } from "./reply";
-import { describeSetup, parseSetupChange } from "./setup";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
 export const ADMIN_ADDRESS = "127.0.0.1";
@@ -32,21 +30,10 @@ export function readAdminAccess(stateDir: string): AdminAccess {
   }
 }
 
-const digest = (value: string) => createHash("sha256").update(value).digest();
-
 const STATIC: Record<string, { type: string; body: string }> = {
   "/": { type: "text/html; charset=utf-8", body: ADMIN_PAGE },
   "/admin.js": { type: "text/javascript; charset=utf-8", body: ADMIN_JS },
   "/admin.css": { type: "text/css; charset=utf-8", body: ADMIN_CSS },
-};
-
-const PAGE_HEADERS = {
-  "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "x-frame-options": "DENY",
-  "referrer-policy": "no-referrer",
-  "x-content-type-options": "nosniff",
-  "cache-control": "no-store",
 };
 
 const COMPANION_BACKUPS = "Im Begleitbetrieb gehören Datenbank und Dokumente der Desktop-App; Backups macht und stellt die App wieder her.";
@@ -68,11 +55,10 @@ async function backupCall(backups: BackupService | null, req: IncomingMessage, m
 
 /** Name, address and state of the setup (plan 6.1); the admin may change the address also after the setup is done. */
 async function setupCall(ctx: ApiContext, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
-  const described = (): Reply => ({ status: 200, body: describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing) });
+  const described = (): Reply => ({ status: 200, body: describedSetup(ctx) });
   if (path === "/api/setup" && method === "GET") return described();
   if (path === "/api/setup" && method === "PUT") {
-    ctx.setup.update(parseSetupChange(await readJson(req)));
-    ctx.log("Name oder Adresse des Servers geändert.");
+    changeSetup(ctx, await readJson(req));
     return described();
   }
   if (path === "/api/setup/done" && method === "POST") {
@@ -102,10 +88,7 @@ async function adminCall(ctx: ApiContext, backups: BackupService | null, req: In
     return setDeviceLocked(ctx, lock[1], lock[2] === "lock");
   }
   if (method === "POST" && path === "/api/codes") {
-    const { role } = await readJson(req);
-    if (!isRole(role)) return error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.');
-    const issued = issueCode(ctx, role);
-    return { status: 201, body: { ...issued, qrSvg: renderSVG(issued.link, { ecc: "M", border: 2 }) } };
+    return { status: 201, body: issueCodeWithQr(ctx, requireRole((await readJson(req)).role)) };
   }
   return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
 }
@@ -121,7 +104,7 @@ export type RunningAdmin = { port: number; close(): Promise<void> };
  */
 export async function startAdmin(ctx: ApiContext, backups: BackupService | null, port: number, stateDir: string): Promise<RunningAdmin> {
   const key = randomBytes(32).toString("base64url");
-  const expected = digest(key);
+  const expected = digestOf(key);
   let hosts: string[] = [];
 
   const server: Server = createServer(async (req, res) => {
@@ -138,7 +121,7 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
       return;
     }
     const given = req.headers[ADMIN_HEADER];
-    if (typeof given !== "string" || !timingSafeEqual(digest(given), expected)) {
+    if (typeof given !== "string" || !matchesDigest(given, expected)) {
       send(res, error(401, "UNAUTHORIZED", "Der Verwaltungsschlüssel fehlt oder ist falsch."));
       return;
     }

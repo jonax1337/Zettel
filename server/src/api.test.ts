@@ -82,7 +82,8 @@ const MOBILE_CALLS: Record<string, ConcreteCall> = {
 };
 /** The test below checks that none is missing. */
 const PROTECTED_CALLS = { ...DESKTOP_CALLS, ...MOBILE_CALLS };
-const protectedRoutes = routeAccess().filter((r) => r.access !== "public");
+/** The routes that need a device; the setup routes (plan 6.2) have their own tests. */
+const protectedRoutes = routeAccess().filter((r) => Array.isArray(r.access));
 
 describe("pairing", () => {
   it("pairs a device with a code once; the second use is refused", async () => {
@@ -257,7 +258,7 @@ describe("roles", () => {
   });
 
   it("admits the phone to exactly the Mobile API, which writes only through the outbox and receipts", () => {
-    const phoneRoutes = protectedRoutes.filter((r) => r.access !== "public" && r.access.includes("phone"));
+    const phoneRoutes = protectedRoutes.filter((r) => r.access.includes("phone"));
 
     expect(phoneRoutes.map((r) => `${r.method} ${r.path}`).sort()).toEqual(Object.keys(MOBILE_CALLS).sort());
     expect(phoneRoutes.filter((r) => r.method !== "GET").map((r) => r.path)).toEqual(["^\\/api\\/v1\\/ops$", "^\\/api\\/v1\\/receipts$"]);

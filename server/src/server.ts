@@ -32,6 +32,7 @@ import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
+import { SetupLink, setupLinkLines } from "./setup-link";
 import { loadCertificate } from "./tls";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
@@ -287,6 +288,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // server open instead of set up, and a file that cannot be read stops the start while everything is intact.
   const setupFile = join(dir.state, SETUP_FILE);
   const setup = isNew ? SetupStore.create(setupFile) : SetupStore.open(setupFile);
+  // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode.
+  const setupLink = desktop === undefined && setup.state === "open" ? new SetupLink(now()) : null;
   // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
   const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
   sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
@@ -335,6 +338,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       devices: DeviceStore.open(devicesFile),
       setup,
+      setupLink,
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
       now,
@@ -373,6 +377,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : `Adresse für Geräte: ${listeningUrl}`,
     );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
+    if (setupLink) {
+      const guessed = publicUrl === null && setup.address === null && listening.candidates !== null;
+      for (const line of setupLinkLines({ address: pairing.address(), token: setupLink.token, fingerprint: listener.fingerprint, guessed })) log(line);
+    }
     const running = hostProcess;
     const schedule: AutoBackupSchedule | null =
       backups && options.autoBackupEveryMs !== undefined ? scheduleAutoBackups(backups, options.autoBackupEveryMs, log) : null;

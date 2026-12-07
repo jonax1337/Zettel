@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -79,6 +79,17 @@ describe("companion mode", () => {
     expect(events).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
     const files = await client.call("POST", "/api/core/files", { token, body: { path: join(desktop.documents, "a.pdf") } });
     expect(files).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
+  });
+
+  it("gives no setup link and no setup page, even where the data directory says its setup is open", async () => {
+    mkdirSync(join(dataDir, "state"), { recursive: true });
+    writeFileSync(join(dataDir, "state", "setup.json"), JSON.stringify({ version: 1, name: "Alt", address: null, state: "open" }));
+
+    server = await start();
+
+    expect(logged.filter((line) => line.startsWith("Einrichtung im Browser"))).toEqual([]);
+    expect((await client.call("GET", "/setup")).status).toBe(404);
+    expect((await client.call("GET", "/api/setup")).status).toBe(404);
   });
 
   it("tells a desktop app why its link does not work instead of describing the server, and still describes it to a phone", async () => {
