@@ -252,7 +252,7 @@ export function takeOverReplacesData(server: ServerSetupInfo | null, folder: Fol
 }
 
 export const TAKEOVER_REPLACES_NOTE =
-  "Der Server hat schon Daten. Die Übernahme ersetzt sie durch die Daten dieses PCs; der Server sichert seinen bisherigen Stand vorher als Backup in seinem Backup-Ordner.";
+  "An diesem Server ist schon ein Gerät gekoppelt, oder sein Ordner enthielt Daten. Die Übernahme ersetzt seine Daten durch die Daten dieses PCs; der Server sichert seinen bisherigen Stand vorher als Backup in seinem Backup-Ordner.";
 
 // ---- Pairing ----
 
