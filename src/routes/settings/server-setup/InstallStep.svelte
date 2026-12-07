@@ -14,7 +14,8 @@
     port: number;
     /** What the elevated step cannot set (the server has to run first): given to the server afterwards. */
     address: string | null;
-    onBack: () => void;
+    /** Without it there is no way back: the task and the rule are set up for this folder and port already. */
+    onBack?: () => void;
     /** The state right after the elevated step, before the server answers: a wait that fails then starts from it. */
     onInstall: (install: SetupState) => void;
     /** The server's description of itself, once it answers. */

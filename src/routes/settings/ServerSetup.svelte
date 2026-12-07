@@ -5,10 +5,9 @@
   import { isConnected } from "$lib/core/transport";
   import { nextConnectionMode, type ConnectionMode } from "$lib/device/connection-mode";
   import { coreServerAddress } from "$lib/device/core-server";
-  import { isSandboxActive } from "$lib/device/data-set";
-  import { readServerSetup } from "$lib/device/server-admin";
-  import { isUnsupportedSystem, readServerSetupState } from "$lib/device/server-install";
-  import type { ServerSetupInfo, SetupState } from "$lib/device/server-setup";
+  import { changeServerSetup } from "$lib/device/server-admin";
+  import { isUnsupportedSystem } from "$lib/device/server-install";
+  import type { FolderState } from "$lib/device/server-setup";
   import { cn } from "$lib/utils";
   import { errorMessage } from "$lib/utils/error-message";
   import { PageHeader } from "$lib/ui";
@@ -19,32 +18,29 @@
   import PairingStep from "./server-setup/PairingStep.svelte";
   import SwitchStep from "./server-setup/SwitchStep.svelte";
   import UnsupportedHint from "./server-setup/UnsupportedHint.svelte";
+  import { readSetupFacts, type SetupFacts } from "./server-setup-run";
   import {
     DEFAULT_SERVER_PORT,
     SETUP_STEPS,
     hasForeignTask,
+    isInstalled,
     nextStep,
     previousStep,
     resumeStep,
+    takeOverReplacesData,
     type SetupStep,
   } from "./server-setup-state";
-
-  type Loaded = {
-    install: SetupState;
-    server: ServerSetupInfo | null;
-    pairedAddress: string | null;
-    nextMode: ConnectionMode;
-    sandbox: boolean;
-  };
 
   const SETTINGS_SERVER = "/settings/server";
   const runningMode: ConnectionMode = isConnected() ? "connected" : "local";
 
-  let loaded = $state<Loaded | null>(null);
+  let loaded = $state<SetupFacts | null>(null);
   let unsupported = $state(false);
   let loadError = $state<string | null>(null);
   let step = $state<SetupStep>("folder");
   let folder = $state("");
+  /** What the folder held when it was chosen; unknown when the assistant resumes behind that step. */
+  let folderState = $state<FolderState | null>(null);
   let port = $state(String(DEFAULT_SERVER_PORT));
   let address = $state<string | null>(null);
 
@@ -53,21 +49,14 @@
   /** Reads what the PC says: an interrupted run goes on where task, folder and server stand. */
   async function load() {
     try {
-      const install = await readServerSetupState();
-      const [server, pairedAddress, nextMode, sandbox] = await Promise.all([
-        // The admin API needs the file of the setup, which names where the server's key is.
-        install.setup === null ? null : readServerSetup().catch(() => null),
-        coreServerAddress(),
-        nextConnectionMode(),
-        isSandboxActive(),
-      ]);
-      loaded = { install, server, pairedAddress, nextMode, sandbox };
-      if (install.setup !== null) {
-        folder = install.setup.dataDir;
-        port = String(install.setup.port);
+      const facts = await readSetupFacts();
+      loaded = facts;
+      if (facts.install.setup !== null) {
+        folder = facts.install.setup.dataDir;
+        port = String(facts.install.setup.port);
       }
-      address = server?.address ?? null;
-      step = resumeStep({ install, server, pairedAddress });
+      address = facts.server?.address ?? null;
+      step = resumeStep(facts);
     } catch (e) {
       if (isUnsupportedSystem(e)) unsupported = true;
       else loadError = errorMessage(e);
@@ -75,6 +64,8 @@
   }
 
   const stepIndex = $derived(SETUP_STEPS.findIndex((entry) => entry.step === step));
+  /** Task and rule are set up for this folder and port: they stay as they are, the assistant only goes on. */
+  const settled = $derived(loaded !== null && isInstalled(loaded.install));
 
   function go(to: SetupStep | null) {
     if (to !== null) step = to;
@@ -83,6 +74,27 @@
   const back = (from: SetupStep) => () => go(previousStep(from));
   const forward = (from: SetupStep) => () => go(nextStep(from));
   const finish = () => push(SETTINGS_SERVER);
+
+  /** The address is given to the server right away when it runs; before the elevated step it is kept for after it. */
+  async function chooseAddress(chosen: string) {
+    if (!loaded) return;
+    if (!settled) {
+      go(nextStep("address"));
+      return;
+    }
+    const server = await changeServerSetup({ address: chosen });
+    loaded.server = server;
+    address = server.address;
+    go(resumeStep({ install: loaded.install, server }));
+  }
+
+  /** Pairing and a pairing's undoing change what the next start is: read both again. */
+  async function readPairing() {
+    if (!loaded) return;
+    const [pairedAddress, nextMode] = await Promise.all([coreServerAddress(), nextConnectionMode()]);
+    loaded.pairedAddress = pairedAddress;
+    loaded.nextMode = nextMode;
+  }
 </script>
 
 <PageHeader
@@ -122,40 +134,49 @@
     {#if step === "folder"}
       <FolderStep
         bind:folder
-        onNext={(checked) => {
+        onNext={(checked, state) => {
           folder = checked;
+          folderState = state;
           go("address");
         }}
       />
     {:else if step === "address"}
-      <AddressStep bind:port bind:address onBack={back("address")} onNext={forward("address")} />
+      <AddressStep
+        bind:port
+        bind:address
+        {settled}
+        onBack={settled ? undefined : back("address")}
+        onNext={chooseAddress}
+      />
     {:else if step === "install"}
       <InstallStep
         install={loaded.install}
         {folder}
         port={Number(port)}
         {address}
-        onBack={back("install")}
+        onBack={settled ? undefined : back("install")}
         onInstall={(install) => {
           if (loaded) loaded.install = install;
         }}
         onServer={(server) => {
           if (!loaded) return;
           loaded.server = server;
-          go(resumeStep({ install: loaded.install, server, pairedAddress: loaded.pairedAddress }));
+          go(resumeStep({ install: loaded.install, server }));
         }}
       />
     {:else if step === "data"}
-      <DataStep context={{ sandbox: loaded.sandbox, connected: runningMode === "connected" }} onNext={forward("data")} />
+      <DataStep
+        context={{ sandbox: loaded.sandbox, connected: runningMode === "connected" }}
+        replacesData={takeOverReplacesData(loaded.server, folderState)}
+        onNext={forward("data")}
+      />
     {:else if step === "pairing" && loaded.server}
       <PairingStep
         install={loaded.install}
         server={loaded.server}
         pairedAddress={loaded.pairedAddress}
         {runningMode}
-        onPairingChanged={(paired) => {
-          if (loaded) loaded.pairedAddress = paired;
-        }}
+        onPairingChanged={readPairing}
         onNext={forward("pairing")}
       />
     {:else if step === "switch"}

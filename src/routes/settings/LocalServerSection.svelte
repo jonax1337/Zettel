@@ -43,7 +43,7 @@
   let addressOpen = $state(false);
   let newAddress = $state<string | null>(null);
 
-  const facts = $derived(install ? { install, server, pairedAddress } : null);
+  const facts = $derived(install ? { install, server } : null);
   const context = $derived(install ? { install, pairedAddress, runningMode, nextMode } : null);
   const block = $derived(context ? removalBlock(context) : null);
   const stale = $derived(server !== null && storedAddressIsStale(server.address, adapters));

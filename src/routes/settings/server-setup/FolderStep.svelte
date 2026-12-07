@@ -3,15 +3,15 @@
   import { ArrowRight, FolderOpen } from "$lib/brand-icons";
   import { checkServerFolder, suggestedServerFolder } from "$lib/device/server-install";
   import { open } from "$lib/device/dialog";
-  import type { FolderCheck } from "$lib/device/server-setup";
+  import type { FolderCheck, FolderState } from "$lib/device/server-setup";
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, Field, FormSection, Input, focusFirstInvalid } from "$lib/ui";
   import StepButtons from "./StepButtons.svelte";
 
   type Props = {
     folder: string;
-    /** The folder, as the check wrote it. */
-    onNext: (folder: string) => void;
+    /** The folder, as the check wrote it, and what it held. */
+    onNext: (folder: string, state: FolderState) => void;
   };
   let { folder = $bindable(), onNext }: Props = $props();
 
@@ -43,7 +43,7 @@
     failure = null;
     try {
       verdict = await checkServerFolder(folder);
-      if (verdict.status === "ok") onNext(verdict.path);
+      if (verdict.status === "ok") onNext(verdict.path, verdict.state);
     } catch (e) {
       failure = errorMessage(e);
     } finally {

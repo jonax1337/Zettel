@@ -20,7 +20,7 @@
 
   async function restart() {
     try {
-      const failed = await connectAndRestart();
+      const failed = await connectAndRestart(nextMode);
       if (failed) {
         toast.error("Zettel konnte nicht neu starten", errorMessage(failed.error));
       }

@@ -7,6 +7,7 @@
 import type { ConnectionMode } from "$lib/device/connection-mode";
 import type {
   Autostart,
+  FolderState,
   NetworkProfile,
   ServerSetupInfo,
   SetupAdapter,
@@ -47,8 +48,6 @@ export type ResumeFacts = {
   install: SetupState;
   /** The server's own description; `null` while it does not answer (not running, or starting). */
   server: ServerSetupInfo | null;
-  /** This app's pairing from the key store, `null` when it has none. */
-  pairedAddress: string | null;
 };
 
 /** Task and rule of this installation are there, and the file that tells the app where the server's data is. */
@@ -65,7 +64,9 @@ export function hasForeignTask(install: SetupState): boolean {
  * Where an interrupted assistant goes on, from where task, folder and server stand:
  * nothing set up (or somebody else's task) starts at the data folder; a folder the setup file names but a task or
  * rule that is missing resumes before the elevated step, with that folder; a server that does not answer waits at
- * the elevated step; an open setup takes the data, a finished one is paired or offers the mode.
+ * the elevated step; an open setup that has no address yet (the run ended before it was given) takes it, otherwise the
+ * data; a finished one pairs. The pairing in the key store decides nothing here: only the pairing step can tell whether
+ * the server still knows its token, and a pairing left from a removed server would offer a switch to one that does not.
  */
 export function resumeStep(facts: ResumeFacts): SetupStep {
   const { install, server } = facts;
@@ -73,8 +74,8 @@ export function resumeStep(facts: ResumeFacts): SetupStep {
     return install.setup !== null && !hasForeignTask(install) ? "address" : "folder";
   }
   if (server === null) return "install";
-  if (pairedWithThisServer(facts.pairedAddress, install.setup)) return "switch";
-  return server.state === "done" ? "pairing" : "data";
+  if (server.state === "done") return "pairing";
+  return server.address === null && !server.addressOverridden ? "address" : "data";
 }
 
 /** The setup of the server on this PC was begun and is not through: the assistant has something to resume. */
@@ -213,18 +214,19 @@ export function publicNetworkHint(profile: NetworkProfile | null): string | null
 export type DataChoice = "takeOver" | "empty";
 
 export type DataContext = {
-  /** The app works on the sandbox data set. */
-  sandbox: boolean;
+  /** The app works on the sandbox data set; `null` when that could not be read (then nothing is taken over). */
+  sandbox: boolean | null;
   /** The app works on a server's data, not on a database of this PC. */
   connected: boolean;
 };
 
 /**
  * Taking the data over backs up the data set of this PC and restores it into the server. The sandbox holds test data, a
- * connected app holds none of its own (the backup would be a server's): both can only start empty.
+ * connected app holds none of its own (the backup would be a server's): both can only start empty, and so can an app
+ * that cannot tell whether it works on the sandbox.
  */
 export function canTakeOverData(context: DataContext): boolean {
-  return !context.sandbox && !context.connected;
+  return context.sandbox === false && !context.connected;
 }
 
 export function dataChoices(context: DataContext): DataChoice[] {
@@ -233,10 +235,24 @@ export function dataChoices(context: DataContext): DataChoice[] {
 
 export function takeOverUnavailableReason(context: DataContext): string | null {
   if (canTakeOverData(context)) return null;
-  return context.sandbox
-    ? "In der Sandbox liegen nur Testdaten. Sie lassen sich nicht auf den Server übernehmen, der Server fängt leer an."
-    : "Diese App arbeitet gerade mit den Daten eines Zettel Servers. Auf diesem PC liegen keine eigenen Daten, die sie übernehmen könnte.";
+  if (context.connected) {
+    return "Diese App arbeitet gerade mit den Daten eines Zettel Servers. Auf diesem PC liegen keine eigenen Daten, die sie übernehmen könnte.";
+  }
+  return context.sandbox === null
+    ? "Zettel konnte nicht feststellen, ob diese App mit der Sandbox arbeitet. Deshalb fängt der Server leer an."
+    : "In der Sandbox liegen nur Testdaten. Sie lassen sich nicht auf den Server übernehmen, der Server fängt leer an.";
 }
+
+/**
+ * The takeover replaces data the server has: a device is paired already (the setup link can no longer import), or the
+ * folder held the data of a server. The server keeps its earlier state as a backup first.
+ */
+export function takeOverReplacesData(server: ServerSetupInfo | null, folder: FolderState | null): boolean {
+  return folder === "existingServerData" || server?.setupLink.import === false;
+}
+
+export const TAKEOVER_REPLACES_NOTE =
+  "Der Server hat schon Daten. Die Übernahme ersetzt sie durch die Daten dieses PCs; der Server sichert seinen bisherigen Stand vorher als Backup in seinem Backup-Ordner.";
 
 // ---- Pairing ----
 

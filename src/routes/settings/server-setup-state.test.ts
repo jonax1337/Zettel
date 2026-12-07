@@ -26,6 +26,7 @@ import {
   serverPcFacts,
   setupPending,
   storedAddressIsStale,
+  takeOverReplacesData,
   takeOverUnavailableReason,
   type ResumeFacts,
 } from "./server-setup-state";
@@ -54,7 +55,7 @@ function server(state: "open" | "done", patch: Partial<ServerSetupInfo> = {}): S
 }
 
 function facts(patch: Partial<ResumeFacts> = {}): ResumeFacts {
-  return { install: installState(), server: server("open"), pairedAddress: null, ...patch };
+  return { install: installState(), server: server("open"), ...patch };
 }
 
 function adapter(patch: Partial<SetupAdapter>): SetupAdapter {
@@ -111,20 +112,20 @@ describe("resumeStep", () => {
     expect(resumeStep(facts({ server: null }))).toBe("install");
   });
 
-  it("takes the data while the setup of the server is open", () => {
-    expect(resumeStep(facts({ server: server("open") }))).toBe("data");
+  it("takes the data while the setup of the server is open and has its address", () => {
+    expect(resumeStep(facts({ server: server("open", { address: "https://192.168.178.32:8420" }) }))).toBe("data");
   });
 
   it("skips the data for good once the server's setup is done", () => {
     expect(resumeStep(facts({ server: server("done") }))).toBe("pairing");
   });
 
-  it("offers the mode once this app is paired with the server on this PC", () => {
-    expect(resumeStep(facts({ server: server("done"), pairedAddress: THIS_SERVER }))).toBe("switch");
+  it("asks for the address of an open server that has none yet", () => {
+    expect(resumeStep(facts({ server: server("open", { address: null }) }))).toBe("address");
   });
 
-  it("does not take a pairing with another server for this one", () => {
-    expect(resumeStep(facts({ server: server("done"), pairedAddress: "https://192.168.178.50:8420/" }))).toBe("pairing");
+  it("does not ask for an address that the server's start has given (`--public-url`)", () => {
+    expect(resumeStep(facts({ server: server("open", { address: null, addressOverridden: true }) }))).toBe("data");
   });
 });
 
@@ -290,6 +291,24 @@ describe("the data step", () => {
     expect(canTakeOverData({ sandbox: true, connected: false })).toBe(false);
     expect(dataChoices({ sandbox: true, connected: false })).toEqual(["empty"]);
     expect(takeOverUnavailableReason({ sandbox: true, connected: false })).toMatch(/Sandbox/);
+  });
+
+  it("offers only an empty start while it is not known whether the sandbox is active", () => {
+    const unknown = { sandbox: null, connected: false };
+    expect(canTakeOverData(unknown)).toBe(false);
+    expect(dataChoices(unknown)).toEqual(["empty"]);
+    expect(takeOverUnavailableReason(unknown)).toMatch(/nicht feststellen/);
+  });
+
+  it("names the connected app, not the sandbox, as the reason when it is both", () => {
+    expect(takeOverUnavailableReason({ sandbox: true, connected: true })).toMatch(/Zettel Servers/);
+  });
+
+  it("warns that the takeover replaces data when a device is paired or the folder held a server's data", () => {
+    expect(takeOverReplacesData(server("open", { setupLink: { import: false, address: false } }), "new")).toBe(true);
+    expect(takeOverReplacesData(server("open", { setupLink: { import: true, address: true } }), "existingServerData")).toBe(true);
+    expect(takeOverReplacesData(server("open", { setupLink: { import: true, address: true } }), "empty")).toBe(false);
+    expect(takeOverReplacesData(server("open", { setupLink: { import: true, address: true } }), null)).toBe(false);
   });
 
   it("offers only an empty start to a connected app, which holds no data of its own", () => {
