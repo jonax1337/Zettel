@@ -409,8 +409,8 @@ describe("host.call on the server", () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
 
-    const own = queue.exclusive(() => asServerCall(async () => (await gate, host.call("list_inbox", {}))));
-    const device = queue.exclusive(() => host.call("list_inbox", {}));
+    const own = queue.exclusive(() => asServerCall(async () => (await gate, host.call("list_inbox"))));
+    const device = queue.exclusive(() => host.call("list_inbox"));
     release();
     await Promise.all([own, device]);
 
@@ -421,7 +421,7 @@ describe("host.call on the server", () => {
     const photo = join(base, "uploads", "id", "foto.jpg");
 
     await expect(host.call("add_to_inbox", { paths: [photo] })).rejects.toThrow(/nicht im Datenbestand/);
-    await host.call("list_inbox", {});
+    await host.call("list_inbox");
     await asServerCall(() => host.call("add_to_inbox", { paths: [photo] }));
 
     expect(forwarded.mock.calls).toEqual([

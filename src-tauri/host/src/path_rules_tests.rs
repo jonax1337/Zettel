@@ -861,7 +861,9 @@ fn a_folder_that_does_not_resolve_is_named_as_such() {
         ..server.ctx()
     };
 
-    let failure = Folders::of(&ctx).err().expect("a folder into nowhere");
+    let Err(failure) = Folders::of(&ctx) else {
+        panic!("a folder into nowhere");
+    };
 
     assert_eq!(
         failure,
@@ -885,7 +887,9 @@ fn a_cache_linked_into_the_state_is_refused_as_an_overlap() {
         ..server.ctx()
     };
 
-    let failure = Folders::of(&ctx).err().expect("a cache inside the state");
+    let Err(failure) = Folders::of(&ctx) else {
+        panic!("a cache inside the state");
+    };
 
     assert!(
         failure.starts_with("Die Ordner des Servers überschneiden sich"),
