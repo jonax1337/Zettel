@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{UserFacts, UNSUPPORTED};
+use super::UNSUPPORTED;
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
 
@@ -12,7 +12,7 @@ pub fn drive_kind(_: &Path) -> DriveKind {
     DriveKind::Other
 }
 
-pub fn current_user() -> Result<UserFacts, String> {
+pub fn current_user_sid() -> Result<String, String> {
     Err(UNSUPPORTED.to_owned())
 }
 

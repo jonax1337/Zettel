@@ -87,7 +87,7 @@ pub fn install(
         .map_err(|problem| problem.message().to_owned())?;
     let executable = ServerExecutable::new(&place.server_executable)?;
     let port = NonZeroU16::new(port).ok_or("Der Port muss eine Zahl von 1 bis 65535 sein.")?;
-    let user = Sid::parse(&platform::current_user()?.sid)?;
+    let user = Sid::parse(&platform::current_user_sid()?)?;
     let script = script::install_script(&executable, &data, port, &user)?;
     fs::create_dir_all(data.path()).map_err(|e| {
         format!(

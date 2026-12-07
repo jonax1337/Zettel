@@ -22,8 +22,7 @@ use windows::Win32::Networking::WinSock::{
 };
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{
-    GetTokenInformation, TokenElevation, TokenElevationType, TokenElevationTypeLimited, TokenUser,
-    TOKEN_ELEVATION, TOKEN_ELEVATION_TYPE, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, TokenUser, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
 };
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
@@ -36,7 +35,6 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-use super::UserFacts;
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
 use crate::server_setup::script;
@@ -223,15 +221,6 @@ impl Handle {
         unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
         Ok(sid)
     }
-
-    fn confirms_as_themselves(&self) -> Result<bool, String> {
-        let kind = self.information(TokenElevationType)?;
-        let elevated = self.information(TokenElevation)?;
-        // SAFETY: the buffers hold what the classes name.
-        let kind = unsafe { *kind.as_ptr().cast::<TOKEN_ELEVATION_TYPE>() };
-        let elevated = unsafe { (*elevated.as_ptr().cast::<TOKEN_ELEVATION>()).TokenIsElevated };
-        Ok(elevated != 0 || kind == TokenElevationTypeLimited)
-    }
 }
 
 impl Drop for Handle {
@@ -240,12 +229,9 @@ impl Drop for Handle {
     }
 }
 
-pub fn current_user() -> Result<UserFacts, String> {
-    let token = Handle::of_this_process_token()?;
-    Ok(UserFacts {
-        sid: token.sid_text()?,
-        confirms_as_themselves: token.confirms_as_themselves()?,
-    })
+/// The SID of the user who runs the app, as text.
+pub fn current_user_sid() -> Result<String, String> {
+    Handle::of_this_process_token()?.sid_text()
 }
 
 fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
@@ -362,9 +348,7 @@ mod tests {
 
     #[test]
     fn the_user_is_a_sid_the_script_accepts() {
-        let user = current_user().unwrap();
-
-        script::Sid::parse(&user.sid).unwrap();
+        script::Sid::parse(&current_user_sid().unwrap()).unwrap();
     }
 
     #[test]
