@@ -26,7 +26,8 @@
 // ones are tested in src-tauri/core/src/backup/portable_tests.rs and server/src/restore-real-host.test.ts).
 // apply-restore in mode "slow-restore" waits until <data>/state/continue-restore exists; migrate in mode
 // "slow-migrate" waits, for a staged database (in <data>/state/pending_restore), until <data>/state/continue-migrate exists.
-// apply-restore in mode "fail-restore" fails and keeps the staged restore, as zettel-host does when it cannot move the database.
+// apply-restore in mode "fail-restore" fails and keeps the staged restore, as zettel-host does when it cannot move the database;
+// with <data>/state/break-restored-database present it leaves a file the server cannot open as the restored database.
 // serve refuses, as the real one does (path_rules.rs), a path into <data>/state/uploads and a backup written over in
 // <documents>/Backups unless the request is the server's own (caller "server"), and with FAKE_HOST_CALLS=<file> set
 // notes each request there as { command, caller }.
@@ -269,6 +270,7 @@ async function applyRestore(data) {
     if (existsSync(live + suffix)) renameSync(live + suffix, `${live}.bak${suffix}`);
   }
   renameSync(join(dir, "zettel.db"), live);
+  if (existsSync(join(data, "state", "break-restored-database"))) writeFileSync(live, "keine Datenbank");
   discardPendingRestore(data);
   console.log(JSON.stringify({ success: true, applied: true, warnings: [] }));
 }

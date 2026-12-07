@@ -7,7 +7,7 @@
  * `ZETTEL_HOST` names the executable (`cargo build -p zettel-host`). Without it the tests are skipped, except in
  * CI, where a missing one fails: a wiring that rotted must not look like a pass.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -71,6 +71,24 @@ describe.skipIf(!HOST)("with the real zettel-host", () => {
   afterEach(async () => {
     await server.close();
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("refuses a link in the Backup folder that points out of the data set (422)", async (context) => {
+    const { name } = (await client.admin("POST", "/api/backups")).body.backup;
+    const outside = join(root, "aussen.zip");
+    copyFileSync(join(serverBackups(), name), outside);
+    try {
+      symlinkSync(outside, join(serverBackups(), "verweis.zip"), "file");
+    } catch (e) {
+      // A file link needs a privilege on Windows that a developer's machine may lack.
+      if ((e as NodeJS.ErrnoException).code === "EPERM") context.skip();
+      throw e;
+    }
+
+    const refused = await client.admin("POST", "/api/restore", { file: "verweis.zip" });
+
+    expect([refused.status, refused.body.error.code]).toEqual([422, "BACKUP_REJECTED"]);
+    expect(refused.body.error.message).toContain("liegt nicht im Datenbestand des Servers");
   });
 
   it("restores the ZIP the server made, documents included, and the restored database is sound and in WAL mode", async () => {

@@ -105,12 +105,15 @@ function schemaMismatch(found: number, desktop: boolean): string {
 /** Opens a database at the current schema and refuses any other. */
 function openCurrentDatabase(path: string, desktop: boolean): NodeDatabase {
   const db = openNodeDatabase(path);
-  const version = schemaVersion(db);
-  if (version !== CURRENT_DB_SCHEMA_VERSION) {
+  try {
+    const version = schemaVersion(db);
+    if (version !== CURRENT_DB_SCHEMA_VERSION) throw new Error(schemaMismatch(version, desktop));
+    return db;
+  } catch (e) {
+    // Also a file that is no database at all: left open, it stays locked on Windows.
     db.close();
-    throw new Error(schemaMismatch(version, desktop));
+    throw e;
   }
-  return db;
 }
 
 /** What the start did with a staged restore: none was there, it was applied, or it is to be discarded. */

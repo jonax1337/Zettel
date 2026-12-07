@@ -213,11 +213,13 @@ export class BackupService {
   }
 
   /** The app's check of the backup and its password, which stages it; what it refuses comes back as 422. */
-  private async stage(zip: string, password: string | null): Promise<void> {
+  private async stage(zip: string, password: string | null, copyFailure: string | null): Promise<void> {
     try {
       await this.deps.host.call("stage_restore", { sourceZip: zip, sections: null, password }, "server");
     } catch (e) {
-      throw new HttpError(error(422, "BACKUP_REJECTED", e instanceof Error ? e.message : String(e)));
+      const refusal = e instanceof Error ? e.message : String(e);
+      const why = copyFailure === null ? "" : ` Die Kopie in den Backup-Ordner war vorher gescheitert (${copyFailure}); ohne sie liest zettel-host ein Backup nur aus dem Datenbestand des Servers.`;
+      throw new HttpError(error(422, "BACKUP_REJECTED", refusal + why));
     }
   }
 
@@ -233,13 +235,19 @@ export class BackupService {
     if (this.restoring) throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
     this.restoring = true;
     try {
-      const { zip, kept } = await this.inBackupFolder(given);
+      const { zip, kept, copyFailure } = await this.inBackupFolder(given);
+      let replaced = false;
       let restored: Omit<RestoreReport, "kept" | "integrity">;
       try {
-        restored = await this.deps.database.replace(() => this.replaceDataSet(zip, file, password));
+        restored = await this.deps.database.replace(async () => {
+          const done = await this.replaceDataSet(zip, file, password, copyFailure);
+          replaced = true;
+          return done;
+        });
       } catch (e) {
-        // The data set did not come from it: the listing does not show it.
-        if (kept !== null) rmSync(join(this.folder, kept), { force: true });
+        // Only while the data set did not come from it: once it is replaced, the copy stays listed, also when
+        // opening the database afterwards fails.
+        if (kept !== null && !replaced) rmSync(join(this.folder, kept), { force: true });
         throw e;
       }
       this.deps.changes.publish(CHANGE_TOPICS);
@@ -257,26 +265,31 @@ export class BackupService {
   /**
    * The backup to restore as a file of the Backup folder. One given by path is copied there first, as
    * `import-<time>.zip`, so that the listing shows what the data set came from (a file of that name is never
-   * replaced), and because `zettel-host` reads a backup only from the data set (`path_rules.rs`): a failed
-   * copy refuses the restore. One that lies there already, under whatever path, is named by its place there.
+   * replaced), and because `zettel-host` reads a backup only from the data set (`path_rules.rs`). A failed copy
+   * (a full disk) is no refusal: the backup is then read where it is, which `zettel-host` allows inside the data
+   * set only, and `copyFailure` says why. One that lies there already, under whatever path, is named by its place there.
    */
-  private async inBackupFolder(given: string): Promise<{ zip: string; kept: string | null }> {
-    if ((await canonical(dirname(given))) === (await canonical(this.folder))) return { zip: join(this.folder, basename(given)), kept: null };
+  private async inBackupFolder(given: string): Promise<{ zip: string; kept: string | null; copyFailure: string | null }> {
+    if ((await canonical(dirname(given))) === (await canonical(this.folder))) return { zip: join(this.folder, basename(given)), kept: null, copyFailure: null };
     const name = `${IMPORT_PREFIX}-${backupTimestamp(new Date(this.deps.now()))}.zip`;
     try {
       await mkdir(this.folder, { recursive: true });
       await copyFile(given, join(this.folder, name), constants.COPYFILE_EXCL);
     } catch (e) {
-      throw new HttpError(error(500, "RESTORE_FAILED", `Das Backup ließ sich nicht in den Backup-Ordner kopieren: ${e instanceof Error ? e.message : String(e)}`));
+      // A file that was there is not this copy's; a partial copy is.
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") rmSync(join(this.folder, name), { force: true });
+      const copyFailure = e instanceof Error ? e.message : String(e);
+      this.deps.log(`Warnung: Das Backup ließ sich nicht in den Backup-Ordner kopieren (${copyFailure}); es wird direkt von ${given} gelesen und nicht als ${IMPORT_PREFIX}-…zip aufbewahrt.`);
+      return { zip: given, kept: null, copyFailure };
     }
-    return { zip: join(this.folder, name), kept: name };
+    return { zip: join(this.folder, name), kept: name, copyFailure: null };
   }
 
   /** The restore itself, with every other call held off; the request marker lives exactly as long as it may finish on a restart. */
-  private async replaceDataSet(zip: string, file: string, password: string | null): Promise<Omit<RestoreReport, "kept" | "integrity">> {
+  private async replaceDataSet(zip: string, file: string, password: string | null, copyFailure: string | null): Promise<Omit<RestoreReport, "kept" | "integrity">> {
     const { database, launcher, state, root, now } = this.deps;
     forgetRestoreRequest(state);
-    await this.stage(zip, password);
+    await this.stage(zip, password, copyFailure);
     try {
       const staged = join(state, PENDING_DIR, STAGED_DATABASE);
       const backupSchema = schemaOf(staged);

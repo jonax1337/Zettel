@@ -6,6 +6,7 @@ import { CHANGE_TOPICS } from "$lib/core/change-topics";
 import { decode, encode } from "$lib/core/codec";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
+import { backupTimestamp } from "$lib/utils/backup";
 import { INTEGRITY_FINDINGS_EXIT_CODE, RESTORE_REQUEST, restoreExitCode, type RestoreReport } from "./backups";
 import { fakeZettelHost } from "./testing/fake-host";
 import { backupFile, createBackup, formatBackups, formatRestore, listBackups, restoreBackup } from "./admin-client";
@@ -16,9 +17,11 @@ const MONDAY = Date.UTC(2026, 11, 7, 12);
 const DAY = 86_400_000;
 let clock = MONDAY;
 
+const logged: string[] = [];
 const api = useServerWithPhone((db) => db.exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')"), {
   now: () => clock,
   changeHoldMs: 500,
+  log: (line) => logged.push(line),
 });
 
 const backups = () => join(api.state.dataDir, "documents", "Backups");
@@ -190,6 +193,37 @@ describe("restore over the admin API", () => {
 
     expect([refused.status, refused.body.error.code]).toEqual([422, "BACKUP_REJECTED"]);
     expect(readdirSync(backups()).filter((file) => file.startsWith("import-"))).toEqual([]);
+  });
+
+  it("reads a backup where it is when the copy fails, inside the data set, and says so", async () => {
+    const { name } = (await api.admin("POST", "/api/backups")).body.backup;
+    const inCache = dataFile("cache", "mitgebracht.zip");
+    copyFileSync(join(backups(), name), inCache);
+    // The copy's name taken: the copy fails as on a full disk, and the file there stays as it was.
+    const taken = join(backups(), `import-${backupTimestamp(new Date(clock))}.zip`);
+    writeFileSync(taken, "schon da");
+    addCustomer("Beta KG");
+
+    const restored = await restore(inCache);
+
+    expect([restored.status, restored.body.kept]).toEqual([200, null]);
+    expect(await customersOverHttp()).toEqual(["Acme GmbH"]);
+    expect(readFileSync(taken, "utf8")).toBe("schon da");
+    expect(logged.some((line) => line.startsWith("Warnung: Das Backup ließ sich nicht in den Backup-Ordner kopieren") && line.includes(inCache))).toBe(true);
+  });
+
+  it("keeps the copy once the data set came from it, also when the database does not open afterwards", async () => {
+    const { name } = (await api.admin("POST", "/api/backups")).body.backup;
+    const elsewhere = dataFile("state", "mitgebracht.zip");
+    writeFileSync(elsewhere, readFileSync(join(backups(), name)));
+    writeFileSync(state("break-restored-database"), "");
+
+    const failed = await restore(elsewhere);
+
+    expect(failed.status).toBe(500);
+    const imports = readdirSync(backups()).filter((file) => file.startsWith("import-"));
+    expect(imports).toHaveLength(1);
+    expect(readFileSync(join(backups(), imports[0]))).toEqual(readFileSync(elsewhere));
   });
 
   it("keeps no second copy of a backup that lies in the Backup folder, whatever path names it", async () => {
