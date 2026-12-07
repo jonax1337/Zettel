@@ -151,7 +151,7 @@ describe("the backup section of the setup page", () => {
   const bodyOf = (request: { body: unknown }) => JSON.parse(request.body as string);
 
   it("is shown with the limit and tells that a restart gives no link after the import", async () => {
-    const page = await pageWithFile(pickedFile("PK"), importing);
+    const page = await pageWithFile(pickedFile("PK\u0003\u0004"), importing);
 
     expect(page.element("backup-form").hidden).toBe(false);
     expect(page.element("backup-hint").textContent).toContain("bis zu 8 GB");
@@ -159,7 +159,7 @@ describe("the backup section of the setup page", () => {
   });
 
   it("is replaced by the way to restore from the server's terminal once a device is paired", async () => {
-    const page = await pageWithFile(pickedFile("PK"), importing, { ...INFO, setupLink: { import: false, address: false } });
+    const page = await pageWithFile(pickedFile("PK\u0003\u0004"), importing, { ...INFO, setupLink: { import: false, address: false } });
 
     expect(page.element("backup-form").hidden).toBe(true);
     expect(page.element("backup-hint").textContent).toContain("zettel-server restore");
@@ -216,7 +216,7 @@ describe("the backup section of the setup page", () => {
 
   it("does not say it of a failure that left the file, whatever its status", async () => {
     for (const status of [409, 422, 500]) {
-      const page = await pageWithFile(pickedFile("PK"), (path) => (path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(status, "ANY", false)));
+      const page = await pageWithFile(pickedFile("PK\u0003\u0004"), (path) => (path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(status, "ANY", false)));
 
       await page.fire("backup-form", "submit");
 
@@ -225,7 +225,7 @@ describe("the backup section of the setup page", () => {
   });
 
   it("says it of a failure the server answers with a deleted file, also one that is no 422 or 500", async () => {
-    const page = await pageWithFile(pickedFile("PK"), (path) => (path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(409, "SETUP_LOCKED", true)));
+    const page = await pageWithFile(pickedFile("PK\u0003\u0004"), (path) => (path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(409, "SETUP_LOCKED", true)));
 
     await page.fire("backup-form", "submit");
 
@@ -233,7 +233,7 @@ describe("the backup section of the setup page", () => {
   });
 
   it("sends nothing for a file over the limit", async () => {
-    const page = await pageWithFile(pickedFile("PK", 8 * GIGABYTE + 1), importing);
+    const page = await pageWithFile(pickedFile("PK\u0003\u0004", 8 * GIGABYTE + 1), importing);
 
     await page.fire("backup-form", "submit");
 
@@ -241,8 +241,17 @@ describe("the backup section of the setup page", () => {
     expect(page.element("status").textContent).toContain("größer als die erlaubten 8 GB");
   });
 
+  it("sends nothing for a file that is no backup, whatever its name", async () => {
+    const page = await pageWithFile(pickedFile("%PDF-1.7 ein Beleg"), importing);
+
+    await page.fire("backup-form", "submit");
+
+    expect(page.requests.map((r) => r.path)).toEqual(["/api/setup"]);
+    expect(page.element("status").textContent).toContain("Das ist kein Zettel-Backup");
+  });
+
   it("sends nothing for a file the server's free space does not take, and says what is free", async () => {
-    const page = await pageWithFile(pickedFile("PK", 3 * GIGABYTE), importing, { ...INFO, backupFreeBytes: 6.5 * GIGABYTE, backupFitsBytes: 2.75 * GIGABYTE });
+    const page = await pageWithFile(pickedFile("PK\u0003\u0004", 3 * GIGABYTE), importing, { ...INFO, backupFreeBytes: 6.5 * GIGABYTE, backupFitsBytes: 2.75 * GIGABYTE });
 
     await page.fire("backup-form", "submit");
 
@@ -251,7 +260,7 @@ describe("the backup section of the setup page", () => {
   });
 
   it("explains an upload that ends without an answer instead of showing the browser's own text", async () => {
-    const page = await pageWithFile(pickedFile("PK"), () => {
+    const page = await pageWithFile(pickedFile("PK\u0003\u0004"), () => {
       throw new TypeError("Failed to fetch");
     });
 
@@ -273,7 +282,7 @@ describe("the backup section of the setup page", () => {
         throw new TypeError("Failed to fetch");
       },
     });
-    page.element("backup-file").files = [pickedFile("PK")];
+    page.element("backup-file").files = [pickedFile("PK\u0003\u0004")];
     await page.fire("backup-file", "change");
 
     await page.fire("backup-form", "submit");
@@ -283,7 +292,7 @@ describe("the backup section of the setup page", () => {
   });
 
   it("shows the setup as finished when the server has closed it meanwhile", async () => {
-    const page = await pageWithFile(pickedFile("PK"), () => error(404, "NOT_FOUND"));
+    const page = await pageWithFile(pickedFile("PK\u0003\u0004"), () => error(404, "NOT_FOUND"));
 
     await page.fire("backup-form", "submit");
 

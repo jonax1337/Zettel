@@ -248,7 +248,12 @@ el("backup-file").addEventListener("change", async () => {
   el("backup-password").required = encrypted;
 });
 
+const ZIP_MAGIC = "PK\u0003\u0004";
+
 async function importBackup(file) {
+  // The server refuses it after the first bytes too; this spares the browser sending anything, and the connection error that follows.
+  const head = await file.slice(0, ENCRYPTED_MAGIC.length).text();
+  if (!head.startsWith(ZIP_MAGIC) && head !== ENCRYPTED_MAGIC) throw new Error("Das ist kein Zettel-Backup: Erwartet wird die ZIP-Datei eines Backups, auch verschlüsselt.");
   if (file.size > backupMaxBytes) throw new Error("Das Backup ist größer als die erlaubten " + backupMaxBytes / GIGABYTE + " GB.");
   // What the server will check anyway, asked before the upload costs minutes: it fits when the volume has twice the size plus 1 GB.
   if (file.size > backupFitsBytes) {

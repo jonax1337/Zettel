@@ -190,13 +190,16 @@ export const sizeText = (bytes: number) =>
 export const tooLarge = (limit: number, headers?: Record<string, string>) =>
   new HttpError(error(413, "PAYLOAD_TOO_LARGE", `Die Datei darf höchstens ${sizeText(limit)} groß sein.`, headers));
 
+/** Judges the first `bytes` of a body (or all of a shorter one) as soon as they are in: a refusal ends the receive before more is written. */
+export type HeadCheck = { bytes: number; refusal: (head: Buffer) => HttpError | null };
+
 /**
  * Streams the body into `file`, at most `limit` bytes; returns its first bytes. A body announced
  * as too large is not read (the connection closes after the 413). One that only turns out too large
  * while streaming is read to its end and dropped, so that the client, still sending, gets the 413
  * instead of a reset connection.
  */
-export function receiveFile(req: IncomingMessage, file: string, limit: number): Promise<{ head: Buffer; size: number }> {
+export function receiveFile(req: IncomingMessage, file: string, limit: number, headCheck?: HeadCheck): Promise<{ head: Buffer; size: number }> {
   if (Number(req.headers["content-length"] ?? 0) > limit) {
     req.pause();
     return Promise.reject(tooLarge(limit, { connection: "close" }));
@@ -207,11 +210,16 @@ export function receiveFile(req: IncomingMessage, file: string, limit: number): 
     const out = createWriteStream(file);
     let size = 0;
     let head = Buffer.alloc(0);
+    let judged = headCheck === undefined;
     const fail = (e: unknown) => {
       req.off("data", onData);
       req.pause();
-      out.destroy();
-      reject(e);
+      // The file is closed before the caller learns of it: one that is still open cannot be deleted everywhere (Windows).
+      if (out.closed) reject(e);
+      else {
+        out.once("close", () => reject(e));
+        out.destroy();
+      }
     };
     const onData = (chunk: Buffer) => {
       size += chunk.length;
@@ -220,6 +228,12 @@ export function receiveFile(req: IncomingMessage, file: string, limit: number): 
         return;
       }
       if (head.length < SIGNATURE_BYTES) head = Buffer.concat([head, chunk]).subarray(0, SIGNATURE_BYTES);
+      if (!judged && head.length >= headCheck!.bytes) {
+        judged = true;
+        const refusal = headCheck!.refusal(head);
+        // Nothing of the rest is written, or read: the connection ends with the answer.
+        if (refusal) return fail(refusal);
+      }
       if (!out.write(chunk)) {
         req.pause();
         out.once("drain", () => req.resume());
@@ -228,6 +242,8 @@ export function receiveFile(req: IncomingMessage, file: string, limit: number): 
     req.on("data", onData);
     req.once("end", () => {
       if (size > limit) return reject(tooLarge(limit));
+      const refusal = judged ? null : headCheck!.refusal(head);
+      if (refusal) return fail(refusal);
       out.end();
       // Settles with the stream's error too: a last write that failed (a full disk) is no receipt.
       finished(out, (e) => (e ? fail(e) : resolve({ head, size })));

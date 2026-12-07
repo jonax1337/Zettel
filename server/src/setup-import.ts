@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { backupTimestamp } from "$lib/utils/backup";
 import { backupFolder, formatRestore, IMPORT_PREFIX, type BackupService } from "./backups";
 import type { Log } from "./log";
-import { receiveFile, sizeText, tooLarge } from "./mobile-write";
+import { receiveFile, sizeText, tooLarge, type HeadCheck } from "./mobile-write";
 import { error, HttpError, type Reply } from "./reply";
 import { SETUP_FILE, type SetupStore } from "./setup";
 
@@ -61,6 +61,12 @@ function announcedSize(req: IncomingMessage): number {
 }
 
 const isBackup = (head: Buffer) => [ZIP_SIGNATURE, ENCRYPTED_SIGNATURE].some((signature) => head.subarray(0, signature.length).equals(signature));
+
+/** The first bytes of a backup, judged as they come: a file that is none is refused with the first chunk, not after its last byte. */
+const BACKUP_SIGNATURE_CHECK: HeadCheck = {
+  bytes: Math.max(ZIP_SIGNATURE.length, ENCRYPTED_SIGNATURE.length),
+  refusal: (head) => (isBackup(head) ? null : new HttpError(error(415, "UNSUPPORTED_FILE", "Das ist kein Zettel-Backup: Erwartet wird die ZIP-Datei eines Backups, auch verschlüsselt."))),
+};
 
 /** `<stem>.zip`, or `<stem>-2.zip` and on while a file of that name lies in `folder`: an earlier import is never replaced. */
 function freeName(folder: string, stem: string): string {
@@ -172,10 +178,7 @@ export class SetupImport {
     // A cut connection ends the receive like a client that broke off: the part is deleted and the upload freed.
     req.setTimeout(this.deps.idleMs, () => req.destroy());
     try {
-      const { head, size } = await receiveFile(req, part, MAX_BACKUP_UPLOAD_BYTES);
-      if (!isBackup(head)) {
-        return error(415, "UNSUPPORTED_FILE", "Das ist kein Zettel-Backup: Erwartet wird die ZIP-Datei eines Backups, auch verschlüsselt.");
-      }
+      const { size } = await receiveFile(req, part, MAX_BACKUP_UPLOAD_BYTES, BACKUP_SIGNATURE_CHECK);
       // A device may have been paired while the body arrived (a code issued before is good for ten minutes).
       if (!this.deps.importOpen()) return lockedImport();
       renameSync(part, this.waiting(name));

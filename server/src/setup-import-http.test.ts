@@ -308,6 +308,19 @@ describe("a file that is no backup", () => {
   });
 });
 
+describe("a file that shows it is no backup", () => {
+  it("is refused with the first bytes: the answer comes while the rest has not been sent, and nothing of it is kept", async () => {
+    const upload = client.beginUpload({ "content-length": "5000000" });
+    upload.req.write(Buffer.from("%PDF-1.7 ein Beleg, der noch lange weitergeht"));
+
+    const answer = await upload.answer;
+    upload.req.destroy();
+
+    expect(answer).toMatchObject({ status: 415, body: { error: { code: "UNSUPPORTED_FILE" } }, headers: { connection: "close" } });
+    expect(filesInFolder()).toEqual([]);
+  });
+});
+
 describe("an upload that does not arrive whole", () => {
   it("leaves no file when the client breaks it off, and the next upload goes through", async () => {
     const broken = client.beginUpload({ "content-length": "1000" });
@@ -486,7 +499,7 @@ describe("the time a request may take", () => {
 
     await expect(stalled.answer).rejects.toThrow();
 
-    expect(filesInFolder()).toEqual([]);
+    await until(() => filesInFolder().length === 0);
     expect((await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("ganz")]))).status).toBe(201);
   });
 
