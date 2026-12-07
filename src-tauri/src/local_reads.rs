@@ -261,123 +261,419 @@ mod tests {
         ));
     }
 
-    /// The host commands whose path argument `src/lib/host-path-origins.ts` marks as `upload`: run
-    /// locally, they read a file the webview names. With them the text recognition of this computer.
-    const GATED: &[&str] = &[
-        "extract_zugferd",
-        "extract_text_pdf",
-        "extract_einvoice_xml",
-        "parse_bank_statement",
-        "inbox_contains",
-        "add_to_inbox",
-        "import_expense_pdf",
-        "import_transaction_document",
-        "import_filing_protocol",
-        "validate_einvoice_xml",
-        "validate_einvoice_pdf",
-        "recognize_document_text",
+    /// How a command treats an argument that is or holds a path.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Rule {
+        /// `allow_read` before the argument is used.
+        Read,
+        /// `allow_resolve` or `unresolvable` before it is used: the core confines it by resolving it,
+        /// which would contact a share.
+        Resolve,
+        /// `allow_write` or `will_allow_write` before it is used: a place chosen in Rust's dialog.
+        Write,
+        /// `checked_document` before it is used: `outputPath` and `company.logoPath` (`sidecar.rs`).
+        Document,
+        /// Nothing the webview could aim at a file of this computer, for the reason given.
+        NoPath(&'static str),
+    }
+
+    impl Rule {
+        fn gates(self) -> &'static [&'static str] {
+            match self {
+                Rule::Read => &["allow_read("],
+                Rule::Resolve => &["allow_resolve(", "unresolvable("],
+                Rule::Write => &["allow_write(", "will_allow_write("],
+                Rule::Document => &["checked_document("],
+                Rule::NoPath(_) => &[],
+            }
+        }
+    }
+
+    const TEXT: Rule = Rule::NoPath("text, a name or an id, never used as a path");
+    const SERVER_PATH: Rule =
+        Rule::NoPath("a path of the server, fetched over the link into this app's downloads");
+    const KEPT_SEND: Rule = Rule::NoPath("the id of a kept send (is_id); the folder is Rust's");
+
+    /// Every argument of a command that is or holds text, with its rule. A new command or argument
+    /// fails `every_path_argument_of_every_command_has_a_rule` until it is listed here.
+    const RULES: &[(&str, &str, Rule)] = &[
+        (
+            "auto_backup_target",
+            "filename",
+            Rule::NoPath("a file name below Backups/; only returned"),
+        ),
+        ("bundle_backup", "snapshot_path", Rule::Resolve),
+        ("bundle_backup", "target_zip", Rule::Resolve),
+        ("bundle_backup", "password", TEXT),
+        ("stage_restore", "source_zip", Rule::Resolve),
+        ("stage_restore", "password", TEXT),
+        (
+            "core_calls",
+            "calls",
+            Rule::NoPath("calls of the server's core; core-host.ts checks their paths"),
+        ),
+        ("pair_core_server", "link", TEXT),
+        ("pair_core_server", "device_name", TEXT),
+        ("core_server_set_device_locked", "id", TEXT),
+        ("download_server_file", "path", SERVER_PATH),
+        ("download_server_preview", "path", SERVER_PATH),
+        ("open_server_file", "path", SERVER_PATH),
+        ("reveal_server_file", "path", SERVER_PATH),
+        ("reveal_download", "path", Rule::Resolve),
+        ("save_server_file", "path", SERVER_PATH),
+        ("save_server_file", "target", Rule::Write),
+        ("save_text_file", "path", Rule::Write),
+        ("save_text_file", "content", TEXT),
+        ("save_binary_file", "path", Rule::Write),
+        ("import_filing_protocol", "src_path", Rule::Read),
+        ("import_expense_pdf", "src_path", Rule::Read),
+        (
+            "import_expense_pdf",
+            "vendor_slug",
+            Rule::NoPath("a folder name, sanitized by the core"),
+        ),
+        ("import_logo", "src_path", Rule::Read),
+        (
+            "import_logo",
+            "keep",
+            Rule::NoPath("compared by its file name only, never opened"),
+        ),
+        ("import_transaction_document", "src_path", Rule::Read),
+        ("archive_pdf_version", "path", Rule::Read),
+        ("archive_pdf_version", "previous", Rule::Read),
+        ("restore_pdf_version", "archived", Rule::Read),
+        ("restore_pdf_version", "path", Rule::Read),
+        ("list_pdf_versions", "path", Rule::Read),
+        (
+            "export_target",
+            "filename",
+            Rule::NoPath("a file name, sanitized by the core"),
+        ),
+        ("open_pdf_preview", "path", Rule::Resolve),
+        ("add_to_inbox", "paths", Rule::Read),
+        ("inbox_contains", "path", Rule::Read),
+        ("remove_inbox_file", "path", Rule::Resolve),
+        ("set_aside_inbox_file", "path", Rule::Resolve),
+        ("fetch_ecb_exchange_rate", "currency", TEXT),
+        ("recognize_document_text", "path", Rule::Read),
+        ("recognize_server_file", "path", SERVER_PATH),
+        ("compose_mail", "request", Rule::Resolve),
+        (
+            "upload_to_server",
+            "handle",
+            Rule::NoPath("the handle of a pick, not a path"),
+        ),
+        ("pick_files", "title", TEXT),
+        (
+            "choose_save_target",
+            "default_path",
+            Rule::NoPath("suggests the dialog's folder; a share falls back to the documents"),
+        ),
+        (
+            "eric_validate",
+            "submission",
+            Rule::NoPath("the return; Rust reads no file of it"),
+        ),
+        (
+            "eric_send",
+            "submission",
+            Rule::NoPath("the return; Rust reads no file of it"),
+        ),
+        ("eric_send", "certificate_path", Rule::Resolve),
+        ("eric_send", "pin", TEXT),
+        (
+            "eric_send",
+            "protocol_stem",
+            Rule::NoPath("a file name, sanitized when kept"),
+        ),
+        ("eric_send", "data_set", TEXT),
+        (
+            "eric_send",
+            "record",
+            Rule::NoPath("kept as data for the webview; Rust does not read it"),
+        ),
+        ("eric_upload_protocol", "id", KEPT_SEND),
+        ("eric_save_protocol", "id", KEPT_SEND),
+        ("eric_claim_filing", "id", KEPT_SEND),
+        ("eric_release_filing", "id", KEPT_SEND),
+        ("eric_forget_filing", "id", KEPT_SEND),
+        ("generate_invoice", "payload", Rule::Document),
+        ("generate_offer", "payload", Rule::Document),
+        ("generate_reminder", "payload", Rule::Document),
+        ("generate_pdf_preview", "payload", Rule::Document),
+        ("render_document_html", "payload", Rule::Document),
+        ("generate_xrechnung", "payload", Rule::Document),
+        ("extract_zugferd", "pdf_path", Rule::Read),
+        ("extract_text_pdf", "pdf_path", Rule::Read),
+        ("extract_einvoice_xml", "xml_path", Rule::Read),
+        ("extract_text_fields", "text", TEXT),
+        ("parse_bank_statement", "path", Rule::Read),
+        ("parse_bank_statement", "format", TEXT),
+        ("add_tenant", "label", TEXT),
+        ("add_tenant", "path", Rule::Resolve),
+        ("set_active_tenant", "id", TEXT),
+        ("relocate_active_tenant", "path", Rule::Resolve),
+        ("relocate_active_tenant", "label", TEXT),
+        ("remove_tenant", "id", TEXT),
+        ("write_year_archive", "target", Rule::Write),
+        (
+            "write_year_archive",
+            "texts",
+            Rule::NoPath("entry names, checked by entry_name"),
+        ),
+        ("write_year_archive", "files", Rule::Resolve),
+        ("validate_einvoice_pdf", "pdf_path", Rule::Read),
+        ("validate_einvoice_xml", "xml_path", Rule::Read),
     ];
 
-    /// Commands with a path the data set stores (`server` in `host-path-origins.ts`) that read or move
-    /// the file it names, so they ask `allow_read` too.
-    const GATED_STORED: &[&str] = &[
-        "archive_pdf_version",
-        "restore_pdf_version",
-        "list_pdf_versions",
+    /// Types that are or hold text a command could take as a path.
+    const TEXT_TYPES: &[&str] = &[
+        "String",
+        "PathBuf",
+        "Value",
+        "MailRequest",
+        "Submission",
+        "ArchiveText",
+    ];
+    /// Before its gate, an argument may only be bound to another name, not used.
+    const USES: &[&str] = &[
+        "fs::",
+        "files::",
+        "File::",
+        "canonicalize",
+        "is_file",
+        "is_dir",
+        "exists(",
+        "metadata",
+        "read",
+        "open",
+        "write",
+        "on_sidecar",
+        "fetch(",
+        "backup::",
+        "inbox::",
+        "year_archive::",
+        "validator::",
     ];
 
-    /// Commands that `zettel_core` confines to a folder by resolving the path (`checked_inbox_file`
-    /// in `inbox.rs`, `below_root` in `year_archive.rs`); they only refuse a share by its text.
-    const CONFINED: &[&str] = &[
-        "remove_inbox_file",
-        "set_aside_inbox_file",
-        "write_year_archive",
-    ];
+    struct Command {
+        name: String,
+        args: Vec<(String, String)>,
+        body: String,
+    }
 
-    /// Commands that write where the webview names: only to a place the user chose in Rust's dialog.
-    const WRITES: &[&str] = &[
-        "save_text_file",
-        "save_binary_file",
-        "save_server_file",
-        "write_year_archive",
-    ];
+    /// Every Tauri command of this crate, read from its sources.
+    fn commands() -> Vec<Command> {
+        let marker = concat!("#[tauri::", "command]");
+        let mut sources = Vec::new();
+        collect_sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut sources,
+        );
+        sources
+            .iter()
+            .flat_map(|source| source.split(marker).skip(1).map(command_of))
+            .collect()
+    }
 
-    /// The backup's files come from the dialog; a named exception in SECURITY.md.
-    const EXCEPTED: &[&str] = &["bundle_backup", "stage_restore"];
+    fn collect_sources(dir: &Path, sources: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_sources(&path, sources);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                sources.push(fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    fn command_of(text: &str) -> Command {
+        let after_fn = &text[text.find("fn ").unwrap() + 3..];
+        let name = after_fn[..after_fn.find(['<', '(']).unwrap()].to_owned();
+        let open = after_fn.find('(').unwrap();
+        let close = open + matching(&after_fn[open..], '(', ')');
+        let args = split_top_level(&after_fn[open + 1..close])
+            .into_iter()
+            .filter_map(|arg| {
+                let (name, ty) = arg.split_once(':')?;
+                Some((
+                    name.trim().trim_start_matches("mut ").to_owned(),
+                    ty.trim().to_owned(),
+                ))
+            })
+            .collect();
+        let body_open = close + after_fn[close..].find('{').unwrap();
+        let body_close = body_open + matching(&after_fn[body_open..], '{', '}');
+        Command {
+            name,
+            args,
+            body: after_fn[body_open + 1..body_close].to_owned(),
+        }
+    }
+
+    /// The offset of the bracket that closes the one `text` starts with.
+    fn matching(text: &str, open: char, close: char) -> usize {
+        let mut depth = 0;
+        for (i, c) in text.char_indices() {
+            if c == open {
+                depth += 1;
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+        }
+        panic!("no closing {close}");
+    }
+
+    fn split_top_level(params: &str) -> Vec<&str> {
+        let (mut depth, mut start, mut parts) = (0i32, 0, Vec::new());
+        for (i, c) in params.char_indices() {
+            match c {
+                '<' | '(' | '[' => depth += 1,
+                '>' | ')' | ']' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(&params[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        parts.push(&params[start..]);
+        parts
+            .into_iter()
+            .filter(|part| !part.trim().is_empty())
+            .collect()
+    }
+
+    /// Whether `body` calls one of `gates` in the first statement that uses `arg`; a statement before it
+    /// may only bind `arg` (or a name bound from it) to another name.
+    fn gated_before_use(body: &str, arg: &str, gates: &[&str]) -> bool {
+        let mut names = vec![arg.to_owned()];
+        let mut from = 0;
+        while let Some(at) = names
+            .iter()
+            .filter_map(|name| mention(&body[from..], name))
+            .min()
+        {
+            let at = from + at;
+            let start = body[..at].rfind([';', '{', '}']).map_or(0, |i| i + 1);
+            let end = body[at..].find([';', '{']).map_or(body.len(), |i| at + i);
+            let statement = &body[start..end];
+            if gates.iter().any(|gate| statement.contains(gate)) {
+                return true;
+            }
+            let Some(bound) = statement.trim_start().strip_prefix("let ") else {
+                return false;
+            };
+            if USES.iter().any(|used| statement.contains(used)) {
+                return false;
+            }
+            let bound = bound.trim_start_matches("mut ");
+            names.push(bound[..bound.find([':', ' ', '=']).unwrap()].to_owned());
+            from = end;
+        }
+        false
+    }
+
+    /// The offset of `name` as a whole word in `text`.
+    fn mention(text: &str, name: &str) -> Option<usize> {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        text.match_indices(name)
+            .map(|(i, _)| i)
+            .find(|&i| !text[..i].ends_with(word) && !text[i + name.len()..].starts_with(word))
+    }
 
     #[test]
-    fn every_command_that_reads_a_file_the_webview_names_asks_here_first() {
-        let origins = include_str!("../../src/lib/host-path-origins.ts");
-        let table = &origins[origins.find("HOST_PATH_ORIGINS = {").unwrap()..];
-        let uploads: BTreeSet<&str> = table
-            .lines()
-            .filter(|line| line.contains("\"upload\""))
-            .filter_map(|line| line.trim().split(':').next())
-            .collect();
-        let host_commands: BTreeSet<&str> = GATED
+    fn every_path_argument_of_every_command_has_a_rule() {
+        let commands = commands();
+        let found: BTreeSet<(&str, &str)> = commands
             .iter()
-            .copied()
-            .filter(|command| *command != "recognize_document_text")
+            .flat_map(|command| {
+                command
+                    .args
+                    .iter()
+                    .filter(|(_, ty)| TEXT_TYPES.iter().any(|text| ty.contains(text)))
+                    .map(|(arg, _)| (command.name.as_str(), arg.as_str()))
+            })
             .collect();
-        assert_eq!(uploads, host_commands);
-        let others: BTreeSet<&str> = table
-            .lines()
-            .filter(|line| line.contains("{ ") && !line.contains("\"upload\""))
-            .filter_map(|line| line.trim().split(':').next())
-            .collect();
-        let classified: BTreeSet<&str> = GATED_STORED
+        let listed: BTreeSet<(&str, &str)> = RULES
             .iter()
-            .chain(CONFINED)
-            .chain(EXCEPTED)
-            .copied()
+            .map(|(command, arg, _)| (*command, *arg))
             .collect();
         assert_eq!(
-            others, classified,
-            "every path command is gated or named here"
+            found, listed,
+            "every text argument of a command is listed in RULES, and nothing else"
         );
 
-        let sources = [
-            include_str!("sidecar.rs"),
-            include_str!("inbox.rs"),
-            include_str!("fs_export.rs"),
-            include_str!("validator.rs"),
-            include_str!("ocr.rs"),
-            include_str!("year_archive.rs"),
-            include_str!("core_download.rs"),
-        ]
-        .concat();
-        for command in GATED.iter().chain(GATED_STORED) {
-            let start = sources
-                .find(&format!("pub async fn {command}("))
-                .unwrap_or_else(|| panic!("{command} is no command of these modules"));
-            let body = &sources[start..];
-            let body = &body[..body.find("\n}\n").unwrap()];
-            assert!(
-                body.contains("allow_read("),
-                "{command} reads without asking"
-            );
+        for (name, arg, rule) in RULES {
+            let command = commands
+                .iter()
+                .find(|command| command.name == *name)
+                .unwrap();
+            if !rule.gates().is_empty() {
+                assert!(
+                    gated_before_use(&command.body, arg, rule.gates()),
+                    "{name}: {arg} is used before {:?}",
+                    rule.gates()
+                );
+            }
         }
-        for command in CONFINED {
-            let start = sources
-                .find(&format!("pub async fn {command}("))
-                .unwrap_or_else(|| panic!("{command} is no command of these modules"));
-            let body = &sources[start..];
-            let body = &body[..body.find("\n}\n").unwrap()];
-            assert!(
-                body.contains("allow_resolve(") || body.contains("unresolvable("),
-                "{command} resolves a share"
-            );
-        }
-        for command in WRITES {
-            let start = sources
-                .find(&format!("pub async fn {command}("))
-                .unwrap_or_else(|| panic!("{command} is no command of these modules"));
-            let body = &sources[start..];
-            let body = &body[..body.find("\n}\n").unwrap()];
-            assert!(
-                body.contains("allow_write("),
-                "{command} writes where it is told"
-            );
+    }
+
+    #[test]
+    fn a_use_before_the_gate_is_found() {
+        let gates = Rule::Read.gates();
+        assert!(gated_before_use(
+            "allow_read(&app, &picked, &[&path]).await?; fs::read(&path)",
+            "path",
+            gates
+        ));
+        assert!(gated_before_use(
+            "let named: Vec<&str> = paths.iter().map(String::as_str).collect();\n allow_read(&app, &picked, &named).await?;",
+            "paths",
+            gates
+        ));
+        assert!(!gated_before_use(
+            "let file = files::resolved(&path); allow_read(&app, &picked, &[&path])",
+            "path",
+            gates
+        ));
+        assert!(!gated_before_use(
+            "fs::read(&path)?; allow_read(&app, &picked, &[&path])",
+            "path",
+            gates
+        ));
+        assert!(!gated_before_use(
+            "allow_read(&app, &picked, &[&other]).await?; fs::read(&path)",
+            "path",
+            gates
+        ));
+    }
+
+    #[test]
+    fn every_host_command_with_a_path_of_the_webview_has_a_rule_here() {
+        let origins = include_str!("../../src/lib/host-path-origins.ts");
+        let table = &origins[origins.find("HOST_PATH_ORIGINS = {").unwrap()..];
+        let ruled = |command: &str, wanted: &dyn Fn(Rule) -> bool| {
+            RULES
+                .iter()
+                .any(|(name, _, rule)| *name == command && wanted(*rule))
+        };
+        for line in table.lines().filter(|line| line.contains("{ ")) {
+            let command = line.trim().split(':').next().unwrap();
+            if line.contains("\"upload\"") {
+                assert!(
+                    ruled(command, &|rule| rule == Rule::Read),
+                    "{command} reads an upload unasked"
+                );
+            } else {
+                assert!(
+                    ruled(command, &|rule| !matches!(rule, Rule::NoPath(_))),
+                    "{command} takes a path the data set stores without a rule"
+                );
+            }
         }
     }
 

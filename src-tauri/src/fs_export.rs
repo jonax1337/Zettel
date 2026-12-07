@@ -116,10 +116,10 @@ pub async fn archive_pdf_version(
     path: String,
     previous: Option<String>,
 ) -> Result<Option<String>, String> {
-    match previous.as_deref().filter(|p| !p.is_empty()) {
-        Some(previous) => allow_read(&app, &picked, &[&path, previous]).await?,
-        None => allow_read(&app, &picked, &[&path]).await?,
-    }
+    let named: Vec<&str> = std::iter::once(path.as_str())
+        .chain(previous.as_deref().filter(|p| !p.is_empty()))
+        .collect();
+    allow_read(&app, &picked, &named).await?;
     files::archive_pdf_version(&path, previous.as_deref())
 }
 

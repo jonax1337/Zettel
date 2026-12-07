@@ -22,6 +22,7 @@ use zettel_core::tenants::{
     write_config, TenantConfig, DEFAULT_ID,
 };
 
+use crate::local_reads::allow_resolve;
 use crate::paths::{app_data_dir, app_data_dir_static, documents_dir};
 
 const DEFAULT_LABEL: &str = "Standard";
@@ -103,6 +104,7 @@ fn tenant_entries(cfg: TenantConfig) -> Vec<TenantEntry> {
 
 #[tauri::command]
 pub async fn add_tenant(app: AppHandle, label: String, path: String) -> Result<String, String> {
+    allow_resolve(&app, &[&path]).await?;
     update_config(&app, |cfg| add(cfg, &label, &path))
 }
 
@@ -147,6 +149,7 @@ pub async fn relocate_active_tenant(
     path: String,
     label: String,
 ) -> Result<(), String> {
+    allow_resolve(&app, &[&path]).await?;
     ensure_sandbox_inactive(&app_data_dir(&app)?)?;
     update_config(&app, |cfg| relocate(cfg, &path, &label))
 }
