@@ -106,7 +106,7 @@ jobs:
           $program = ($rule | Get-NetFirewallApplicationFilter).Program
           $ports = $rule | Get-NetFirewallPortFilter
           $rule | Format-List Name, DisplayName, Enabled, Direction, Action, Profile
-          Check ([string]$rule.Profile -eq 'Public') "rule profile is Private (is $($rule.Profile))"
+          Check ([string]$rule.Profile -eq 'Private') "rule profile is Private (is $($rule.Profile))"
           Check ([string]$rule.Direction -eq 'Inbound' -and [string]$rule.Action -eq 'Allow' -and [string]$rule.Enabled -eq 'True') 'rule is an enabled inbound allow'
           Check ($program -ieq $exe) "rule is bound to the program ($program)"
           Check ($ports.Protocol -eq 'TCP' -and [string]$ports.LocalPort -eq "$port") "rule is TCP $port ($($ports.Protocol) $($ports.LocalPort))"
