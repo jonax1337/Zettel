@@ -40,7 +40,7 @@ describe("the setup page", () => {
 type Reply = { status: number; body: unknown };
 
 /** The page's script on a stand-in for the browser: what it asks the server, what it shows and what it keeps. */
-async function runPage({ hash, stored, server }: { hash: string; stored?: string; server: (method: string, path: string, headers: Record<string, string>, body: unknown) => Reply }) {
+async function runPage({ hash, stored, origin = "https://server.test", server }: { hash: string; stored?: string; origin?: string; server: (method: string, path: string, headers: Record<string, string>, body: unknown) => Reply }) {
   const elements = new Map<string, Record<string, any>>();
   const element = (id: string) => {
     if (!elements.has(id)) {
@@ -54,7 +54,7 @@ async function runPage({ hash, stored, server }: { hash: string; stored?: string
   const requests: { method: string; path: string; headers: Record<string, string>; body: unknown }[] = [];
   const context = {
     document: { getElementById: element },
-    location: { hash, pathname: "/setup", origin: "https://server.test" },
+    location: { hash, pathname: "/setup", origin },
     history: { replaceState: (_state: unknown, _title: string, url: string) => events.push(`replaceState ${url}`) },
     sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
     fetch: async (path: string, init: { method: string; headers: Record<string, string>; body?: unknown }) => {
@@ -128,6 +128,46 @@ describe("the setup page in a browser", () => {
 
     expect(page.status).toContain("Einrichtung im Browser");
     expect(page.requests).toEqual([]);
+  });
+});
+
+describe("the address of the setup page", () => {
+  const open = (origin: string, info: unknown = INFO) => runPage({ hash: "", stored: "KEY", origin, server: () => ({ status: 200, body: info }) });
+
+  it.each(["https://localhost:8420", "https://127.0.0.1:8420", "https://127.0.1.1:8420", "https://[::1]:8420", "https://zettel.localhost"])(
+    "warns that %s reaches only this machine, and proposes it all the same",
+    async (origin) => {
+      const page = await open(origin);
+
+      expect(page.element("address").value).toBe(origin);
+      expect(page.element("address-warning").hidden).toBe(false);
+      expect(page.element("address-warning").textContent).toContain("nie localhost");
+    },
+  );
+
+  it.each(["https://192.168.1.10:8420", "https://zettel.example.de", "https://localhost.example.de:8420", "https://127.example.de"])("does not warn about %s", async (origin) => {
+    const page = await open(origin);
+
+    expect(page.element("address-warning").hidden).toBe(true);
+  });
+
+  it("takes the warning away once the field holds an address of the network, and brings it back", async () => {
+    const page = await open("https://localhost:8420");
+
+    page.element("address").value = "https://192.168.1.10:8420";
+    await page.fire("address", "input");
+    expect(page.element("address-warning").hidden).toBe(true);
+
+    page.element("address").value = " http://127.0.0.1:8420/ ";
+    await page.fire("address", "input");
+    expect(page.element("address-warning").hidden).toBe(false);
+  });
+
+  it("does not warn where the address cannot be changed here", async () => {
+    const page = await open("https://server.test", { ...INFO, address: "https://127.0.0.1:8420", setupLink: { import: false, address: false } });
+
+    expect(page.element("address").disabled).toBe(true);
+    expect(page.element("address-warning").hidden).toBe(true);
   });
 });
 

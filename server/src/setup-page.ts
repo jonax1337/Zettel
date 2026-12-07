@@ -28,6 +28,7 @@ export const SETUP_PAGE = `<!doctype html>
 <label for="address">Adresse für Geräte</label>
 <input id="address" type="text" inputmode="url" autocomplete="off" spellcheck="false">
 <p id="address-hint" class="hint"></p>
+<p id="address-warning" class="hint warn" hidden></p>
 <button type="submit">Speichern</button>
 </form>
 </section>
@@ -93,6 +94,7 @@ form button { margin-top: .8rem; background: #fff; color: inherit; border-color:
 button.primary { background: #1c1917; color: #fff; border-color: #1c1917; }
 button:disabled { opacity: .5; cursor: default; }
 .hint { color: #57534e; margin: .4rem 0; }
+.warn { color: #9a3412; font-weight: 600; }
 .mono { font-family: ui-monospace, monospace; word-break: break-all; }
 pre.mono { white-space: pre-wrap; background: #f5f5f4; padding: .6rem .8rem; border-radius: 6px; }
 .pairing { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2rem; }
@@ -205,6 +207,13 @@ function renderBackup(info) {
     : IMPORT_LOCKED;
 }
 
+// An address that leads back to the machine it is typed on: a phone or a desktop app would look for the server on itself.
+const OWN_ADDRESS = /^(?:https?:[/][/])?(?:localhost|[^/:@]*[.]localhost|127(?:[.][0-9]{1,3}){3}|\\[::1\\])(?::[0-9]+)?(?:[/?#]|$)/i;
+
+function showAddressWarning() {
+  el("address-warning").hidden = el("address").disabled || !OWN_ADDRESS.test(el("address").value.trim());
+}
+
 function render(info) {
   renderBackup(info);
   const addressFixed = info.publicUrl !== null || !info.setupLink.address;
@@ -212,6 +221,8 @@ function render(info) {
   el("address").value = info.publicUrl ?? info.address ?? location.origin;
   el("address").disabled = addressFixed;
   el("address").required = !addressFixed;
+  el("address-warning").textContent =
+    "Diese Adresse führt zurück auf den Rechner, an dem du gerade sitzt. Handy und Desktop-App finden den Server damit nicht. Trage die Adresse ein, unter der sie ihn im Netz erreichen, zum Beispiel https://192.168.1.10:8420 (die Adresse des Hosts im Heimnetz), nie localhost.";
   el("address-hint").textContent =
     info.publicUrl !== null
       ? "Die Adresse ist beim Start festgelegt (--public-url)."
@@ -224,8 +235,11 @@ function render(info) {
     : "Der Server steht hinter einem Proxy: Es gilt dessen Zertifikat, einen Fingerabdruck des Servers gibt es nicht.";
   confirmed = confirmed || info.publicUrl !== null || info.address !== null || !info.setupLink.address;
   for (const id of ["phone-button", "desktop-button"]) el(id).disabled = !confirmed;
+  showAddressWarning();
   el("codes-hint").textContent = confirmed ? "Die Codes gelten zehn Minuten und je einmal." : "Zuerst Name und Adresse speichern: Die Adresse steht in den Codes.";
 }
+
+el("address").addEventListener("input", showAddressWarning);
 
 el("identity").addEventListener("submit", (event) => {
   event.preventDefault();
