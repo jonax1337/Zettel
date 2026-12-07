@@ -156,7 +156,7 @@ function render(info) {
         : "So erreichen deine Geräte den Server. Vorgeschlagen ist die Adresse, unter der du diese Seite gerade geöffnet hast; im Heimnetz ist ein Name oder eine feste Adresse besser als eine, die der Router neu vergibt.";
   el("fingerprint").textContent = info.fingerprint ?? "";
   el("certificate-hint").textContent = info.fingerprint
-    ? "Der Browser warnt vor dem eigenen Zertifikat des Servers. Die Warnung ist hier richtig, wenn der Fingerabdruck unten mit dem im Zertifikat und im Protokoll des Servers übereinstimmt."
+    ? "Der Browser warnt vor dem eigenen Zertifikat des Servers. Vergleiche vor dem Bestätigen den Fingerabdruck im Zertifikat der Warnung mit dem im Protokoll des Servers, unter der Zeile mit dem Link. Stimmen sie nicht überein, brich ab, starte den Server neu und sperre unbekannte Geräte (zettel-server devices). Der Fingerabdruck hier ist nur eine spätere Kontrolle: Eine vorgetäuschte Seite zeigt auch hier einen beliebigen."
     : "Der Server steht hinter einem Proxy: Es gilt dessen Zertifikat, einen Fingerabdruck des Servers gibt es nicht.";
   confirmed = confirmed || info.publicUrl !== null || info.address !== null || !info.setupLink.address;
   for (const id of ["phone-button", "desktop-button"]) el(id).disabled = !confirmed;

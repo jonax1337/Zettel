@@ -26,6 +26,11 @@ describe("the setup page", () => {
     expect(SETUP_JS.indexOf("history.replaceState")).toBeLessThan(SETUP_JS.indexOf("fetch("));
   });
 
+  it("tells to compare the certificate with the log before confirming, not with the page", () => {
+    expect(SETUP_JS).toContain("Vergleiche vor dem Bestätigen den Fingerabdruck im Zertifikat der Warnung mit dem im Protokoll des Servers");
+    expect(SETUP_JS).toContain("Der Fingerabdruck hier ist nur eine spätere Kontrolle");
+  });
+
   it("is styled with the admin page's sheet", () => {
     expect(SETUP_CSS).toContain("font: 15px/1.5 system-ui");
   });
