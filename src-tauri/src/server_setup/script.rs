@@ -696,9 +696,9 @@ mod tests {
             .find(|line| line.contains("New-ScheduledTaskAction"))
             .unwrap();
 
-        assert!(
-            action.contains(r#"serve --data "{0}" --port {1} --resources "{2}" --log-file "{3}""#)
-        );
+        assert!(action.contains(
+            "serve --data {0} --port {1} --resources {2} --log-file {3}' -f (Quote-Argument $Data), $Port, (Quote-Argument $resources), (Quote-Argument $log)"
+        ));
         assert!(INSTALL.contains("$resources = Split-Path -Parent (Split-Path -Parent $Exe)"));
         assert!(INSTALL.contains(r"$log = Join-Path (Join-Path $Data 'state') 'server.log'"));
     }
@@ -924,6 +924,37 @@ mod windows_tests {
         for (name, script) in scripts {
             assert_eq!(parse_errors(&script), "", "{name}");
         }
+    }
+
+    /// The server reads its command line like any Windows program (`CommandLineToArgvW`): a folder at the root of a drive,
+    /// whose path ends in a backslash, must come out as it went in.
+    #[test]
+    fn the_arguments_of_the_task_come_back_as_they_were_given() {
+        let function = INSTALL
+            .lines()
+            .find(|line| line.starts_with("function Quote-Argument"))
+            .unwrap();
+        let probe = format!(
+            r#"{function}
+            Add-Type -Namespace Zettel -Name Native -MemberDefinition '[DllImport("shell32.dll", SetLastError = true)] public static extern IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string line, out int count);'
+            foreach ($path in 'C:\', 'D:\Zettel\', 'C:\Program Files\Zettel', 'C:\Programme (x86)\Zettel Server\') {{
+              $line = 'server.exe --resources ' + (Quote-Argument $path) + ' --log-file x'
+              $count = 0
+              $argv = [Zettel.Native]::CommandLineToArgvW($line, [ref]$count)
+              $parsed = 0..($count - 1) | ForEach-Object {{ [Runtime.InteropServices.Marshal]::PtrToStringUni([Runtime.InteropServices.Marshal]::ReadIntPtr($argv, $_ * [IntPtr]::Size)) }}
+              if (($parsed -join '|') -ne ('server.exe|--resources|' + $path + '|--log-file|x')) {{ 'FAILED: ' + $line + ' => ' + ($parsed -join '|') }}
+            }}"#
+        );
+
+        let output = Command::new(powershell_path().unwrap())
+            .args(POWERSHELL_FLAGS[..2].iter().copied())
+            .arg("-Command")
+            .arg(probe)
+            .output()
+            .unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     }
 
     #[test]
