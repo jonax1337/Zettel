@@ -6,6 +6,7 @@ import {
   saveSettings,
   type NumberCounters,
 } from "$lib/db/queries";
+import { removeReplacedLogo } from "$lib/device/upload";
 import type { Settings } from "$lib/db/schema";
 import { toast } from "$lib/ui/toast.svelte";
 import { guardUnsavedChanges } from "$lib/utils/unsaved-guard.svelte";
@@ -49,11 +50,17 @@ export class SettingsForm {
     if (this.error) return;
     this.saving = true;
     try {
+      // As stored now, not as loaded: another page may have saved since.
+      const { logoPath: logoBefore } = await loadSettings();
       await saveSettings(this.settings);
       await saveNumberCounters(changedNumberCounters(this.#loadedCounters, this.settings));
       this.#loadedCounters = { ...this.settings };
       this.unsaved.markClean();
       toast.success("Einstellungen gespeichert");
+      // Only after the save: until then the stored settings still name the old logo. One left behind only takes space.
+      await removeReplacedLogo(logoBefore, this.settings.logoPath).catch((e) =>
+        console.warn("[settings] the replaced logo stays:", e),
+      );
     } catch (e) {
       this.error = errorMessage(e);
       toast.error("Speichern fehlgeschlagen", errorMessage(e));

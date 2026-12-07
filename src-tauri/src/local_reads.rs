@@ -333,6 +333,11 @@ mod tests {
             Rule::NoPath("a folder name, sanitized by the core"),
         ),
         ("import_logo", "src_path", Rule::Read),
+        (
+            "remove_replaced_logo",
+            "replaced",
+            Rule::NoPath("compared by text with Logo/ below the documents root, never opened"),
+        ),
         ("import_transaction_document", "src_path", Rule::Read),
         ("archive_pdf_version", "path", Rule::Read),
         ("archive_pdf_version", "previous", Rule::Read),

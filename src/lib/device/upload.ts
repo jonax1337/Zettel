@@ -64,6 +64,16 @@ export async function keptLogo(picked: PickedFile): Promise<string> {
   return device.call("import_logo", { srcPath: picked.path });
 }
 
+/**
+ * After a save of the settings: deletes the logo they named before, when the save replaced it and Zettel made it
+ * in `Logo/` (Rust decides that by the path's text, `remove_replaced_logo`). Only that one: another logo there may
+ * be the one of a machine that syncs the documents folder with data of its own. Connected the server keeps its logos.
+ */
+export async function removeReplacedLogo(before: string | null, after: string | null): Promise<void> {
+  if (!before || before === after || isConnected()) return;
+  await device.call("remove_replaced_logo", { replaced: before });
+}
+
 /** The path the core takes for the file: its own path, or connected the one of its copy on the server. */
 export async function pathForCore(file: PickedFile, purpose: UploadPurpose): Promise<string> {
   if (!isConnected()) return file.path;

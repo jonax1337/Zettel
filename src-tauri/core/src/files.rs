@@ -23,6 +23,8 @@ pub const TAX_FILINGS_DIR: &str = "Steuer";
 pub const LOGO_DIR: &str = "Logo";
 const LOGO_STEM: &str = "Logo";
 const LOGO_HASH_DIGITS: usize = 16;
+/// What `logo_extension` names a logo.
+const LOGO_EXTENSIONS: [&str; 3] = ["png", "jpg", "svg"];
 const SVG_SNIFF_BYTES: usize = 1024;
 const VAT_RETURNS_DIR: &str = "UStVA";
 const EUER_RETURNS_DIR: &str = "EUER";
@@ -386,6 +388,36 @@ pub fn import_logo(ctx: &Context, src_path: &str) -> Result<String, String> {
         fs::write(&logo, &data).map_err(|e| format!("Logo nicht gespeichert: {e}"))?;
     }
     Ok(path_string(&logo))
+}
+
+/// Deletes the logo the settings named before a save replaced it, when `import_logo` made it:
+/// `Logo/Logo-<hash>.<ext>` below this documents root. `replaced` is compared by its text and never
+/// resolved or opened (a share path would contact the share); what goes is the file of that name in
+/// this root's `Logo/`. No other logo goes: one there may be the logo of another machine that syncs
+/// the documents folder with data of its own, or one picked and not saved.
+pub fn remove_replaced_logo(ctx: &Context, replaced: &str) -> Result<(), String> {
+    let logos = ctx.documents_root()?.join(LOGO_DIR);
+    let Some(name) = replaced_logo_name(&logos, Path::new(replaced)) else {
+        return Ok(());
+    };
+    match fs::remove_file(logos.join(name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("[files] the replaced logo stays: {replaced}: {e}");
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn replaced_logo_name<'a>(logos: &Path, replaced: &'a Path) -> Option<&'a std::ffi::OsStr> {
+    let name = replaced.file_name()?;
+    let hash = file_stem(Path::new(name))?.strip_prefix(&format!("{LOGO_STEM}-"))?;
+    let made_here = hash.len() == LOGO_HASH_DIGITS
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && Path::new(name)
+            .extension()
+            .is_some_and(|ext| LOGO_EXTENSIONS.iter().any(|known| ext == *known));
+    (made_here && replaced.parent() == Some(logos)).then_some(name)
 }
 
 fn logo_extension(data: &[u8]) -> Option<&'static str> {
@@ -794,6 +826,67 @@ mod tests {
 
         assert!(Path::new(&logo).is_file());
         assert!(saved.is_file() && other_machine.is_file() && own.is_file());
+    }
+
+    #[test]
+    fn a_save_deletes_the_logo_it_replaced_and_no_other() {
+        let dir = TempDir::new("logo-replaced");
+        let ctx = context(&dir);
+        let logos = ctx.documents_root().unwrap().join(LOGO_DIR);
+        fs::create_dir_all(&logos).unwrap();
+        let replaced = logos.join("Logo-00000000000000aa.png");
+        let other_machine = logos.join("Logo-00000000000000bb.png");
+        let own = logos.join("Firmenlogo.png");
+        let elsewhere = dir.path().join("Logo-00000000000000bb.png");
+        for path in [&replaced, &other_machine, &own, &elsewhere] {
+            fs::write(path, PNG).unwrap();
+        }
+
+        for kept in [
+            path_string(&own),
+            path_string(&elsewhere),
+            format!(
+                "{}/../{LOGO_DIR}/Logo-00000000000000bb.png",
+                path_string(&logos)
+            ),
+            r"\\nas\zettel\Logo\Logo-00000000000000bb.png".to_string(),
+            path_string(&logos.join("Logo-00000000000000cc.png")),
+        ] {
+            remove_replaced_logo(&ctx, &kept).unwrap();
+        }
+        assert!(
+            replaced.is_file() && other_machine.is_file() && own.is_file() && elsewhere.is_file()
+        );
+
+        remove_replaced_logo(&ctx, &path_string(&replaced)).unwrap();
+
+        assert!(!replaced.exists());
+        assert!(other_machine.is_file() && own.is_file() && elsewhere.is_file());
+    }
+
+    #[test]
+    fn a_replaced_logo_on_a_share_or_mapped_drive_is_known_by_its_text() {
+        for root in [r"\\srv\home\jonas\Documents\Zettel", r"Z:\Zettel"] {
+            let logos = Path::new(root).join(LOGO_DIR);
+            let replaced = path_string(&logos.join("Logo-0123456789abcdef.svg"));
+
+            assert_eq!(
+                replaced_logo_name(&logos, Path::new(&replaced)),
+                Some(std::ffi::OsStr::new("Logo-0123456789abcdef.svg"))
+            );
+            for not_made_here in [
+                "Logo-0123456789ABCDEF.svg",
+                "Logo-0123.png",
+                "Logo-0123456789abcdef.gif",
+            ] {
+                let named = path_string(&logos.join(not_made_here));
+                assert_eq!(
+                    replaced_logo_name(&logos, Path::new(&named)),
+                    None,
+                    "{named}"
+                );
+            }
+        }
     }
 
     #[test]
