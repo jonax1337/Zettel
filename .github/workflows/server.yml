@@ -2,7 +2,7 @@ name: Server
 
 # The Zettel Server as release artifacts (plan 3.7): per system one archive with the server as a single
 # executable, zettel-host, the frozen Python sidecar (plan 5.4) and the KoSIT validator with the JRE that
-# runs it (plan 5.5), and the container image as a docker-save archive. build.yml calls this
+# runs it (plan 5.5), and the container image as a docker-save archive with its docker-compose.yml (plan 6.4). build.yml calls this
 # for tags and puts the files into the draft release; server-image.yml pushes the image only once the
 # release is published. Pull requests that touch the server or zettel-host build them as a check.
 on:
@@ -176,6 +176,7 @@ jobs:
           path: |
             ${{ runner.temp }}/server/zettel-server-*.zip
             ${{ runner.temp }}/server/zettel-server-*.tar.gz
+            ${{ runner.temp }}/server/zettel-server-*-docker-compose.yml
           if-no-files-found: error
 
   image:
@@ -220,6 +221,73 @@ jobs:
             | node server/scripts/smoke-host.mjs verify
           docker stop -t 10 zettel-smoke
           test "$(docker inspect -f '{{.State.ExitCode}}' zettel-smoke)" = 0
+
+      # The compose file of the release, as a user runs it: the image under the name the file gives it (GHCR
+      # has no such image before the release is published, so nothing is pulled), the setup in the browser
+      # from the link in the log, then a restart. The data to set up with is the backup of a first server that
+      # has an invoice. Plan 6.3 decides what the restart shows: a backup imported over the link, and a
+      # paired phone, both mean no link after it, and a pairing waits while an import is busy, so the phone
+      # is paired after the import.
+      - name: Compose and setup in the browser
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          COMPOSE_FILE: ${{ github.workspace }}/archive/zettel-server-${{ steps.build.outputs.version }}-docker-compose.yml
+          COMPOSE_PROJECT_NAME: zettel-compose
+          PORT: 8420
+          INVOICE: /data/documents/Rechnungen/RE-SMOKE.pdf
+        run: |
+          set -euo pipefail
+          image="$(docker compose config --images)"
+          test "$image" = "ghcr.io/jonax1337/zettel-server:$VERSION"
+          docker tag "zettel-server:$VERSION" "$image"
+          ready() { for i in $(seq 1 60); do "$@" && return 0; sleep 1; done; return 1; }
+
+          # The first server: an invoice, then its backup.
+          docker run -d --name zettel-first -v zettel-first:/data "$image"
+          ready sh -c 'docker logs zettel-first 2>&1 | grep -qF "Bereit auf"'
+          node server/scripts/smoke-host.mjs request "$INVOICE" \
+            | docker exec -i zettel-first zettel-host serve --data /data \
+            | node server/scripts/smoke-host.mjs verify
+          backup="$(docker exec zettel-first zettel-server backup --data /data | sed -n 's/^Backup gespeichert: //p')"
+          test -n "$backup"
+          docker cp "zettel-first:/data/documents/Backups/$backup" "$RUNNER_TEMP/backup.zip"
+          invoice_sum="$(docker exec zettel-first sha256sum "$INVOICE" | cut -d' ' -f1)"
+          docker rm -f zettel-first
+
+          # The second, by Compose: the link and the fingerprint from its log.
+          docker compose up -d --pull never
+          ready sh -c 'docker compose logs --no-log-prefix | grep -qF "mit der Warnung des Browsers"'
+          docker compose logs --no-log-prefix > "$RUNNER_TEMP/start.log"
+          cat "$RUNNER_TEMP/start.log"
+          node server/scripts/smoke-setup.mjs setup --port "$PORT" --backup "$RUNNER_TEMP/backup.zip" --name Rauchtest-Server --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/start.log"
+          test "$(docker compose exec -T zettel sha256sum "$INVOICE" | cut -d' ' -f1)" = "$invoice_sum"
+
+          # After the restart: no link, and the name, the certificate and the data of the backup are there.
+          before="$(docker compose logs --no-log-prefix | wc -l)"
+          docker compose restart
+          ready sh -c "docker compose logs --no-log-prefix | tail -n +$((before + 1)) | grep -qF 'Bereit auf'"
+          docker compose logs --no-log-prefix | tail -n +"$((before + 1))" > "$RUNNER_TEMP/restart.log"
+          cat "$RUNNER_TEMP/restart.log"
+          node server/scripts/smoke-setup.mjs restarted --port "$PORT" --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/restart.log"
+          test "$(docker compose exec -T zettel sha256sum "$INVOICE" | cut -d' ' -f1)" = "$invoice_sum"
+
+          # The check for the link can fail: the log of the first start has one.
+          if refused="$(node server/scripts/smoke-setup.mjs restarted --port "$PORT" --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/start.log" 2>&1)"; then
+            echo "::error::Der Neustart-Test hat ein Protokoll mit Einrichtungslink angenommen."
+            exit 1
+          fi
+          grep -qF "steht ein Einrichtungslink im Protokoll" <<< "$refused"
+
+      - name: Compose log and cleanup
+        if: always()
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          COMPOSE_FILE: ${{ github.workspace }}/archive/zettel-server-${{ steps.build.outputs.version }}-docker-compose.yml
+          COMPOSE_PROJECT_NAME: zettel-compose
+        run: |
+          docker compose logs --no-log-prefix || true
+          docker compose down --volumes || true
+          docker rm -f zettel-first || true
 
       - name: Save
         env:

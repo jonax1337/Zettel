@@ -18,7 +18,7 @@ Jedes Release auf GitHub hat neben den Installern der Desktop-App den Server in 
 | Windows (x86-64) | `zettel-server-<version>-windows-x86_64.zip` |
 | macOS (Apple Silicon) | `zettel-server-<version>-macos-arm64.tar.gz` |
 | Linux (x86-64) | `zettel-server-<version>-linux-x86_64.tar.gz` |
-| Container (Linux x86-64) | `ghcr.io/jonax1337/zettel-server:<version>` (auch als `zettel-server-<version>-image-linux-x86_64.tar.gz` im Release, für `docker load`) |
+| Container (Linux x86-64) | `ghcr.io/jonax1337/zettel-server:<version>` (auch als `zettel-server-<version>-image-linux-x86_64.tar.gz` im Release, für `docker load`), dazu `zettel-server-<version>-docker-compose.yml` ([Container](#container)) |
 
 Das Archiv enthält:
 
@@ -247,19 +247,20 @@ docker run -d --name zettel --restart unless-stopped \
 
 - **Stoppen:** `docker stop` beendet den Server sauber.
 
-Mit Docker Compose:
+### Mit Docker Compose
 
-```yaml
-services:
-  zettel:
-    image: ghcr.io/jonax1337/zettel-server:<version>
-    command: ["serve", "--data", "/data", "--public-url", "https://192.168.1.10:8420"]
-    ports: ["192.168.1.10:8420:8420"]
-    volumes: ["zettel-daten:/data"]
-    restart: unless-stopped
-volumes:
-  zettel-daten:
+Am Release liegt `zettel-server-<version>-docker-compose.yml` (auch als `server/docker-compose.yml` im Repository, dort mit dem Platzhalter `VERSION` statt der Version). Sie hat das Image in der Version des Releases, das Volume `zettel-daten` für `/data`, den Port `8420:8420` und `restart: unless-stopped`, aber weder einen Befehl noch eine Adresse: Die Adresse stellst du bei der [Einrichtung im Browser](#einrichtung-im-browser) ein.
+
 ```
+docker compose -f zettel-server-<version>-docker-compose.yml up -d
+docker compose -f zettel-server-<version>-docker-compose.yml logs
+```
+
+1. Im Protokoll steht `Einrichtung im Browser: https://<Adresse des Containers>:8420/setup#token=…`. Im Link die Adresse des Containers durch Adresse und Port des Hosts ersetzen (`https://192.168.1.10:8420/setup#token=…`) und im Browser öffnen. Den Fingerabdruck des Zertifikats, den die Warnung zeigt, mit dem aus dem Protokoll vergleichen.
+2. Auf der Seite Name und Adresse eintippen (sie schlägt die Adresse vor, unter der du sie geöffnet hast), bei Bedarf ein Backup einspielen, das Handy mit dem QR-Code koppeln, „Fertig“.
+3. Danach gibt `docker compose restart` keinen Link mehr aus; Name, Adresse und Daten bleiben im Volume. `docker compose up -d` mit einer neuen Version des Releases ersetzt den Container, nicht das Volume (siehe [Aktualisieren](#aktualisieren)).
+
+**Port:** `8420:8420` lässt Docker den Port auf allen Netzwerkkarten des Hosts veröffentlichen, auf einem gemieteten Server also im Internet, und das umgeht ufw und firewalld (der Hinweis steht auch als Kommentar in der Datei). Wer das nicht will, setzt vor den Port die Adresse des Hosts im Heimnetz (`"192.168.1.10:8420:8420"`). Hinter einem Reverse Proxy gilt der Weg mit `--network host` weiter oben.
 
 ## Autostart
 
