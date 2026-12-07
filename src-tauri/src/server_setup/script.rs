@@ -12,6 +12,8 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
 use super::folder::CheckedFolder;
+#[cfg(test)]
+use super::folder::MAX_PATH_UNITS;
 
 /// The folder of the Task Scheduler that holds the task of this app, and nothing else is looked for or
 /// changed outside of it.
@@ -165,8 +167,15 @@ pub fn install_script(
     port: NonZeroU16,
     user: &Sid,
 ) -> Result<String, String> {
-    let executable = utf8(executable.path())?;
-    let data = utf8(data.path())?;
+    Ok(install_text(
+        utf8(executable.path())?,
+        utf8(data.path())?,
+        port,
+        user,
+    ))
+}
+
+fn install_text(executable: &str, data: &str, port: NonZeroU16, user: &Sid) -> String {
     let (task, rule) = (task_name(user), rule_name(user));
     let mut values = identity(&task, &rule, user);
     values.extend([
@@ -175,7 +184,22 @@ pub fn install_script(
         ("Exe", Value::Text(executable)),
         ("Data", Value::Text(data)),
     ]);
-    Ok(assemble(&values, &[COMMON, TASK, INSTALL]))
+    assemble(&values, &[COMMON, TASK, INSTALL])
+}
+
+/// The longest command line the install can have: the longest path the folder check lets through, of
+/// the characters that take the most bytes in UTF-8 (a CJK character: three bytes, one UTF-16 unit),
+/// for the executable and the data folder, and the longest SID.
+#[cfg(test)]
+pub fn longest_install_command_line() -> String {
+    let longest_path = "\u{4e2d}".repeat(MAX_PATH_UNITS);
+    let longest_sid = Sid::parse(&format!("S-1-{}", ["4294967295"; 15].join("-"))).unwrap();
+    command_line(&install_text(
+        &longest_path,
+        &longest_path,
+        NonZeroU16::MAX,
+        &longest_sid,
+    ))
 }
 
 /// The elevated command of the removal. `executable` is the server of this installation, which the
@@ -657,6 +681,21 @@ mod tests {
             command_line(&install).len()
         );
         assert!(command_line(&removal).len() < 16_000);
+    }
+
+    /// CreateProcess takes 32767 characters, with the quoted path of PowerShell in front of the flags.
+    const COMMAND_LINE_LIMIT: usize = 32_000;
+
+    #[test]
+    fn the_longest_install_command_line_fits_the_limit_of_a_command_line() {
+        let longest = longest_install_command_line();
+
+        assert!(longest.len() < COMMAND_LINE_LIMIT, "{}", longest.len());
+        assert!(
+            longest.len() > 10_000,
+            "{}: the longest case is not the longest",
+            longest.len()
+        );
     }
 
     #[test]

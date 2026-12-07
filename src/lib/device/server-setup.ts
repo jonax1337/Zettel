@@ -27,7 +27,8 @@ export type FolderProblem =
   | "synchronized"
   | "notAFolder"
   | "notCreatable"
-  | "notEmpty";
+  | "notEmpty"
+  | "tooLong";
 
 /** The verdict on a data folder; a refusal carries the German text for the user. */
 export type FolderCheck =

@@ -376,13 +376,20 @@ mod tests {
         assert!(read_script("exit 3").is_err());
     }
 
-    /// A long command line gets through ShellExecute (the verb is "open" here: nothing is elevated).
+    /// A harmless script whose command line is at least `length` characters long.
+    fn padded_script(length: usize) -> String {
+        let mut script = String::from("exit 7");
+        while script::command_line(&script).len() < length {
+            script = format!("# padding to the length of the real command\n{script}");
+        }
+        script
+    }
+
+    /// The longest command line the install can have gets through ShellExecute (the verb is "open" here:
+    /// nothing is elevated; the workflow runs the same length with "runas").
     #[test]
-    fn a_command_as_long_as_the_install_script_runs_through_shell_execute() {
-        let padded = format!(
-            "{}\nexit 7",
-            "# padding to the length of the real command\n".repeat(70)
-        );
+    fn the_longest_install_command_line_runs_through_shell_execute() {
+        let padded = padded_script(script::longest_install_command_line().len());
         let file = wide(powershell_path().unwrap().as_os_str());
         let parameters = wide(std::ffi::OsStr::new(&script::command_line(&padded)));
         let mut info = SHELLEXECUTEINFOW {
@@ -394,7 +401,6 @@ mod tests {
             nShow: SW_HIDE.0,
             ..Default::default()
         };
-        assert!(script::command_line(&padded).len() > 6_000);
 
         unsafe { ShellExecuteExW(&mut info) }.unwrap();
         let process = Handle(info.hProcess);
@@ -403,5 +409,15 @@ mod tests {
         unsafe { GetExitCodeProcess(process.0, &mut code) }.unwrap();
 
         assert_eq!(code, 7);
+    }
+
+    /// The same length through the real elevated path ("runas"): on the runner, which already is
+    /// elevated, the prompt does not appear. Run by windows-setup.yml.
+    #[test]
+    #[ignore = "starts an elevated process; run by windows-setup.yml"]
+    fn the_longest_install_command_line_runs_through_runas() {
+        let padded = padded_script(script::longest_install_command_line().len());
+
+        assert_eq!(run_elevated(&padded), Ok(Elevated::Exited(7)));
     }
 }

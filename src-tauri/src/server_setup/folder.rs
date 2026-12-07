@@ -11,6 +11,10 @@ use zettel_core::paths::simplify;
 
 use crate::local_reads::reaches_beyond;
 
+/// The longest path the setup takes, in UTF-16 units (`MAX_PATH`): a longer one is for no tool of the
+/// system to rely on, and the path is also what the elevated command line carries.
+pub const MAX_PATH_UNITS: usize = 260;
+
 /// What only a server writes into its data folder: files of its `state/` folder (`setup.json` of a
 /// start that made the database, `devices.json` of older ones). A `zettel.db` alone proves nothing: the
 /// desktop app's databases are called the same, and a folder with one is not for the server.
@@ -67,6 +71,7 @@ pub enum FolderProblem {
     NotAFolder,
     NotCreatable,
     NotEmpty,
+    TooLong,
 }
 
 impl FolderProblem {
@@ -83,6 +88,7 @@ impl FolderProblem {
             Self::Synchronized => "Dieser Ordner liegt in einem synchronisierten Ordner (OneDrive, Dropbox und ähnliche). Die Datenbank des Servers ist ständig geöffnet, die Synchronisierung kann sie beschädigen.",
             Self::NotAFolder => "An diesem Ort liegt eine Datei, kein Ordner.",
             Self::NotCreatable => "Dieser Ordner lässt sich nicht anlegen: Ein übergeordneter Ordner fehlt oder ist eine Datei.",
+            Self::TooLong => "Der Pfad ist länger als 260 Zeichen. Bitte wähle einen kürzeren Pfad.",
             Self::NotEmpty => "Der Ordner ist nicht leer und enthält keine Daten eines Zettel-Servers. Bitte wähle einen leeren oder einen neuen Ordner.",
         }
     }
@@ -149,6 +155,9 @@ fn plain_path(text: &str) -> Result<PathBuf, FolderProblem> {
     }
     if !given.is_absolute() {
         return Err(FolderProblem::NotAbsolute);
+    }
+    if text.encode_utf16().count() > MAX_PATH_UNITS {
+        return Err(FolderProblem::TooLong);
     }
     // Not by the components: Path drops a "." in the middle of a path.
     if text
@@ -333,6 +342,37 @@ mod tests {
 
         assert_eq!(check(&file), Err(FolderProblem::NotAFolder));
         assert_eq!(check(&file.join("unter")), Err(FolderProblem::NotCreatable));
+    }
+
+    #[test]
+    fn a_path_is_at_most_260_utf_16_units_long() {
+        let dir = TempDir::new("folder-long");
+        let base = dir.path().to_string_lossy().into_owned();
+        let sep = std::path::MAIN_SEPARATOR;
+        let room = MAX_PATH_UNITS - base.encode_utf16().count() - 1;
+        // A character of the BMP is one unit, one beyond it (an emoji) two.
+        for filler in ["a", "\u{4e2d}", "ü"] {
+            let longest = format!("{base}{sep}{}", filler.repeat(room));
+            let too_long = format!("{longest}{filler}");
+
+            assert!(
+                check_folder(&longest, &nothing_around(), &fixed).is_ok(),
+                "{filler}"
+            );
+            assert_eq!(
+                check_folder(&too_long, &nothing_around(), &fixed),
+                Err(FolderProblem::TooLong),
+                "{filler}"
+            );
+        }
+        let emoji = format!("{base}{sep}{}", "\u{1F600}".repeat(room / 2));
+        let one_more = format!("{emoji}\u{1F600}");
+        assert_eq!(emoji.encode_utf16().count(), MAX_PATH_UNITS - room % 2);
+        assert!(check_folder(&emoji, &nothing_around(), &fixed).is_ok());
+        assert_eq!(
+            check_folder(&one_more, &nothing_around(), &fixed),
+            Err(FolderProblem::TooLong)
+        );
     }
 
     #[test]

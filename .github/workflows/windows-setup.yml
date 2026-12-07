@@ -126,6 +126,12 @@ jobs:
           if (Test-Path -LiteralPath $env:SETUP_DATA) { throw 'the refused install made the data folder' }
           Write-Host 'ok: the foreign task was refused and left as it was'
 
+      # The longest command line the install can have (260 CJK characters for the data folder and the
+      # executable, the longest SID) through ShellExecute with the verb runas, on this elevated runner.
+      - name: The longest command line goes through runas
+        working-directory: src-tauri
+        run: cargo test --lib --locked -- --ignored --exact server_setup::platform::windows::tests::the_longest_install_command_line_runs_through_runas --nocapture
+
       # The elevated command of the app, run in this already elevated process: the same text that
       # would run behind the prompt.
       - name: Set up
