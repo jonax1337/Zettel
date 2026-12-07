@@ -53,7 +53,13 @@
   ${EndIf}
 !macroend
 
+; The check whether the app runs is the template's own (`CheckIfAppIsRunning`, which asks the user to close the app and
+; aborts when the user cancels). The template calls it after the hook, when the hook has stopped the server and wiped
+; the folders already; a cancel there would leave an app without its resources and its server. Both pre-hooks therefore
+; start with it (a second call, later in the template, finds the app closed). tools/test-installer-hooks.nsi has a stub.
 !macro NSIS_HOOK_PREINSTALL
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
   ; Ask the server to end through its own command, which closes its database; `stop` reads the
   ; folder of the data from `server-setup.json` (NSIS reads no JSON). Only then is it killed.
   ${If} ${FileExists} "$INSTDIR\server\zettel-server.exe"
@@ -106,6 +112,8 @@
 ; back: it keeps the server, its task and its rule, as `/UPDATE` does. `tools/test-installer-hooks.nsi` builds a real
 ; uninstaller and `windows-setup.yml` runs it in all three ways.
 !macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
   ${If} $UpdateMode <> 1
   ${AndIf} $EXEDIR != $INSTDIR
     ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"

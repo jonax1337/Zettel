@@ -206,6 +206,14 @@ jobs:
           [IO.File]::WriteAllText($unguarded, $source.Replace($guard, ''))
           $hooks = $unguarded
           Compile 'uninstall-unguarded' @('/DSTEP=uninstall')
+          # The control for the check of the running app, which both pre-hooks start with: hooks without it (the template calls
+          # it after the hook, which is the order that left half a state behind).
+          $late = ($source -split "`n" | Where-Object { $_ -notmatch '^\s*!insertmacro CheckIfAppIsRunning' }) -join "`n"
+          if ($late -eq $source) { throw 'installer-hooks.nsh has no CheckIfAppIsRunning: the control below would prove nothing' }
+          $withoutCheck = "$out\installer-hooks-late-check.nsh"
+          [IO.File]::WriteAllText($withoutCheck, $late)
+          $hooks = $withoutCheck
+          Compile 'update-late-check' @('/DSTEP=update', "/DNEW_APP_DIR=$env:NEXT_APP_DIR")
 
       - name: Choose a free port and the folders
         shell: pwsh
@@ -565,6 +573,46 @@ jobs:
           Check (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json") 'server-setup.json survived the update'
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
+      # Both pre-hooks start with the check whether the app runs (the template's CheckIfAppIsRunning, a stub here that aborts
+      # while a file in %TEMP% exists, as the template's does when the user cancels). A cancel there must leave the server, its
+      # files and its task as they were; the control is the same update with hooks that do not have the check.
+      - name: A cancel of the check for the running app leaves the server alone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $marker = "$env:TEMP\zettel-hook-test-app-running"
+          $port = [int]$env:SETUP_PORT
+          $server = Get-Process -Name 'zettel-server'
+          Check (@($server).Count -eq 1) 'one server runs'
+          $hash = (Get-FileHash -LiteralPath $env:SERVER_EXE).Hash
+          New-Item -ItemType File -Path $marker -Force | Out-Null
+          try {
+            $run = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\update.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+            Check ($run.ExitCode -ne 0) "the installer ends because the check was cancelled (exit code $($run.ExitCode))"
+            Check ($null -ne (Get-Process -Id $server.Id -ErrorAction SilentlyContinue)) 'the server was not stopped'
+            Check ((Get-FileHash -LiteralPath $env:SERVER_EXE).Hash -eq $hash) 'the server file is as it was'
+            foreach ($folder in 'sidecar', 'jre', 'kosit-validator') { Check (Test-Path -LiteralPath "$env:APP_DIR\$folder") "$folder was not wiped" }
+            if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+            # Control: hooks without the check at the front go on, stop the server and wipe the folders.
+            $run = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\update-late-check.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+            if ($run.ExitCode -ne 0) { throw "the installer of the control ended with $($run.ExitCode)" }
+            if ($null -ne (Get-Process -Id $server.Id -ErrorAction SilentlyContinue)) { throw 'the control did not stop the server: the check above proves nothing' }
+            Write-Host 'ok: without the check at the front the server is stopped although the check was cancelled'
+          } finally {
+            Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+          }
+          # The post-install hook of the control started the task: wait until the server answers again.
+          $up = $false
+          foreach ($i in 1..120) {
+            try { $up = (Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta").StatusCode -eq 200 } catch { }
+            if ($up) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $up) { throw 'the server does not answer after the control' }
+
       - name: Remove
         working-directory: src-tauri
         env:
@@ -649,6 +697,27 @@ jobs:
           ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
           ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
         run: cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::install --nocapture
+
+      - name: A cancel of the check for the running app keeps the server in a real uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $marker = "$env:TEMP\zettel-hook-test-app-running"
+          foreach ($i in 1..60) { if (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 1 }
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          if ($written.ExitCode -ne 0) { throw 'the installer failed' }
+          New-Item -ItemType File -Path $marker -Force | Out-Null
+          try {
+            Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList '/S' -Wait | Out-Null
+            foreach ($i in 1..180) { Start-Sleep -Seconds 1; if (-not (Get-Process -Name 'Un_*' -ErrorAction SilentlyContinue)) { break } }
+          } finally {
+            Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+          }
+          if (-not (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) { throw 'the cancelled uninstall removed the task' }
+          if (-not (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) { throw 'the cancelled uninstall removed the rule' }
+          if (-not (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)) { throw 'the cancelled uninstall ended the server' }
+          Write-Host 'ok: a cancel of the check leaves the server, its task and its rule'
 
       - name: A real uninstall removes the task and the rule and keeps the data
         shell: pwsh

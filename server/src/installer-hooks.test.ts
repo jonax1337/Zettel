@@ -58,3 +58,12 @@ describe("ending the server in the hooks", () => {
     expect(macro).toContain("-NoProfile");
   });
 });
+
+describe("the check whether the app runs", () => {
+  const firstStatement = (macro: string) =>
+    (new RegExp(`^!macro ${macro}\\n((?:\\s*;[^\\n]*\\n|\\s*\\n)*)\\s*(\\S[^\\n]*)`, "m").exec(hooks)?.[2] ?? "").trim();
+
+  it.each(["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_PREUNINSTALL"])("is the first statement of %s, so that a cancel leaves nothing half done", (macro) => {
+    expect(firstStatement(macro)).toBe('!insertmacro CheckIfAppIsRunning "$INSTDIR\\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"');
+  });
+});
