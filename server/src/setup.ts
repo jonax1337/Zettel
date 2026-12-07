@@ -116,9 +116,19 @@ function readSetupFile(path: string): SetupData {
   return { name, address, state: file.state };
 }
 
-/** What the admin API shows of the setup. */
-export function describeSetup(setup: SetupStore, deviceCount: number) {
-  return { name: setup.name, address: setup.address, state: setup.state, setupLink: setup.linkRights(deviceCount) };
+/**
+ * What the admin API shows of the setup. `address` is the stored one; `effectiveAddress` is what new pairing links
+ * carry, and `addressOverridden` says that `--public-url` leaves the stored one without effect.
+ */
+export function describeSetup(setup: SetupStore, deviceCount: number, link: { address: () => string; publicUrl: string | null }) {
+  return {
+    name: setup.name,
+    address: setup.address,
+    effectiveAddress: link.address(),
+    addressOverridden: link.publicUrl !== null && setup.address !== null && setup.address !== link.publicUrl,
+    state: setup.state,
+    setupLink: setup.linkRights(deviceCount),
+  };
 }
 
 export type SetupChange = { name?: string; address?: string | null };

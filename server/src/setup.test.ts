@@ -50,7 +50,14 @@ describe("the state of a new server", () => {
   it("is open in a directory this start creates, named after the machine and without an address", async () => {
     server = await start();
 
-    expect(await setupOf()).toEqual({ name: hostname(), address: null, state: "open", setupLink: { import: true, address: true } });
+    expect(await setupOf()).toEqual({
+      name: hostname(),
+      address: null,
+      effectiveAddress: PUBLIC_URL,
+      addressOverridden: false,
+      state: "open",
+      setupLink: { import: true, address: true },
+    });
     expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toEqual({ version: 1, name: hostname(), address: null, state: "open" });
   });
 
@@ -150,7 +157,7 @@ describe("the address", () => {
 
     const changed = await admin("PUT", "/api/setup", { address: STORED_ADDRESS });
 
-    expect(changed).toMatchObject({ status: 200, body: { state: "done", address: STORED_ADDRESS } });
+    expect(changed).toMatchObject({ status: 200, body: { state: "done", address: STORED_ADDRESS, effectiveAddress: STORED_ADDRESS, addressOverridden: false } });
     const link = await newLink();
     expect(link.address).toBe(STORED_ADDRESS);
     expect(link.link).toContain(`u=${encodeURIComponent(STORED_ADDRESS)}&c=`);
@@ -166,6 +173,14 @@ describe("the address", () => {
     expect((await newLink()).address).toBe(STORED_ADDRESS);
   });
 
+  it("is not overridden by a --public-url that says the same", async () => {
+    server = await start();
+
+    await admin("PUT", "/api/setup", { address: PUBLIC_URL });
+
+    expect(await setupOf()).toMatchObject({ address: PUBLIC_URL, effectiveAddress: PUBLIC_URL, addressOverridden: false });
+  });
+
   it("falls back to the one the server listens on when it is removed", async () => {
     server = await start(WITHOUT_PUBLIC_URL);
     await admin("PUT", "/api/setup", { address: STORED_ADDRESS });
@@ -178,12 +193,12 @@ describe("the address", () => {
   it("loses against --public-url, at the start and when it is changed while the server runs", async () => {
     server = await start();
     await admin("PUT", "/api/setup", { address: STORED_ADDRESS });
-    expect(await setupOf()).toMatchObject({ address: STORED_ADDRESS });
+    expect(await setupOf()).toMatchObject({ address: STORED_ADDRESS, effectiveAddress: PUBLIC_URL, addressOverridden: true });
     expect((await newLink()).address).toBe(PUBLIC_URL);
 
     await restart();
 
-    expect(await setupOf()).toMatchObject({ address: STORED_ADDRESS });
+    expect(await setupOf()).toMatchObject({ address: STORED_ADDRESS, effectiveAddress: PUBLIC_URL, addressOverridden: true });
     expect((await newLink()).address).toBe(PUBLIC_URL);
   });
 

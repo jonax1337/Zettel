@@ -320,7 +320,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let hostProcess: HostProcess | null = null;
   try {
     let listeningUrl = "";
-    const pairing = { address: () => publicUrl ?? setup.address ?? listeningUrl, fingerprint: null as string | null };
+    const pairing = { address: () => publicUrl ?? setup.address ?? listeningUrl, publicUrl, fingerprint: null as string | null };
     let requestStop!: () => void;
     const stopRequested = new Promise<void>((resolve) => (requestStop = resolve));
     const ctx: ApiContext = {

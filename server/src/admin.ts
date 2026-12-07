@@ -68,7 +68,7 @@ async function backupCall(backups: BackupService | null, req: IncomingMessage, m
 
 /** Name, address and state of the setup (plan 6.1); the admin may change the address also after the setup is done. */
 async function setupCall(ctx: ApiContext, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
-  const described = (): Reply => ({ status: 200, body: describeSetup(ctx.setup, ctx.devices.list().length) });
+  const described = (): Reply => ({ status: 200, body: describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing) });
   if (path === "/api/setup" && method === "GET") return described();
   if (path === "/api/setup" && method === "PUT") {
     ctx.setup.update(parseSetupChange(await readJson(req)));

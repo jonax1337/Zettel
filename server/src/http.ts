@@ -38,8 +38,11 @@ export type ApiContext = {
   log: Log;
   /** What meta tells a paired device besides the name of the setup; the core computes day boundaries in this time zone. */
   server: { version: string; timeZone: string };
-  /** What goes into a pairing link: the address devices use (it can change while the server runs) and the certificate's fingerprint (null behind a proxy). */
-  pairing: { address: () => string; fingerprint: string | null };
+  /**
+   * What goes into a pairing link: the address devices use (it can change while the server runs), the `--public-url`
+   * that wins over a stored address (null without one) and the certificate's fingerprint (null behind a proxy).
+   */
+  pairing: { address: () => string; publicUrl: string | null; fingerprint: string | null };
   /** The address failed attempts are counted against. */
   clientAddress: (req: IncomingMessage) => string;
   /** Companion mode (plan 3.6): the desktop app on this machine works on the database itself, so none connects. */
