@@ -37,7 +37,7 @@ Jedes Release auf GitHub hat neben den Installern der Desktop-App den Server in 
 | Windows (x86-64) | `zettel-server-<version>-windows-x86_64.zip` |
 | macOS (Apple Silicon) | `zettel-server-<version>-macos-arm64.tar.gz` |
 | Linux (x86-64) | `zettel-server-<version>-linux-x86_64.tar.gz` |
-| Container (Linux x86-64) | `ghcr.io/jonax1337/zettel-server:<version>` (auch als `zettel-server-<version>-image-linux-x86_64.tar.gz` im Release, für `docker load`) |
+| Container (Linux x86-64) | `ghcr.io/jonax1337/zettel-server:<version>` (auch als `zettel-server-<version>-image-linux-x86_64.tar.gz` im Release, für `docker load`), dazu `zettel-server-<version>-docker-compose.yml` ([Container](#container)) |
 
 Das Archiv enthält:
 
@@ -116,7 +116,7 @@ Einrichtung im Browser: https://192.168.1.10:8420/setup#token=…
 Den Link im Browser öffnen, ohne Terminal und ohne Kopplung. Die Seite zeigt Name und Adresse des Servers, den Fingerabdruck seines Zertifikats, das Einspielen eines Backups, den QR-Code zum Koppeln des Handys, den Link zum Koppeln der Desktop-App (unter Einstellungen → Zettel Server einfügen) und „Fertig“.
 
 - **Zertifikat:** Der Browser warnt vor dem eigenen Zertifikat des Servers. Vor dem Bestätigen den Fingerabdruck im Zertifikat der Warnung mit dem aus dem **Protokoll** (die Zeile unter dem Link) vergleichen. Der Fingerabdruck auf der Seite ist nur eine spätere Kontrolle: Eine vorgetäuschte Seite zeigt einen beliebigen. Stimmen sie nicht überein, abbrechen, den Server neu starten und unbekannte Geräte mit `zettel-server devices` sperren. Hinter einem Reverse Proxy mit echtem Zertifikat warnt nichts.
-- **Adresse:** Die Seite schlägt die Adresse vor, unter der du sie geöffnet hast; sie steht danach in den Kopplungscodes. Im Container rät der Server nur die Adresse des Containers: Die Zeile im Protokoll sagt dann, dass du Adresse und Port des Hosts einsetzen sollst, damit der Link im Browser aufgeht. `--public-url` legt die Adresse beim Start fest, die Seite zeigt sie dann nur an.
+- **Adresse:** Die Seite schlägt die Adresse vor, unter der du sie geöffnet hast; sie steht danach in den Kopplungscodes. Es muss die Adresse sein, unter der das Handy den Server erreicht, im Heimnetz die Adresse des Hosts (`https://192.168.1.10:8420`), nie `localhost` oder `127.0.0.1`: Damit suchte das Handy den Server auf sich selbst. Öffnest du die Seite über `localhost`, steht dieser Vorschlag im Feld, und die Seite warnt, solange er dort steht. Im Container rät der Server nur die Adresse des Containers: Die Zeile im Protokoll sagt dann, dass du Adresse und Port des Hosts einsetzen sollst, damit der Link im Browser aufgeht. `--public-url` legt die Adresse beim Start fest, die Seite zeigt sie dann nur an.
 - **Einmal, 24 Stunden:** Der Link gilt für einen Browser; ein zweiter bekommt „schon verwendet“ (409). Er gilt höchstens 24 Stunden ab dem Start. Ein Neustart des Servers gibt einen neuen Link aus, der alte geht nicht mehr, solange noch kein Gerät gekoppelt ist. Wer die Seite neu lädt, bleibt im selben Tab drin.
 - **Backup einspielen:** Soll der neue Server die Daten einer Desktop-App oder eines anderen Servers übernehmen, wählst du die ZIP-Datei des Backups (Desktop-App: Einstellungen → Daten und Backup → „Backup erstellen“; Server: `zettel-server backup`), bei einem verschlüsselten Backup auch sein Passwort. Der Server legt die Datei als `import-<Zeit>.zip` in den Backup-Ordner und spielt sie ein wie `zettel-server restore` (siehe [Umzug](#umzug)); die Seite zeigt denselben Bericht, auch die Prüfung der Siegel.
   - **Grenzen:** Höchstens 8 GB; der Server braucht freien Platz für das Doppelte der Größe plus 1 GB (das Einspielen packt das Backup aus). Zu groß (413), ohne Größenangabe (411) oder bei zu wenig Platz (507) lehnt er die Datei ab, bevor er ein Byte liest (auch bei `curl` mit `Expect: 100-continue`: er bekommt den Status statt der 100); ein Browser zeigt das als abgebrochene Verbindung, die Seite erklärt es. Den freien Platz prüft die Seite vorher selbst und sagt, was frei ist. Solange ein Upload oder Einspielen läuft, erzeugt der Server keinen Kopplungscode und koppelt kein Gerät, auch nicht mit einem Code, den du vorher erzeugt hast (409, der Code bleibt gültig). Der Upload hat keine Gesamtzeit (andere Anfragen haben 5 Minuten), er wird nur getrennt, wenn 60 Sekunden lang kein Byte ankommt, und es läuft nur einer zugleich.
@@ -252,7 +252,7 @@ docker run -d --name zettel --restart unless-stopped \
   serve --data /data --public-url https://<Adresse des Hosts>:8420
 ```
 
-- **Adresse:** Im Container sieht der Server nur die Adresse des Containers. `--public-url` mit der Adresse, unter der Geräte den Host erreichen, ist deshalb nötig: Sonst steht im QR-Code die interne Adresse des Containers, und das Handy findet den Server nicht.
+- **Adresse:** Im Container sieht der Server nur die Adresse des Containers. `--public-url` mit der Adresse, unter der Geräte den Host erreichen, ist deshalb nötig: Sonst steht im QR-Code die interne Adresse des Containers, und das Handy findet den Server nicht. Die [Compose-Datei](#mit-docker-compose) nennt keine Adresse; dort legst du sie bei der Einrichtung im Browser fest.
 - **Port:** Die Beispiele binden den Port an die Adresse des Hosts im Heimnetz (`192.168.1.10`, anpassen). Ohne Adresse (`-p 8420:8420`) veröffentlicht Docker ihn auf allen Netzwerkkarten des Hosts, auf einem gemieteten Server also im Internet, und umgeht dabei ufw und firewalld.
 - **Hinter einem Reverse Proxy:** `--behind-proxy` hört nur auf `127.0.0.1`, im Container also nur im Container. Unter Linux teilt `--network host` das Netz des Hosts, dann erreicht der Proxy den Server auf `127.0.0.1:8420`: `docker run -d --name zettel --network host -v zettel-daten:/data ghcr.io/jonax1337/zettel-server:<version> serve --data /data --behind-proxy --port 8420 --public-url https://zettel.example.de`. Die Verwaltung liegt dann auf `127.0.0.1:8421` des Hosts.
 - **Daten:** Das Datenverzeichnis ist das Volume `/data`.
@@ -266,19 +266,33 @@ docker run -d --name zettel --restart unless-stopped \
 
 - **Stoppen:** `docker stop` beendet den Server sauber.
 
-Mit Docker Compose:
+### Mit Docker Compose
 
-```yaml
-services:
-  zettel:
-    image: ghcr.io/jonax1337/zettel-server:<version>
-    command: ["serve", "--data", "/data", "--public-url", "https://192.168.1.10:8420"]
-    ports: ["192.168.1.10:8420:8420"]
-    volumes: ["zettel-daten:/data"]
-    restart: unless-stopped
-volumes:
-  zettel-daten:
+Am Release liegt `zettel-server-<version>-docker-compose.yml` (auch als `server/docker-compose.yml` im Repository, dort mit dem Platzhalter `VERSION` statt der Version). Sie hat das Image in der Version des Releases, das Volume `zettel-daten` für `/data` (aus jedem Ordner dasselbe, und dasselbe wie im `docker run`-Beispiel oben), den Projektnamen `zettel`, den Port `8420:8420` und `restart: unless-stopped`, aber weder einen Befehl noch eine Adresse: Die Adresse stellst du bei der [Einrichtung im Browser](#einrichtung-im-browser) ein.
+
+Die Datei am Release hat einen langen Namen. Lege einen eigenen Ordner an (zum Beispiel `~/zettel`) und speichere sie dort als `compose.yml`: Compose findet sie in diesem Ordner unter diesem Namen, und die kurzen Befehle unten gelten dort. Der Ordner ist auch der Ort für spätere Versionen (siehe [Aktualisieren](#aktualisieren)).
+
 ```
+mkdir ~/zettel && cd ~/zettel
+curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v<version>/zettel-server-<version>-docker-compose.yml
+docker compose up -d
+docker compose logs
+```
+
+Liegt die Datei unter ihrem langen Namen vor, nennst du sie mit `-f`: `docker compose -f zettel-server-<version>-docker-compose.yml up -d`.
+
+1. Im Protokoll steht `Einrichtung im Browser: https://<Adresse des Containers>:8420/setup#token=…`. Im Link die Adresse des Containers durch Adresse und Port des Hosts ersetzen (`https://192.168.1.10:8420/setup#token=…`) und im Browser öffnen. Den Fingerabdruck des Zertifikats, den die Warnung zeigt, mit dem aus dem Protokoll vergleichen. Stehen nach Neustarts mehrere Links im Protokoll, gilt nur der letzte (`docker compose logs` zeigt den ältesten zuerst).
+2. Auf der Seite Name und Adresse eintippen. Die Adresse ist die des Hosts im Netz, die das Handy erreicht (`https://192.168.1.10:8420`), nie `localhost`; die Seite warnt davor, wenn sie dort steht. bei Bedarf ein Backup einspielen, das Handy mit dem QR-Code koppeln, „Fertig“.
+3. Danach gibt `docker compose restart` keinen Link mehr aus; Name, Adresse und Daten bleiben im Volume. `docker compose up -d` mit einer neuen Version des Releases ersetzt den Container, nicht das Volume (siehe [Aktualisieren](#aktualisieren)).
+
+**Koppeln, Sperren, Backup:** Wie beim `docker run` gehen sie über den Container; hier heißt der Dienst `zettel`:
+
+```
+docker compose exec zettel zettel-server pair --data /data
+docker compose exec zettel zettel-server backup --data /data
+```
+
+**Port:** `8420:8420` lässt Docker den Port auf allen Netzwerkkarten des Hosts veröffentlichen, auf einem gemieteten Server also im Internet, und das umgeht ufw und firewalld (der Hinweis steht auch als Kommentar in der Datei). Wer das nicht will, setzt vor den Port die Adresse des Hosts im Heimnetz (`"192.168.1.10:8420:8420"`). Hinter einem Reverse Proxy gilt der Weg mit `--network host` weiter oben.
 
 ## Autostart
 
@@ -426,6 +440,12 @@ Nicht mit kommen der Ordner `Backups/`, `state/` des Servers (Geräte, Zertifika
 3. Server starten. Er migriert die Datenbank beim Start.
 
 Vorher ein Backup anlegen. Ein älterer Server startet nicht auf einer Datenbank, die ein neuerer migriert hat.
+
+**Container mit Compose:** Im Ordner mit der `compose.yml`:
+
+1. Backup anlegen und aus dem Container holen: `docker compose exec zettel zettel-server backup --data /data` nennt die Datei, `docker cp zettel-zettel-1:/data/documents/Backups/<Datei> .` kopiert sie heraus (der Containername steht in `docker compose ps`).
+2. Die Datei des neuen Release in denselben Ordner laden, wieder als `compose.yml` (sie ersetzt die alte): `curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v<neue Version>/zettel-server-<neue Version>-docker-compose.yml`.
+3. `docker compose up -d` zieht das Image der neuen Version und ersetzt den Container; das Volume `zettel-daten` bleibt, der Server migriert beim Start. Einen Einrichtungslink gibt er nicht aus, weil die Einrichtung abgeschlossen ist.
 
 ## Begleitbetrieb (Vorschau)
 

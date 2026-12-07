@@ -11,10 +11,12 @@
 //   Windows  zettel-server-<version>-windows-x86_64.zip
 //   macOS    zettel-server-<version>-macos-arm64.tar.gz
 //   Linux    zettel-server-<version>-linux-x86_64.tar.gz
+// On Linux it also puts server/docker-compose.yml, with the version in place of its VERSION, beside the archive
+// as zettel-server-<version>-docker-compose.yml: the file for the container image of that release.
 // `--installer <dir>` (Windows) makes only what the installer of the desktop app puts under `server/` (plan 6.6):
 // `zettel-server.exe` as a Windows application without a console window, `zettel-host.exe` and `LICENSE.node`. Sidecar, validator
 // and JRE are the installer's own resources then, which the server is given with `--resources`.
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { writeNodeLicense } from "./node-license.ts";
@@ -53,6 +55,7 @@ if (!values.sidecar || !values.validator || !values.jre) throw new Error(USAGE);
 const EUPL_TEXT = "EUPL-1.2.txt";
 const PLATFORMS = { win32: "windows", darwin: "macos", linux: "linux" };
 const ARCHS = { x64: "x86_64", arm64: "arm64" };
+const COMPOSE_IMAGE = "ghcr.io/jonax1337/zettel-server:VERSION";
 const exe = (name) => (process.platform === "win32" ? `${name}.exe` : name);
 
 /** The real folder of a --option (a link to it is followed), which must hold each of `markers`; `hint` says how to make it. */
@@ -100,4 +103,12 @@ const archive = join(out, process.platform === "win32" ? `${name}.zip` : `${name
 rmSync(archive, { force: true });
 const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 run(tar, process.platform === "win32" ? ["-a", "-c", "-f", archive, "-C", out, name] : ["-c", "-z", "-f", archive, "-C", out, name]);
-console.log(JSON.stringify({ archive, executable: server }));
+
+let compose = null;
+if (process.platform === "linux") {
+  const template = readFileSync(join(serverDir, "docker-compose.yml"), "utf8");
+  if (template.split(COMPOSE_IMAGE).length !== 2) throw new Error(`server/docker-compose.yml muss genau einmal ${COMPOSE_IMAGE} nennen.`);
+  compose = join(out, `zettel-server-${version}-docker-compose.yml`);
+  writeFileSync(compose, template.replace(COMPOSE_IMAGE, () => COMPOSE_IMAGE.replace("VERSION", version)));
+}
+console.log(JSON.stringify({ archive, executable: server, compose }));
