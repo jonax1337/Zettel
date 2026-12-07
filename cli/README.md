@@ -22,6 +22,8 @@ Wie die App (`src-tauri/src/tenants.rs`): `sandbox.flag` → Sandbox-DB,
 sonst aktiver Tenant aus `tenants.json`, sonst Standard-`zettel.db`.
 Unter Linux liegen die eingebauten DBs in `~/.config/digital.laux.zettel/`, `sandbox.flag` und `tenants.json` in `~/.local/share/digital.laux.zettel/`.
 
+**Mit der verbundenen App:** Die CLI öffnet immer eine lokale Datenbank und spricht nie mit einem Zettel Server; welche Betriebsart die App gerade hat, weiß sie nicht (die Betriebsart steht im Speicher des App-Fensters). Arbeitet die App in der Betriebsart „Verbunden“ (Einstellungen → Zettel Server), liegen ihre Daten auf dem Server: Die CLI sieht sie nicht und ändert sie nicht, sondern arbeitet auf dem lokalen Bestand, der verbunden unverändert daliegt. Was sie dort anlegt, erscheint in der verbundenen App nicht, und der lokale Nummernkreis kann Nummern vergeben, die der Server schon hat. Eine CLI gegen den Server gibt es noch nicht (Plan, Phase 6: „CLI als API-Client“).
+
 **Nicht parallel zur laufenden App schreiben** (SQLite single-writer).
 Lesende Befehle sind unproblematisch. Ein Zettel Server im Begleitbetrieb auf derselben Datei
 (`docs/server-betrieb.md`) gibt sie nach jedem Aufruf frei; die CLI wartet dann höchstens kurz.

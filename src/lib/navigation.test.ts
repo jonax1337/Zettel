@@ -65,9 +65,16 @@ describe("SETTINGS_PAGES", () => {
         "/settings/documents",
         "/settings/appearance",
         "/settings/data",
+        "/settings/server",
         "/settings/advanced",
       ]),
     );
+  });
+
+  it("keeps the dangerous actions last, after the Zettel Server page", () => {
+    const hrefs = SETTINGS_PAGES.map((page) => page.href);
+    expect(hrefs.indexOf("/settings/server")).toBeGreaterThan(hrefs.indexOf("/settings/data"));
+    expect(hrefs.at(-1)).toBe("/settings/advanced");
   });
 
   it("puts every business page before the app pages", () => {

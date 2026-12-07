@@ -59,6 +59,8 @@ describe("palette commands", () => {
     expect(found("logo")).toContain("/settings/company");
     expect(found("dokumente")).toContain("/settings/documents");
     expect(found("erweitert")).toContain("/settings/advanced");
+    expect(found("koppeln")).toContain("/settings/server");
+    expect(found("verbunden")).toContain("/settings/server");
     expect(found("eür")).toContain("/settings/categories");
     expect(found("skr04")).toContain("/settings/categories");
   });
@@ -67,6 +69,7 @@ describe("palette commands", () => {
     expect(labels(filterCommands(commands, "einstellungen steuern"))).toContain("Einstellungen: Steuern");
     expect(labels(filterCommands(commands, "gefahrenbereich"))).toContain("Einstellungen: Gefahrenbereich");
     expect(labels(filterCommands(commands, "updates"))).toContain("Einstellungen: Updates");
+    expect(labels(filterCommands(commands, "zettel server"))).toContain("Einstellungen: Zettel Server");
   });
 
   it("has unique ids", () => {

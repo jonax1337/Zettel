@@ -270,6 +270,12 @@ export const SETTINGS_PAGES = [
     keywords:
       "backup sicherung wiederherstellung restore auto-backup integrität gobd sandbox testmodus kommandozeile cli daten",
   },
+  {
+    href: "/settings/server",
+    label: "Zettel Server",
+    group: "app",
+    keywords: "server koppeln kopplung verbunden lokal betriebsart geräte handy desktop pair",
+  },
   { href: "/settings/updates", label: "Updates", group: "app", keywords: "version aktualisierung beta vorabversion" },
   {
     href: "/settings/advanced",

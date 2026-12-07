@@ -90,7 +90,7 @@ zettel-server pair --data <Datenverzeichnis>
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
 - **Koppeln:** In der Handy-App unter Mehr → Koppeln den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
 - **Desktop-Gerät:** `--role desktop` koppelt ein Gerät mit der Rolle Desktop. Die Handy-Rolle darf nur die Handy-Schnittstelle benutzen. Ein Desktop-Gerät darf auch Dateien des Dokumente- und Cache-Ordners herunterladen (PDF ansehen, mailen, Exporte); `cache/archives/` und `cache/pdf-preview/` leert der Server beim Start und Beenden, eine Export-Datei löscht er nach dem vollständigen Senden. Dazu zählen auch die Sicherungsdateien in `documents/Backups/`; `zettel.db` und `state/` liefert er nie, und überhaupt nur Dateien der Arten PDF, XML, ZIP und Bild (eine Datenbankkopie im Cache bleibt also, wo sie ist).
-- **Desktop-App (Entwicklerfunktion):** Einstellungen → Gefahrenbereich → Zettel Server. Dort koppelt sie sich mit dem Link aus `pair --role desktop`; verbunden zeigt die Seitenleiste den Server mit seinem Zustand (Verbunden, Nicht erreichbar, Gesperrt, Nicht gekoppelt), und dieselben Einstellungen listen die Geräte des Servers mit Rolle und letztem Zugriff und sperren oder entsperren sie. Das eigene Gerät lässt sich dort nicht sperren; am Server geht es mit `devices --lock`.
+- **Desktop-App:** Einstellungen → Zettel Server. Dort koppelt sie sich mit dem Link aus `pair --role desktop` und wechselt unter „Lokal oder verbunden“ die Betriebsart (wirksam nach einem Neustart; ohne Kopplung bleibt sie lokal); verbunden zeigt die Seitenleiste den Server mit seinem Zustand (Verbunden, Nicht erreichbar, Gesperrt, Nicht gekoppelt), und dieselben Einstellungen listen die Geräte des Servers mit Rolle und letztem Zugriff und sperren oder entsperren sie. Das eigene Gerät lässt sich dort nicht sperren; am Server geht es mit `devices --lock`.
 
 Gekoppelte Geräte anzeigen und ein verlorenes Gerät sperren (sein Token gilt dann sofort nicht mehr):
 
@@ -325,7 +325,7 @@ Datenbestand und Belege ziehen mit einem Backup um, von der Desktop-App zum Serv
    Integritätsprüfung: ohne Befund (48 Siegel, 48 versiegelte Rechnungen).
    ```
 
-5. Die Desktop-App behält ihren Datenbestand. Arbeite nach dem Umzug nur noch auf einer Seite, sonst laufen die beiden Bestände auseinander.
+5. Die Desktop-App behält ihren Datenbestand. Arbeite nach dem Umzug nur noch auf einer Seite, sonst laufen die beiden Bestände auseinander (und die Nummernkreise vergeben Rechnungsnummern doppelt). Um in der App auf dem Server weiterzuarbeiten, koppelst du sie unter Einstellungen → Zettel Server und wählst „Verbunden“; die lokale Datenbank bleibt unverändert und erscheint nach dem Zurückwechseln wieder.
 
 ### Vom Server zur Desktop-App
 
@@ -359,7 +359,7 @@ Vorher ein Backup anlegen. Ein älterer Server startet nicht auf einer Datenbank
 
 ## Begleitbetrieb (Vorschau)
 
-Bis die Desktop-App selbst Client des Servers sein kann, lässt sich der Server auf die Datenbank und den Dokumente-Ordner einer Desktop-App auf derselben Maschine richten. So siehst du am Handy schon die Daten, mit denen du am Rechner arbeitest.
+Die Desktop-App kann selbst Client des Servers sein (Einstellungen → Zettel Server, Betriebsart „Verbunden“). Für eine App, die lokal arbeitet, lässt sich der Server auf deren Datenbank und Dokumente-Ordner auf derselben Maschine richten. So siehst du am Handy schon die Daten, mit denen du am Rechner arbeitest.
 
 ```
 zettel-server serve --data <Verzeichnis für den Server> --db <zettel.db der App> --documents <Dokumente-Ordner der App>
@@ -379,4 +379,4 @@ Für einen eigenen Mandanten gelten dessen Datenbank und `<Dokumente>/Zettel/Man
 - **Zwei Schreiber:** Beide Programme schreiben in dieselbe Datei, wie heute App und Kommandozeile. Der Server gibt die Datei nach jedem Aufruf kurz frei, damit die App nicht warten muss. Hält die App die Datei länger als 5 Sekunden, antwortet der Server mit 503, und das Handy sendet später erneut.
 - **Anzeige:** Was das Handy erfasst, erscheint in der Desktop-App beim nächsten Laden der jeweiligen Seite.
 
-Diese Betriebsart entfällt, sobald die Desktop-App Client des Servers sein kann.
+Eine verbundene App kann sich mit einem Server im Begleitbetrieb nicht verbinden: Er beantwortet alle Routen der Desktop-Rolle (`/api/core/calls`, `/api/core/files`, `/api/core/events`, `/api/desktop/uploads`) und die Auskunft `GET /api/v1/meta` mit einem Desktop-Token mit 409 `COMPANION_MODE`. Die App zeigt das als Zustand „Gestört“ mit der Meldung des Servers („Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.“) und bietet den Neustart mit den Daten dieses Rechners an. Die Handy-Rolle arbeitet im Begleitbetrieb wie sonst. Der Plan lässt diese Betriebsart wegfallen, nachdem die Desktop-App Client sein kann (`docs/server-und-mobile.md`).

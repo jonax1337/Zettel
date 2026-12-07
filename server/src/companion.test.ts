@@ -81,6 +81,20 @@ describe("companion mode", () => {
     expect(files).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
   });
 
+  it("tells a desktop app why its link does not work instead of describing the server, and still describes it to a phone", async () => {
+    server = await start();
+    const desktopToken = (await client.pairDevice("desktop")).token;
+    const phoneToken = (await client.pairDevice("phone")).token;
+
+    const forDesktop = await client.call("GET", "/api/v1/meta", { token: desktopToken });
+    const forPhone = await client.call("GET", "/api/v1/meta", { token: phoneToken });
+    const unnamed = await client.call("GET", "/api/v1/meta", {});
+
+    expect(forDesktop).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE", message: expect.stringContaining("verbinden kann sie sich nicht") } } });
+    expect(forPhone).toMatchObject({ status: 200, body: { role: "phone" } });
+    expect(unnamed).toMatchObject({ status: 200, body: { apiVersions: expect.any(Array) } });
+  });
+
   it("makes and restores no backups: the desktop app does, on its own files", async () => {
     server = await start();
 

@@ -1,15 +1,12 @@
 /**
- * What the settings section for the Zettel Server decides: when a restart applies the chosen mode,
- * what leaving the developer switch or unpairing while connected asks for, and what a cancelled
- * restart keeps. The component holds the state and shows it; storage goes through the same store
- * `device/connection-mode.ts` uses.
+ * What the settings page for the Zettel Server decides: when a restart applies the chosen mode,
+ * what unpairing while connected asks for, and what a cancelled restart keeps. The component holds
+ * the state and shows it; storage goes through the same store `device/connection-mode.ts` uses.
  */
 import type { ConnectionView } from "$lib/device/connection-state";
 import type { ServerInfo } from "$lib/device/server-types";
 import {
-  serverDeveloperSwitch,
   setConnectionMode,
-  setServerDeveloperSwitch,
   storedConnectionMode,
   type ConnectionMode,
   type Store,
@@ -18,12 +15,9 @@ import {
 export type ServerSectionState = {
   /** The mode this run started with; a change takes effect after a restart. */
   runningMode: ConnectionMode;
-  developer: boolean;
   paired: boolean;
   chosenMode: ConnectionMode;
   restartOpen: boolean;
-  /** The developer switch went off during a connected run: the restart returns to the local data. */
-  leaving: boolean;
   /**
    * Unpaired during a connected run: the pages' data source is fixed to the server for this run,
    * so a new pairing could not take effect and waits for the restart.
@@ -46,11 +40,9 @@ export function openingState(
 ): ServerSectionState {
   return {
     runningMode,
-    developer: serverDeveloperSwitch(store),
     paired: false,
     chosenMode: storedConnectionMode(store),
     restartOpen: false,
-    leaving: false,
     pairingAfterRestart: false,
   };
 }
@@ -71,31 +63,12 @@ export function canPair(state: ServerSectionState): boolean {
   return !state.paired && !state.pairingAfterRestart;
 }
 
-/** The mode after the restart that the dialog asks for. */
-export function restartTarget(state: ServerSectionState): ConnectionMode {
-  return state.leaving ? "local" : state.chosenMode;
-}
-
-/** Switching off while connected waits for the restart; anything else takes effect at once. */
-export function switchDeveloper(
-  state: ServerSectionState,
-  on: boolean,
-  store: Store = localStorage,
-): ServerSectionState {
-  if (!on && state.runningMode === "connected") {
-    return { ...state, developer: false, leaving: true, restartOpen: true };
-  }
-  setServerDeveloperSwitch(on, store);
-  return { ...state, developer: on, leaving: false, chosenMode: storedConnectionMode(store) };
-}
-
 export function askRestart(state: ServerSectionState): ServerSectionState {
   return { ...state, restartOpen: true };
 }
 
-/** Cancelling the restart keeps the running state, so a switch that was going off stays on. */
 export function cancelRestart(state: ServerSectionState): ServerSectionState {
-  return { ...state, restartOpen: false, leaving: false, developer: state.developer || state.leaving };
+  return { ...state, restartOpen: false };
 }
 
 /** After unpairing the next start is local; while connected it still needs the restart. */
@@ -111,8 +84,7 @@ export function unpaired(state: ServerSectionState, store: Store = localStorage)
   };
 }
 
-/** Stores what the restart applies: the switch off, or the chosen mode. */
+/** Stores the chosen mode, which the restart applies. */
 export function applyRestart(state: ServerSectionState, store: Store = localStorage): void {
-  if (state.leaving) setServerDeveloperSwitch(false, store);
-  else setConnectionMode(state.chosenMode, store);
+  setConnectionMode(state.chosenMode, store);
 }
