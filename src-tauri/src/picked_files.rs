@@ -47,13 +47,23 @@ pub struct Taken {
 /// A pick: its handle, the file and when it was made.
 type Pick = (String, PathBuf, Instant);
 
-/// The picked files by handle, oldest first.
+/// The picked files by handle, oldest first, and every file the user picked or dropped while the app
+/// runs (at most `MAX_PICKED`, oldest first).
 #[derive(Default)]
-pub struct PickedFiles(Mutex<Vec<Pick>>);
+pub struct PickedFiles {
+    picks: Mutex<Vec<Pick>>,
+    /// For reading only, so not bound to `PICK_TTL`: a paired app that works locally reads a receipt
+    /// when its form is saved, which can be long after the pick. The user chose the file for Zettel.
+    chosen: Mutex<Vec<PathBuf>>,
+}
 
 impl PickedFiles {
     fn entries(&self) -> std::sync::MutexGuard<'_, Vec<Pick>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.picks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn chosen(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
+        self.chosen.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Makes the files (not folders) available for sending and returns them with their handles.
@@ -90,6 +100,15 @@ impl PickedFiles {
         }
         let surplus = entries.len().saturating_sub(MAX_PICKED);
         entries.drain(..surplus);
+        drop(entries);
+        let mut chosen = self.chosen();
+        for file in &picked {
+            let path = PathBuf::from(&file.path);
+            chosen.retain(|known| *known != path);
+            chosen.push(path);
+        }
+        let surplus = chosen.len().saturating_sub(MAX_PICKED);
+        chosen.drain(..surplus);
         picked
     }
 
@@ -113,25 +132,19 @@ impl PickedFiles {
             .push((handle.to_owned(), taken.path, taken.picked_at));
     }
 
-    /// Whether the user picked or dropped the file at `path` here and its pick is still valid; the
-    /// handle stays as it is. The text recognition of a paired app reads nothing else of this computer
-    /// that lies outside Zettel's folders.
+    /// Whether the user picked or dropped the file at `path` here while the app runs, whether its
+    /// handle ran out or was used or not. A paired app reads nothing else of this computer that lies
+    /// outside Zettel's folders (`local_reads.rs`).
     pub fn holds(&self, path: &Path) -> bool {
-        self.holds_at(path, Instant::now())
-    }
-
-    fn holds_at(&self, path: &Path, now: Instant) -> bool {
+        let chosen = self.chosen();
         // A path beyond this computer counts only as it was picked: resolving it would open it.
         if reaches_beyond(path) {
-            return self
-                .entries()
-                .iter()
-                .any(|(_, picked, picked_at)| !expired(*picked_at, now) && picked == path);
+            return chosen.iter().any(|picked| picked == path);
         }
         let wanted = files::resolved(path);
-        self.entries().iter().any(|(_, picked, picked_at)| {
-            !expired(*picked_at, now) && files::resolved(picked) == wanted
-        })
+        chosen
+            .iter()
+            .any(|picked| files::resolved(picked) == wanted)
     }
 }
 
@@ -408,19 +421,34 @@ mod tests {
     }
 
     #[test]
-    fn a_pick_is_held_by_its_path_until_it_runs_out_or_is_taken() {
+    fn a_pick_stays_readable_while_the_app_runs_after_its_handle_ran_out_or_was_used() {
         let dir = TempDir::new("picked-holds");
         let registry = PickedFiles::default();
         let start = Instant::now();
-        let paths = files(&dir, &["a.pdf", "anderer.pdf"]);
+        let paths = files(&dir, &["a.pdf", "anderer.pdf", "neu.pdf"]);
         let picked = registry.register_at(&paths[..1], start);
 
-        assert!(registry.holds_at(&paths[0], start));
-        assert!(registry.holds_at(&dir.path().join("x").join("..").join("a.pdf"), start));
-        assert!(!registry.holds_at(&paths[1], start));
-        assert!(!registry.holds_at(&paths[0], start + PICK_TTL));
-        registry.take(&picked[0].handle);
-        assert!(!registry.holds(&paths[0]));
+        assert!(registry.holds(&paths[0]));
+        assert!(registry.holds(&dir.path().join("x").join("..").join("a.pdf")));
+        assert!(!registry.holds(&paths[1]));
+
+        registry.register_at(&paths[2..], start + PICK_TTL);
+        assert_eq!(registry.take(&picked[0].handle), None);
+        assert!(registry.holds(&paths[0]));
+    }
+
+    #[test]
+    fn only_the_latest_picks_stay_readable() {
+        let dir = TempDir::new("picked-holds-bounded");
+        let registry = PickedFiles::default();
+        let first = files(&dir, &["erste.pdf"]);
+        registry.register(&first);
+        let names: Vec<String> = (0..MAX_PICKED).map(|n| format!("{n}.pdf")).collect();
+        let later = files(&dir, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        registry.register(&later);
+
+        assert!(!registry.holds(&first[0]));
+        assert!(registry.holds(&later[0]));
     }
 
     #[test]
