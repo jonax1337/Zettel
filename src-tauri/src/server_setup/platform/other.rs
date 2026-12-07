@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::UNSUPPORTED;
+use super::{Elevated, UNSUPPORTED};
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
 
@@ -16,7 +16,7 @@ pub fn current_user_sid() -> Result<String, String> {
     Err(UNSUPPORTED.to_owned())
 }
 
-pub fn run_elevated(_: &str) -> Result<u32, String> {
+pub fn run_elevated(_: &str) -> Result<Elevated, String> {
     Err(UNSUPPORTED.to_owned())
 }
 

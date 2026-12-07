@@ -35,12 +35,14 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
+use super::Elevated;
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
 use crate::server_setup::script;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// How long an elevated command is waited for: the prompt may sit there for a while.
+/// How long an elevated command is waited for once it runs. `ShellExecuteExW` does not return before the
+/// prompt is answered, so the time the user takes at the prompt does not count.
 const ELEVATED_TIMEOUT_MS: u32 = 5 * 60 * 1000;
 const FIRST_ADAPTER_BUFFER: u32 = 16 * 1024;
 const ADAPTER_ATTEMPTS: usize = 4;
@@ -240,9 +242,10 @@ fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
 }
 
 /// Runs `script` in an elevated PowerShell behind the prompt of the User Account Control, waits for
-/// it and returns its exit code. The prompt asks the user, or another administrator, and may be
-/// cancelled ([CANCELLED]).
-pub fn run_elevated(script: &str) -> Result<u32, String> {
+/// it and returns how it ended. The prompt asks the user, or another administrator, and may be
+/// cancelled ([CANCELLED]); a command that takes longer than [ELEVATED_TIMEOUT_MS] after the prompt
+/// is [Elevated::Unfinished]: it is not stopped and may still finish.
+pub fn run_elevated(script: &str) -> Result<Elevated, String> {
     let file = wide(powershell_path()?.as_os_str());
     let parameters = wide(std::ffi::OsStr::new(&script::command_line(script)));
     let mut info = SHELLEXECUTEINFOW {
@@ -263,12 +266,12 @@ pub fn run_elevated(script: &str) -> Result<u32, String> {
     })?;
     let process = Handle(info.hProcess);
     if unsafe { WaitForSingleObject(process.0, ELEVATED_TIMEOUT_MS) } == WAIT_TIMEOUT {
-        return Err("Der erhöhte Schritt wurde nicht rechtzeitig fertig.".to_owned());
+        return Ok(Elevated::Unfinished);
     }
     let mut code = 0u32;
     unsafe { GetExitCodeProcess(process.0, &mut code) }
         .map_err(|e| windows_error("Das Ergebnis des erhöhten Schritts ist nicht lesbar", &e))?;
-    Ok(code)
+    Ok(Elevated::Exited(code))
 }
 
 fn powershell(script: &str) -> Result<Command, String> {
@@ -317,7 +320,7 @@ pub fn stop_server(executable: &Path, setup_file: &Path) -> Result<(), String> {
 /// What a test run does where the process is already elevated (the runner of the setup workflow):
 /// the command runs in a PowerShell of its own, without the prompt, and its output is shown.
 #[cfg(test)]
-pub fn run_in_elevated_process(script: &str) -> Result<u32, String> {
+pub fn run_in_elevated_process(script: &str) -> Result<Elevated, String> {
     let output = powershell(script)?
         .output()
         .map_err(|e| format!("PowerShell lässt sich nicht starten: {e}"))?;
@@ -330,6 +333,7 @@ pub fn run_in_elevated_process(script: &str) -> Result<u32, String> {
         .status
         .code()
         .and_then(|code| u32::try_from(code).ok())
+        .map(Elevated::Exited)
         .ok_or_else(|| "PowerShell endete ohne Exitcode.".to_owned())
 }
 

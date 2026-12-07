@@ -4,19 +4,52 @@
 
 use std::fs;
 use std::num::NonZeroU16;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 use super::adapters::{self, Adapter};
 use super::folder::{self, FolderProblem, FolderState, Surroundings};
-use super::platform::System;
+use super::platform::{Elevated, System};
 use super::script::{self, ServerExecutable, Sid};
 use super::setup_file::{self, SetupFile};
 use super::state::{self, Facts, SetupState};
 
-/// How the elevated command is run: the script in, the exit code of the PowerShell out.
-pub type RunElevated<'a> = &'a dyn Fn(&str) -> Result<u32, String>;
+/// How the elevated command is run: the script in, how the PowerShell ended out.
+pub type RunElevated<'a> = &'a dyn Fn(&str) -> Result<Elevated, String>;
+
+/// What the assistant says when the elevated step is not done after the time it is given. It is not
+/// stopped, so what it did and what it did not do is what the state shows.
+const UNFINISHED: &str = "Der erhöhte Schritt war nach fünf Minuten noch nicht fertig. Er läuft weiter und kann noch abschließen. Bitte lies den Zustand der Einrichtung neu: Er zeigt, was eingerichtet ist.";
+
+/// The folders a path needed made, so that an aborted setup takes back exactly those and leaves no
+/// folder of the user's that was there before.
+struct MadeFolders(Vec<PathBuf>);
+
+impl MadeFolders {
+    fn create(path: &Path) -> Result<Self, String> {
+        let missing = path
+            .ancestors()
+            .take_while(|ancestor| !ancestor.exists())
+            .map(Path::to_owned)
+            .collect();
+        fs::create_dir_all(path).map_err(|e| {
+            format!(
+                "Der Ordner {} lässt sich nicht anlegen: {e}",
+                path.display()
+            )
+        })?;
+        Ok(Self(missing))
+    }
+
+    /// Removes what was made, the innermost first. A folder that holds something by now stays: `remove_dir`
+    /// refuses to remove it.
+    fn take_back(self) {
+        for folder in self.0 {
+            let _ = fs::remove_dir(folder);
+        }
+    }
+}
 
 /// Where things are on this PC.
 pub struct Place {
@@ -123,16 +156,20 @@ pub fn install(
     let port = NonZeroU16::new(port).ok_or("Der Port muss eine Zahl von 1 bis 65535 sein.")?;
     let (user, _) = read_own_facts(place)?;
     let script = script::install_script(&executable, &data, port, &user)?;
-    fs::create_dir_all(data.path()).map_err(|e| {
-        format!(
-            "Der Ordner {} lässt sich nicht anlegen: {e}",
-            data.path().display()
-        )
-    })?;
+    let made = MadeFolders::create(data.path())?;
 
-    let exit_code = run_elevated(&script)?;
-    if exit_code != 0 {
-        return Err(script::failure_message(exit_code));
+    match run_elevated(&script) {
+        Ok(Elevated::Exited(0)) => {}
+        Ok(Elevated::Exited(code)) => {
+            made.take_back();
+            return Err(script::failure_message(code));
+        }
+        // The command may still make the task: the folder stays for it.
+        Ok(Elevated::Unfinished) => return Err(UNFINISHED.to_owned()),
+        Err(message) => {
+            made.take_back();
+            return Err(message);
+        }
     }
     let mut now = state(place)?;
     if now.task.is_none() || now.rule.is_none() {
@@ -163,9 +200,10 @@ pub fn remove(place: &Place, run_elevated: RunElevated) -> Result<SetupState, St
                 &setup_file::path_in(&place.app_data_dir),
             );
         }
-        let exit_code = run_elevated(&script::remove_script(&place.server_executable, &user)?)?;
-        if exit_code != 0 {
-            return Err(script::failure_message(exit_code));
+        match run_elevated(&script::remove_script(&place.server_executable, &user)?)? {
+            Elevated::Exited(0) => {}
+            Elevated::Exited(code) => return Err(script::failure_message(code)),
+            Elevated::Unfinished => return Err(UNFINISHED.to_owned()),
         }
     }
     setup_file::remove(&place.app_data_dir)?;
@@ -271,7 +309,7 @@ mod tests {
         place
     }
 
-    fn must_not_run(_: &str) -> Result<u32, String> {
+    fn must_not_run(_: &str) -> Result<Elevated, String> {
         panic!("the elevated step must not run");
     }
 
@@ -279,11 +317,11 @@ mod tests {
     fn recording<'a>(
         runs: &'a Cell<u32>,
         script: &'a std::cell::RefCell<String>,
-    ) -> impl Fn(&str) -> Result<u32, String> + 'a {
+    ) -> impl Fn(&str) -> Result<Elevated, String> + 'a {
         move |text| {
             runs.set(runs.get() + 1);
             *script.borrow_mut() = text.to_owned();
-            Ok(0)
+            Ok(Elevated::Exited(0))
         }
     }
 
@@ -401,6 +439,21 @@ mod tests {
     }
 
     #[test]
+    fn a_removal_that_failed_or_is_not_done_says_so_and_keeps_the_file() {
+        let dir = TempDir::new("flow-remove-ends");
+        let place = bundled_place(&dir, Some(("", USER)), true);
+        let file = SetupFile::new("D:\\Server".to_owned(), 8420, "x");
+        setup_file::write(&place.app_data_dir, &file).unwrap();
+
+        let unfinished = remove(&place, &|_| Ok(Elevated::Unfinished)).unwrap_err();
+        let failed = remove(&place, &|_| Ok(Elevated::Exited(30))).unwrap_err();
+
+        assert_eq!(unfinished, UNFINISHED);
+        assert_eq!(failed, script::failure_message(30));
+        assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), Some(file));
+    }
+
+    #[test]
     fn our_own_task_is_replaced_by_a_new_install() {
         let dir = TempDir::new("flow-own-install");
         let place = bundled_place(&dir, Some(("", USER)), true);
@@ -416,12 +469,69 @@ mod tests {
         .unwrap();
 
         assert_eq!(runs.get(), 1);
+        assert!(data.is_dir());
         assert!(script.borrow().contains("Register-ScheduledTask"));
         assert!(state.task.unwrap().ours);
         assert_eq!(
             state.setup.unwrap().task,
             script::task_full_name(&Sid::parse(USER).unwrap())
         );
+    }
+
+    /// Installs into `data` with an elevated step that ends as `outcome`.
+    fn install_ending_as(
+        dir: &TempDir,
+        data: &Path,
+        outcome: Result<Elevated, String>,
+    ) -> Result<SetupState, String> {
+        let place = bundled_place(dir, None, false);
+        install(&place, &data.to_string_lossy(), 8420, &|_| outcome.clone())
+    }
+
+    #[test]
+    fn a_cancelled_or_failed_elevated_step_takes_back_the_folders_it_made_and_only_those() {
+        let dir = TempDir::new("flow-take-back");
+        let parent = dir.path().join("neu");
+        let data = parent.join("Zettel Server");
+
+        for outcome in [
+            Err("abgebrochen".to_owned()),
+            Ok(Elevated::Exited(23)),
+            Ok(Elevated::Exited(25)),
+        ] {
+            let error = install_ending_as(&dir, &data, outcome.clone()).unwrap_err();
+
+            match outcome {
+                Err(message) => assert_eq!(error, message),
+                Ok(Elevated::Exited(code)) => assert_eq!(error, script::failure_message(code)),
+                Ok(Elevated::Unfinished) => unreachable!(),
+            }
+            assert!(!data.exists() && !parent.exists(), "{error}");
+            assert!(dir.path().exists());
+        }
+    }
+
+    #[test]
+    fn a_folder_that_was_there_before_stays_when_the_elevated_step_fails() {
+        let dir = TempDir::new("flow-keep-existing");
+        let data = dir.path().join("Zettel Server");
+        fs::create_dir(&data).unwrap();
+
+        install_ending_as(&dir, &data, Ok(Elevated::Exited(22))).unwrap_err();
+
+        assert!(data.is_dir());
+    }
+
+    #[test]
+    fn a_step_that_is_not_done_keeps_the_folder_because_it_may_still_make_the_task() {
+        let dir = TempDir::new("flow-unfinished");
+        let data = dir.path().join("Zettel Server");
+
+        let error = install_ending_as(&dir, &data, Ok(Elevated::Unfinished)).unwrap_err();
+
+        assert_eq!(error, UNFINISHED);
+        assert!(data.is_dir());
+        assert_eq!(setup_file::read(&dir.path().join("appdata")).unwrap(), None);
     }
 
     #[test]
@@ -474,7 +584,7 @@ mod tests {
 #[cfg(all(test, windows))]
 mod on_a_runner {
     use super::*;
-    use crate::server_setup::platform::{self, Real};
+    use crate::server_setup::platform::{self, Elevated, Real};
     use crate::server_setup::state::Autostart;
 
     fn from_environment() -> Option<(Place, String, u16)> {
@@ -554,8 +664,14 @@ mod on_a_runner {
         )
         .unwrap();
         let remove_script = script::remove_script(&place.server_executable, &user).unwrap();
-        assert_eq!(platform::run_in_elevated_process(&install_script), Ok(25));
-        assert_eq!(platform::run_in_elevated_process(&remove_script), Ok(25));
+        assert_eq!(
+            platform::run_in_elevated_process(&install_script),
+            Ok(Elevated::Exited(25))
+        );
+        assert_eq!(
+            platform::run_in_elevated_process(&remove_script),
+            Ok(Elevated::Exited(25))
+        );
     }
 
     #[test]

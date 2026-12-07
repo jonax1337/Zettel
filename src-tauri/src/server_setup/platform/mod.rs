@@ -9,6 +9,15 @@ use super::folder::DriveKind;
 
 pub const UNSUPPORTED: &str = "Auf diesem System richtet Zettel den Server noch nicht ein.";
 
+/// How an elevated command ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elevated {
+    /// The exit code of the command.
+    Exited(u32),
+    /// The command was not done when the time for it ran out. It runs on and may still do its work.
+    Unfinished,
+}
+
 /// What the setup asks of the system. [Real] answers from Windows; the tests of the flow bring their
 /// own, so that they run on any system and decide what the system says.
 pub trait System: Send + Sync {
