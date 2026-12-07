@@ -40,6 +40,8 @@
   let info = $state<ServerInfo | null>(null);
   let infoError = $state<string | null>(null);
   let busy = $state(false);
+  // Until the key store has answered, the pairing is not known: no pairing form that a paired app would only see flash.
+  let pairingKnown = $state(false);
 
   const modes = $derived(
     MODES.map((mode) => ({ ...mode, disabled: mode.value === "connected" && !canChooseConnected(section) })),
@@ -59,13 +61,15 @@
     try {
       address = await coreServerAddress();
       section.paired = address !== null;
-      if (address) await loadInfo();
     } catch (e) {
       toast.error("Kopplung konnte nicht gelesen werden", errorMessage(e));
+    } finally {
+      pairingKnown = true;
     }
   }
 
-  // Connected, the watch knows the server: a visit to this page must not ask it, which a locked device pays for.
+  // Connected, the watch knows the server. Locally nothing asks it on a visit either: a locked or unknown device pays for
+  // every request with the server's failed-attempt limit, so only "Server prüfen" asks.
   $effect(() => {
     if (!connected) return;
     ({ info, error: infoError } = infoFromWatch(connectionWatch.view));
@@ -128,7 +132,9 @@
   description="Arbeite mit den Daten eines Zettel Servers, den du selbst betreibst, etwa zusammen mit der Handy-App."
 >
   <FormSection level={3} title="Kopplung">
-    {#if section.paired}
+    {#if !pairingKnown}
+      <p class="text-sm text-muted-foreground">Lade Kopplung…</p>
+    {:else if section.paired}
       <div class="space-y-1 text-sm">
         <p>Gekoppelt mit <code>{address}</code></p>
         {#if info}
@@ -137,6 +143,8 @@
           </p>
         {:else if infoError}
           <p class="text-destructive">{infoError}</p>
+        {:else if !connected}
+          <p class="text-muted-foreground">Lokal fragt Zettel den Server nur, wenn du „Server prüfen“ wählst.</p>
         {/if}
         {#if notice}<p class="text-muted-foreground">{notice}</p>{/if}
       </div>
@@ -154,13 +162,8 @@
   <FormSection
     level={3}
     title="Lokal oder verbunden"
-    description="Lokal liegen die Daten auf diesem Rechner, verbunden auf dem Zettel Server; dieser Rechner legt dann keine Kopie des Datenbestands an. Die Daten auf diesem Rechner bleiben, wie sie sind, und erscheinen nach dem Zurückwechseln wieder."
+    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder, nur ihre Struktur zieht ein Programm-Update nach. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von docs/server-betrieb.md)."
   >
-    <p class="mb-4 text-[13px] text-muted-foreground">
-      Verbunden gibt es keine Mandanten und keine Sandbox, und der Server sichert selbst. Lokale und verbundene Daten
-      gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von
-      <code>docs/server-betrieb.md</code>).
-    </p>
     <div class="space-y-2">
       <Field label="Betriebsart" hint={modeHint}>
         <Segmented
