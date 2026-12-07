@@ -20,19 +20,25 @@
 ; task again after. The installer runs as the user (currentUser), and a user may start and end their own
 ; task without an administrator.
 
-; Runs a command without a window and gives up on it after half a minute (a server that does not
-; answer `stop` must not hold up an update). nsExec leaves its result on the stack: it is dropped, and $0
+; Runs a command without a window and gives up on it after `timeout` milliseconds (a server that does not
+; answer must not hold up an update for ever). nsExec leaves its result on the stack: it is dropped, and $0
 ; is the caller's again.
-!macro ZETTEL_RUN_HIDDEN command
+!macro ZETTEL_RUN_HIDDEN command timeout
   Push $0
-  nsExec::Exec /TIMEOUT=30000 '${command}'
+  nsExec::Exec /TIMEOUT=${timeout} '${command}'
   Pop $0
   Pop $0
 !macroend
 
+; `zettel-server stop` waits up to a minute (STOP_TIMEOUT_MS in server/src/admin-client.ts) for a server that is
+; still writing, and says so when it gives up; the hook waits longer than that so that it never kills a server
+; that is just closing its database. server/src/installer-hooks.test.ts keeps the two apart.
+!define ZETTEL_STOP_TIMEOUT_MS 70000
+!define ZETTEL_QUICK_TIMEOUT_MS 30000
+
 !macro ZETTEL_KILL_SERVER
-  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-server.exe'
-  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-host.exe'
+  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-server.exe' ${ZETTEL_QUICK_TIMEOUT_MS}
+  !insertmacro ZETTEL_RUN_HIDDEN 'taskkill /F /IM zettel-host.exe' ${ZETTEL_QUICK_TIMEOUT_MS}
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
@@ -40,7 +46,7 @@
   ; folder of the data from `server-setup.json` (NSIS reads no JSON). Only then is it killed.
   ${If} ${FileExists} "$INSTDIR\server\zettel-server.exe"
   ${AndIf} ${FileExists} "$APPDATA\${BUNDLEID}\server-setup.json"
-    !insertmacro ZETTEL_RUN_HIDDEN '"$INSTDIR\server\zettel-server.exe" stop --setup-file "$APPDATA\${BUNDLEID}\server-setup.json"'
+    !insertmacro ZETTEL_RUN_HIDDEN '"$INSTDIR\server\zettel-server.exe" stop --setup-file "$APPDATA\${BUNDLEID}\server-setup.json"' ${ZETTEL_STOP_TIMEOUT_MS}
   ${EndIf}
 
   ; The sidecar may still run if the app wasn't fully closed, the CLI if a
@@ -70,7 +76,7 @@
 !macro NSIS_HOOK_POSTINSTALL
   ${If} ${FileExists} "$INSTDIR\server\zettel-server.exe"
   ${AndIf} ${FileExists} "$APPDATA\${BUNDLEID}\server-setup.json"
-    !insertmacro ZETTEL_RUN_HIDDEN '"$INSTDIR\server\zettel-server.exe" start --setup-file "$APPDATA\${BUNDLEID}\server-setup.json"'
+    !insertmacro ZETTEL_RUN_HIDDEN '"$INSTDIR\server\zettel-server.exe" start --setup-file "$APPDATA\${BUNDLEID}\server-setup.json"' ${ZETTEL_QUICK_TIMEOUT_MS}
   ${EndIf}
 !macroend
 
