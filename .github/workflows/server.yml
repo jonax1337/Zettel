@@ -213,7 +213,7 @@ jobs:
           docker run -d --name zettel-smoke -p 127.0.0.1:18420:8420 -v zettel-smoke:/data "zettel-server:$VERSION" \
             serve --data /data --public-url https://127.0.0.1:18420
           for i in $(seq 1 60); do docker logs zettel-smoke 2>&1 | grep -q "Bereit auf" && break; sleep 1; done
-          docker logs zettel-smoke
+          docker logs zettel-smoke 2>&1 | sed 's/#token=.*/#token=***/'
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18420/api/v1/overview)" = 401
           docker exec zettel-smoke zettel-server pair --data /data | grep -E "Code {11}[A-Z0-9]{4,}"
           node server/scripts/smoke-host.mjs request /data/documents/Rechnungen/RE-SMOKE.pdf \
@@ -263,7 +263,11 @@ jobs:
           docker volume inspect zettel-daten > /dev/null
           ready sh -c 'docker compose logs --no-log-prefix | grep -qF "mit der Warnung des Browsers"'
           docker compose logs --no-log-prefix > "$RUNNER_TEMP/start.log"
-          cat "$RUNNER_TEMP/start.log"
+          # The token is a credential for 24 hours: the job log gets none of it, neither masked by the runner nor in clear.
+          token="$(sed -n 's/.*#token=\([A-Za-z0-9_-]*\).*/\1/p' "$RUNNER_TEMP/start.log" | tail -n 1)"
+          test -n "$token"
+          echo "::add-mask::$token"
+          sed 's/#token=.*/#token=***/' "$RUNNER_TEMP/start.log"
           node "$scripts/smoke-setup.mjs" setup --port "$PORT" --backup "$RUNNER_TEMP/backup.zip" --name Rauchtest-Server --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/start.log"
           test "$(docker compose exec -T zettel sha256sum "$INVOICE" | cut -d' ' -f1)" = "$invoice_sum"
 
@@ -302,7 +306,7 @@ jobs:
           VERSION: ${{ steps.build.outputs.version }}
         run: |
           if cd "$RUNNER_TEMP/zettel"; then
-            docker compose logs --no-log-prefix || true
+            docker compose logs --no-log-prefix | sed 's/#token=.*/#token=***/' || true
             docker compose down --volumes || true
           fi
           docker rm -f zettel-first || true

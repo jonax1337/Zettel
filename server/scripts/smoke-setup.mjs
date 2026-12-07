@@ -22,6 +22,9 @@ const SETUP_SESSION_HEADER = "x-zettel-setup-session";
 const LINK_LINE = /Einrichtung im Browser: https:\/\/\S+?\/setup#token=([\w-]+)/;
 const FINGERPRINT_LINE = /Zertifikat \(SHA-256\)[^\n:]*: ([0-9a-f]{64})/;
 
+/** The log as the messages of a failure may show it: the token of a link is a credential for 24 hours. */
+const withoutToken = (log) => log.replaceAll(/#token=[\w-]+/g, "#token=***");
+
 const fail = (message) => {
   throw new Error(message);
 };
@@ -36,10 +39,10 @@ async function readStdin() {
 /** The token and the fingerprint the log names for the setup link: of the last start, the only one whose link works. */
 function linkFrom(log) {
   const last = [...log.matchAll(new RegExp(LINK_LINE, "g"))].at(-1);
-  expect(last, `Im Protokoll steht kein Einrichtungslink:\n${log}`);
+  expect(last, `Im Protokoll steht kein Einrichtungslink:\n${withoutToken(log)}`);
   const token = last[1];
   const fingerprint = FINGERPRINT_LINE.exec(log.slice(last.index))?.[1];
-  expect(fingerprint, `Unter dem Einrichtungslink steht kein Fingerabdruck des Zertifikats:\n${log}`);
+  expect(fingerprint, `Unter dem Einrichtungslink steht kein Fingerabdruck des Zertifikats:\n${withoutToken(log)}`);
   return { token, fingerprint };
 }
 
@@ -134,8 +137,8 @@ async function setup({ port, backup, name, device }) {
 async function restarted({ port, device }) {
   const log = await readStdin();
   const known = JSON.parse(readFileSync(device, "utf8"));
-  expect(/Bereit auf https:\/\//.test(log), `Das Protokoll des Neustarts zeigt keinen Start:\n${log}`);
-  expect(!LINK_LINE.test(log) && !log.includes("/setup#"), `Nach dem Neustart steht ein Einrichtungslink im Protokoll:\n${log}`);
+  expect(/Bereit auf https:\/\//.test(log), `Das Protokoll des Neustarts zeigt keinen Start:\n${withoutToken(log)}`);
+  expect(!LINK_LINE.test(log) && !log.includes("/setup#"), `Nach dem Neustart steht ein Einrichtungslink im Protokoll:\n${withoutToken(log)}`);
   const agent = await pinnedAgent(port, known.fingerprint);
   const send = (...args) => call(agent, port, ...args);
   const meta = expectReply("meta mit dem Gerät", await send("GET", "/api/v1/meta", { headers: { authorization: `Bearer ${known.token}` } }), 200).json;
