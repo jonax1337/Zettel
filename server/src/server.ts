@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpServer, type IncomingMessage, type Server } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -13,6 +13,7 @@ import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import {
   BackupService,
+  backupFolder,
   checkIntegrity,
   describeIntegrity,
   forgetRestoreRequest,
@@ -27,17 +28,25 @@ import { ServerDatabase } from "./database";
 import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
-import { createApi, finishSetupOrLog, type ApiContext } from "./http";
+import { createApi, finishSetupOrLog, importOpen, REQUEST_TIMEOUT_MS, type Api, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
+import { freeBytesOf, removeLeftoverUploads, SetupImport, UPLOAD_IDLE_TIMEOUT_MS, type FreeBytes } from "./setup-import";
 import { SetupLink, setupLinkLines } from "./setup-link";
 import { loadCertificate } from "./tls";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
 /** Where the server listens behind a reverse proxy: plain HTTP never reaches the network (plan, "TLS immer"). */
 export const LOOPBACK = "127.0.0.1";
+
+/**
+ * Node's `requestTimeout` is one value for the whole server: it would cut a backup of several gigabytes over a slow link
+ * (plan 6.3), and raising it would give every other request the same time. It is off, and `http.ts` applies Node's 300 s
+ * to every route but the backup upload, which is bounded by the time it moves no byte instead.
+ */
+const NODE_REQUEST_TIMEOUT_OFF = 0;
 
 /**
  * How the server is reached: HTTPS with its own certificate on `listen`, or plain HTTP on the
@@ -72,6 +81,12 @@ export type ServerOptions = {
   autoBackupEveryMs?: number;
   /** How long a poll for changes waits when nothing changed (`CHANGE_HOLD_MS`); the tests shorten it. */
   changeHoldMs?: number;
+  /** The free space of a volume, which a backup upload needs twice over (`freeBytesOf`); the tests name one. */
+  freeBytes?: FreeBytes;
+  /** How long a request may take to arrive, except the backup upload (`REQUEST_TIMEOUT_MS`); the tests shorten it. */
+  requestTimeoutMs?: number;
+  /** How long a backup upload may move no byte (`UPLOAD_IDLE_TIMEOUT_MS`); the tests shorten it. */
+  uploadIdleMs?: number;
 };
 
 export type RunningServer = {
@@ -251,16 +266,22 @@ function clientAddressFor(transport: Transport): (req: IncomingMessage) => strin
 type Listener = { server: Server; address: string; url: (port: number) => string; fingerprint: string | null };
 
 /** The HTTPS server with the own certificate (created on the first start), or HTTP for a proxy. */
-async function createListener(options: ServerOptions, tlsDir: string, handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<Listener> {
+async function createListener(options: ServerOptions, tlsDir: string, api: Api): Promise<Listener> {
   const { transport, log } = options;
+  const withContinue = <S extends Server>(server: S): S => server.on("checkContinue", api.checkContinue);
   if (transport.kind === "proxy") {
-    return { server: createHttpServer(handler), address: LOOPBACK, url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`, fingerprint: null };
+    return {
+      server: withContinue(createHttpServer({ requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, api)),
+      address: LOOPBACK,
+      url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`,
+      fingerprint: null,
+    };
   }
   const { certificate, created } = await loadCertificate(options.zettelHost, tlsDir);
   if (created) log(`Zertifikat erzeugt: ${tlsDir}`);
   log(`Zertifikat (SHA-256): ${certificate.fingerprint}`);
   return {
-    server: createHttpsServer({ cert: certificate.cert, key: certificate.key }, handler),
+    server: withContinue(createHttpsServer({ cert: certificate.cert, key: certificate.key, requestTimeout: NODE_REQUEST_TIMEOUT_OFF }, api)),
     address: transport.listen,
     url: (port) => `https://${urlHost(transport.listen)}:${port}`,
     fingerprint: certificate.fingerprint,
@@ -293,7 +314,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   if (desktop === undefined && devices.hasRole("desktop")) finishSetupOrLog({ setup, log }, "eine Desktop-App ist schon gekoppelt");
   // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode, and never
   // once any device is paired: the log can be read by more than the owner, and a paired server has its owner.
-  const setupLink = desktop === undefined && setup.state === "open" && devices.list().length === 0 ? new SetupLink(now()) : null;
+  // Nor after a backup was imported over the link: that server got its data, and a link in the log would let whoever
+  // reads it replace them again.
+  const awaitsFirstDevice = desktop === undefined && setup.state === "open" && devices.list().length === 0;
+  const setupLink = awaitsFirstDevice && !setup.imported ? new SetupLink(now()) : null;
   // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
   const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
   sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
@@ -343,9 +367,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       devices,
       setup,
       setupLink,
+      setupImport: null,
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
       now,
+      requestTimeoutMs: options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
       log,
       server: { version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       pairing,
@@ -365,6 +391,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
     log(`Dokumente: ${documents}`);
     const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
+    if (backups) {
+      // Before the first request: an upload that was half received when the last run ended is no backup.
+      const leftovers = removeLeftoverUploads(backupFolder(documents));
+      if (leftovers.length > 0) log(`Nicht eingespielte hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
+      if (setupLink) {
+        ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf, importOpen: () => importOpen(ctx), idleMs: options.uploadIdleMs ?? UPLOAD_IDLE_TIMEOUT_MS });
+      }
+    }
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
     listeningUrl = listening.url;
@@ -381,6 +415,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : `Adresse für Geräte: ${listeningUrl}`,
     );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
+    if (awaitsFirstDevice && setup.imported) {
+      log(`Backup eingespielt, kein Einrichtungslink mehr; erstes Gerät mit „zettel-server pair --data ${options.dataDir} --role desktop“ koppeln.`);
+    }
     if (setupLink) {
       const guessed = publicUrl === null && setup.address === null && listening.candidates !== null;
       for (const line of setupLinkLines({ address: pairing.address(), token: setupLink.token, fingerprint: listener.fingerprint, guessed })) log(line);

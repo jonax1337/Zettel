@@ -13,8 +13,8 @@ import { adminPageUrl, readAdminAccess } from "./admin";
 import { parseCommand, type StopArgs } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
-import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatRestore, listBackups, listDevices, requestPairingCode, restoreBackup, stopServer } from "./admin-client";
-import { restoreExitCode } from "./backups";
+import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, listBackups, listDevices, requestPairingCode, restoreBackup, stopServer } from "./admin-client";
+import { formatRestore, restoreExitCode } from "./backups";
 import { serve } from "./serve";
 import { readServerSetupFile } from "./setup-file";
 

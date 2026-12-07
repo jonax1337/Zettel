@@ -269,7 +269,7 @@ export async function uploadDesktopFile(uploads: DesktopUploads, req: IncomingMe
   try {
     mkdirSync(dir, { recursive: true });
     const file = join(dir, "upload");
-    const { head, size } = await receiveFile(req, file);
+    const { head, size } = await receiveFile(req, file, MAX_RECEIPT_BYTES);
     received = size;
     reply = size === 0 ? error(400, "BAD_REQUEST", "Die Datei ist leer.") : store(purpose, uploads, dir, file, head, name);
     return reply;

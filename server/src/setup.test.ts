@@ -58,7 +58,7 @@ describe("the state of a new server", () => {
       state: "open",
       setupLink: { import: true, address: true },
     });
-    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toEqual({ version: 1, name: hostname(), address: null, state: "open" });
+    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toEqual({ version: 1, name: hostname(), address: null, state: "open", imported: false });
   });
 
   it("is done in a directory with devices.json but no setup.json, which stays without one", async () => {
@@ -229,7 +229,7 @@ describe("a server without setup.json", () => {
 
     await admin("PUT", "/api/setup", { name: "Büro-Server" });
 
-    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toEqual({ version: 1, name: "Büro-Server", address: null, state: "done" });
+    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toEqual({ version: 1, name: "Büro-Server", address: null, state: "done", imported: false });
   });
 });
 
