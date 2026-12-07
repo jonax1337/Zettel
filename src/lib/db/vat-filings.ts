@@ -35,6 +35,8 @@ export type VatFiling = UstvaFiledValues & {
 
 export type NewVatFiling = UstvaFiledValues & {
   period: VatPeriod;
+  /** Whether the return said it corrects an earlier one, as sent (a send from Zettel); left out, every filing after the first of its period is one. */
+  isCorrection?: boolean;
   filedAt: number;
   channel: VatFilingChannel;
   transferTicket: string | null;
@@ -103,9 +105,9 @@ function blankToNull(text: string | null): string | null {
 
 /**
  * Records a filing and returns its id, or `null` when a filing with its transfer ticket is recorded already: check and
- * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. Every
- * filing after the first of its period is a correction (Kennzahl 10); among sends from Zettel the time ELSTER accepted
- * them decides, so a send recorded late by another computer does not turn the earlier one into its correction.
+ * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. A send
+ * from Zettel records whether it was a correction as it was sent; otherwise every filing after the first of its period
+ * is one. (Kennzahl 10).
  */
 export async function recordVatFiling(filing: NewVatFiling): Promise<number | null> {
   const year = filing.period.year;
@@ -114,19 +116,16 @@ export async function recordVatFiling(filing: NewVatFiling): Promise<number | nu
   const { rowsAffected, lastInsertId } = await execute(
     `INSERT INTO vat_filings
        (year, period, filed_at, channel, is_correction, payable_cent, kennzahlen, transfer_ticket, protocol_path, note)
-     SELECT ?, ?, ?, ?, EXISTS (
-         SELECT 1 FROM vat_filings WHERE year = ? AND period = ? AND (? <> 'eric' OR channel <> 'eric' OR filed_at <= ?)
-       ), ?, ?, ?, ?, ?
+     SELECT ?, ?, ?, ?, COALESCE(?, EXISTS (SELECT 1 FROM vat_filings WHERE year = ? AND period = ?)), ?, ?, ?, ?, ?
      WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM vat_filings WHERE transfer_ticket = ?)`,
     [
       year,
       period,
       filing.filedAt,
       filing.channel,
+      filing.isCorrection === undefined ? null : Number(filing.isCorrection),
       year,
       period,
-      filing.channel,
-      filing.filedAt,
       filing.payableCent,
       JSON.stringify(filing.kennzahlen),
       ticket,

@@ -185,21 +185,26 @@ export function ustvaEricFiling(input: UstvaXmlInput): EricFiling {
   };
 }
 
-/** An annual return; its Nutzdaten carry no Hersteller-ID, Rust puts it into the envelope. */
+/**
+ * An annual return; its Nutzdaten carry no Hersteller-ID, Rust puts it into the envelope. `isCorrection` is what the
+ * return built by `build` says.
+ */
 export function annualEricFiling(
-  kind: "vat_return" | "euer",
-  year: number,
-  values: AnnualFiledValues,
+  filing: { kind: "vat_return" | "euer"; year: number; values: AnnualFiledValues; isCorrection: boolean },
   build: () => EricSubmission,
 ): EricFiling {
-  return { submission: build, record: { table: "annual", filing: { ...values, kind, year } } };
+  const { kind, year, values, isCorrection } = filing;
+  return { submission: build, record: { table: "annual", filing: { ...values, kind, year, isCorrection } } };
 }
 
 /** The ZM; the filing keeps every line the BZSt has afterwards, also after a berichtigte Meldung. */
 export function zmEricFiling(input: ZmXmlInput): EricFiling {
   return {
     submission: () => zmSubmission(input),
-    record: { table: "zm", filing: { period: input.report.period, lines: input.report.lines } },
+    record: {
+      table: "zm",
+      filing: { period: input.report.period, lines: input.report.lines, isCorrection: input.filedLines !== null },
+    },
   };
 }
 
@@ -232,7 +237,7 @@ export function serverProblems(serverResponse: string | null): string[] {
 export function ustvaFilingRecord(input: UstvaXmlInput): Extract<EricFilingRecord, { table: "vat" }> {
   const values = ustvaFiledValues(input.report, input.summary);
   if (values === null) throw new Error("Für diesen Zeitraum ist keine Voranmeldung abzugeben.");
-  return { table: "vat", filing: { ...values, period: input.report.period } };
+  return { table: "vat", filing: { ...values, period: input.report.period, isCorrection: input.isCorrection } };
 }
 
 function childText(body: string, tag: string): string | null {

@@ -66,7 +66,7 @@ import {
   sendDataSetKey,
 } from "./eric-pending";
 
-const RECORD: EricFilingRecord = { table: "zm", filing: { period: { year: 2025, firstMonth: 7, lastMonth: 9 }, lines: [] } };
+const RECORD: EricFilingRecord = { table: "zm", filing: { period: { year: 2025, firstMonth: 7, lastMonth: 9 }, lines: [], isCorrection: false } };
 
 function pending(id: string, overrides: Partial<PendingEricFiling> = {}): PendingEricFiling {
   return {

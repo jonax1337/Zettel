@@ -131,7 +131,7 @@ describe("ustvaFilingRecord", () => {
   it("records the declared values of the period", () => {
     expect(ustvaFilingRecord(INPUT)).toEqual({
       table: "vat",
-      filing: { kennzahlen: { "66": 12_345, "81": 1_000_000 }, payableCent: 177_655, period: REPORT.period },
+      filing: { kennzahlen: { "66": 12_345, "81": 1_000_000 }, payableCent: 177_655, period: REPORT.period, isCorrection: true },
     });
   });
 

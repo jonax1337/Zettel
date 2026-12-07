@@ -56,6 +56,8 @@ export type AnnualFiling = AnnualFiledValues & {
 export type NewAnnualFiling = AnnualFiledValues & {
   kind: AnnualReturnKind;
   year: number;
+  /** Whether the return said it corrects an earlier one, as sent (a send from Zettel); left out, every filing after the first of its period is one. */
+  isCorrection?: boolean;
   filedAt: number;
   channel: AnnualFilingChannel;
   transferTicket: string | null;
@@ -117,28 +119,25 @@ function blankToNull(text: string | null): string | null {
 
 /**
  * Records a filing and returns its id, or `null` when a filing with its transfer ticket is recorded already: check and
- * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. Every
- * filing after the first of its year is a correction; among sends from Zettel the time ELSTER accepted them decides,
- * so a send recorded late by another computer does not turn the earlier one into its correction.
+ * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. A send
+ * from Zettel records whether it was a correction as it was sent; otherwise every filing after the first of its year
+ * is one.
  */
 export async function recordAnnualFiling(filing: NewAnnualFiling): Promise<number | null> {
   const ticket = blankToNull(filing.transferTicket);
   const { rowsAffected, lastInsertId } = await execute(
     `INSERT INTO annual_filings
        (kind, year, filed_at, channel, is_correction, result_cent, kennzahlen, transfer_ticket, protocol_path, note)
-     SELECT ?, ?, ?, ?, EXISTS (
-         SELECT 1 FROM annual_filings WHERE kind = ? AND year = ? AND (? <> 'eric' OR channel <> 'eric' OR filed_at <= ?)
-       ), ?, ?, ?, ?, ?
+     SELECT ?, ?, ?, ?, COALESCE(?, EXISTS (SELECT 1 FROM annual_filings WHERE kind = ? AND year = ?)), ?, ?, ?, ?, ?
      WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM annual_filings WHERE transfer_ticket = ?)`,
     [
       filing.kind,
       filing.year,
       filing.filedAt,
       filing.channel,
+      filing.isCorrection === undefined ? null : Number(filing.isCorrection),
       filing.kind,
       filing.year,
-      filing.channel,
-      filing.filedAt,
       filing.resultCent,
       JSON.stringify(filing.kennzahlen),
       ticket,

@@ -13,9 +13,12 @@ type SentFields = "filedAt" | "channel" | "transferTicket" | "protocolPath" | "n
  * Voranmeldung, of an Umsatzsteuererklärung or Anlage EÜR, or the lines of a ZM.
  */
 export type EricFilingRecord =
-  | { table: "vat"; filing: Omit<NewVatFiling, SentFields> }
-  | { table: "annual"; filing: Omit<NewAnnualFiling, SentFields> & { kind: "vat_return" | "euer" } }
-  | { table: "zm"; filing: Omit<NewZmFiling, SentFields> };
+  | { table: "vat"; filing: Omit<NewVatFiling, SentFields> & Sent }
+  | { table: "annual"; filing: Omit<NewAnnualFiling, SentFields> & Sent & { kind: "vat_return" | "euer" } }
+  | { table: "zm"; filing: Omit<NewZmFiling, SentFields> & Sent };
+
+/** A send says whether it corrects an earlier filing (Kennzahl 10, Berichtigung); the record keeps what it said. */
+type Sent = { isCorrection: boolean };
 
 /** What ELSTER confirmed for a send; `protocolSource` is where the host finds ERiC's protocol PDF, if ERiC printed one. */
 export type EricReceipt = { transferTicket: string; acceptedAt: number; protocolSource: string | null };

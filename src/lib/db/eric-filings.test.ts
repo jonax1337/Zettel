@@ -84,14 +84,25 @@ describe("recordEricFiling", () => {
     expect((await listVatFilings(NOVEMBER)).map((f) => [f.transferTicket, f.isCorrection])).toEqual([["eh33abc", false]]);
   });
 
-  it("orders sends by the time ELSTER accepted them, so a send recorded late is no correction of a later one", async () => {
+  it("records whether a send corrected an earlier one as it was sent, in whatever order the sends are recorded", async () => {
     await recordEricFiling(ustvaFilingRecord({ ...INPUT, isCorrection: true }), { ...RECEIPT, transferTicket: "eh33def", acceptedAt: 1_796_100_000 });
 
     await recordEricFiling(VAT, RECEIPT);
 
     expect((await listVatFilings(NOVEMBER)).map((f) => [f.transferTicket, f.isCorrection])).toEqual([
-      ["eh33def", false],
+      ["eh33def", true],
       ["eh33abc", false],
+    ]);
+  });
+
+  it("records a first send as no correction even after a filing recorded by hand", async () => {
+    await recordVatFiling({ ...VAT.filing, filedAt: 1_796_000_000, channel: "elster_form", transferTicket: null, protocolPath: null, note: null });
+
+    await recordEricFiling(VAT, RECEIPT);
+
+    expect((await listVatFilings(NOVEMBER)).map((f) => [f.channel, f.isCorrection])).toEqual([
+      ["elster_form", false],
+      ["eric", false],
     ]);
   });
 
@@ -135,7 +146,7 @@ describe("recordEricFiling", () => {
   it("files the Umsatzsteuererklärung and the Anlage EÜR as annual returns with their own protocol folders", async () => {
     const annual = (kind: "vat_return" | "euer"): EricFilingRecord => ({
       table: "annual",
-      filing: { kind, year: 2025, resultCent: 179_976, kennzahlen: { "816": 179_976 } },
+      filing: { kind, year: 2025, resultCent: 179_976, kennzahlen: { "816": 179_976 }, isCorrection: false },
     });
 
     await recordEricFiling(annual("vat_return"), { ...RECEIPT, transferTicket: "ust" });
@@ -155,10 +166,19 @@ describe("recordEricFiling", () => {
     const period = { year: 2025, firstMonth: 7, lastMonth: 9 };
     const lines = [{ countryCode: "PL", vatNumber: "5630292567", kind: "L" as const, amountCent: 1_234_500 }];
 
-    await recordEricFiling({ table: "zm", filing: { period, lines } }, RECEIPT);
-    expect(await recordEricFiling({ table: "zm", filing: { period, lines } }, RECEIPT)).toBe(false);
+    await recordEricFiling({ table: "zm", filing: { period, lines, isCorrection: false } }, RECEIPT);
+    expect(await recordEricFiling({ table: "zm", filing: { period, lines, isCorrection: false } }, RECEIPT)).toBe(false);
 
     expect(copied.map(([, form, year]) => [form, year])).toEqual([["zm", 2025]]);
     expect(await listZmFilings(period)).toMatchObject([{ channel: "eric", lines, transferTicket: "eh33abc", isCorrection: false }]);
+  });
+
+  it("records a ZM tried twice at once (two apps on one database) only once", async () => {
+    const zm: EricFilingRecord = { table: "zm", filing: { period: { year: 2025, firstMonth: 7, lastMonth: 9 }, lines: [], isCorrection: true } };
+
+    const results = await Promise.all([recordEricFiling(zm, RECEIPT), recordEricFiling(zm, RECEIPT)]);
+
+    expect(results.sort()).toEqual([false, true]);
+    expect(await listZmFilings(zm.filing.period)).toMatchObject([{ transferTicket: "eh33abc", isCorrection: true }]);
   });
 });

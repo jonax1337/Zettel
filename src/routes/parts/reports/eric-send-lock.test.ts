@@ -6,7 +6,7 @@ const READY: SendDialogState = { busy: null, unrecorded: null, earlier: null, co
 const KEPT: PendingEricFiling = {
   id: "0123456789abcdef0123456789abcdef",
   dataSet: "tenant:default",
-  record: { table: "zm", filing: { period: { year: 2025, firstMonth: 7, lastMonth: 9 }, lines: [] } },
+  record: { table: "zm", filing: { period: { year: 2025, firstMonth: 7, lastMonth: 9 }, lines: [], isCorrection: false } },
   transferTicket: "et9z8y7x",
   acceptedAt: 1_796_000_000,
   protocolPath: null,

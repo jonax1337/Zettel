@@ -454,7 +454,7 @@ describe("an ERiC send of a connected app that ELSTER accepted", () => {
     return {
       id: ID,
       dataSet: `server:https://127.0.0.1:${access.port}/`,
-      record: { table: "vat", filing: { period: NOVEMBER, kennzahlen: { "81": 1_000_000 }, payableCent: 190_000 } },
+      record: { table: "vat", filing: { period: NOVEMBER, kennzahlen: { "81": 1_000_000 }, payableCent: 190_000, isCorrection: false } },
       transferTicket: TICKET,
       acceptedAt: 1_796_000_000,
       protocolPath: protocol,

@@ -33,7 +33,10 @@ export type ZmFiling = {
   createdAt: number;
 };
 
-export type NewZmFiling = Pick<ZmFiling, "period" | "filedAt" | "channel" | "lines" | "transferTicket" | "protocolPath" | "note">;
+export type NewZmFiling = Pick<ZmFiling, "period" | "filedAt" | "channel" | "lines" | "transferTicket" | "protocolPath" | "note"> & {
+  /** Whether the return said it corrects an earlier one, as sent (a send from Zettel); left out, every filing after the first of its period is one. */
+  isCorrection?: boolean;
+};
 
 type ZmFilingRow = {
   id: number;
@@ -90,9 +93,9 @@ function blankToNull(text: string | null): string | null {
 
 /**
  * Records a filing and returns its id, or `null` when a filing with its transfer ticket is recorded already: check and
- * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. Every
- * filing after the first of its period is a correction; among sends from Zettel the time ELSTER accepted them decides,
- * so a send recorded late by another computer does not turn the earlier one into its correction.
+ * insert are one statement, so two apps on one database (or two tries of a send) never record a ticket twice. A send
+ * from Zettel records whether it was a correction as it was sent; otherwise every filing after the first of its period
+ * is one.
  */
 export async function recordZmFiling(filing: NewZmFiling): Promise<number | null> {
   const { year, firstMonth, lastMonth } = filing.period;
@@ -100,9 +103,9 @@ export async function recordZmFiling(filing: NewZmFiling): Promise<number | null
   const { rowsAffected, lastInsertId } = await execute(
     `INSERT INTO zm_filings
        (year, first_month, last_month, filed_at, channel, is_correction, lines, transfer_ticket, protocol_path, note)
-     SELECT ?, ?, ?, ?, ?, EXISTS (
-         SELECT 1 FROM zm_filings WHERE year = ? AND first_month = ? AND last_month = ? AND (? <> 'eric' OR channel <> 'eric' OR filed_at <= ?)
-       ), ?, ?, ?, ?
+     SELECT ?, ?, ?, ?, ?, COALESCE(?, EXISTS (
+         SELECT 1 FROM zm_filings WHERE year = ? AND first_month = ? AND last_month = ?
+       )), ?, ?, ?, ?
      WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM zm_filings WHERE transfer_ticket = ?)`,
     [
       year,
@@ -110,11 +113,10 @@ export async function recordZmFiling(filing: NewZmFiling): Promise<number | null
       lastMonth,
       filing.filedAt,
       filing.channel,
+      filing.isCorrection === undefined ? null : Number(filing.isCorrection),
       year,
       firstMonth,
       lastMonth,
-      filing.channel,
-      filing.filedAt,
       JSON.stringify(filing.lines),
       ticket,
       filing.protocolPath,

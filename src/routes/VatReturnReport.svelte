@@ -315,7 +315,7 @@
               description={`Umsatzsteuererklärung ${ret.year}, Kennzahl 816: ${centsToEur(values.resultCent)}.`}
               noun="Erklärung"
               sentMessage="Umsatzsteuererklärung gesendet"
-              prepare={() => annualEricFiling("vat_return", ret.year, values, () => ustSubmission(shown))}
+              prepare={() => annualEricFiling({ kind: "vat_return", year: ret.year, values, isCorrection }, () => ustSubmission(shown))}
               protocolStem={`Umsatzsteuererklaerung_${ret.year}${isCorrection ? "_berichtigt" : ""}_Protokoll`}
               onConsented={loadEricStatus}
               onSent={() => report.reload()}

@@ -367,7 +367,7 @@
             description={`Anlage EÜR ${current.year} mit Anlage AVEÜR, steuerpflichtiger Gewinn (Kennzahl 219): ${centsToEur(values.resultCent)}.`}
             noun="Anlage EÜR"
             sentMessage="Anlage EÜR gesendet"
-            prepare={() => annualEricFiling("euer", current.year, values, () => euerSubmission(shown))}
+            prepare={() => annualEricFiling({ kind: "euer", year: current.year, values, isCorrection }, () => euerSubmission(shown))}
             protocolStem={`Anlage-EUER_${current.year}${isCorrection ? "_berichtigt" : ""}_Protokoll`}
             onConsented={loadEricStatus}
             onSent={() => report.reload()}
