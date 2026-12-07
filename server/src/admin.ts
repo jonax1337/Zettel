@@ -17,8 +17,11 @@ export const DEFAULT_ADMIN_PORT = 8421;
 /** Header that carries the admin key; a custom header also makes every cross-site request a preflight, which is never granted. */
 export const ADMIN_HEADER = "x-zettel-admin";
 
-/** `state/admin.json`: where the running server's admin listener is and its key, readable by the server's user only. */
-export type AdminAccess = { port: number; key: string };
+/**
+ * `state/admin.json`: where the running server's admin listener is, its key and its process id (`stop` waits for
+ * the process to be gone), readable by the server's user only.
+ */
+export type AdminAccess = { port: number; key: string; pid: number };
 export const adminAccessFile = (stateDir: string) => join(stateDir, "admin.json");
 
 export function readAdminAccess(stateDir: string): AdminAccess {
@@ -155,7 +158,7 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
   const actual = (server.address() as AddressInfo).port;
   hosts = [`${ADMIN_ADDRESS}:${actual}`, `localhost:${actual}`];
   const file = adminAccessFile(stateDir);
-  writeFileSync(file, JSON.stringify({ port: actual, key } satisfies AdminAccess), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ port: actual, key, pid: process.pid } satisfies AdminAccess), { mode: 0o600 });
   return {
     port: actual,
     async close() {

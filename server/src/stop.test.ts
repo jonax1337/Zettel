@@ -39,7 +39,7 @@ afterEach(async () => {
 
 afterAll(() => rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
-type ServerProcess = { dataDir: string; hostPid: () => number; log: string[]; exited: Promise<number | null> };
+type ServerProcess = { dataDir: string; pid: number; hostPid: () => number; log: string[]; exited: Promise<number | null> };
 
 /** Starts the server on a new data directory and resolves when it listens (its admin address is the last line of the start). */
 async function startServerProcess(): Promise<ServerProcess> {
@@ -57,7 +57,7 @@ async function startServerProcess(): Promise<ServerProcess> {
     });
     void exited.then((code) => failed(new Error(`Server beendet (${code}) vor dem Start`)));
   });
-  return { dataDir, hostPid: () => Number(readFileSync(hostPidFile, "utf8")), log, exited };
+  return { dataDir, pid: child.pid!, hostPid: () => Number(readFileSync(hostPidFile, "utf8")), log, exited };
 }
 
 function runCli(...args: string[]): Promise<{ code: number | null; output: string }> {
@@ -79,9 +79,11 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** The command ends with 0 and so does the server, which has ended zettel-host by then. */
+/** The command ends with 0 only once the server's process is gone, and so does the server, which has ended zettel-host by then. */
 async function expectEnded(server: ServerProcess, stop: { code: number | null; output: string }): Promise<void> {
-  expect(stop).toMatchObject({ code: 0, output: expect.stringContaining("Der Server wird beendet.") });
+  expect(stop).toMatchObject({ code: 0, output: expect.stringContaining("Der Server ist beendet.") });
+  // Not after `server.exited`: the command itself has to have waited.
+  expect(isRunning(server.pid)).toBe(false);
   expect(await Promise.race([server.exited, new Promise((resolve) => setTimeout(() => resolve("still running"), 10_000))])).toBe(0);
   expect(server.log).toEqual(expect.arrayContaining([expect.stringContaining("Beenden über die Verwaltung angefordert.")]));
   expect(isRunning(server.hostPid())).toBe(false);

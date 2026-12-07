@@ -26,7 +26,13 @@ export async function serve(args: ServeArgs, zettelHost: HostLauncher): Promise<
     if (stopping) return;
     stopping = true;
     stdoutLog("Wird beendet.");
-    server.close().then(() => process.exit(0));
+    server.close().then(
+      () => process.exit(0),
+      (e: unknown) => {
+        stdoutLog(`Beenden fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`);
+        process.exit(1);
+      },
+    );
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);

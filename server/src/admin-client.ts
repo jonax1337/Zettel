@@ -69,9 +69,33 @@ export async function changeDeviceLock(stateDir: string, id: string, locked: boo
   return (await adminRequest<{ device: DeviceInfo }>(stateDir, "POST", path, {})).device;
 }
 
-/** Asks the server to end like it does on SIGTERM; it answers before it does. */
-export async function requestStop(stateDir: string): Promise<void> {
+const STOP_TIMEOUT_MS = 60_000;
+const STOP_POLL_MS = 100;
+
+const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // EPERM: the process is there, it only belongs to someone else.
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/**
+ * Asks the server to end like it does on SIGTERM, and returns once its process is gone: a caller that
+ * replaces the server's files next (the installer) must not find them in use. The server answers before it ends.
+ */
+export async function stopServer(stateDir: string): Promise<void> {
+  const { pid } = readAdminAccess(stateDir);
   await adminRequest<{ stopping: true }>(stateDir, "POST", "/api/stop", {});
+  const deadline = Date.now() + STOP_TIMEOUT_MS;
+  while (isRunning(pid)) {
+    if (Date.now() > deadline) {
+      throw new Error(`Der Server (Prozess ${pid}) läuft ${STOP_TIMEOUT_MS / 1000} Sekunden nach der Anfrage noch. Sein Protokoll sagt, was ihn aufhält; dann Strg+C oder den Prozess beenden.`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS));
+  }
 }
 
 export async function listBackups(stateDir: string): Promise<BackupInfo[]> {

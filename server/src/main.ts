@@ -13,7 +13,7 @@ import { adminPageUrl, readAdminAccess } from "./admin";
 import { parseCommand, type StopArgs } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
-import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatRestore, listBackups, listDevices, requestPairingCode, requestStop, restoreBackup } from "./admin-client";
+import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatRestore, listBackups, listDevices, requestPairingCode, restoreBackup, stopServer } from "./admin-client";
 import { restoreExitCode } from "./backups";
 import { serve } from "./serve";
 import { readServerSetupFile } from "./setup-file";
@@ -34,8 +34,8 @@ async function stop({ target }: StopArgs): Promise<void> {
     }
     dataDir = setup.dataDir;
   }
-  await requestStop(dataDirAt(dataDir).state);
-  console.log("Der Server wird beendet.");
+  await stopServer(dataDirAt(dataDir).state);
+  console.log("Der Server ist beendet.");
 }
 
 async function main(): Promise<void> {
