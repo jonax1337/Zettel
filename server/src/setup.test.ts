@@ -207,17 +207,19 @@ describe("a server without setup.json", () => {
   });
 });
 
+/** "ended" when the promise settles within `ms`, else "running". */
+const outcome = (promise: Promise<unknown>, ms: number) =>
+  Promise.race([promise.then(() => "ended"), new Promise((resolve) => setTimeout(() => resolve("running"), ms))]);
+
 describe("POST /api/stop", () => {
   it("answers, and then asks the process to end", async () => {
     server = await start();
-    const ended = server.stopRequested.then(() => "ended");
-    const waiting = new Promise((resolve) => setTimeout(() => resolve("still running"), 500));
-    expect(await Promise.race([ended, waiting])).toBe("still running");
+    expect(await outcome(server.stopRequested, 300)).toBe("running");
 
     const reply = await admin("POST", "/api/stop", {});
 
     expect(reply).toEqual({ status: 200, body: { stopping: true } });
-    expect(await ended).toBe("ended");
+    expect(await outcome(server.stopRequested, 2000)).toBe("ended");
     expect(logged).toContain("Beenden über die Verwaltung angefordert.");
   });
 });

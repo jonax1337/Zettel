@@ -28,12 +28,16 @@ beforeAll(async () => {
   serverBundle = join(tempDir, "server", BUNDLE_NAME);
 }, 120_000);
 
-afterEach(() => {
-  if (running?.exitCode === null) running.kill();
+afterEach(async () => {
+  if (running?.exitCode === null) {
+    const ended = new Promise((done) => running!.once("exit", done));
+    running.kill();
+    await ended;
+  }
   running = null;
 });
 
-afterAll(() => rmSync(tempDir, { recursive: true, force: true }));
+afterAll(() => rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 type ServerProcess = { dataDir: string; hostPid: () => number; log: string[]; exited: Promise<number | null> };
 
@@ -78,7 +82,7 @@ function isRunning(pid: number): boolean {
 /** The command ends with 0 and so does the server, which has ended zettel-host by then. */
 async function expectEnded(server: ServerProcess, stop: { code: number | null; output: string }): Promise<void> {
   expect(stop).toMatchObject({ code: 0, output: expect.stringContaining("Der Server wird beendet.") });
-  expect(await server.exited).toBe(0);
+  expect(await Promise.race([server.exited, new Promise((resolve) => setTimeout(() => resolve("still running"), 10_000))])).toBe(0);
   expect(server.log).toEqual(expect.arrayContaining([expect.stringContaining("Beenden über die Verwaltung angefordert.")]));
   expect(isRunning(server.hostPid())).toBe(false);
 }
