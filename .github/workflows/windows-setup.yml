@@ -104,7 +104,14 @@ jobs:
       # it starts: its own tests run here, on Windows, where the folder rights exist.
       - name: The server closes an old data directory
         shell: pwsh
-        run: pnpm exec vitest run server/src/data-dir.test.ts
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'acl-diag'
+          New-Item -ItemType Directory -Path $d | Out-Null
+          whoami /user
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls $d /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"
+          icacls $d
+          pnpm exec vitest run server/src/data-dir.test.ts
 
       # A junction (or symbolic link) inside a data folder refuses the folder, and nothing is changed: the rights
       # of what it leads to stay as they were. The folders are made below C:\ and take the grant of the
