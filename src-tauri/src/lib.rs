@@ -219,6 +219,12 @@ pub fn run() {
             server_setup::server_setup_state,
             server_setup::server_setup_install,
             server_setup::server_setup_remove,
+            server_setup::admin::server_admin_setup,
+            server_setup::admin::server_admin_change_setup,
+            server_setup::admin::server_admin_finish_setup,
+            server_setup::admin::server_admin_restore,
+            server_setup::admin::server_admin_phone_code,
+            server_setup::admin::server_admin_pair_this_app,
         ])
         .build(context)
         .expect("error while building tauri application")

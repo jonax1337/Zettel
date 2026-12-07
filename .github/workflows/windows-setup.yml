@@ -16,6 +16,7 @@ on:
       - 'src-tauri/src/server_setup/**'
       - 'src-tauri/src/local_reads.rs'
       - 'src-tauri/src/lib.rs'
+      - 'src-tauri/src/core_server.rs'
       - 'src-tauri/core/src/paths.rs'
       - 'src-tauri/host/**'
       - 'server/**'
@@ -432,6 +433,21 @@ jobs:
           Write-Host $hostProcess.CommandLine
           Check ($hostProcess.CommandLine -like "*--resources `"$env:APP_DIR`"*") 'zettel-host got --resources, the folder of the app'
           if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      # The admin client of the app (plan 6.7) against this server, through server-setup.json and state/admin.json as
+      # the app reads them: it pairs itself over 127.0.0.1 and meta names the role desktop, a wrong key gets 401, any
+      # other address than 127.0.0.1 is refused with the right key. The log is checked for the count: a filter that
+      # matches no test also exits 0.
+      - name: The app administers this server and pairs itself
+        shell: bash
+        working-directory: src-tauri
+        env:
+          ZETTEL_ADMIN_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_ADMIN_TEST_DESTRUCTIVE: "1"
+        run: |
+          set -euo pipefail
+          cargo test --lib --locked -- --ignored --test-threads=1 server_setup::admin_live_tests --nocapture 2>&1 | tee "$RUNNER_TEMP/admin-live.log"
+          grep -q 'test result: ok. 7 passed; 0 failed' "$RUNNER_TEMP/admin-live.log"
 
       # The server's own reader takes server-setup.json (it names the data folder), and the repeating trigger
       # starts a server that ended: what RestartCount does not do (spike S6).
