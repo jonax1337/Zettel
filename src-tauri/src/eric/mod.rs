@@ -8,7 +8,7 @@
 
 mod document;
 mod ffi;
-mod pending;
+pub(crate) mod pending;
 
 use std::ffi::CStr;
 use std::fs;

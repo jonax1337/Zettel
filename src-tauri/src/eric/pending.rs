@@ -476,6 +476,50 @@ fn remove_claim(file: &Path) -> Result<(), String> {
     }
 }
 
+/// The data set of a tenant's sends, as `sendDataSetKey` (`elster/eric-pending.ts`) names it.
+pub fn tenant_data_set(id: &str) -> String {
+    format!("{TENANT_PREFIX}{id}")
+}
+
+const TENANT_PREFIX: &str = "tenant:";
+
+/// Hands the sends of the data set `from` to `to`: a data set that got a new name when it moved (the
+/// default one, relocated, becomes a tenant of its own). Each `filing.json` is replaced whole.
+pub fn move_data_set(dir: &Path, from: &str, to: &str) -> Result<(), String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+    let sends = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|folder| {
+            folder
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_id)
+        });
+    for folder in sends {
+        let file = folder.join(FILING_FILE);
+        let Some(mut stored) = fs::read(&file)
+            .ok()
+            .and_then(|json| serde_json::from_slice::<Stored>(&json).ok())
+        else {
+            continue;
+        };
+        if stored.data_set != from {
+            continue;
+        }
+        stored.data_set = to.to_owned();
+        let json = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+        let partial = folder.join(format!("{FILING_FILE}{PARTIAL_SUFFIX}"));
+        write_synced(&partial, &json)?;
+        fs::rename(&partial, &file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+const PARTIAL_SUFFIX: &str = ".partial";
+
 /// Removes the send `id` once its filing is recorded; one that is gone already is no error.
 pub fn forget(dir: &Path, id: &str) -> Result<(), String> {
     if !is_id(id) {
@@ -755,6 +799,40 @@ mod tests {
         assert_eq!(take_over(&file, stale, &second), Ok(Claim::Held));
         assert_eq!(fs::read_to_string(&file).unwrap(), first.text());
         assert_eq!(fs::read_dir(dir.path().join(id)).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn the_sends_of_a_moved_data_set_go_with_it_and_no_others() {
+        let dir = TempDir::new("eric-pending-moved");
+        let default = tenant_data_set("default");
+        let of = |data_set: &str| Sent {
+            data_set: data_set.to_owned(),
+            ..sent("x")
+        };
+        let moved = keep(dir.path(), &of(&default), &receipt(None)).unwrap();
+        let other = keep(dir.path(), &of("tenant:t-1"), &receipt(None)).unwrap();
+
+        move_data_set(dir.path(), &default, "tenant:t-2").unwrap();
+
+        let filings = list(dir.path()).unwrap().filings;
+        let data_set_of = |kept: &PendingFiling| {
+            filings
+                .iter()
+                .find(|f| f.id == kept.id)
+                .map(|f| f.data_set.clone())
+        };
+        assert_eq!(data_set_of(&moved).as_deref(), Some("tenant:t-2"));
+        assert_eq!(data_set_of(&other).as_deref(), Some("tenant:t-1"));
+    }
+
+    #[test]
+    fn a_tenant_is_named_as_the_webview_names_its_sends() {
+        let webview = include_str!("../../../src/lib/elster/eric-pending.ts");
+        assert!(webview.contains(&format!("TENANT_PREFIX = \"{TENANT_PREFIX}\"")));
+        assert!(webview.contains(&format!(
+            "DEFAULT_TENANT_ID = \"{}\"",
+            zettel_core::tenants::DEFAULT_ID
+        )));
     }
 
     #[test]

@@ -22,6 +22,7 @@ use zettel_core::tenants::{
     write_config, TenantConfig, DEFAULT_ID,
 };
 
+use crate::eric::pending;
 use crate::local_reads::allow_resolve;
 use crate::paths::{app_data_dir, app_data_dir_static, documents_dir};
 
@@ -151,7 +152,21 @@ pub async fn relocate_active_tenant(
 ) -> Result<(), String> {
     allow_resolve(&app, &[&path]).await?;
     ensure_sandbox_inactive(&app_data_dir(&app)?)?;
-    update_config(&app, |cfg| relocate(cfg, &path, &label))
+    let Some(id) = update_config(&app, |cfg| relocate(cfg, &path, &label))? else {
+        return Ok(());
+    };
+    // The default data set moved under a new id: its kept ERiC sends go with it.
+    let handed_on = crate::eric::pending_dir(&app).and_then(|dir| {
+        pending::move_data_set(
+            &dir,
+            &pending::tenant_data_set(DEFAULT_ID),
+            &pending::tenant_data_set(&id),
+        )
+    });
+    if let Err(e) = handed_on {
+        eprintln!("[tenants] the kept ERiC sends stay with the old default data set: {e}");
+    }
+    Ok(())
 }
 
 /// In the sandbox the open DB is the sandbox DB, so "moving the active DB"
@@ -166,7 +181,8 @@ fn ensure_sandbox_inactive(data_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn relocate(cfg: &mut TenantConfig, path: &str, label: &str) -> Result<(), String> {
+/// Moves the active data set; returns the new id when it was the default one, which gets an entry of its own.
+fn relocate(cfg: &mut TenantConfig, path: &str, label: &str) -> Result<Option<String>, String> {
     let path = path.trim();
     if path.is_empty() {
         return Err("Kein Zielpfad.".into());
@@ -184,6 +200,7 @@ fn relocate(cfg: &mut TenantConfig, path: &str, label: &str) -> Result<(), Strin
             if !label.is_empty() {
                 tenant.label = label.to_string();
             }
+            Ok(None)
         }
         None => {
             let label = if label.is_empty() {
@@ -191,10 +208,11 @@ fn relocate(cfg: &mut TenantConfig, path: &str, label: &str) -> Result<(), Strin
             } else {
                 label
             };
-            cfg.active = Some(cfg.push_tenant(label.to_string(), path.to_string()));
+            let id = cfg.push_tenant(label.to_string(), path.to_string());
+            cfg.active = Some(id.clone());
+            Ok(Some(id))
         }
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -259,16 +277,17 @@ mod tests {
     #[test]
     fn relocate_from_default_creates_and_activates_a_tenant() {
         let mut cfg = TenantConfig::default();
-        relocate(&mut cfg, "D:/moved.db", " ").unwrap();
+        let moved = relocate(&mut cfg, "D:/moved.db", " ").unwrap();
         let tenant = &cfg.tenants[0];
         assert_eq!(tenant.label, RELOCATED_DEFAULT_LABEL);
         assert_eq!(cfg.active.as_deref(), Some(tenant.id.as_str()));
+        assert_eq!(moved.as_deref(), Some(tenant.id.as_str()));
     }
 
     #[test]
     fn relocate_repoints_the_active_tenant_and_keeps_label_when_blank() {
         let mut cfg = config_with_active_custom_tenant();
-        relocate(&mut cfg, "E:/new.db", "").unwrap();
+        assert_eq!(relocate(&mut cfg, "E:/new.db", ""), Ok(None));
         assert_eq!(cfg.tenants.len(), 1);
         assert_eq!(cfg.tenants[0].path, "E:/new.db");
         assert_eq!(cfg.tenants[0].label, "Cloud");
