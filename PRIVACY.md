@@ -41,7 +41,7 @@ Im App-Daten-Verzeichnis liegen:
 - `sandbox.flag` — Marker-Datei für den aktiven Modus
 - `tenants.json` — Liste deiner Mandanten (Name und Pfad der jeweiligen Datenbank) und der aktive Mandant
 - `eric-consent.json` — Zeitpunkt, zu dem du die Datenschutzhinweise der Steuerverwaltung vor dem ersten Versand an ELSTER zur Kenntnis genommen hast
-- `eric-pending/` — eine Abgabe, die ELSTER angenommen hat, bis ihr Abgabevermerk gespeichert ist: die gesendeten Kennzahlen bzw. Zeilen der ZM, Transferticket, Zeitpunkt der Annahme, welcher Datenbestand, und das Übermittlungsprotokoll. Zettel löscht den Ordner der Abgabe, sobald der Vermerk steht; meist ist er nach Sekunden weg
+- `eric-pending/` — eine Abgabe, die ELSTER angenommen hat, bis ihr Abgabevermerk gespeichert ist: die gesendeten Kennzahlen bzw. Zeilen der ZM, Transferticket, Zeitpunkt der Annahme, welcher Datenbestand, und das Übermittlungsprotokoll. Zettel löscht den Ordner der Abgabe, sobald der Vermerk steht; meist ist er nach Sekunden weg. Länger bleibt er bei einer Abgabe aus einem anderen Datenbestand (bis dieser wieder geöffnet ist oder du sie im Sendedialog nach dem Speichern des Protokolls verwirfst) und bei einer, deren `filing.json` Zettel nicht lesen kann (der Dialog nennt den Ordner; löschen musst du ihn dann selbst)
 - `pending_restore/` — temporärer Ordner während eines Restore-Vorgangs (wird nach Anwendung gelöscht)
 - `zettel.db.bak` (bzw. `<name>.db.bak` bei Mandanten-Datenbanken) — nach einer Vollwiederherstellung die vorherige Datenbank samt WAL-Dateien, im selben Ordner wie die Datenbank. Zettel überschreibt sie erst bei der nächsten Vollwiederherstellung und löscht sie sonst nicht
 
