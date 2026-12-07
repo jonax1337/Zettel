@@ -7,7 +7,7 @@ import { request } from "node:http";
 import { isAbsolute, resolve } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
-import { describeIntegrity, type BackupInfo, type RestoreReport } from "./backups";
+import type { BackupInfo, RestoreReport } from "./backups";
 import type { DeviceInfo, Role } from "./devices";
 import type { issueCode } from "./http";
 
@@ -145,21 +145,6 @@ export function formatBackups(backups: BackupInfo[]): string {
   const rows = [["Datei", "Art", "Größe", "Stand"], ...backups.map((b) => [b.name, KIND_LABEL[b.kind], `${(b.size / 1_048_576).toFixed(1)} MB`, dateTime(b.modified)])];
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)));
   return rows.map((row) => row.map((cell, column) => cell.padEnd(widths[column])).join("  ").trimEnd()).join("\n");
-}
-
-const schemaLine = ({ backup, current }: RestoreReport["schema"]) =>
-  backup < current ? `Schema: Backup ${backup}, auf ${current} gebracht.` : `Schema: ${current}, aktuell.`;
-
-/** What `zettel-server restore` prints when it is done. */
-export function formatRestore({ restored, kept, safetyBackup, schema, warnings, integrity }: RestoreReport): string {
-  return [
-    `Wiederhergestellt: ${restored}`,
-    ...(kept === null ? [] : [`Im Backup-Ordner abgelegt als: ${kept}`]),
-    schemaLine(schema),
-    `Der Stand davor liegt als Backup bereit: ${safetyBackup}`,
-    ...warnings.map((w) => `Hinweis: ${w}`),
-    ...describeIntegrity(integrity),
-  ].join("\n");
 }
 
 /** What `zettel-server devices` prints: one line per device with the id `--lock` takes. */

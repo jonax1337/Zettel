@@ -75,7 +75,7 @@ export type IntegrityCheck = IntegrityReport | { error: string };
 export type RestoreReport = {
   /** The backup the data set was restored from. */
   restored: string;
-  /** Its copy in the Backup folder, for a backup given by path, so that it is listed with the others. */
+  /** Its copy in the Backup folder, for a backup given by path or an upload, so that it is listed with the others. */
   kept: string | null;
   /** What the data set was before, as a backup: nothing is lost by a restore. */
   safetyBackup: string;
@@ -89,7 +89,10 @@ export type RestoreReport = {
 /** The exit code of `zettel-server restore` when the data set was restored but its integrity check found errors or could not run. */
 export const INTEGRITY_FINDINGS_EXIT_CODE = 2;
 
-const IMPORT_PREFIX = "import";
+export const IMPORT_PREFIX = "import";
+
+/** Where the backups of a documents folder lie. */
+export const backupFolder = (documents: string) => join(documents, "Backups");
 /** The note on a backup read where it lies because its copy into the Backup folder failed. */
 const copyFailed = (reason: string, given: string) =>
   `Das Backup ließ sich nicht in den Backup-Ordner kopieren (${reason}); es wird direkt von ${given} gelesen und nicht als ${IMPORT_PREFIX}-…zip aufbewahrt.`;
@@ -133,6 +136,21 @@ export function describeIntegrity(check: IntegrityCheck): string[] {
   ];
 }
 
+const schemaLine = ({ backup, current }: RestoreReport["schema"]) =>
+  backup < current ? `Schema: Backup ${backup}, auf ${current} gebracht.` : `Schema: ${current}, aktuell.`;
+
+/** What `zettel-server restore` prints when it is done, and what the setup page shows after an import. */
+export function formatRestore({ restored, kept, safetyBackup, schema, warnings, integrity }: RestoreReport): string {
+  return [
+    `Wiederhergestellt: ${restored}`,
+    ...(kept === null ? [] : [`Im Backup-Ordner abgelegt als: ${kept}`]),
+    schemaLine(schema),
+    `Der Stand davor liegt als Backup bereit: ${safetyBackup}`,
+    ...warnings.map((w) => `Hinweis: ${w}`),
+    ...describeIntegrity(integrity),
+  ].join("\n");
+}
+
 /** A folder as the file system names it (links followed, Windows' case), or as given when it cannot be read. */
 const canonical = (folder: string) => realpath(folder).catch(() => resolve(folder));
 
@@ -171,7 +189,7 @@ export class BackupService {
   constructor(private readonly deps: BackupDeps) {}
 
   private get folder(): string {
-    return join(this.deps.documents, "Backups");
+    return backupFolder(this.deps.documents);
   }
 
   private info(name: string): BackupInfo {
@@ -232,19 +250,25 @@ export class BackupService {
    * backup is checked and brought to the current schema before anything is touched; then the present
    * data set is saved as `pre-restore-<time>.zip`, the database is closed, replaced (its predecessor stays
    * as `zettel.db.bak`) and opened again.
+   *
+   * `ownsFile`: the file lies in the Backup folder as a copy made for this restore (an upload). Like the copy of a
+   * backup given by path it is listed as its `kept`, and removed when the data set did not come from it.
+   * `onKept` runs the moment the data set is replaced: from then on the file is the source of the current data and
+   * stays, whatever fails afterwards.
    */
-  async restore(file: string, password: string | null): Promise<RestoreReport> {
+  async restore(file: string, password: string | null, { ownsFile = false, onKept }: { ownsFile?: boolean; onKept?: () => void } = {}): Promise<RestoreReport> {
     const given = this.resolve(file);
     if (this.restoring) throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
     this.restoring = true;
     try {
-      const { zip, kept, copyFailure } = await this.inBackupFolder(given);
+      const { zip, kept, copyFailure } = await this.inBackupFolder(given, ownsFile);
       let replaced = false;
       let restored: Omit<RestoreReport, "kept" | "integrity">;
       try {
         restored = await this.deps.database.replace(async () => {
           const done = await this.replaceDataSet(zip, file, password, copyFailure);
           replaced = true;
+          onKept?.();
           return done;
         });
       } catch (e) {
@@ -271,10 +295,13 @@ export class BackupService {
    * `import-<time>.zip`, so that the listing shows what the data set came from (a file of that name is never
    * replaced), and because `zettel-host` reads a backup only from the data set (`path_rules.rs`). A failed copy
    * (a full disk) is no refusal: the backup is then read where it is, which `zettel-host` allows inside the data
-   * set only, and `copyFailure` says why. One that lies there already, under whatever path, is named by its place there.
+   * set only, and `copyFailure` says why. One that lies there already, under whatever path, is named by its place there
+   * (and `kept` too when the caller owns it).
    */
-  private async inBackupFolder(given: string): Promise<{ zip: string; kept: string | null; copyFailure: string | null }> {
-    if ((await canonical(dirname(given))) === (await canonical(this.folder))) return { zip: join(this.folder, basename(given)), kept: null, copyFailure: null };
+  private async inBackupFolder(given: string, ownsFile: boolean): Promise<{ zip: string; kept: string | null; copyFailure: string | null }> {
+    if ((await canonical(dirname(given))) === (await canonical(this.folder))) {
+      return { zip: join(this.folder, basename(given)), kept: ownsFile ? basename(given) : null, copyFailure: null };
+    }
     const name = `${IMPORT_PREFIX}-${backupTimestamp(new Date(this.deps.now()))}.zip`;
     try {
       await mkdir(this.folder, { recursive: true });
