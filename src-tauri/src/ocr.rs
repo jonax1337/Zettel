@@ -365,9 +365,12 @@ function run(argv) {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    // Only the platforms with an OCR engine read a file of the server.
+    #[cfg(any(windows, target_os = "macos"))]
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+    #[cfg(any(windows, target_os = "macos"))]
     use crate::testutil::TempDir;
 
     fn read_as_text(path: &str) -> Result<RecognizedText, String> {
@@ -377,11 +380,13 @@ mod tests {
         })
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
     fn fail_to_read(_path: &str) -> Result<RecognizedText, String> {
         Err("Die Texterkennung ist fehlgeschlagen.".to_owned())
     }
 
     /// A download as `core_download` makes it: a file in a folder of its own.
+    #[cfg(any(windows, target_os = "macos"))]
     fn downloaded(dir: &TempDir, text: &str) -> PathBuf {
         let folder = dir.path().join("server-files").join("1");
         fs::create_dir_all(&folder).unwrap();
