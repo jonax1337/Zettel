@@ -422,10 +422,11 @@ jobs:
           $text = [IO.File]::ReadAllText($log, [Text.UTF8Encoding]::new($false, $true))
           Write-Host $text
           $lines = $text -split "`n" | Where-Object { $_ }
-          Check (@($lines | Where-Object { $_ -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \S' }).Count -eq 0) 'every line starts with the time'
-          Check ($lines -match "Zettel Server $([regex]::Escape($env:OLD_VERSION))$") 'the log names the version of the server'
-          Check ($lines -match 'Bereit auf https://') 'the log says that the server is ready'
-          Check ($lines -match "Adresse f$([char]0xFC)r Ger$([char]0xE4)te") 'what the server says in German survives (UTF-8)'
+          # A line of the log that continues the one before it (the setup link's hint) is indented.
+          Check (@($lines | Where-Object { $_ -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \S' -and $_ -notmatch '^  \S' }).Count -eq 0) 'every line starts with the time or continues the line before'
+          Check (@($lines -match "Zettel Server $([regex]::Escape($env:OLD_VERSION))$").Count -gt 0) 'the log names the version of the server'
+          Check (@($lines -match 'Bereit auf https://').Count -gt 0) 'the log says that the server is ready'
+          Check (@($lines -match "Adresse f$([char]0xFC)r Ger$([char]0xE4)te").Count -gt 0) 'what the server says in German survives (UTF-8)'
           $hostProcess = Get-CimInstance Win32_Process -Filter "Name='zettel-host.exe'"
           Write-Host $hostProcess.CommandLine
           Check ($hostProcess.CommandLine -like "*--resources `"$env:APP_DIR`"*") 'zettel-host got --resources, the folder of the app'
@@ -575,6 +576,7 @@ jobs:
           $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           $failures = @()
           function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          foreach ($i in 1..60) { if (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 1 }
           $installer = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall-update.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
           Check ($installer.ExitCode -eq 0) 'the uninstaller ends well'
           Check ($null -ne (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) 'the task is still there'
