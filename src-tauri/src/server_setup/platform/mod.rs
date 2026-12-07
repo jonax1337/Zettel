@@ -57,29 +57,43 @@ impl Drop for InFlight {
     }
 }
 
-/// A file of the server that the app does not read, because another user owns it: it may not come from the
-/// server of this PC. Made by [read_trusted] (Windows only) and told apart by [is_foreign_owner].
+/// A file of the server that the app does not read, because another user owns it or may change it: it may
+/// not come from the server of this PC. Made by [read_trusted] (Windows only) and told apart by
+/// [is_untrusted].
 #[derive(Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
-pub struct ForeignOwner(PathBuf);
+pub struct Untrusted {
+    path: PathBuf,
+    /// What is wrong with it, as the end of a German sentence that starts with the file.
+    why: &'static str,
+}
 
-impl fmt::Display for ForeignOwner {
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Untrusted {
+    pub fn new(path: &Path, why: &'static str) -> Self {
+        Self {
+            path: path.to_owned(),
+            why,
+        }
+    }
+}
+
+impl fmt::Display for Untrusted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Die Datei {} gehört einem anderen Benutzer als dir, den Administratoren oder dem System. Zettel liest sie nicht, weil sie dann nicht vom Server dieses PCs stammen muss. Bitte prüfe, wer Zugriff auf den Datenordner des Servers hat.",
-            self.0.display()
+            "Die Datei {} {}. Zettel liest sie nicht, weil sie dann nicht vom Server dieses PCs stammen muss. Bitte prüfe, wer Zugriff auf den Datenordner des Servers hat.",
+            self.path.display(),
+            self.why
         )
     }
 }
 
-impl std::error::Error for ForeignOwner {}
+impl std::error::Error for Untrusted {}
 
-/// Whether `error` is the refusal of [read_trusted] for a file of another owner.
-pub fn is_foreign_owner(error: &io::Error) -> bool {
-    error
-        .get_ref()
-        .is_some_and(|inner| inner.is::<ForeignOwner>())
+/// Whether `error` is the refusal of [read_trusted] for a file that is not trusted.
+pub fn is_untrusted(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Untrusted>())
 }
 
 /// What the setup asks of the system. [Real] answers from Windows; the tests of the flow bring their
@@ -98,6 +112,9 @@ pub trait System: Send + Sync {
     /// Limits who may touch `folder` and everything in it to `user`, the system and the administrators
     /// (see `platform::windows`); an error says, in German, why the user cannot have that folder.
     fn restrict_folder(&self, folder: &Path, user: &Sid) -> Result<(), String>;
+    /// Makes a folder that does not exist yet, with those rights from the first moment (no time in which
+    /// it inherits what the folder above grants). A folder that is there already is refused.
+    fn create_protected_folder(&self, folder: &Path, user: &Sid) -> Result<(), String>;
 }
 
 pub struct Real;
@@ -127,6 +144,10 @@ impl System for Real {
         stop_server(executable, setup_file)
     }
 
+    fn create_protected_folder(&self, folder: &Path, user: &Sid) -> Result<(), String> {
+        create_protected_folder(folder, user)
+    }
+
     fn restrict_folder(&self, folder: &Path, user: &Sid) -> Result<(), String> {
         restrict_folder(folder, user)
     }
@@ -138,6 +159,20 @@ mod acl;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+/// A fresh temp folder that only the user, the system and the administrators reach, like a data folder.
+/// A test that lets the app read files from one needs it: the temp folder of a PC may grant other accounts
+/// the right to write (a sandbox adds its own), and the app refuses files that others may change.
+#[cfg(test)]
+pub fn closed_temp_dir(label: &str) -> crate::testutil::TempDir {
+    let dir = crate::testutil::TempDir::new(label);
+    #[cfg(windows)]
+    {
+        let user = Sid::parse(&current_user_sid().unwrap()).unwrap();
+        restrict_folder(dir.path(), &user).unwrap();
+    }
+    dir
+}
 
 #[cfg(not(windows))]
 mod other;
@@ -154,6 +189,8 @@ pub struct Fake {
     pub adapters_error: Option<String>,
     /// The folders that were restricted, in the order they were asked for.
     pub restricted: Arc<Mutex<Vec<PathBuf>>>,
+    /// The folders that were made with those rights, in the order they were asked for.
+    pub created: Arc<Mutex<Vec<PathBuf>>>,
     /// What restricting a folder answers instead of success, when set.
     pub restrict_error: Option<String>,
 }
@@ -168,6 +205,7 @@ impl Fake {
             sync_roots: vec![],
             adapters_error: None,
             restricted: Arc::default(),
+            created: Arc::default(),
             restrict_error: None,
         }
     }
@@ -207,6 +245,15 @@ impl System for Fake {
             return Err(message.clone());
         }
         self.restricted.lock().unwrap().push(folder.to_owned());
+        Ok(())
+    }
+
+    fn create_protected_folder(&self, folder: &Path, _: &Sid) -> Result<(), String> {
+        if let Some(message) = &self.restrict_error {
+            return Err(message.clone());
+        }
+        std::fs::create_dir(folder).map_err(|e| e.to_string())?;
+        self.created.lock().unwrap().push(folder.to_owned());
         Ok(())
     }
 }

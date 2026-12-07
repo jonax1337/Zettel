@@ -29,42 +29,40 @@ fn lost_message(detail: &str) -> String {
 }
 
 /// The folders a path needed made, so that an aborted setup takes back exactly those and leaves no
-/// folder of the user's that was there before.
+/// folder of the user's that was there before. Outermost first, as they were made.
 struct MadeFolders(Vec<PathBuf>);
 
 impl MadeFolders {
-    fn create(path: &Path) -> Result<Self, String> {
-        let missing = path
+    /// Makes the data folder and each folder missing on the way to it, the outermost first, each with the
+    /// rights of a data folder from the first moment (the user, the system and the administrators, nothing
+    /// from the folder above: below the root of a drive that would be "Modify" for every authenticated user).
+    /// A data folder that was there before gets the rights instead, and so does what is in it. A refusal
+    /// takes back what was made so far.
+    fn create(system: &dyn System, user: &Sid, path: &Path) -> Result<Self, String> {
+        let mut missing: Vec<PathBuf> = path
             .ancestors()
             .take_while(|ancestor| !ancestor.exists())
             .map(Path::to_owned)
             .collect();
-        fs::create_dir_all(path).map_err(|e| {
-            format!(
-                "Der Ordner {} lässt sich nicht anlegen: {e}",
-                path.display()
-            )
-        })?;
-        Ok(Self(missing))
-    }
-
-    /// Gives the data folder and each folder made on the way to it the rights of a data folder, the outermost
-    /// first: the setup made them, so nobody else may reach them. A data folder that was there before gets the
-    /// rights too, and so does what is in it.
-    fn restrict(&self, system: &dyn System, user: &Sid, data: &Path) -> Result<(), String> {
-        if self.0.is_empty() {
-            return system.restrict_folder(data, user);
+        missing.reverse();
+        if missing.is_empty() {
+            system.restrict_folder(path, user)?;
         }
-        self.0
-            .iter()
-            .rev()
-            .try_for_each(|folder| system.restrict_folder(folder, user))
+        let mut made = Self(Vec::new());
+        for folder in missing {
+            if let Err(message) = system.create_protected_folder(&folder, user) {
+                made.take_back();
+                return Err(message);
+            }
+            made.0.push(folder);
+        }
+        Ok(made)
     }
 
     /// Removes what was made, the innermost first. A folder that holds something by now stays: `remove_dir`
     /// refuses to remove it.
     fn take_back(self) {
-        for folder in self.0 {
+        for folder in self.0.into_iter().rev() {
             let _ = fs::remove_dir(folder);
         }
     }
@@ -182,7 +180,8 @@ pub fn state(place: &Place) -> Result<SetupState, String> {
 }
 
 /// Sets the server up: the data folder (made by the user, so that it is theirs, and closed to everyone but the
-/// user, the system and the administrators), then the one elevated step (firewall rule, task, start), then `server-setup.json`.
+/// user, the system and the administrators; a refusal here changes nothing), then the one elevated step
+/// (firewall rule, task, start), then `server-setup.json`.
 pub fn install(
     place: &Place,
     data_dir: &str,
@@ -206,17 +205,14 @@ pub fn install(
         let this_setup = finished_port == port.get()
             && folder.eq_ignore_ascii_case(&data.path().to_string_lossy());
         if this_setup && setup_file_if_readable(&place.app_data_dir).is_none() {
+            // The folder may be one an older version of the setup left open.
+            place.system.restrict_folder(data.path(), &user)?;
             return finish(place, &user, facts, &folder, finished_port);
         }
     }
     let script = script::install_script(&executable, &data, port, &user)?;
-    let made = MadeFolders::create(data.path())?;
-    // As the user and before the prompt: the folder is the user's, and nobody else may have rights to it
-    // that the folder above grants (below the root of a drive, every authenticated user gets "Modify").
-    if let Err(message) = made.restrict(place.system.as_ref(), &user, data.path()) {
-        made.take_back();
-        return Err(message);
-    }
+    // As the user and before the prompt: the folder is the user's, and nobody else may have rights to it.
+    let made = MadeFolders::create(place.system.as_ref(), &user, data.path())?;
 
     match run_elevated(&script) {
         Ok(Elevated::Exited(0)) => {}
@@ -644,36 +640,41 @@ mod tests {
         assert!(data.is_dir());
     }
 
-    /// A place whose system notes the folders it is asked to restrict, and refuses them when `refusal` is set.
-    fn restricting(
-        dir: &TempDir,
-        refusal: Option<&str>,
-    ) -> (Place, std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>) {
+    type Folders = std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>;
+
+    /// A place whose system notes the folders it is asked to make closed and to restrict (the second and
+    /// the third value), and refuses them when `refusal` is set.
+    fn restricting(dir: &TempDir, refusal: Option<&str>) -> (Place, Folders, Folders) {
         let mut place = bundled_place(dir, None, None);
         let exe = place.server_executable.to_string_lossy().into_owned();
         let mut system = Fake::with_facts(facts(Some((&exe, USER)), Some(&exe)));
         system.restrict_error = refusal.map(str::to_owned);
-        let restricted = system.restricted.clone();
+        let (restricted, created) = (system.restricted.clone(), system.created.clone());
         place.system = Box::new(system);
-        (place, restricted)
+        (place, restricted, created)
     }
 
     #[test]
-    fn every_folder_the_install_makes_is_restricted_before_the_prompt_the_outermost_first() {
+    fn every_folder_the_install_makes_is_made_closed_before_the_prompt_the_outermost_first() {
         let dir = TempDir::new("flow-restrict-new");
         let parent = dir.path().join("neu");
         let data = parent.join("Zettel Server");
-        let (place, restricted) = restricting(&dir, None);
+        let (place, restricted, created) = restricting(&dir, None);
 
         install(&place, &data.to_string_lossy(), 8420, &|_| {
             assert_eq!(
-                *restricted.lock().unwrap(),
+                *created.lock().unwrap(),
                 [parent.clone(), data.clone()],
-                "the folders are restricted when the prompt comes"
+                "the folders are made closed when the prompt comes"
             );
             Ok(Elevated::Exited(0))
         })
         .unwrap();
+
+        assert!(
+            restricted.lock().unwrap().is_empty(),
+            "nothing is changed after it was made"
+        );
     }
 
     #[test]
@@ -681,7 +682,7 @@ mod tests {
         let dir = TempDir::new("flow-restrict-existing");
         let data = dir.path().join("Zettel Server");
         fs::create_dir(&data).unwrap();
-        let (place, restricted) = restricting(&dir, None);
+        let (place, restricted, created) = restricting(&dir, None);
 
         install(&place, &data.to_string_lossy(), 8420, &|_| {
             Ok(Elevated::Exited(0))
@@ -689,6 +690,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(*restricted.lock().unwrap(), [data]);
+        assert!(created.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -698,7 +700,7 @@ mod tests {
         let made = parent.join("Zettel Server");
         let there = dir.path().join("Vorhanden");
         fs::create_dir(&there).unwrap();
-        let (place, _) = restricting(&dir, Some("gehört dir nicht"));
+        let (place, _, _) = restricting(&dir, Some("gehört dir nicht"));
 
         for (folder, left) in [(&made, false), (&there, true)] {
             let error =
@@ -727,8 +729,13 @@ mod tests {
     /// the arguments the install gives it) and our rule, but no setup file.
     fn finished_but_unfiled(dir: &TempDir, data: &Path, port: u16) -> Place {
         let mut place = bundled_place(dir, Some(("", USER)), OUR_RULE);
+        place.system = Box::new(Fake::with_facts(finished_facts(&place, data, port)));
+        place
+    }
+
+    fn finished_facts(place: &Place, data: &Path, port: u16) -> String {
         let exe = place.server_executable.to_string_lossy().into_owned();
-        let facts = json!({
+        json!({
             "task": {
                 "state": "Running",
                 "triggers": ["MSFT_TaskBootTrigger", "MSFT_TaskTimeTrigger"],
@@ -738,9 +745,35 @@ mod tests {
             },
             "rule": {"enabled": "True", "profile": "Private", "program": exe, "localPort": port.to_string()},
             "profiles": [],
-        });
-        place.system = Box::new(Fake::with_facts(facts.to_string()));
-        place
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn an_install_that_only_writes_the_file_closes_the_data_folder_first() {
+        let dir = TempDir::new("flow-complete-restrict");
+        let data = dir.path().join("Zettel Server");
+        fs::create_dir(&data).unwrap();
+        for (refusal, filed) in [(None, true), (Some("gehört dir nicht"), false)] {
+            let mut place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
+            let mut system = Fake::with_facts(finished_facts(&place, &data, 8420));
+            system.restrict_error = refusal.map(str::to_owned);
+            let restricted = system.restricted.clone();
+            place.system = Box::new(system);
+
+            let result = install(&place, &data.to_string_lossy(), 8420, &must_not_run);
+
+            assert_eq!(result.is_ok(), refusal.is_none(), "{result:?}");
+            assert_eq!(
+                *restricted.lock().unwrap(),
+                if filed { vec![data.clone()] } else { vec![] }
+            );
+            assert_eq!(
+                setup_file::read(&place.app_data_dir).unwrap().is_some(),
+                filed
+            );
+            fs::remove_dir_all(&place.app_data_dir).ok();
+        }
     }
 
     #[test]

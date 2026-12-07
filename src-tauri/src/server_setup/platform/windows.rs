@@ -42,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 #[cfg(test)]
 pub use super::acl::set_owner;
-pub use super::acl::{read_trusted, restrict_folder};
+pub use super::acl::{create_protected_folder, read_trusted, restrict_folder};
 use super::{Elevated, InFlight};
 use crate::server_setup::adapters::RawAdapter;
 use crate::server_setup::folder::DriveKind;
@@ -65,7 +65,7 @@ const MOUNT_POINT_VALUE: &str = "MountPoint";
 const KEY_NAME_CAPACITY: usize = 256;
 
 pub const CANCELLED: &str =
-    "Die Bestätigung der Benutzerkontensteuerung wurde abgebrochen. Es wurde nichts geändert.";
+    "Die Bestätigung der Benutzerkontensteuerung wurde abgebrochen. Firewall-Regel und Aufgabe wurden nicht angelegt; Ordner, die dafür neu angelegt wurden, sind wieder entfernt.";
 
 fn windows_error(what: &str, error: &windows::core::Error) -> String {
     format!("{what}: {error}")

@@ -38,6 +38,10 @@ pub fn restrict_folder(_: &Path, _: &Sid) -> Result<(), String> {
     Err(UNSUPPORTED.to_owned())
 }
 
+pub fn create_protected_folder(_: &Path, _: &Sid) -> Result<(), String> {
+    Err(UNSUPPORTED.to_owned())
+}
+
 /// Reads `path`; the owner is checked on Windows only.
 pub fn read_trusted(path: &Path) -> io::Result<Vec<u8>> {
     std::fs::read(path)
