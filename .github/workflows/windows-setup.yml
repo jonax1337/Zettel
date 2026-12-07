@@ -92,7 +92,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $decoy = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\whoami.exe"
           $never = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(5)
-          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', 'Server ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value))) {
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          foreach ($place in @(@('\Other\', 'Zettel Server'), @('\', 'Zettel Server'), @('\Zettel\', 'Zettel Server'), @('\Other\', "Server $me"))) {
             Register-ScheduledTask -TaskPath $place[0] -TaskName $place[1] -Action $decoy -Trigger $never | Out-Null
           }
           New-NetFirewallRule -Name 'ZettelServer' -DisplayName 'Zettel Server (decoy)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9 -Profile Private -Program "$env:SystemRoot\System32\whoami.exe" | Out-Null
