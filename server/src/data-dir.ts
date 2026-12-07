@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Log } from "./log";
 
 /** What the server keeps in its data directory (plan: "Datenverzeichnis des Servers"). */
 export type DataDir = {
@@ -71,6 +72,86 @@ function inheritsRights(path: string): boolean {
   return listing.split(path).join("").includes("(I)");
 }
 
+/** The most entries below an old data directory that are looked at for a foreign owner. */
+const OWNER_SCAN_LIMIT = 50_000;
+/** The most foreign-owned entries a warning names. */
+const OWNER_NAMES_SHOWN = 5;
+
+/** Every file and folder below `root` (up to the limit), links not followed and not listed. */
+function entriesBelow(root: string): string[] {
+  const found: string[] = [];
+  const pending = [root];
+  while (pending.length > 0 && found.length < OWNER_SCAN_LIMIT) {
+    const folder = pending.pop() as string;
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const path = join(folder, entry.name);
+      found.push(path);
+      if (entry.isDirectory()) pending.push(path);
+    }
+  }
+  return found;
+}
+
+/**
+ * The entries of `paths` whose owner is none of `trusted` (SIDs), read by Windows PowerShell: the paths go in as
+ * base64 lines (so no code page matters) and the answer is their positions.
+ */
+function foreignOwned(paths: string[], trusted: string[]): string[] {
+  if (paths.length === 0) return [];
+  const sids = trusted.map((sid) => `'${sid}'`).join(",");
+  const script = [
+    `$trusted = @(${sids});`,
+    "$i = 0;",
+    "foreach ($line in ([Console]::In.ReadToEnd() -split '\\r?\\n')) {",
+    "  if ($line) {",
+    "    $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line));",
+    "    try { $owner = (Get-Item -LiteralPath $path -Force).GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { $owner = '?' }",
+    "    if ($trusted -notcontains $owner) { $i }",
+    "  }",
+    "  $i++",
+    "}",
+  ].join(" ");
+  const answer = execFileSync(windowsTool("WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], {
+    input: paths.map((path) => Buffer.from(path, "utf8").toString("base64")).join("\n"),
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 120_000,
+  });
+  return answer
+    .split(/\r?\n/)
+    .filter((line) => /^\d+$/.test(line))
+    .map((line) => paths[Number(line)]);
+}
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Closes an old data directory that takes its rights from the folder above (the user, SYSTEM and the
+ * Administrators, nothing inherited) and says in `warn` what it cannot: a start must not fail for rights that
+ * cannot be changed (the user may not own the folder), but the log must say that the folder is open. What
+ * the folder holds that another account owns is named too: that account can change its rights.
+ */
+export function closeOldDataDir(root: string, warn: Log, trusted = [currentUserSid(), ADMINISTRATORS_SID, SYSTEM_SID]): void {
+  try {
+    restrictToUser(root, ADMINISTRATORS_SID);
+  } catch (error) {
+    warn(
+      `Warnung: Die Rechte des Datenordners ${root} lassen sich nicht auf den Server-Benutzer, das System und die Administratoren beschränken (${reasonOf(error)}). Der Server startet trotzdem. Bitte prüfe, wer Zugriff auf den Ordner hat.`,
+    );
+  }
+  try {
+    const foreign = foreignOwned(entriesBelow(root), trusted);
+    if (foreign.length === 0) return;
+    const names = foreign.slice(0, OWNER_NAMES_SHOWN).join(", ");
+    warn(
+      `Warnung: Im Datenordner ${root} gehören ${foreign.length} Dateien oder Ordner einem anderen Konto als dem Server-Benutzer, den Administratoren und dem System (zum Beispiel ${names}). Dieses Konto kann ihre Rechte ändern. Bitte prüfe, wem sie gehören.`,
+    );
+  } catch (error) {
+    warn(`Warnung: Wem die Dateien im Datenordner ${root} gehören, ließ sich nicht prüfen (${reasonOf(error)}).`);
+  }
+}
+
 /**
  * Creates the data directory and its folders where missing. New folders are private to the server's
  * user (mode 0700, on Windows an ACL with the user and SYSTEM): the database and the documents live
@@ -78,18 +159,26 @@ function inheritsRights(path: string): boolean {
  * admin key and the TLS key and belongs to the server alone, so it is made private on every start. On
  * Windows the same goes for the data directory itself while it still takes rights from the folder above
  * (below the root of a drive that is "Modify" for every authenticated user), as a setup of an older
- * version left it: it gets the user, SYSTEM and the Administrators, as the desktop app's setup gives it.
+ * version left it: it gets the user, SYSTEM and the Administrators, as the desktop app's setup gives it
+ * (`closeOldDataDir`: what cannot be done is a warning in `warn`, not a failed start). A data directory
+ * that is itself a link is refused on Windows: the rights would land on whatever the link leads to, and
+ * whoever may change the link decides that.
  * In companion mode database and documents are the desktop app's, and the data directory holds only
  * `state/` and `cache/` (with `archives/`).
  */
-export function prepareDataDir(root: string, desktop?: DesktopFiles): DataDir {
+export function prepareDataDir(root: string, desktop?: DesktopFiles, warn: Log = () => {}): DataDir {
   const dir = { ...dataDirAt(root), ...desktop };
   const newRoot = !existsSync(dir.root);
   if (newRoot) {
     mkdirSync(dir.root, { recursive: true, mode: 0o700 });
     restrictToUser(dir.root);
-  } else if (process.platform === "win32" && inheritsRights(dir.root)) {
-    restrictToUser(dir.root, ADMINISTRATORS_SID);
+  } else if (process.platform === "win32") {
+    if (lstatSync(dir.root).isSymbolicLink()) {
+      throw new Error(
+        `Der Datenordner ${dir.root} ist eine Verknüpfung (Junction oder symbolischer Link). Der Server ändert dort keine Rechte, weil sie sonst den Ordner träfen, auf den sie zeigt, und wer die Verknüpfung ändern darf, bestimmt, wo der Server seine Daten ablegt. Bitte gib den Ordner selbst an, auf den sie zeigt.`,
+      );
+    }
+    if (inheritsRights(dir.root)) closeOldDataDir(dir.root, warn);
   }
   // Inside a folder restricted above they inherit its permissions; inside an existing one they need their own.
   for (const path of desktop ? [dir.state, dir.cache, dir.archives] : [dir.documents, dir.state, dir.cache, dir.archives]) {

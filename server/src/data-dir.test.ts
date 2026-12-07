@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { prepareDataDir } from "./data-dir";
+import { closeOldDataDir, prepareDataDir } from "./data-dir";
 
 let parent: string;
 
@@ -94,5 +94,73 @@ describe("prepareDataDir", () => {
     prepareDataDir(root);
 
     expect(accessEntries(root)).toEqual(before);
+  });
+
+  /** An old data directory: it takes the grant for everyone from the folder above, as one below the root of a drive does. */
+  const oldDataDir = (name: string): string => {
+    icacls(parent, "/grant", "*S-1-1-0:(OI)(CI)M");
+    const root = join(parent, name);
+    mkdirSync(root);
+    expect(accessEntries(root).some((e) => e.includes("(I)"))).toBe(true);
+    return root;
+  };
+
+  it.skipIf(process.platform !== "win32")("refuses an existing data directory that is a link and leaves what it leads to alone", () => {
+    icacls(parent, "/grant", "*S-1-1-0:(OI)(CI)M");
+    const target = join(parent, "ziel");
+    mkdirSync(target);
+    const link = join(parent, "verknuepfung");
+    execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"), ["/c", "mklink", "/J", link, target], { stdio: "ignore" });
+    const before = accessEntries(target);
+    expect(before.some((e) => e.includes("(I)")), "control: the target takes the grant of the folder above").toBe(true);
+
+    expect(() => prepareDataDir(link)).toThrow(/Verknüpfung/);
+
+    expect(accessEntries(target)).toEqual(before);
+    rmSync(link, { recursive: false, force: true });
+  });
+
+  it.skipIf(process.platform !== "win32")("warns and starts when the data directory of an older setup cannot be closed", () => {
+    // The user holds only "Modify" (no WRITE_DAC) and "owner rights" take the owner's implicit right away: what a
+    // data directory of another account looks like to this one. An elevated runner changes anything, so this runs on a PC.
+    const above = join(parent, "oben");
+    mkdirSync(above);
+    icacls(above, "/inheritance:r", "/grant:r", `${userInfo().username}:(OI)(CI)M`, "*S-1-5-18:(OI)(CI)F");
+    const root = join(above, "daten");
+    mkdirSync(root);
+    icacls(root, "/grant", "*S-1-3-4:(RX)");
+    expect(accessEntries(root).some((e) => e.includes("(I)")), "control: it takes its rights from the folder above").toBe(true);
+    const warnings: string[] = [];
+
+    const dir = prepareDataDir(root, undefined, (line) => warnings.push(line));
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/^Warnung: .*nicht auf den Server-Benutzer, das System und die Administratoren beschränken/);
+    expect(warnings[0]).toContain(root);
+    expect(statSync(dir.state).isDirectory()).toBe(true);
+  });
+
+  it.skipIf(process.platform !== "win32")("says nothing when an existing data directory closes as it should", () => {
+    const root = oldDataDir("aenderbar");
+    writeFileSync(join(root, "zettel.db"), "x");
+    const warnings: string[] = [];
+
+    prepareDataDir(root, undefined, (line) => warnings.push(line));
+
+    expect(warnings).toEqual([]);
+  });
+
+  it.skipIf(process.platform !== "win32")("names what an existing data directory holds that another account owns", () => {
+    const root = oldDataDir("fremde-dateien");
+    mkdirSync(join(root, "documents"));
+    writeFileSync(join(root, "documents", "Beleg Ärger.pdf"), "x");
+    const warnings: string[] = [];
+
+    // Only SYSTEM counts here, so what this account made is "foreign" (on an elevated runner the Administrators own it).
+    closeOldDataDir(root, (line) => warnings.push(line), ["S-1-5-18"]);
+
+    const named = warnings.join("\n");
+    expect(named).toMatch(/Warnung: Im Datenordner .* gehören 2 Dateien oder Ordner einem anderen Konto/);
+    expect(named).toContain("Beleg Ärger.pdf");
   });
 });
