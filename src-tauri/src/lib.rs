@@ -280,6 +280,25 @@ mod tests {
         );
     }
 
+    /// The restore folders, `DataSetOfRun` and `connection_mode::at_start` resolve their folders through
+    /// `dirs::*` and the identifier and ignore this override, which Tauri's path resolver honours.
+    #[test]
+    fn no_config_overrides_the_app_directories() {
+        for (name, source) in [
+            ("tauri.conf.json", include_str!("../tauri.conf.json")),
+            (
+                "tauri.bundle.conf.json",
+                include_str!("../tauri.bundle.conf.json"),
+            ),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(source).unwrap();
+            assert!(
+                config["app"].get("appDirectoriesOverride").is_none(),
+                "{name} sets app.appDirectoriesOverride"
+            );
+        }
+    }
+
     mod lifecycle_migration {
         use crate::testutil::TempDir;
         use rusqlite::Connection;
