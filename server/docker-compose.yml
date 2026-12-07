@@ -1,6 +1,9 @@
-# Zettel Server im Container: `docker compose up -d`, danach steht der Link zur Einrichtung im Protokoll
-# (`docker compose logs`). Er nennt die Adresse des Containers; im Browser stehen an ihrer Stelle Adresse
-# und Port des Hosts. Beschrieben ist alles in docs/server-betrieb.md, Abschnitt "Container".
+# Zettel Server im Container. Am Release heißt diese Datei zettel-server-<version>-docker-compose.yml:
+# Lege einen eigenen Ordner an (zum Beispiel ~/zettel) und speichere sie dort als compose.yml, dann gelten
+# in diesem Ordner die kurzen Befehle. `docker compose up -d` startet den Server, danach steht der Link zur
+# Einrichtung im Protokoll (`docker compose logs`). Er nennt die Adresse des Containers; im Browser stehen an
+# ihrer Stelle Adresse und Port des Hosts. Beschrieben ist alles in docs/server-betrieb.md, Abschnitt
+# "Container".
 #
 # Das Image ist in der Version dieses Releases; die Datei im Repository trägt statt ihrer den Platzhalter
 # VERSION, die Datei am Release ist die zum Benutzen.

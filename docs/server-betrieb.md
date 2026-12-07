@@ -251,10 +251,16 @@ docker run -d --name zettel --restart unless-stopped \
 
 Am Release liegt `zettel-server-<version>-docker-compose.yml` (auch als `server/docker-compose.yml` im Repository, dort mit dem Platzhalter `VERSION` statt der Version). Sie hat das Image in der Version des Releases, das Volume `zettel-daten` für `/data`, den Port `8420:8420` und `restart: unless-stopped`, aber weder einen Befehl noch eine Adresse: Die Adresse stellst du bei der [Einrichtung im Browser](#einrichtung-im-browser) ein.
 
+Die Datei am Release hat einen langen Namen. Lege einen eigenen Ordner an (zum Beispiel `~/zettel`) und speichere sie dort als `compose.yml`: Compose findet sie in diesem Ordner unter diesem Namen, und die kurzen Befehle unten gelten dort. Der Ordner ist auch der Ort für spätere Versionen (siehe [Aktualisieren](#aktualisieren)).
+
 ```
-docker compose -f zettel-server-<version>-docker-compose.yml up -d
-docker compose -f zettel-server-<version>-docker-compose.yml logs
+mkdir ~/zettel && cd ~/zettel
+curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v<version>/zettel-server-<version>-docker-compose.yml
+docker compose up -d
+docker compose logs
 ```
+
+Liegt die Datei unter ihrem langen Namen vor, nennst du sie mit `-f`: `docker compose -f zettel-server-<version>-docker-compose.yml up -d`.
 
 1. Im Protokoll steht `Einrichtung im Browser: https://<Adresse des Containers>:8420/setup#token=…`. Im Link die Adresse des Containers durch Adresse und Port des Hosts ersetzen (`https://192.168.1.10:8420/setup#token=…`) und im Browser öffnen. Den Fingerabdruck des Zertifikats, den die Warnung zeigt, mit dem aus dem Protokoll vergleichen.
 2. Auf der Seite Name und Adresse eintippen (sie schlägt die Adresse vor, unter der du sie geöffnet hast), bei Bedarf ein Backup einspielen, das Handy mit dem QR-Code koppeln, „Fertig“.
