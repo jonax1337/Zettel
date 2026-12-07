@@ -206,7 +206,8 @@ const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 /// Whether the file at `db` is a database of Zettel's: an SQLite file by its header whose bookkeeping
 /// records Zettel's first migration (version 1 with its checksum), read without writing to it. Every
 /// sqlx program keeps `_sqlx_migrations` and many set `user_version`, so neither alone says Zettel.
-/// It leaves nothing beside the file ([`open_unchanged`]), which may lie in a synced folder.
+/// It leaves nothing beside the file unless a `-wal` with content lies there already ([`open_unchanged`]);
+/// the file may lie in a synced folder.
 /// [`migrate`] writes every migration into any SQLite file it is given, so a file the desktop app is
 /// to migrate at every start is checked with this first.
 pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
@@ -240,12 +241,15 @@ pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
 }
 
 /// Opens `db` read-only without leaving files beside it. Read-only alone makes a `-wal` and `-shm` in
-/// journal mode `wal`; `immutable=1` makes none but reads the main file only. So where a `-wal` lies
-/// already (a program has the database open or did not close it), the database is read through it.
+/// journal mode `wal`; `immutable=1` makes none but reads the main file only, which is everything while
+/// no `-wal` or an empty one lies beside it. Where a `-wal` with content lies already (a program has the
+/// database open or did not close it), the database is read through it, and then a `-shm` can still
+/// appear beside the file when none lies there.
 fn open_unchanged(db: &Path) -> Result<rusqlite::Connection, String> {
     let mut wal = db.as_os_str().to_owned();
     wal.push("-wal");
-    let opened = if Path::new(&wal).exists() {
+    let has_wal_content = std::fs::metadata(&wal).is_ok_and(|wal| wal.len() > 0);
+    let opened = if has_wal_content {
         rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
     } else {
         rusqlite::Connection::open_with_flags(
@@ -363,6 +367,28 @@ mod tests {
         assert_eq!(is_zettel_database(&db), Ok(true));
 
         assert_eq!(beside(), ["zettel.db"]);
+    }
+
+    /// An empty `-wal` holds nothing to read through, so it is read like none and makes no `-shm`.
+    #[test]
+    fn an_empty_wal_is_read_like_none() {
+        let dir = TempDir::new("zettel-database-empty-wal");
+        let db = dir.path().join("zettel.db");
+        bookkept_database(&db, &first_migration_checksum());
+        let _: String = rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row("PRAGMA journal_mode = wal", [], |row| row.get(0))
+            .unwrap();
+        std::fs::write(dir.path().join("zettel.db-wal"), b"").unwrap();
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["zettel.db", "zettel.db-wal"]);
     }
 
     /// What a program that has the database open wrote is still in its `-wal`, not in the file.

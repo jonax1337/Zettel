@@ -280,6 +280,39 @@ mod tests {
         );
     }
 
+    /// The restore folders, `DataSetOfRun` and `connection_mode::at_start` resolve their folders through
+    /// `dirs::*` and the identifier and ignore this override, which Tauri's path resolver honours.
+    #[test]
+    fn no_config_overrides_the_app_directories() {
+        for (name, source) in [
+            ("tauri.conf.json", include_str!("../tauri.conf.json")),
+            (
+                "tauri.bundle.conf.json",
+                include_str!("../tauri.bundle.conf.json"),
+            ),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(source).unwrap();
+            assert!(
+                config["app"].get("appDirectoriesOverride").is_none(),
+                "{name} sets app.appDirectoriesOverride"
+            );
+        }
+    }
+
+    /// The CLI mirrors `APP_IDENTIFIER` to find the same folders as the app.
+    #[test]
+    fn the_identifier_is_the_same_in_the_config_core_and_cli() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let cli = include_str!("../../cli/zettel.py")
+            .lines()
+            .find_map(|line| line.strip_prefix("APP_IDENTIFIER = "))
+            .map(|value| value.trim_matches('"'));
+
+        assert_eq!(config["identifier"], zettel_core::paths::APP_IDENTIFIER);
+        assert_eq!(cli, Some(zettel_core::paths::APP_IDENTIFIER));
+    }
+
     mod lifecycle_migration {
         use crate::testutil::TempDir;
         use rusqlite::Connection;
