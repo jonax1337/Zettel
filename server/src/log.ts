@@ -19,7 +19,7 @@ export const logTo = (logFile: string | undefined): Log => (logFile === undefine
  * `uncaughtExceptionMonitor` also sees an unhandled promise rejection (origin `unhandledRejection`) and does not
  * stop Node's own handling; the log is written synchronously, so the line is in the file when the process ends.
  */
-export function logFatalErrors(log: Log, emitter: Pick<NodeJS.Process, "on"> = process): void {
+export function logFatalErrors(log: Log, emitter: { on(event: "uncaughtExceptionMonitor", listener: (error: Error, origin: NodeJS.UncaughtExceptionOrigin) => void): unknown } = process): void {
   emitter.on("uncaughtExceptionMonitor", (error, origin) => {
     log(`Nicht abgefangener Fehler (${origin}): ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
   });
