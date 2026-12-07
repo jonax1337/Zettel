@@ -13,7 +13,7 @@ use base64::Engine;
 
 use super::folder::CheckedFolder;
 #[cfg(test)]
-use super::folder::MAX_PATH_UNITS;
+use super::folder::MAX_DATA_PATH_UNITS;
 
 /// The folder of the Task Scheduler that holds the task of this app, and nothing else is looked for or
 /// changed outside of it.
@@ -35,6 +35,10 @@ const READ: &str = include_str!("read.ps1");
 pub const POWERSHELL_FLAGS: [&str; 3] = ["-NoProfile", "-NonInteractive", "-EncodedCommand"];
 
 pub const NOT_BUNDLED: &str = "Dieser Zettel-Installer enthält den Server nicht.";
+/// The longest path of the server the setup takes, in UTF-16 units (`MAX_PATH`): the task and the rule
+/// name the program by it, and Windows does not take a longer one there.
+const MAX_EXECUTABLE_PATH_UNITS: usize = 260;
+const EXECUTABLE_TOO_LONG: &str = "Der Pfad des Servers ist länger als 260 Zeichen. Die Aufgabenplanung und die Firewall nehmen keinen längeren Pfad.";
 const VERBATIM_PATH: &str = "Der Pfad des Servers beginnt mit \\\\?\\. So nimmt ihn die Aufgabenplanung nicht, und die Firewall-Regel würde an einen Pfad gebunden, den kein Programm so nennt.";
 
 /// What the elevated scripts report by their exit code: the step that failed (the `$Step` lines).
@@ -101,7 +105,13 @@ impl ServerExecutable {
         let named_right = path
             .file_name()
             .is_some_and(|name| name.eq_ignore_ascii_case(SERVER_EXECUTABLE_NAME));
-        if !path.is_absolute() || !named_right || !path.is_file() {
+        if !path.is_absolute() || !named_right {
+            return Err(NOT_BUNDLED.to_owned());
+        }
+        if path.as_os_str().to_string_lossy().encode_utf16().count() > MAX_EXECUTABLE_PATH_UNITS {
+            return Err(EXECUTABLE_TOO_LONG.to_owned());
+        }
+        if !path.is_file() {
             return Err(NOT_BUNDLED.to_owned());
         }
         if matches!(path.components().next(), Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim())
@@ -200,16 +210,17 @@ fn install_text(executable: &str, data: &str, port: NonZeroU16, user: &Sid) -> S
     assemble(&values, &[COMMON, TASK, INSTALL])
 }
 
-/// The longest command line the install can have: the longest path the folder check lets through, of
-/// the characters that take the most bytes in UTF-8 (a CJK character: three bytes, one UTF-16 unit),
-/// for the executable and the data folder, and the longest SID.
+/// The longest command line the install can have: the longest paths the setup lets through for the
+/// executable and the data folder, of the characters that take the most bytes in UTF-8 (a CJK
+/// character: three bytes, one UTF-16 unit), and the longest SID.
 #[cfg(test)]
 pub fn longest_install_command_line() -> String {
-    let longest_path = "\u{4e2d}".repeat(MAX_PATH_UNITS);
+    let longest_data = "\u{4e2d}".repeat(MAX_DATA_PATH_UNITS);
+    let longest_executable = "\u{4e2d}".repeat(MAX_EXECUTABLE_PATH_UNITS);
     let longest_sid = Sid::parse(&format!("S-1-{}", ["4294967295"; 15].join("-"))).unwrap();
     command_line(&install_text(
-        &longest_path,
-        &longest_path,
+        &longest_executable,
+        &longest_data,
         NonZeroU16::MAX,
         &longest_sid,
     ))
@@ -500,6 +511,37 @@ mod tests {
             Err(VERBATIM_PATH.to_owned())
         );
         assert!(ServerExecutable::new(&plain).is_ok());
+    }
+
+    #[test]
+    fn the_path_of_the_server_is_at_most_260_utf_16_units_long() {
+        let dir = TempDir::new("script-exe-long");
+        let units = |path: &Path| path.to_string_lossy().encode_utf16().count();
+        let path_with = |filler: &str, count: usize| {
+            dir.path()
+                .join(filler.repeat(count))
+                .join(SERVER_EXECUTABLE_NAME)
+        };
+
+        for filler in ["a", "\u{4e2d}", "\u{1F600}"] {
+            // The longest folder name that keeps the path within the limit.
+            let fits = (1..)
+                .take_while(|count| units(&path_with(filler, *count)) <= MAX_EXECUTABLE_PATH_UNITS)
+                .last()
+                .unwrap();
+
+            // Neither exists: the length is judged first, so that the answer does not depend on the disk.
+            assert_eq!(
+                ServerExecutable::new(&path_with(filler, fits)),
+                Err(NOT_BUNDLED.to_owned()),
+                "{filler}"
+            );
+            assert_eq!(
+                ServerExecutable::new(&path_with(filler, fits + 1)),
+                Err(EXECUTABLE_TOO_LONG.to_owned()),
+                "{filler}"
+            );
+        }
     }
 
     #[test]
