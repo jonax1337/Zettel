@@ -15,6 +15,8 @@ import { connect } from "node:tls";
 import { parseArgs } from "node:util";
 
 const HOST = "127.0.0.1";
+/** A server that does not answer ends the test instead of the job's timeout (a restore of a large backup is not part of it). */
+const REQUEST_TIMEOUT_MS = 120_000;
 const SETUP_TOKEN_HEADER = "x-zettel-setup";
 const SETUP_SESSION_HEADER = "x-zettel-setup-session";
 const LINK_LINE = /Einrichtung im Browser: https:\/\/\S+?\/setup#token=([\w-]+)/;
@@ -51,6 +53,7 @@ async function pinnedAgent(port, fingerprint) {
       socket.end();
       resolveCertificate(presented);
     });
+    socket.setTimeout(REQUEST_TIMEOUT_MS, () => socket.destroy(new Error(`Keine Verbindung zu Port ${port} nach ${REQUEST_TIMEOUT_MS / 1000} s.`)));
     socket.on("error", reject);
   });
   const presented = certificate.fingerprint256.replaceAll(":", "").toLowerCase();
@@ -78,6 +81,7 @@ function call(agent, port, method, path, { headers = {}, body } = {}) {
         resolveReply({ status: res.statusCode, json, text });
       });
     });
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error(`Keine Antwort auf ${method} ${path} nach ${REQUEST_TIMEOUT_MS / 1000} s.`)));
     req.on("error", reject);
     req.end(payload);
   });
