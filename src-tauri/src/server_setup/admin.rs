@@ -17,7 +17,7 @@ use zettel_client::tls::fingerprint;
 
 use super::admin_client::{LocalServer, LOOPBACK, QUICK, RESTORE};
 use super::supported;
-use crate::core_server::{pair_local_app, CoreServer, LocalPairing, PairingChanges};
+use crate::core_server::{check_pinned, pair_local_app, CoreServer, LocalPairing, PairingChanges};
 use crate::local_reads::allow_restore;
 use crate::paths::app_data_dir;
 use crate::picked_files::PickedFiles;
@@ -176,10 +176,12 @@ fn backup_file(path: &Path) -> Result<&str, String> {
 
 /// The link that pairs this app with the server on this PC: its address is `127.0.0.1` and the port of the
 /// devices, the fingerprint is the one of the certificate in the server's data folder. The pin checks no
-/// name, so a new address of the PC in the Wi-Fi leaves the pairing as it is. The certificate is read before the
-/// code is issued: a missing one must not use up a code.
+/// name, so a new address of the PC in the Wi-Fi leaves the pairing as it is. The certificate is read, and the
+/// server asked for it, before the code is issued: a missing or foreign one must not use up a code.
 pub(super) async fn self_pairing_link(local: &LocalServer) -> Result<String, String> {
     let fingerprint = certificate_fingerprint(&local.certificate_file())?;
+    // A certificate file that is not the one the server shows would fail the pairing, with its code issued.
+    check_pinned(&device_address(local.device_port())?, &fingerprint).await?;
     let admin = local.admin()?;
     let issued: IssuedCode = admin
         .post(CODES, json!({ "role": "desktop" }), &QUICK)
@@ -254,6 +256,41 @@ mod tests {
         assert_eq!(
             listener.accept().err().map(|e| e.kind()),
             Some(std::io::ErrorKind::WouldBlock)
+        );
+    }
+
+    #[test]
+    fn a_certificate_file_that_is_not_the_servers_is_found_before_a_code_is_issued() {
+        let (device_port, _) = crate::core_server::tests::silent_tls_server();
+        let app_data = TempDir::new("admin-foreign-cert");
+        setup_file::write(
+            app_data.path(),
+            &SetupFile::new("data".to_owned(), device_port, "Zettel Server"),
+        )
+        .unwrap();
+        let admin = std::net::TcpListener::bind((LOOPBACK, 0)).unwrap();
+        admin.set_nonblocking(true).unwrap();
+        let state = app_data.path().join("data").join("state");
+        std::fs::create_dir_all(state.join("tls")).unwrap();
+        let access = json!({ "port": admin.local_addr().unwrap().port(), "key": "k", "pid": 1 });
+        std::fs::write(state.join("admin.json"), access.to_string()).unwrap();
+        let foreign = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        std::fs::write(state.join("tls").join("cert.pem"), foreign.cert.pem()).unwrap();
+        let local = LocalServer::locate(app_data.path()).unwrap();
+
+        let result = tauri::async_runtime::block_on(self_pairing_link(&local));
+
+        assert!(
+            result
+                .as_deref()
+                .unwrap_err()
+                .contains("passt nicht zum Fingerabdruck"),
+            "{result:?}"
+        );
+        assert_eq!(
+            admin.accept().err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::WouldBlock),
+            "a code was asked for"
         );
     }
 

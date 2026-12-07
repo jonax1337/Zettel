@@ -497,4 +497,72 @@ mod tests {
             Some("Der Zettel Server hat mit Fehler 302 geantwortet.")
         );
     }
+
+    /// The environment variables with which a child process meets a proxy that would be wrong to use.
+    const PROXY_VARIABLES: [&str; 6] = [
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+    ];
+
+    /// Runs in a child process of `the_client_uses_no_proxy_whatever_the_environment_says`, which sets the
+    /// proxy variables for it: a test that set them itself would reach every other test of this process.
+    #[test]
+    #[ignore = "runs in a child process of the_client_uses_no_proxy_whatever_the_environment_says"]
+    fn answer_with_proxy_variables_set() {
+        assert!(
+            PROXY_VARIABLES
+                .iter()
+                .all(|name| std::env::var(name).is_ok()),
+            "the proxy variables are not set: run the test that starts this one"
+        );
+        let (port, received) = serve_once(json_reply("200 OK", r#"{"ok":true}"#));
+
+        let answer = block_on(client_for(port).get::<Value>("/api/setup", &QUICK));
+
+        assert_eq!(answer.unwrap(), json!({ "ok": true }));
+        assert!(received
+            .join()
+            .unwrap()
+            .starts_with("GET /api/setup HTTP/1.1"));
+    }
+
+    #[test]
+    fn the_client_uses_no_proxy_whatever_the_environment_says() {
+        let proxy = TcpListener::bind((LOOPBACK, 0)).unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let address = format!("http://{LOOPBACK}:{}", proxy.local_addr().unwrap().port());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args([
+            "server_setup::admin_client::tests::answer_with_proxy_variables_set",
+            "--exact",
+            "--ignored",
+            "--test-threads=1",
+        ]);
+        child.env_remove("NO_PROXY").env_remove("no_proxy");
+        for name in PROXY_VARIABLES {
+            child.env(name, &address);
+        }
+
+        let output = child.output().unwrap();
+
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "the child test did not run"
+        );
+        assert_eq!(
+            proxy.accept().err().map(|e| e.kind()),
+            Some(std::io::ErrorKind::WouldBlock),
+            "the request went to the proxy"
+        );
+    }
 }

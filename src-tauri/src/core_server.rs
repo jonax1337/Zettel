@@ -889,6 +889,21 @@ async fn pair(
 
 /// A client that trusts only the pinned certificate (without a fingerprint, the web PKI), never
 /// follows a redirect and never speaks plain HTTP; the whole of a request is limited to `timeout`.
+/// Whether the server at `address` shows the certificate that `fingerprint` names, asked with a request that
+/// needs no token: any answer will do, only the connection has to hold. Used before a code is issued for a
+/// link with that fingerprint, which a certificate that is not the server's would waste.
+pub(crate) async fn check_pinned(address: &Url, fingerprint: &str) -> Result<(), String> {
+    let url = address
+        .join("api/v1/meta")
+        .map_err(|_| UNEXPECTED.to_owned())?;
+    http_client(Some(fingerprint), LIMITS.short_timeout)?
+        .get(url)
+        .send()
+        .await
+        .map(|_| ())
+        .map_err(|e| request_error(e, &INFO))
+}
+
 fn http_client(fingerprint: Option<&str>, timeout: Duration) -> Result<reqwest::Client, String> {
     built(client_builder(fingerprint)?.timeout(timeout))
 }
@@ -1289,6 +1304,12 @@ pub(crate) mod tests {
         body: Value,
         /// The body as it came, for a request that is no JSON.
         pub(crate) raw: Vec<u8>,
+    }
+
+    /// The port of a one-request HTTPS server that answers nothing, and what it got.
+    pub(crate) fn silent_tls_server() -> (u16, mpsc::Receiver<Received>) {
+        let (pairing, received) = serve(None);
+        (pairing.server.port().unwrap(), received)
     }
 
     /// A one-request HTTPS server with a fresh self-signed certificate. It answers with `reply`
