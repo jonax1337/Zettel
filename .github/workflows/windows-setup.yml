@@ -2,10 +2,14 @@ name: Windows setup
 
 # The Windows steps of setting up a server from the desktop app (plan 6.5): the firewall rule and the task
 # of the Task Scheduler, made by the one elevated command that src-tauri/src/server_setup builds, then
-# the server answering, then the removal. ci.yml runs only under Linux and server.yml does not see
-# src-tauri/src, so nothing else runs these steps. The data folder is made below the root of C:, where a new
-# folder inherits "Modify" for the authenticated users, and must come out closed to everyone but the user, the system
-# and the administrators. Not covered: the UAC prompt (the runner is elevated and
+# the server answering, then the removal. And the server in the installer of the app (plan 6.6): the server
+# of the installer's layout (a program without a console window, the installer's sidecar, validator and JRE
+# beside it) through the smoke test; the hooks of src-tauri/installer-hooks.nsh, compiled and run by NSIS, over a
+# server that is set up and running (the update stops it, replaces it and starts the task again) and for the
+# uninstaller. The data folder is made below the root of C:, where a new folder inherits "Modify" for the
+# authenticated users, and must come out closed to everyone but the user, the system and the administrators.
+# ci.yml runs only under Linux and server.yml does not see src-tauri/src, so nothing else runs these
+# steps. Not covered: the real installer (build.yml builds it for tags), the UAC prompt (the runner is elevated and
 # never asks), the task for a user whose prompt another administrator confirms, a reboot, a phone in the WLAN.
 on:
   pull_request:
@@ -13,10 +17,14 @@ on:
     paths:
       - 'src-tauri/src/server_setup/**'
       - 'src-tauri/src/local_reads.rs'
+      - 'src-tauri/src/lib.rs'
       - 'src-tauri/src/core_server.rs'
       - 'src-tauri/core/src/paths.rs'
+      - 'src-tauri/host/**'
       - 'server/**'
       - 'src-tauri/installer-hooks.nsh'
+      - 'src-tauri/tauri.bundle-windows.conf.json'
+      - 'tools/test-installer-hooks.nsi'
       - '.github/workflows/windows-setup.yml'
   workflow_dispatch:
 
@@ -34,6 +42,36 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+
+      # What WeasyPrint loads at run time; the installer ships it inside the sidecar folder (build.yml, server.yml).
+      - name: Install GTK3 runtime
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $url = "https://github.com/tschoonj/GTK-for-Windows-Runtime-Environment-Installer/releases/download/2022-01-04/gtk3-runtime-3.24.31-2022-01-04-ts-win64.exe"
+          $exe = "$env:RUNNER_TEMP\gtk-runtime.exe"
+          $ok = $false
+          for ($i = 1; $i -le 4; $i++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
+              if ((Test-Path $exe) -and (Get-Item $exe).Length -gt 1MB) { $ok = $true; break }
+            } catch { Write-Host "GTK download attempt $i failed: $_" }
+            Start-Sleep -Seconds 10
+          }
+          if (-not $ok) { throw "GTK runtime download failed after 4 attempts" }
+          $p = Start-Process -FilePath $exe -ArgumentList "/S" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "GTK installer timed out" }
+          echo "C:\Program Files\GTK3-Runtime Win64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # jlink for the JRE of the validator; the same distribution as build.yml.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - uses: pnpm/action-setup@v6
         with:
@@ -57,19 +95,127 @@ jobs:
         working-directory: src-tauri
         run: cargo build -p zettel-host --release --locked
 
-      # The server executable the way server.yml builds it (server/scripts/package.mjs). Sidecar, validator
-      # and JRE are stubs here: the checks need neither, and package.mjs only looks for the files. The folder
-      # has a space in its name, as "C:\Program Files\Zettel\server" has: the task's Execute, the rule's Program, the
-      # stop command and the checks below must all cope with it.
-      - name: Build zettel-server
+      # The resources the installer has in its folder (build.yml): the same builds as server.yml makes for the archive.
+      - name: Build sidecar (PyInstaller)
+        working-directory: sidecar
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.22.3
+          python build.py
+
+      - name: Download KoSIT validator
+        shell: bash
+        run: tools/download-validator.sh
+
+      - name: Build jlink-minimized JRE
+        shell: bash
+        run: tools/build-jre.sh
+
+      # The installer's layout: the folder of the app has the resources, `server/` the two executables that
+      # package.mjs --installer makes (the same call as build.yml). The folder has a space in its name, as
+      # "C:\Program Files\Zettel" has: the task's Execute and arguments, the rule's Program, the stop command and
+      # the checks below must all cope with it.
+      - name: Lay out the app folder as the installer does
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/stub/sidecar" "$RUNNER_TEMP/stub/validator" "$RUNNER_TEMP/stub/jre/bin"
-          touch "$RUNNER_TEMP/stub/sidecar/zettel-sidecar.exe" "$RUNNER_TEMP/stub/validator/validator.jar" "$RUNNER_TEMP/stub/validator/scenarios.xml" "$RUNNER_TEMP/stub/jre/bin/java.exe"
-          node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host.exe --sidecar "$RUNNER_TEMP/stub/sidecar" --validator "$RUNNER_TEMP/stub/validator" --jre "$RUNNER_TEMP/stub/jre" --out "$RUNNER_TEMP/Zettel Test/server" | tee "$RUNNER_TEMP/package.log"
-          executable="$(tail -n 1 "$RUNNER_TEMP/package.log" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).executable')"
-          echo "SERVER_EXE=$(cygpath -w "$executable")" >> "$GITHUB_ENV"
+          app="$RUNNER_TEMP/Zettel Test/app"
+          mkdir -p "$app"
+          cp -R sidecar/dist/zettel-sidecar "$app/sidecar"
+          cp -R tools/kosit-validator "$app/kosit-validator"
+          cp -R tools/jre "$app/jre"
+          node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host.exe --installer "$app/server" | tee "$RUNNER_TEMP/package.log"
+          echo "APP_DIR=$(cygpath -w "$app")" >> "$GITHUB_ENV"
+          echo "SERVER_EXE=$(cygpath -w "$app/server/zettel-server.exe")" >> "$GITHUB_ENV"
+          # The size the installer gains: both files raw and compressed (spike S6 measured the installer itself).
+          ls -l "$app/server"
+          "/c/Program Files/7-Zip/7z.exe" a -t7z -mx=9 "$RUNNER_TEMP/server-size.7z" "$app/server/zettel-server.exe" "$app/server/zettel-host.exe" > /dev/null
+          ls -l "$RUNNER_TEMP/server-size.7z"
+
+      # No console window opens for it: the subsystem of the file is the one of a Windows program (2), Node's own is a console program (3).
+      - name: The server is a program without a console window
+        shell: bash
+        run: |
+          set -euo pipefail
+          check='import { readSubsystem } from "./server/scripts/pe-subsystem.ts"; console.log(process.argv[1], readSubsystem(process.argv[1]));'
+          node --input-type=module -e "$check" "$SERVER_EXE" | tee "$RUNNER_TEMP/subsystem.log"
+          grep -q ' 2$' "$RUNNER_TEMP/subsystem.log"
+          # Control: the check does not call everything a Windows program.
+          node --input-type=module -e "$check" "$(node -p process.execPath)" | grep -q ' 3$'
+
+      # With the resources of the app folder (invoice with the sidecar, XRechnung with the validator and JRE, Jahresarchiv),
+      # the executable the installer ships and its zettel-host beside it.
+      - name: Smoke test of the server of the installer
+        shell: bash
+        run: node server/scripts/smoke.mjs "$SERVER_EXE" --resources "$APP_DIR"
+
+      # What the installer of a newer app brings: another version of the server and the same resources (the update
+      # below copies this folder over the app folder, as the installer does with its files).
+      - name: Build the next version of the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "OLD_VERSION=$(node -p 'require("./server/package.json").version')" >> "$GITHUB_ENV"
+          node -e 'const fs = require("fs"); const p = JSON.parse(fs.readFileSync("server/package.json", "utf8")); p.version = "9.9.9-hook-test"; fs.writeFileSync("server/package.json", JSON.stringify(p, null, 2) + "\n");'
+          next="$RUNNER_TEMP/next-app"
+          mkdir -p "$next"
+          node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host.exe --installer "$next/server"
+          git checkout -- server/package.json
+          cp -R sidecar/dist/zettel-sidecar "$next/sidecar"
+          cp -R tools/kosit-validator "$next/kosit-validator"
+          cp -R tools/jre "$next/jre"
+          echo "NEXT_APP_DIR=$(cygpath -w "$next")" >> "$GITHUB_ENV"
+          echo "NEXT_VERSION=9.9.9-hook-test" >> "$GITHUB_ENV"
+
+      # The app itself, for the switch of the uninstaller (zettel.exe --remove-server): the debug build, which shares
+      # its dependencies with the unit tests below.
+      - name: Build the app
+        working-directory: src-tauri
+        run: cargo build --locked
+
+      - name: Put the app in the app folder
+        shell: pwsh
+        run: Copy-Item src-tauri\target\debug\zettel.exe "$env:APP_DIR\zettel.exe"
+
+      # NSIS compiles tools/test-installer-hooks.nsi, which includes the real hooks of the installer: the update (pre-install
+      # hook, the files of the next version, post-install hook) and a real uninstaller (WriteUninstaller) with the pre-uninstall
+      # hook. The third file is the control for the guard of the uninstall hook: the same hooks without the line that keeps the
+      # server when the uninstaller runs in place.
+      - name: Compile the installer hooks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          }
+          & $makensis /VERSION
+          $out = "$env:RUNNER_TEMP\hooks"
+          New-Item -ItemType Directory $out -Force | Out-Null
+          $hooks = (Resolve-Path src-tauri\installer-hooks.nsh).Path
+          $script = (Resolve-Path tools\test-installer-hooks.nsi).Path
+          function Compile([string]$name, [string[]]$defines) {
+            & $makensis /V2 @defines "/DHOOKS=$hooks" "/DOUT=$out\$name.exe" $script
+            if ($LASTEXITCODE -ne 0) { throw "makensis failed for $name" }
+          }
+          Compile 'update' @('/DSTEP=update', "/DNEW_APP_DIR=$env:NEXT_APP_DIR")
+          Compile 'uninstall' @('/DSTEP=uninstall')
+          $guard = '${AndIf} $EXEDIR != $INSTDIR'
+          $source = Get-Content -Raw -LiteralPath $hooks
+          if (-not $source.Contains($guard)) { throw 'the guard of the uninstall hook is not in installer-hooks.nsh: the control below would prove nothing' }
+          $unguarded = "$out\installer-hooks-unguarded.nsh"
+          [IO.File]::WriteAllText($unguarded, $source.Replace($guard, ''))
+          $hooks = $unguarded
+          Compile 'uninstall-unguarded' @('/DSTEP=uninstall')
+          # The control for the check of the running app, which both pre-hooks start with: hooks without it (the template calls
+          # it after the hook, which is the order that left half a state behind).
+          $late = ($source -split "`n" | Where-Object { $_ -notmatch '^\s*!insertmacro CheckIfAppIsRunning' }) -join "`n"
+          if ($late -eq $source) { throw 'installer-hooks.nsh has no CheckIfAppIsRunning: the control below would prove nothing' }
+          $withoutCheck = "$out\installer-hooks-late-check.nsh"
+          [IO.File]::WriteAllText($withoutCheck, $late)
+          $hooks = $withoutCheck
+          Compile 'update-late-check' @('/DSTEP=update', "/DNEW_APP_DIR=$env:NEXT_APP_DIR")
 
       - name: Choose a free port and the folders
         shell: pwsh
@@ -81,7 +227,8 @@ jobs:
           "SETUP_PORT=$port" >> $env:GITHUB_ENV
           "SETUP_DATA=C:\Zettel Server CI" >> $env:GITHUB_ENV
           "SETUP_CONTROL=C:\Zettel Control CI" >> $env:GITHUB_ENV
-          "SETUP_APP_DATA=$env:RUNNER_TEMP\app-data" >> $env:GITHUB_ENV
+          # Where the installer's hooks look for server-setup.json: the real app data folder of the runner's user.
+          "SETUP_APP_DATA=$env:APPDATA\digital.laux.zettel" >> $env:GITHUB_ENV
           # The control for the check of the data folder: a folder made the plain way below the root of C:.
           New-Item -ItemType Directory -Path 'C:\Zettel Control CI' | Out-Null
           icacls C:\
@@ -295,7 +442,7 @@ jobs:
           Check ($task.Settings.ExecutionTimeLimit -eq 'PT0S') 'task has no time limit'
           Check ([string]$task.Settings.MultipleInstances -eq 'IgnoreNew') 'task starts no second instance'
           Check ($task.Actions[0].Execute -ieq $exe) 'task starts the server executable'
-          Check ($task.Actions[0].Arguments -ceq "serve --data `"$env:SETUP_DATA`" --port $port") "task arguments ($($task.Actions[0].Arguments))"
+          Check ($task.Actions[0].Arguments -ceq "serve --data `"$env:SETUP_DATA`" --port $port --resources `"$env:APP_DIR`" --log-file `"$env:SETUP_DATA\state\server.log`"") "task arguments ($($task.Actions[0].Arguments))"
           Check ((Test-Path -LiteralPath $env:SETUP_DATA -PathType Container)) 'data folder exists'
           $file = Get-Content -Raw -LiteralPath "$env:SETUP_APP_DATA\server-setup.json" | ConvertFrom-Json
           Check ($file.version -eq 1 -and $file.dataDir -ieq $env:SETUP_DATA -and $file.port -eq $port) 'server-setup.json has version, dataDir and port'
@@ -375,6 +522,29 @@ jobs:
           Check ($wrong.Count -eq 0) 'nothing the server made has an entry for anyone else (the server narrows its own subfolders to the user and SYSTEM)'
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
+      # The task has no console and the program has no console window: what the server says is in its log file, as
+      # UTF-8 with the time on each line. And the server hands the folder of the app to zettel-host (--resources).
+      - name: The server of the task writes a readable log and passes the resources on
+        shell: pwsh
+        run: |
+          $log = "$env:SETUP_DATA\state\server.log"
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          Check (Test-Path -LiteralPath $log) 'the log file is there'
+          $text = [IO.File]::ReadAllText($log, [Text.UTF8Encoding]::new($false, $true))
+          Write-Host $text
+          $lines = $text -split "`n" | Where-Object { $_ }
+          $unstamped = @($lines | Where-Object { $_ -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z ' })
+          $unstamped | ForEach-Object { Write-Host "not stamped: [$_]" }
+          Check ($unstamped.Count -eq 0) 'every line starts with the time'
+          Check (@($lines -match "Zettel Server $([regex]::Escape($env:OLD_VERSION))$").Count -gt 0) 'the log names the version of the server'
+          Check (@($lines -match 'Bereit auf https://').Count -gt 0) 'the log says that the server is ready'
+          Check (@($lines -match "Adresse f$([char]0xFC)r Ger$([char]0xE4)te").Count -gt 0) 'what the server says in German survives (UTF-8)'
+          $hostProcess = Get-CimInstance Win32_Process -Filter "Name='zettel-host.exe'"
+          Write-Host $hostProcess.CommandLine
+          Check ($hostProcess.CommandLine -like "*--resources `"$env:APP_DIR`"*") 'zettel-host got --resources, the folder of the app'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
       # The admin client of the app (plan 6.7) against this server, through server-setup.json and state/admin.json as
       # the app reads them: it pairs itself over 127.0.0.1 and meta names the role desktop, a wrong key gets 401, any
       # other address than 127.0.0.1 is refused with the right key. The log is checked for the count: a filter that
@@ -397,8 +567,11 @@ jobs:
         run: |
           $port = [int]$env:SETUP_PORT
           $before = (Get-Process -Name 'zettel-server').Id
-          & $env:SERVER_EXE stop --setup-file "$env:SETUP_APP_DATA\server-setup.json"
+          # The program has no console window: PowerShell waits for it only when its output is piped.
+          $said = & $env:SERVER_EXE stop --setup-file "$env:SETUP_APP_DATA\server-setup.json" 2>&1 | Out-String
+          Write-Host $said
           if ($LASTEXITCODE -ne 0) { throw "zettel-server stop: exit code $LASTEXITCODE" }
+          if ($said -notmatch 'Der Server ist beendet') { throw 'zettel-server stop did not print its message through the pipe' }
           Write-Host "stopped pid $before; waiting for the trigger that repeats every minute"
           $deadline = (Get-Date).AddSeconds(180)
           $restarted = $false
@@ -411,6 +584,129 @@ jobs:
           }
           if (-not $restarted) { throw 'the server was not started again within 180 s' }
           Write-Host 'the task started the server again and it answers'
+
+      # The command the installer's post-install hook runs: it starts the task that server-setup.json names.
+      - name: zettel-server start starts the task
+        shell: pwsh
+        run: |
+          $port = [int]$env:SETUP_PORT
+          $setup = "$env:SETUP_APP_DATA\server-setup.json"
+          $said = & $env:SERVER_EXE stop --setup-file $setup 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "zettel-server stop: exit code $LASTEXITCODE $said" }
+          $said = & $env:SERVER_EXE start --setup-file $setup 2>&1 | Out-String
+          Write-Host $said
+          if ($LASTEXITCODE -ne 0) { throw "zettel-server start: exit code $LASTEXITCODE" }
+          if ($said -notmatch 'ist gestartet') { throw 'zettel-server start did not say that the task is started' }
+          $up = $false
+          foreach ($i in 1..90) {
+            try { $up = (Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta").StatusCode -eq 200 } catch { }
+            if ($up) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $up) { throw 'the server does not answer after start' }
+          Write-Host 'the server answers after zettel-server start'
+          # A setup file that names a task that does not exist: a message and an exit code, not a silent success.
+          $broken = "$env:RUNNER_TEMP\broken-setup.json"
+          '{"version":1,"dataDir":"x","port":1,"task":"\\Zettel\\Server S-1-5-21-0-0-0-0"}' | Set-Content -LiteralPath $broken
+          $said = & $env:SERVER_EXE start --setup-file $broken 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0) { throw 'start of a task that does not exist reported success' }
+          Write-Host "start of a task that does not exist: exit code $LASTEXITCODE, $said"
+          # The step ends with the exit code of its last program, which was meant to fail.
+          $global:LASTEXITCODE = 0
+
+      # The update (plan 6.6): the installer of a newer app over a server that is set up and running. The pre-install hook
+      # stops it through server-setup.json, kills what is left and empties the folders of the resources; the files of
+      # the next version come in; the post-install hook starts the task. NSIS runs the real hooks.
+      - name: The update replaces a running server, which runs again in the new version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $port = [int]$env:SETUP_PORT
+          $log = "$env:SETUP_DATA\state\server.log"
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $before = @(Get-Process -Name 'zettel-server')
+          Check ($before.Count -eq 1) "one server runs before the update (pid $($before.Id))"
+          # A zettel-server.exe of another folder (the archive, started by hand): the hooks end only what runs from server\ of the app.
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\decoy-server" -Force | Out-Null
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$env:RUNNER_TEMP\decoy-server\zettel-server.exe"
+          $decoy = Start-Process -FilePath "$env:RUNNER_TEMP\decoy-server\zettel-server.exe" -ArgumentList '-n', '3000', '127.0.0.1' -WindowStyle Hidden -PassThru
+          $before = @($before | Where-Object { $_.Id -ne $decoy.Id })
+          $endedBefore = @([IO.File]::ReadAllLines($log) | Where-Object { $_ -like '*Wird beendet.*' }).Count
+          $oldHash = (Get-FileHash -LiteralPath $env:SERVER_EXE).Hash
+          $installer = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\update.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          $done = Get-Date
+          Check ($installer.ExitCode -eq 0) "the installer with the hooks ends well (exit code $($installer.ExitCode))"
+          Check (-not $decoy.HasExited) 'a zettel-server.exe of another folder is still running'
+          $decoy | Stop-Process -Force -ErrorAction SilentlyContinue
+          Check ((Get-FileHash -LiteralPath $env:SERVER_EXE).Hash -ne $oldHash) 'zettel-server.exe was replaced'
+          Check ((Get-FileHash -LiteralPath $env:SERVER_EXE).Hash -eq (Get-FileHash -LiteralPath "$env:NEXT_APP_DIR\server\zettel-server.exe").Hash) 'it is the file of the next version'
+          foreach ($file in 'sidecar\zettel-sidecar.exe', 'jre\bin\java.exe', 'kosit-validator\validator.jar', 'server\zettel-host.exe', 'zettel.exe') {
+            Check (Test-Path -LiteralPath "$env:APP_DIR\$file") "$file is in the app folder after the update"
+          }
+          $up = $false
+          $deadline = (Get-Date).AddSeconds(180)
+          while ((Get-Date) -lt $deadline -and -not $up) {
+            Start-Sleep -Seconds 1
+            $now = @(Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)
+            if ($now.Count -gt 0 -and -not ($now.Id | Where-Object { $before.Id -contains $_ })) {
+              try { $up = (Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta").StatusCode -eq 200 } catch { }
+            }
+          }
+          Check $up "the server answers again, $([int]((Get-Date) - $done).TotalSeconds) s after the installer ended"
+          Check (@(Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue).Count -eq 1) 'exactly one server runs'
+          $path = (Get-Process -Name 'zettel-server').Path
+          Check ($path -ieq $env:SERVER_EXE) "it is the file at the old place ($path)"
+          $lines = [IO.File]::ReadAllLines($log, [Text.UTF8Encoding]::new($false, $true))
+          $starts = @($lines | Where-Object { $_ -match ' Zettel Server \S+$' } | ForEach-Object { ($_ -split ' Zettel Server ')[1] })
+          Write-Host "versions started, in the order of the log: $($starts -join ', ')"
+          Check ($starts[0] -eq $env:OLD_VERSION -and $starts[-1] -eq $env:NEXT_VERSION) 'the log shows the old version, and the new one last'
+          Check (@($lines | Where-Object { $_ -like '*Wird beendet.*' }).Count -gt $endedBefore) 'the old server was asked to end and closed itself (Wird beendet.), before anything killed it'
+          Check ($null -ne (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) 'the task survived the update'
+          Check ($null -ne (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) 'the firewall rule survived the update'
+          Check (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json") 'server-setup.json survived the update'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      # Both pre-hooks start with the check whether the app runs (the template's CheckIfAppIsRunning, a stub here that aborts
+      # while a file in %TEMP% exists, as the template's does when the user cancels). A cancel there must leave the server, its
+      # files and its task as they were; the control is the same update with hooks that do not have the check.
+      - name: A cancel of the check for the running app leaves the server alone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $marker = "$env:TEMP\zettel-hook-test-app-running"
+          $port = [int]$env:SETUP_PORT
+          $server = Get-Process -Name 'zettel-server'
+          Check (@($server).Count -eq 1) 'one server runs'
+          $hash = (Get-FileHash -LiteralPath $env:SERVER_EXE).Hash
+          New-Item -ItemType File -Path $marker -Force | Out-Null
+          try {
+            $run = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\update.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+            Check ($run.ExitCode -ne 0) "the installer ends because the check was cancelled (exit code $($run.ExitCode))"
+            Check ($null -ne (Get-Process -Id $server.Id -ErrorAction SilentlyContinue)) 'the server was not stopped'
+            Check ((Get-FileHash -LiteralPath $env:SERVER_EXE).Hash -eq $hash) 'the server file is as it was'
+            foreach ($folder in 'sidecar', 'jre', 'kosit-validator') { Check (Test-Path -LiteralPath "$env:APP_DIR\$folder") "$folder was not wiped" }
+            if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+            # Control: hooks without the check at the front go on, stop the server and wipe the folders.
+            $run = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\update-late-check.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+            if ($run.ExitCode -ne 0) { throw "the installer of the control ended with $($run.ExitCode)" }
+            if ($null -ne (Get-Process -Id $server.Id -ErrorAction SilentlyContinue)) { throw 'the control did not stop the server: the check above proves nothing' }
+            Write-Host 'ok: without the check at the front the server is stopped although the check was cancelled'
+          } finally {
+            Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+          }
+          # The post-install hook of the control started the task: wait until the server answers again.
+          $up = $false
+          foreach ($i in 1..120) {
+            try { $up = (Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta").StatusCode -eq 200 } catch { }
+            if ($up) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $up) { throw 'the server does not answer after the control' }
 
       - name: Remove
         working-directory: src-tauri
@@ -435,6 +731,114 @@ jobs:
           $port = [int]$env:SETUP_PORT
           $answers = $true
           try { $null = Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$port/api/v1/meta" } catch { $answers = $false }
+          Check (-not $answers) 'nothing answers on the port'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      # The uninstaller (plan 6.6). tools/test-installer-hooks.nsi builds a real one, which runs the pre-uninstall hook. The
+      # template runs the old uninstaller in place (`_?=<folder>`, with `/UPDATE` from the updater only) when the user
+      # installs over an installed version; that must keep the server, its task and its rule, which the install puts back
+      # in use. Only an uninstall that copies itself to %TEMP% takes them away (through `zettel.exe --remove-server`,
+      # one prompt of the User Account Control here answered by the elevated runner) and leaves the data folder.
+      - name: Set up again for the uninstaller
+        working-directory: src-tauri
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::install --nocapture
+
+      - name: An uninstaller that runs in place keeps the server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          foreach ($i in 1..60) { if (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 1 }
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          Check ($written.ExitCode -eq 0 -and (Test-Path -LiteralPath "$env:APP_DIR\uninstall.exe")) 'the installer wrote a real uninstaller'
+          foreach ($form in @('/UPDATE', '')) {
+            $arguments = @('/S') + @($form | Where-Object { $_ }) + "_?=$env:APP_DIR"
+            $run = Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList $arguments -Wait -PassThru
+            $name = "uninstall.exe $($arguments -join ' ')"
+            Check ($run.ExitCode -eq 0) "$name ends well"
+            Check ($null -ne (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) "${name}: the task is still there"
+            Check ($null -ne (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) "${name}: the firewall rule is still there"
+            Check (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json") "${name}: server-setup.json is still there"
+            Check ($null -ne (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)) "${name}: the server still runs"
+          }
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
+
+      # Control: the same hooks without the guard take the server away from an uninstaller that runs in place, so the step
+      # above would catch a hook that lost it.
+      - name: Without the guard, the uninstaller in place removes the server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall-unguarded.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          if ($written.ExitCode -ne 0) { throw 'the installer of the control failed' }
+          $run = Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList '/S', "_?=$env:APP_DIR" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "the uninstaller of the control ended with $($run.ExitCode)" }
+          if (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue) { throw 'the control did not remove the task: the in-place step above proves nothing' }
+          Write-Host 'ok: without the guard the task is gone'
+
+      - name: Set up once more for the real uninstall
+        working-directory: src-tauri
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::install --nocapture
+
+      - name: A cancel of the check for the running app keeps the server in a real uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $marker = "$env:TEMP\zettel-hook-test-app-running"
+          foreach ($i in 1..60) { if (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 1 }
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          if ($written.ExitCode -ne 0) { throw 'the installer failed' }
+          New-Item -ItemType File -Path $marker -Force | Out-Null
+          try {
+            Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList '/S' -Wait | Out-Null
+            foreach ($i in 1..180) { Start-Sleep -Seconds 1; if (-not (Get-Process -Name 'Un_*' -ErrorAction SilentlyContinue)) { break } }
+          } finally {
+            Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+          }
+          if (-not (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) { throw 'the cancelled uninstall removed the task' }
+          if (-not (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) { throw 'the cancelled uninstall removed the rule' }
+          if (-not (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)) { throw 'the cancelled uninstall ended the server' }
+          Write-Host 'ok: a cancel of the check leaves the server, its task and its rule'
+
+      - name: A real uninstall removes the task and the rule and keeps the data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          foreach ($i in 1..60) { if (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 1 }
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          if ($written.ExitCode -ne 0) { throw 'the installer failed' }
+          # Without `_?=` the uninstaller copies itself to %TEMP% (as Un_A.exe), starts the copy and ends at once.
+          $installer = Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          Check ($installer.ExitCode -eq 0) 'the uninstaller ends well'
+          foreach ($i in 1..180) {
+            Start-Sleep -Seconds 1
+            if (-not (Get-Process -Name 'Un_*' -ErrorAction SilentlyContinue)) { break }
+          }
+          Check (-not (Get-Process -Name 'Un_*' -ErrorAction SilentlyContinue)) 'the copy of the uninstaller in %TEMP% has ended'
+          Check (-not (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) 'task is gone'
+          Check (-not (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) 'firewall rule is gone'
+          Check (-not (Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue)) 'no server process is left'
+          Check (-not (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json")) 'server-setup.json is gone'
+          Check (Test-Path -LiteralPath "$env:SETUP_DATA\zettel.db") 'the data of the server stays'
+          $answers = $true
+          try { $null = Invoke-WebRequest -SkipCertificateCheck -UseBasicParsing -TimeoutSec 5 -Uri "https://127.0.0.1:$([int]$env:SETUP_PORT)/api/v1/meta" } catch { $answers = $false }
           Check (-not $answers) 'nothing answers on the port'
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
@@ -467,5 +871,4 @@ jobs:
           }
           Get-NetFirewallRule -Name "ZettelServer-$me", 'ZettelServer', 'ZettelServer-Decoy' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Sleep -Seconds 2
           Remove-Item -LiteralPath 'C:\Zettel Server CI', 'C:\Zettel Control CI' -Recurse -Force -ErrorAction SilentlyContinue

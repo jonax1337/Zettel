@@ -740,7 +740,7 @@ mod tests {
                 "state": "Running",
                 "triggers": ["MSFT_TaskBootTrigger", "MSFT_TaskTimeTrigger"],
                 "actions": [exe],
-                "arguments": [format!("serve --data \"{}\" --port {port}", data.display())],
+                "arguments": [format!("serve --data \"{}\" --port {port} --resources \"C:\\Zettel\" --log-file \"{}\"", data.display(), data.join("state").join("server.log").display())],
                 "userId": USER,
             },
             "rule": {"enabled": "True", "profile": "Private", "program": exe, "localPort": port.to_string()},

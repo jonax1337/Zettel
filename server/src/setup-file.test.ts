@@ -27,6 +27,16 @@ describe("readServerSetupFile", () => {
     expect(readServerSetupFile(file)).toEqual({ version: 1, dataDir: join(dir, "daten"), port: 8420 });
   });
 
+  it("reads the task that runs the server, when the file names one", () => {
+    write({ version: 1, dataDir: "daten", port: 8420, task: "\\Zettel\\Server S-1-5-21-1-2-3-1001" });
+
+    expect(readServerSetupFile(file)).toMatchObject({ task: "\\Zettel\\Server S-1-5-21-1-2-3-1001" });
+    write({ version: 1, dataDir: "daten", port: 8420, task: "" });
+    expect(() => readServerSetupFile(file)).toThrow("task muss der Name einer Aufgabe sein");
+    write({ version: 1, dataDir: "daten", port: 8420, task: 7 });
+    expect(() => readServerSetupFile(file)).toThrow("task muss der Name einer Aufgabe sein");
+  });
+
   it("keeps an absolute data folder", () => {
     write({ version: 1, dataDir: dir, port: 9000 });
 

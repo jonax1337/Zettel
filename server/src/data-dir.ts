@@ -37,14 +37,14 @@ export function dataDirAt(root: string): DataDir {
 }
 
 /** A tool of Windows by full path: a `whoami` of Git or MSYS may come first on the PATH. */
-const windowsTool = (name: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
+export const windowsTool = (name: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
 
 let userSid: string | undefined;
 
 /** SID of the user the server runs as (`whoami /user` prints `"name","S-1-5-…"`). */
 function currentUserSid(): string {
   if (userSid === undefined) {
-    const line = execFileSync(windowsTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }).trim();
+    const line = execFileSync(windowsTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).trim();
     userSid = line.slice(line.lastIndexOf(",") + 1).replaceAll('"', "");
   }
   return userSid;
@@ -61,12 +61,12 @@ function restrictToUser(path: string, ...also: string[]): void {
   if (process.platform !== "win32") return;
   const grant = (sid: string) => ["/grant:r", `*${sid}:(OI)(CI)F`];
   const sids = [currentUserSid(), SYSTEM_SID, ...also];
-  execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...sids.flatMap(grant)], { stdio: "ignore" });
+  execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...sids.flatMap(grant)], { stdio: "ignore", windowsHide: true });
 }
 
 /** Whether a folder takes rights from the folder above it (icacls marks such entries `(I)`). */
 function inheritsRights(path: string): boolean {
-  const listing = execFileSync(windowsTool("icacls.exe"), [path], { encoding: "utf8" });
+  const listing = execFileSync(windowsTool("icacls.exe"), [path], { encoding: "utf8", windowsHide: true });
   // The listing starts with the path, which may contain "(I)" itself.
   return listing.split(path).join("").includes("(I)");
 }
