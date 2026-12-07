@@ -13,6 +13,7 @@ import { customer, customers, invoices, overview, projects, timeEntries, timer }
 import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile-write";
 import { displayCode, type PairingCodes } from "./pairing";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
+import type { SetupStore } from "./setup";
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
@@ -29,14 +30,19 @@ export type ApiContext = {
   /** Files of a connected desktop app (plan 5.7). */
   desktopUploads: DesktopUploads;
   devices: DeviceStore;
+  /** Name, address and state of the setup (plan 6.1). */
+  setup: SetupStore;
   codes: PairingCodes;
   limiter: FailureLimiter;
   now: () => number;
   log: Log;
-  /** What meta tells a paired device; the core computes day boundaries in this time zone. */
-  server: { name: string; version: string; timeZone: string };
-  /** What goes into a pairing link: the address devices use and the certificate's fingerprint (null behind a proxy). */
-  pairing: { address: string; fingerprint: string | null };
+  /** What meta tells a paired device besides the name of the setup; the core computes day boundaries in this time zone. */
+  server: { version: string; timeZone: string };
+  /**
+   * What goes into a pairing link: the address devices use (it can change while the server runs), the `--public-url`
+   * that wins over a stored address (null without one) and the certificate's fingerprint (null behind a proxy).
+   */
+  pairing: { address: () => string; publicUrl: string | null; fingerprint: string | null };
   /** The address failed attempts are counted against. */
   clientAddress: (req: IncomingMessage) => string;
   /** Companion mode (plan 3.6): the desktop app on this machine works on the database itself, so none connects. */
@@ -45,6 +51,8 @@ export type ApiContext = {
   changes: ChangeFeed;
   /** How long a poll for changes waits when nothing changed. */
   changeHoldMs: number;
+  /** Asks the process to end like SIGTERM does (the admin API's `POST /api/stop`). */
+  stop: () => void;
 };
 
 /** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
@@ -65,9 +73,15 @@ const tooManyAttempts = (wait: number) =>
 /** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
 export function issueCode(ctx: ApiContext, role: Role) {
   const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
-  const { address, fingerprint } = ctx.pairing;
+  const address = ctx.pairing.address();
+  const { fingerprint } = ctx.pairing;
   const link = `zettel://pair?u=${encodeURIComponent(address)}&c=${code}${fingerprint ? `&f=${fingerprint}` : ""}`;
   return { code: displayCode(code), role, expiresAt: new Date(expiresAt).toISOString(), address, fingerprint, link };
+}
+
+/** Ends the setup, once; `reason` goes into the log. */
+export function finishSetup(ctx: ApiContext, reason: string): void {
+  if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
 }
 
 export function setDeviceLocked(ctx: ApiContext, id: string, locked: boolean): Reply {
@@ -137,6 +151,14 @@ async function pair({ req, ctx }: Call): Promise<Reply> {
   }
   const { device, token } = ctx.devices.add({ name: body.deviceName, role, platform: body.platform }, ctx.now());
   ctx.log(`Gerät gekoppelt: ${device.name} (${device.role}, ${device.id})`);
+  if (role === "desktop") {
+    // The device is added and the code used: a failed write must not turn this pairing into a 500 the app would retry in vain.
+    try {
+      finishSetup(ctx, "die erste Desktop-App ist gekoppelt");
+    } catch (e) {
+      ctx.log(`Die Einrichtung ließ sich nicht abschließen: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   return { status: 201, body: { token, deviceId: device.id, role } };
 }
 
@@ -158,7 +180,9 @@ const ROUTES: Route[] = [
         ? companionMode()
         : {
             status: 200,
-            body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role, deviceId: device.id } : { apiVersions: API_VERSIONS },
+            body: device
+              ? { apiVersions: API_VERSIONS, ...ctx.server, name: ctx.setup.name, role: device.role, deviceId: device.id }
+              : { apiVersions: API_VERSIONS },
           },
   },
   { method: "POST", path: /^\/api\/v1\/pair$/, access: "public", handle: pair },

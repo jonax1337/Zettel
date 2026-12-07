@@ -75,6 +75,13 @@ describe("parseCommand", () => {
     expect(() => parseCommand(["restore", "--data", "d"])).toThrow("restore braucht --file");
   });
 
+  it("stops the server of a data directory or of a server-setup.json, not both", () => {
+    expect(parseCommand(["stop", "--data", "d"])).toEqual({ command: "stop", target: { dataDir: "d" } });
+    expect(parseCommand(["stop", "--setup-file", "s.json"])).toEqual({ command: "stop", target: { setupFile: "s.json" } });
+    expect(() => parseCommand(["stop", "--data", "d", "--setup-file", "s.json"])).toThrow("--data und --setup-file schließen sich aus.");
+    expect(() => parseCommand(["stop"])).toThrow("stop braucht --data");
+  });
+
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
     expect(() => parseCommand(["start", "--data", "d"])).toThrow(USAGE);

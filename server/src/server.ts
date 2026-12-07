@@ -2,13 +2,13 @@ import { existsSync, statSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
-import { hostname, networkInterfaces } from "node:os";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { setDbDriver } from "$lib/db/client";
 import { createCallQueue, nodeDriver, openNodeDatabase, YIELD_PAUSE_MS, type CallQueue, type CallRunner, type NodeDatabase } from "$lib/db/driver-node";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
-import { guessNetworkAddress } from "./addresses";
+import { guessNetworkAddress, httpsOrigin } from "./addresses";
 import { startAdmin } from "./admin";
 import { FailureLimiter } from "./attempts";
 import {
@@ -31,6 +31,7 @@ import { createApi, type ApiContext } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
+import { SETUP_FILE, SetupStore } from "./setup";
 import { loadCertificate } from "./tls";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
@@ -75,12 +76,14 @@ export type ServerOptions = {
 export type RunningServer = {
   port: number;
   adminPort: number;
-  /** The address that goes into pairing links. */
-  address: string;
+  /** The address that goes into pairing links now: `--public-url`, else the stored one, else the guess. */
+  readonly address: string;
   /** Of the own certificate; null behind a proxy. */
   fingerprint: string | null;
   /** The backups of the data set; null in companion mode, where the desktop app makes them. */
   backups: BackupService | null;
+  /** Settles when the admin API asked the server to end (`POST /api/stop`); the caller then ends it like on SIGTERM. */
+  stopRequested: Promise<void>;
   close(): Promise<void>;
 };
 
@@ -215,16 +218,7 @@ function checkedPublicUrl(options: ServerOptions): string | null {
     }
     return null;
   }
-  let url: URL;
-  try {
-    url = new URL(options.publicUrl);
-  } catch {
-    throw new Error(`Ungültige --public-url: ${options.publicUrl}`);
-  }
-  if (url.protocol !== "https:") throw new Error(`--public-url muss mit https:// beginnen: ${options.publicUrl}`);
-  // The apps put /api/v1/… right behind it; a path would silently be dropped.
-  if (url.pathname !== "/" || url.search || url.hash) throw new Error(`--public-url ohne Pfad angeben: ${options.publicUrl}`);
-  return url.origin;
+  return httpsOrigin(options.publicUrl, "--public-url");
 }
 
 /** `https://<listen>:<port>`; on all interfaces a guess among this machine's addresses, with the candidates. */
@@ -286,6 +280,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   if (overlap) throw new Error(overlap);
   const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
+  const devicesFile = join(dir.state, "devices.json");
+  // The start that creates the database sets the server up (plan 6.1); a folder the user made empty counts.
+  const isNew = desktop === undefined && !existsSync(dir.database) && !existsSync(devicesFile);
+  // Before anything can create the database or consume a staged restore: a crash from here on leaves a new
+  // server open instead of set up, and a file that cannot be read stops the start while everything is intact.
+  const setupFile = join(dir.state, SETUP_FILE);
+  const setup = isNew ? SetupStore.create(setupFile) : SetupStore.open(setupFile);
   // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
   const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
   sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
@@ -318,7 +319,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const stopUploadSweep = startUploadSweep(dir.desktopUploads, now, log, undefined, uploadBudget);
   let hostProcess: HostProcess | null = null;
   try {
-    const pairing = { address: "", fingerprint: null as string | null };
+    let listeningUrl = "";
+    const pairing = { address: () => publicUrl ?? setup.address ?? listeningUrl, publicUrl, fingerprint: null as string | null };
+    let requestStop!: () => void;
+    const stopRequested = new Promise<void>((resolve) => (requestStop = resolve));
     const ctx: ApiContext = {
       core: database.core,
       uploads: { dir: dir.uploads, inFlight: new Set() },
@@ -329,17 +333,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         logoDir: join(dir.documents, "Logo"),
         logosInUse: () => (db.prepare("SELECT logo_path FROM settings WHERE logo_path IS NOT NULL").all() as { logo_path: string }[]).map((row) => row.logo_path),
       },
-      devices: DeviceStore.open(join(dir.state, "devices.json")),
+      devices: DeviceStore.open(devicesFile),
+      setup,
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
       now,
       log,
-      server: { name: hostname(), version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      server: { version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       pairing,
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
       changes,
       changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
+      stop: requestStop,
     };
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
@@ -353,16 +359,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
-    pairing.address = listening.url;
+    listeningUrl = listening.url;
     const admin = await startAdmin(ctx, backups, options.adminPort, dir.state).catch(async (e: unknown) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       throw e;
     });
     log(`Bereit auf ${listener.url(port)}`);
     log(
-      listening.candidates
-        ? `Adresse für Geräte: ${pairing.address} (geraten aus ${listening.candidates.join(", ") || "keiner Netzwerkadresse"}; festlegen mit --public-url)`
-        : `Adresse für Geräte: ${pairing.address}`,
+      publicUrl === null && setup.address !== null
+        ? `Adresse für Geräte: ${setup.address} (aus ${SETUP_FILE}; --public-url geht vor)`
+        : listening.candidates
+          ? `Adresse für Geräte: ${listeningUrl} (geraten aus ${listening.candidates.join(", ") || "keiner Netzwerkadresse"}; festlegen mit --public-url)`
+          : `Adresse für Geräte: ${listeningUrl}`,
     );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
     const running = hostProcess;
@@ -371,9 +379,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return {
       port,
       adminPort: admin.port,
-      address: pairing.address,
+      get address() {
+        return pairing.address();
+      },
       fingerprint: listener.fingerprint,
       backups,
+      stopRequested,
       async close() {
         await schedule?.stop();
         // A waiting poll would hold server.close() until its time is up.

@@ -57,7 +57,13 @@ Beim ersten Start legt der Server das Datenverzeichnis an, migriert die Datenban
 | `--zettel-host <Pfad>` | `zettel-host` an anderer Stelle |
 | `--db <Datei> --documents <Ordner>` | Begleitbetrieb (Vorschau), siehe unten |
 
-Beenden mit Strg+C oder `SIGTERM`.
+Beenden mit Strg+C, `SIGTERM` oder von einer zweiten Konsole aus:
+
+```
+zettel-server stop --data <Datenverzeichnis>
+```
+
+Der Befehl fragt die Verwaltung des laufenden Servers. Der beendet sich wie bei `SIGTERM` und nimmt `zettel-host` mit; der Befehl wartet, bis dessen Prozess weg ist (höchstens 60 Sekunden; läuft er dann noch, endet der Befehl mit Exitcode 1 und einem Hinweis), und endet sonst mit Exitcode 0. Wer danach Dateien des Servers ersetzt, findet sie also nicht mehr in Benutzung. Läuft auf dem Verzeichnis kein Server, ist das ein Fehler. Im Container (`docker exec <Container> zettel-server stop --data /data`) startet `restart: unless-stopped` den Container nach dem Beenden wieder; zum dauerhaften Anhalten `docker stop` oder `docker compose stop` benutzen. Statt `--data` nennt `--setup-file <server-setup.json>` das Datenverzeichnis über die Datei, die der Assistent der Desktop-App unter Windows anlegt: `{ "version": 1, "dataDir": "<Datenverzeichnis>", "port": 8420 }` (`port` ist der `--port` des Servers; ein relativer `dataDir` zählt vom Ordner der Datei). Gibt es die Datei nicht, tut der Befehl nichts und sagt das.
 
 ### Datenverzeichnis
 
@@ -66,6 +72,7 @@ Beenden mit Strg+C oder `SIGTERM`.
 <daten>/documents/                Belege: Eingang/, Rechnungen/, Eingangsrechnungen/, …
 <daten>/state/devices.json        gekoppelte Geräte (Tokens nur als Hash)
 <daten>/state/admin.json          Schlüssel der Verwaltung, bei jedem Start neu
+<daten>/state/setup.json          Name, Adresse und Zustand der Einrichtung (offen oder fertig)
 <daten>/state/tls/                Zertifikat und privater Schlüssel des Servers
 <daten>/state/uploads/            Belege während des Hochladens
 <daten>/cache/pdf-preview/         PDF-Vorschau einer verbundenen Desktop-App
@@ -75,6 +82,7 @@ Beenden mit Strg+C oder `SIGTERM`.
 
 - **Rechte:** Neue Ordner gehören nur dem Benutzer des Servers (Linux und macOS Modus `0700`, Windows nur dieser Benutzer und SYSTEM). `state/` macht der Server bei jedem Start wieder privat.
 - **Benutzer:** Den Server unter einem eigenen Benutzer laufen lassen, nicht als Administrator oder root.
+- **Name und Adresse:** Der Server schreibt `state/setup.json`, wenn ein Start die Datenbank neu anlegt (vorher weder `zettel.db` noch `state/devices.json`), mit dem Rechnernamen als Namen (er steht in `GET /api/v1/meta`), ohne Adresse und mit dem Zustand `open`. Ein Verzeichnis ohne die Datei, jeder Server bis 0.30, gilt als eingerichtet. Die gespeicherte Adresse steht in neuen Kopplungslinks, `--public-url` geht vor. Ein gekoppeltes Gerät schließt Import und Adresse für die Einrichtung im Browser aus (kommt noch), die erste gekoppelte Desktop-App beendet die Einrichtung. Die Verwaltung ändert Name und Adresse jederzeit (`PUT /api/setup`).
 - **Tokens:** Geräte-Tokens liegen nicht in der Datenbank. Sie geraten so weder in Backups noch in Exporte.
 - **Ort:** Unter Windows braucht das Datenverzeichnis einen Laufwerksbuchstaben; ein verbundenes Netzlaufwerk geht, ein Pfad wie `\\nas\freigabe` nicht. Dateipfade außerhalb von `documents/` und `cache/` nimmt der Server von Geräten nicht an.
 
