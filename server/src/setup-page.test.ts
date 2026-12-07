@@ -79,7 +79,7 @@ async function runPage({ hash, stored, server }: { hash: string; stored?: string
 
 const GIGABYTE = 1024 ** 3;
 const INFO = { name: "Büro", address: null, publicUrl: null, fingerprint: "ab".repeat(32), setupLink: { import: true, address: true }, backupMaxBytes: 8 * GIGABYTE };
-const error = (status: number, code: string): Reply => ({ status, body: { error: { code, message: "Meldung des Servers" } } });
+const error = (status: number, code: string, removed?: boolean): Reply => ({ status, body: { error: { code, message: "Meldung des Servers", ...(removed === undefined ? {} : { removed }) } } });
 
 describe("the setup page in a browser", () => {
   it("exchanges the token, keeps the session of its tab and loads the setup with it; the fragment is gone before the first request", async () => {
@@ -204,7 +204,7 @@ describe("the backup section of the setup page", () => {
 
   it("says that the server deleted a refused backup, so that it is uploaded anew", async () => {
     const page = await pageWithFile(pickedFile("ZETTEL-ENC-1"), (path) =>
-      path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(422, "BACKUP_REJECTED"),
+      path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(422, "BACKUP_REJECTED", true),
     );
 
     await page.fire("backup-form", "submit");
@@ -214,12 +214,22 @@ describe("the backup section of the setup page", () => {
     expect(page.element("backup-button").disabled).toBe(false);
   });
 
-  it("does not say it of a refusal that left the file where it was", async () => {
-    const page = await pageWithFile(pickedFile("PK"), () => error(409, "SETUP_LOCKED"));
+  it("does not say it of a failure that left the file, whatever its status", async () => {
+    for (const status of [409, 422, 500]) {
+      const page = await pageWithFile(pickedFile("PK"), (path) => (path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(status, "ANY", false)));
+
+      await page.fire("backup-form", "submit");
+
+      expect(page.element("status").textContent, String(status)).toBe("Meldung des Servers");
+    }
+  });
+
+  it("says it of a failure the server answers with a deleted file, also one that is no 422 or 500", async () => {
+    const page = await pageWithFile(pickedFile("PK"), (path) => (path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : error(409, "SETUP_LOCKED", true)));
 
     await page.fire("backup-form", "submit");
 
-    expect(page.element("status").textContent).toBe("Meldung des Servers");
+    expect(page.element("status").textContent).toContain("Der Server hat das hochgeladene Backup gelöscht");
   });
 
   it("sends nothing for a file over the limit", async () => {

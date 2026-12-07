@@ -74,6 +74,12 @@ export function removeLeftoverUploads(folder: string): string[] {
   return leftovers;
 }
 
+/** The reply of a failed restore with what the page cannot read from the status: `removed` says that the server deleted the uploaded file, so that the page asks for it anew. */
+function saying(reply: Reply, { removed }: { removed: boolean }): Reply {
+  const { error: failure } = reply.body as { error: object };
+  return { ...reply, body: { error: { ...failure, removed } } };
+}
+
 export type SetupImportDeps = { backups: BackupService; setup: SetupStore; folder: string; now: () => number; log: Log; freeBytes: FreeBytes };
 
 export class SetupImport {
@@ -166,7 +172,7 @@ export class SetupImport {
         this.setImported(importedBefore);
         this.waitAgainOrForget(name, file);
       }
-      throw e;
+      throw e instanceof HttpError ? new HttpError(saying(e.reply, { removed: this.isGone(name, file) })) : e;
     } finally {
       this.busy = false;
     }
@@ -177,6 +183,11 @@ export class SetupImport {
     const file = existsSync(this.path(name)) ? freeName(this.deps.folder, name.slice(0, -".zip".length)) : name;
     renameSync(this.waiting(name), this.path(file));
     return file;
+  }
+
+  /** Neither the waiting upload nor the backup made of it exists any more. */
+  private isGone(name: string, file: string): boolean {
+    return !existsSync(this.waiting(name)) && !existsSync(this.path(file));
   }
 
   /** The restore replaced nothing: a file the service never touched waits again, and one it removed is forgotten. */

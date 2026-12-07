@@ -298,7 +298,7 @@ describe("the restore", () => {
 
     const restored = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
 
-    expect(restored).toMatchObject({ status: 422, body: { error: { code: "BACKUP_REJECTED" } } });
+    expect(restored).toMatchObject({ status: 422, body: { error: { code: "BACKUP_REJECTED", removed: true } } });
     expect(filesInFolder()).toEqual([]);
     expect(customerNames()).toEqual([]);
   });
@@ -322,7 +322,7 @@ describe("the restore", () => {
       throw new HttpError(error(500, "RESTORE_FAILED", "Danach ist etwas gescheitert."));
     };
 
-    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(500);
+    expect(await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).toMatchObject({ status: 500, body: { error: { removed: false } } });
     await client.upload(await backupWith("Beta KG"));
 
     expect(filesInFolder()).toEqual([waiting(SECOND_NAME), FIRST_NAME, expect.stringMatching(/^pre-restore-/)]);
@@ -424,7 +424,7 @@ describe("a server that took a backup over the link", () => {
       throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
     };
 
-    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(409);
+    expect(await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).toMatchObject({ status: 409, body: { error: { code: "RESTORING", removed: false } } });
     expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
     backups.restore = restore;
 

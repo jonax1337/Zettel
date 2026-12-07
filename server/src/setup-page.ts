@@ -115,7 +115,7 @@ const time = (iso) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit
 
 async function answer(res) {
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error?.message ?? "Fehler " + res.status), { status: res.status, code: data.error?.code });
+  if (!res.ok) throw Object.assign(new Error(data.error?.message ?? "Fehler " + res.status), { status: res.status, code: data.error?.code, removed: data.error?.removed === true });
   return data;
 }
 
@@ -248,7 +248,7 @@ async function importBackup(file) {
   try {
     return await api("POST", "/api/setup/restore", { name, password: el("backup-password").value || null });
   } catch (e) {
-    if (e.status === 422 || e.status === 500) e.message += " " + BACKUP_REMOVED;
+    if (e.removed) e.message += " " + BACKUP_REMOVED;
     throw e;
   }
 }
