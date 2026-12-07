@@ -137,27 +137,26 @@ pub(crate) fn readable_when_paired(
     picked: &PickedFiles,
     folders: &[PathBuf],
 ) -> Result<(), &'static str> {
-    if picked.holds(path) {
-        return Ok(());
-    }
-    if reaches_beyond(path) {
-        // Resolving it would contact the share; one inside a folder of Zettel's by its text is a
-        // documents folder that lies on a share anyway.
-        return if inside_by_text(path, folders) {
-            Ok(())
-        } else {
-            Err(NOT_LOCAL)
-        };
-    }
-    let file = files::resolved(path);
-    if folders
-        .iter()
-        .any(|folder| file.starts_with(files::resolved(folder)))
-    {
+    if picked.holds(path) || inside_folders(path, folders) {
         Ok(())
+    } else if reaches_beyond(path) {
+        Err(NOT_LOCAL)
     } else {
         Err(NOT_PICKED)
     }
+}
+
+/// Whether `path` lies inside one of `folders` (links and `..` resolved). A path beyond this
+/// computer is judged by its text alone, since resolving it would contact the share; one inside a
+/// folder of Zettel's by its text is a documents folder that lies on a share anyway.
+pub(crate) fn inside_folders(path: &Path, folders: &[PathBuf]) -> bool {
+    if reaches_beyond(path) {
+        return inside_by_text(path, folders);
+    }
+    let file = files::resolved(path);
+    folders
+        .iter()
+        .any(|folder| file.starts_with(files::resolved(folder)))
 }
 
 /// Whether `path`, by its text alone, names a share of another machine, a device or a raw Win32 or

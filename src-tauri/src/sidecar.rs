@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager, State};
 use zettel_core::sidecar::SidecarLaunch;
 
 use crate::fs_export::PreviewKind;
-use crate::local_reads::allow_read;
+use crate::local_reads::{allow_read, inside_folders};
 use crate::paths::context;
 use crate::picked_files::PickedFiles;
 use crate::process::run_blocking;
@@ -74,6 +74,30 @@ async fn with_readable_logo(app: &AppHandle, picked: &PickedFiles, payload: Valu
 }
 
 const LOGO_PATH: &str = "/company/logoPath";
+const OUTPUT_PATH: &str = "outputPath";
+
+/// Where a document command may write the file its document names: below the documents folder or the
+/// app's cache, in every mode (the webview names the path). A share or device path is judged by its
+/// text before anything touches it.
+fn confined_output(app: &AppHandle, payload: &Value) -> Result<(), String> {
+    let ctx = context(app)?;
+    let output = payload
+        .get(OUTPUT_PATH)
+        .and_then(Value::as_str)
+        .ok_or("Dem Beleg fehlt der Zielpfad (outputPath).")?;
+    output_allowed(Path::new(output), &[ctx.documents_root()?, ctx.cache_dir])
+}
+
+fn output_allowed(output: &Path, folders: &[PathBuf]) -> Result<(), String> {
+    if inside_folders(output, folders) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Zettel schreibt Belege nur in den Dokumente-Ordner, nicht nach {}.",
+            output.display()
+        ))
+    }
+}
 
 fn logo_kept(mut payload: Value, readable: bool) -> Value {
     if !readable {
@@ -98,6 +122,7 @@ pub async fn generate_invoice(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
+    confined_output(&app, &payload)?;
     let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_invoice(payload)).await
 }
@@ -108,6 +133,7 @@ pub async fn generate_offer(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
+    confined_output(&app, &payload)?;
     let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_offer(payload)).await
 }
@@ -118,6 +144,7 @@ pub async fn generate_reminder(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
+    confined_output(&app, &payload)?;
     let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_reminder(payload)).await
 }
@@ -158,6 +185,7 @@ pub async fn generate_xrechnung(
     picked: State<'_, PickedFiles>,
     payload: Value,
 ) -> Result<Value, String> {
+    confined_output(&app, &payload)?;
     let payload = with_readable_logo(&app, &picked, payload).await;
     on_sidecar(app, |sidecar| sidecar.generate_xrechnung(payload)).await
 }
@@ -244,5 +272,60 @@ mod tests {
         assert_eq!(document(&logo).pointer(LOGO_PATH), Some(&json!(logo)));
         assert_eq!(document(&secret).pointer(LOGO_PATH), Some(&Value::Null));
         assert_eq!(document(&secret)["company"]["name"], "Firma");
+    }
+
+    #[test]
+    fn a_document_is_written_below_the_documents_or_the_cache_and_nowhere_else() {
+        let dir = TempDir::new("sidecar-output");
+        let documents = dir.path().join("Zettel");
+        let cache = dir.path().join("cache");
+        let folders = [documents.clone(), cache.clone()];
+
+        for inside in [
+            documents.join("Rechnungen").join("RE-2026-0001.pdf"),
+            cache.join("pdf-preview").join("Vorschau-Rechnung-1.pdf"),
+        ] {
+            assert_eq!(
+                output_allowed(&inside, &folders),
+                Ok(()),
+                "{}",
+                inside.display()
+            );
+        }
+        for outside in [
+            documents.join("..").join("evil.bat"),
+            dir.path().join("Autostart").join("evil.bat"),
+            PathBuf::from("relative.pdf"),
+        ] {
+            assert!(
+                output_allowed(&outside, &folders).is_err(),
+                "{}",
+                outside.display()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_is_refused_by_its_text_unless_the_documents_lie_on_it() {
+        let folders = [
+            PathBuf::from(r"\\nas\home\Zettel"),
+            PathBuf::from(r"C:\cache"),
+        ];
+
+        assert_eq!(
+            output_allowed(Path::new(r"\\nas\home\Zettel\Rechnungen\a.pdf"), &folders),
+            Ok(())
+        );
+        for outside in [
+            r"\\attacker\x\a.pdf",
+            r"\\?\C:\Windows\evil.bat",
+            r"\\nas\home\Zettel\..\evil.bat",
+        ] {
+            assert!(
+                output_allowed(Path::new(outside), &folders).is_err(),
+                "{outside}"
+            );
+        }
     }
 }
