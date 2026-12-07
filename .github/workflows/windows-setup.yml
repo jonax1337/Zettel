@@ -422,10 +422,9 @@ jobs:
           $text = [IO.File]::ReadAllText($log, [Text.UTF8Encoding]::new($false, $true))
           Write-Host $text
           $lines = $text -split "`n" | Where-Object { $_ }
-          # A line of the log that continues the one before it (the setup link's hint) is indented.
-          $unstamped = @($lines | Where-Object { $_ -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \S' -and $_ -notmatch '^  \S' })
-          $unstamped | ForEach-Object { Write-Host "not stamped: [$_] first characters: $(([int[]][char[]]$_.Substring(0, [Math]::Min(6, $_.Length))) -join ' ')" }
-          Check ($unstamped.Count -eq 0) 'every line starts with the time or continues the line before'
+          $unstamped = @($lines | Where-Object { $_ -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z ' })
+          $unstamped | ForEach-Object { Write-Host "not stamped: [$_]" }
+          Check ($unstamped.Count -eq 0) 'every line starts with the time'
           Check (@($lines -match "Zettel Server $([regex]::Escape($env:OLD_VERSION))$").Count -gt 0) 'the log names the version of the server'
           Check (@($lines -match 'Bereit auf https://').Count -gt 0) 'the log says that the server is ready'
           Check (@($lines -match "Adresse f$([char]0xFC)r Ger$([char]0xE4)te").Count -gt 0) 'what the server says in German survives (UTF-8)'
