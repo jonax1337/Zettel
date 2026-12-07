@@ -55,6 +55,15 @@ export async function linkUsable(): Promise<void> {
   await linkGate?.();
 }
 
+/**
+ * The logo the settings keep for `picked`: a copy Zettel holds in `Logo/` below the documents, on the server when
+ * connected, so the sidecar reads no file elsewhere for it. `saved`, the logo the settings hold now, stays until
+ * they are saved.
+ */
+export async function keptLogo(picked: PickedFile, saved: string | null): Promise<string> {
+  return isConnected() ? pathForCore(picked, "logo") : device.call("import_logo", { srcPath: picked.path, keep: saved });
+}
+
 /** The path the core takes for the file: its own path, or connected the one of its copy on the server. */
 export async function pathForCore(file: PickedFile, purpose: UploadPurpose): Promise<string> {
   if (!isConnected()) return file.path;

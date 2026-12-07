@@ -1,18 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { errorMessage } from "$lib/utils/error-message";
-  import { isConnected } from "$lib/core/transport";
-  import { device } from "$lib/device/commands";
-  import { pathForCore, pickFile } from "$lib/device/upload";
+  import { keptLogo, pickFile } from "$lib/device/upload";
   import { Button, Input, Label, toast } from "$lib/ui";
   import { Image, X } from "$lib/brand-icons";
 
   type Props = { path: string | null };
   let { path = $bindable() }: Props = $props();
 
-  // The logo is always a copy Zettel keeps (Logo/ below the documents), on the server when connected:
-  // the sidecar reads no file elsewhere for it. The saved one stays until the settings are saved.
-  const connected = isConnected();
+  // The logo the settings hold now; a new pick keeps it until the settings are saved.
   const saved = untrack(() => path);
   let uploading = $state(false);
 
@@ -21,9 +17,7 @@
       const picked = await pickFile({ filters: [{ name: "Bilder", extensions: ["png", "jpg", "jpeg", "svg"] }] });
       if (!picked) return;
       uploading = true;
-      path = connected
-        ? await pathForCore(picked, "logo")
-        : await device.call("import_logo", { srcPath: picked.path, keep: saved });
+      path = await keptLogo(picked, saved);
     } catch (e) {
       toast.error("Logo konnte nicht gewählt werden", errorMessage(e));
     } finally {

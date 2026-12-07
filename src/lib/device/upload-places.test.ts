@@ -23,7 +23,8 @@ const opensDialogItself = (source: string) => OPEN_DIALOG.some((pattern) => patt
 /** A place where the user picks a file of this computer: a file dialog to open one, or a drop of files on the window. */
 const picksFiles = (source: string) =>
   opensDialogItself(source) || importsFrom(source, "pickFiles?", "\\$lib/device/upload") || /\b(?:listenForFileDrop|onDragDropEvent)\b/.test(source);
-const uploadsFiles = (source: string) => importsFrom(source, "paths?ForCore", "\\$lib/device/upload");
+/** `keptLogo` uploads the logo when connected, like `pathForCore`. */
+const uploadsFiles = (source: string) => importsFrom(source, "(?:paths?ForCore|keptLogo)", "\\$lib/device/upload");
 
 /**
  * The places that pick a file without sending it to the server, and why that is right. A place that
