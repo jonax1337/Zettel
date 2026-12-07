@@ -201,5 +201,8 @@ describe("recordEricFiling", () => {
 
     expect(results.sort()).toEqual([false, true]);
     expect(await listZmFilings(zm.filing.period)).toMatchObject([{ transferTicket: "eh33abc", isCorrection: true }]);
+    // Both checked the ticket before either recorded it, so both copied the protocol: a row keeps its protocol path
+    // and never changes, so the copy comes before the insert, and only tries at the same moment leave a second one.
+    expect(copied).toHaveLength(2);
   });
 });
