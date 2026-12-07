@@ -201,7 +201,7 @@ async function newCode({ req, ctx }: Call): Promise<Reply> {
 
 const setupOpen = (ctx: ApiContext) => ctx.setupLink !== null && ctx.setup.state === "open";
 
-/** A header that was sent once; none for a missing one and for a repeated one, which no client of ours sends. */
+/** A header's value as the string it came in (a repeated header arrives joined, which no token or key matches); none when it is missing. */
 const singleHeader = (req: IncomingMessage, name: string): string | undefined => {
   const value = req.headers[name];
   return typeof value === "string" ? value : undefined;

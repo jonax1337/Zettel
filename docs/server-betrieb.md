@@ -105,7 +105,7 @@ Den Link im Browser öffnen, ohne Terminal und ohne Kopplung. Die Seite zeigt Na
 
 ## Geräte koppeln und verwalten
 
-Ein Gerät koppelst du an der Maschine des Servers, während er läuft:
+Ein Gerät koppelst du an der Maschine des Servers, während er läuft (bei einem neuen Server, solange die Einrichtung offen ist, geht es auch im Browser, siehe oben):
 
 ```
 zettel-server pair --data <Datenverzeichnis>
@@ -167,6 +167,7 @@ Mit einem eigenen Namen und einem echten Zertifikat (etwa Let's Encrypt) steht e
 
 - **Rollen:** Der Server spricht HTTP nur auf `127.0.0.1`, der Proxy macht TLS.
 - **Prüfung:** Die Apps prüfen das Zertifikat dann wie ein Browser; im QR-Code steht kein Fingerabdruck.
+- **Einrichtung:** Der Link im Protokoll trägt die Adresse aus `--public-url`; der Proxy muss `/setup` an den Server weiterreichen (die Beispiele unten leiten alles weiter).
 
 ```
 zettel-server serve --data <Datenverzeichnis> --behind-proxy --port 8420 --public-url https://zettel.example.de

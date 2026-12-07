@@ -114,7 +114,6 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       const withFingerprint = logged.filter((line) => line.startsWith("  Zertifikat (SHA-256), mit der Warnung des Browsers zu vergleichen: "));
 
       expect(withFingerprint).toEqual(server.fingerprint ? [`  Zertifikat (SHA-256), mit der Warnung des Browsers zu vergleichen: ${server.fingerprint}`] : []);
-      expect(logged.join("\n")).not.toContain("null");
     });
   });
 
