@@ -1,20 +1,29 @@
 //! Tauri commands for backup and restore; the logic lives in `zettel_core::backup`.
 
+use std::path::PathBuf;
+
 use tauri::AppHandle;
 use zettel_core::backup::{self, PartialRestoreSections};
+use zettel_core::paths::{app_config_dir_of, app_data_dir_of};
 
 use crate::local_reads::allow_resolve;
-use crate::paths::{app_config_dir_static, app_data_dir_static, context, documents_dir};
+use crate::paths::{context, documents_dir};
 
 /// The SQL plugin opens the database after this, so it must run before the Tauri
-/// builder (see `zettel_core::backup::apply_pending_full_restore`).
-pub fn apply_pending_restore_blocking() {
-    let (Some(data_dir), Some(config_dir)) = (app_data_dir_static(), app_config_dir_static())
-    else {
+/// builder (see `zettel_core::backup::apply_pending_full_restore`). It applies the
+/// restore of the app with `identifier`, which `stage_restore` staged in that app's
+/// folders (a development build has an identifier of its own).
+pub fn apply_pending_restore_blocking(identifier: &str) {
+    let Some((data_dir, config_dir)) = restore_folders(identifier) else {
         eprintln!("[backup] could not resolve app data/config dir");
         return;
     };
     backup::apply_pending_full_restore(&data_dir, &config_dir, documents_dir().as_deref());
+}
+
+/// The data and config folders Tauri resolves for the app with `identifier`.
+fn restore_folders(identifier: &str) -> Option<(PathBuf, PathBuf)> {
+    app_data_dir_of(identifier).zip(app_config_dir_of(identifier))
 }
 
 #[tauri::command]
@@ -70,4 +79,30 @@ pub async fn apply_pending_partial_restore(app: AppHandle) -> Result<(), String>
 #[tauri::command]
 pub async fn discard_pending_restore(app: AppHandle) -> Result<(), String> {
     backup::discard_pending_restore(&context(&app)?)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri::Manager;
+    use zettel_core::paths::APP_IDENTIFIER;
+
+    /// A development build with an identifier of its own applies its own staged restore, not the one of
+    /// the installed app: `stage_restore` writes to the folders Tauri resolves for the build.
+    #[test]
+    fn a_restore_is_applied_from_the_folders_the_build_staged_it_in() {
+        let mut context = mock_context(noop_assets());
+        context.config_mut().identifier = "digital.laux.zettel.dev".to_owned();
+        let app = mock_builder().build(context).unwrap();
+        let identifier = &app.config().identifier;
+        assert_ne!(identifier, APP_IDENTIFIER);
+
+        assert_eq!(
+            restore_folders(identifier),
+            Some((
+                app.path().app_data_dir().unwrap(),
+                app.path().app_config_dir().unwrap()
+            ))
+        );
+    }
 }

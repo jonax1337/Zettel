@@ -8,7 +8,7 @@ use zettel_core::{Context, Documents};
 
 use crate::data_set;
 
-pub use zettel_core::paths::{app_config_dir_static, app_data_dir_static, documents_dir};
+pub use zettel_core::paths::documents_dir;
 
 pub fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())

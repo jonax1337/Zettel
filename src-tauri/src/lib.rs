@@ -87,11 +87,10 @@ pub(crate) fn clear_cache_files(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Apply any pending restore BEFORE the SQL plugin opens the DB.
-    backup::apply_pending_restore_blocking();
-
     let context = tauri::generate_context!();
     let identifier = &context.config().identifier;
+    // Apply any pending restore BEFORE the SQL plugin opens the DB and the data set of the run is read.
+    backup::apply_pending_restore_blocking(identifier);
     let mode = connection_mode::at_start(identifier);
     let data_set = DataSetOfRun::at_start(identifier);
     with_data_source(tauri::Builder::default(), mode, data_set)
