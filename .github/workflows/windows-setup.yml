@@ -668,10 +668,10 @@ jobs:
             $run = Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList $arguments -Wait -PassThru
             $name = "uninstall.exe $($arguments -join ' ')"
             Check ($run.ExitCode -eq 0) "$name ends well"
-            Check ($null -ne (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) "$name: the task is still there"
-            Check ($null -ne (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) "$name: the firewall rule is still there"
-            Check (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json") "$name: server-setup.json is still there"
-            Check ($null -ne (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)) "$name: the server still runs"
+            Check ($null -ne (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) "${name}: the task is still there"
+            Check ($null -ne (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) "${name}: the firewall rule is still there"
+            Check (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json") "${name}: server-setup.json is still there"
+            Check ($null -ne (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)) "${name}: the server still runs"
           }
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
