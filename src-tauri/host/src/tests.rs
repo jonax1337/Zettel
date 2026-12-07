@@ -102,7 +102,7 @@ impl Data {
 
     pub(crate) fn ctx(&self) -> Context {
         Context {
-            data_dir: self.root.clone(),
+            data_dir: self.root.join("state"),
             config_dir: self.root.clone(),
             cache_dir: self.root.join("cache"),
             snapshot_dir: self.root.join("cache"),
@@ -373,7 +373,12 @@ fn a_path_outside_the_callers_folders_is_refused_before_the_command_runs() {
     let data = Data::new("serve-paths");
     let secret = data.root.join("geheim.pdf");
     fs::write(&secret, b"%PDF").unwrap();
-    let phone_upload = data.root.join("uploads").join("id").join("foto.jpg");
+    let phone_upload = data
+        .root
+        .join("state")
+        .join("uploads")
+        .join("id")
+        .join("foto.jpg");
     fs::create_dir_all(phone_upload.parent().unwrap()).unwrap();
     fs::write(&phone_upload, b"\xFF\xD8\xFF").unwrap();
     let add = |caller: Option<&str>| {
@@ -477,6 +482,33 @@ fn arguments_as_a_list_are_refused_before_any_command_runs() {
     assert!(!state.join("evil.zip").exists());
     assert_eq!(fs::read(&backup).unwrap(), b"PK backup");
     assert!(database.exists() && !moved.exists());
+}
+
+/// The companion layout `serve --data D --documents D`: the documents would hold the state with the devices'
+/// tokens, so the host does not start.
+#[test]
+fn serve_refuses_to_start_when_the_documents_hold_its_state() {
+    let data = Data::new("serve-layout");
+    let tokens = data.root.join("state").join("devices.json");
+    fs::create_dir_all(tokens.parent().unwrap()).unwrap();
+    fs::write(&tokens, b"{}").unwrap();
+    let ctx = Context {
+        documents: Documents::Fixed(data.root.clone()),
+        ..data.ctx()
+    };
+    let line = json!({ "id": 1, "command": "import_expense_pdf", "payload": { "srcPath": tokens }, "caller": "device" });
+    let mut output = Vec::new();
+
+    let failure = serve(&ctx, format!("{line}\n").as_bytes(), &mut output).unwrap_err();
+
+    assert!(
+        failure
+            .to_string()
+            .starts_with("Die Ordner des Servers überschneiden sich"),
+        "{failure}"
+    );
+    assert!(output.is_empty());
+    assert!(!data.root.join("Eingangsrechnungen").exists());
 }
 
 #[test]

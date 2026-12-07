@@ -282,6 +282,9 @@ mod tests {
         assert_eq!(folders.archives, named("archives"));
         assert_eq!(folders.validator_work, named("validatorWork"));
         assert_eq!(folders.backups, named("backups"));
+        assert_eq!(folders.state, named("state"));
+        assert_eq!(folders.database, named("database"));
+        assert_eq!(folders.tenants, named("tenants"));
     }
 
     #[test]

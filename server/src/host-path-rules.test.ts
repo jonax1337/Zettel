@@ -27,6 +27,7 @@ import {
   isWin32Ambiguous,
   NOT_PATH_LIKE_ENDINGS,
   PATH_LIKE_ENDINGS,
+  TENANTS_DIR,
   VALIDATOR_WORK_FOLDER,
   WIN32_DEVICE,
 } from "./core-host";
@@ -71,6 +72,9 @@ describe("the path rules zettel-host applies again", () => {
         archives: below(dir.root, dir.archives),
         validatorWork: below(dir.root, `${dir.cache}/${VALIDATOR_WORK_FOLDER}`),
         backups: below(dir.root, `${dir.documents}/${BACKUPS_DIR}`),
+        state: below(dir.root, dir.state),
+        database: below(dir.root, dir.database),
+        tenants: below(dir.root, `${dir.documents}/${TENANTS_DIR}`),
       },
       documents: {
         outputPath: DOCUMENT_OUTPUT_PATH,

@@ -131,6 +131,8 @@ fn failure(id: Value, f: Failure) -> Value {
 /// and when it ends, as the desktop app does: nothing of them stays on the server. The same goes
 /// for the exports a connected app has not fetched.
 pub fn serve(ctx: &Context, input: impl BufRead, output: impl Write) -> io::Result<()> {
+    // A layout whose folders overlap would refuse every path; it is refused once, before anything runs.
+    Folders::of(ctx).map_err(io::Error::other)?;
     clear_cache_files(ctx);
     let served = answer_lines(ctx, input, output);
     clear_cache_files(ctx);

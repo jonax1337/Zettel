@@ -374,7 +374,7 @@ zettel-server serve --data <Verzeichnis für den Server> --db <zettel.db der App
 Für einen eigenen Mandanten gelten dessen Datenbank und `<Dokumente>/Zettel/Mandanten/<Mandanten-ID>`. Für die Sandbox ist der Begleitbetrieb nicht gedacht.
 
 - **Benutzer:** Der Server läuft unter demselben Benutzer wie die Desktop-App.
-- **Datenverzeichnis:** Im Verzeichnis von `--data` legt er nur `state/` und `cache/` an.
+- **Datenverzeichnis:** Im Verzeichnis von `--data` legt er nur `state/` und `cache/` an. Es muss außerhalb des Dokumente-Ordners der App liegen und darf ihn nicht enthalten, ebenso wenig darf die Datenbank im Dokumente-Ordner liegen; sonst startet der Server nicht und nennt die überlappenden Ordner. Der Ordner `Mandanten/` unter den Dokumenten bleibt für verbundene Geräte gesperrt.
 - **Keine Migration:** Der Server migriert die Datei der App nicht und legt keine fehlende an. Haben App und Server verschiedene Releases, lehnt er beim Start ab und sagt, was zu aktualisieren ist. Aktualisiert sich die App, während der Server läuft, antwortet er mit 503, bis er selbst auf demselben Stand neu gestartet ist.
 - **Zwei Schreiber:** Beide Programme schreiben in dieselbe Datei, wie heute App und Kommandozeile. Der Server gibt die Datei nach jedem Aufruf kurz frei, damit die App nicht warten muss. Hält die App die Datei länger als 5 Sekunden, antwortet der Server mit 503, und das Handy sendet später erneut.
 - **Anzeige:** Was das Handy erfasst, erscheint in der Desktop-App beim nächsten Laden der jeweiligen Seite.

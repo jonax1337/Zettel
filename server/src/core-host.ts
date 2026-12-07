@@ -89,7 +89,12 @@ export type HostFolders = {
   /** What a connected desktop app uploaded; below `cache`. */
   desktopUploads: string;
 };
-/** A folder paths may lie in, without the folders of it listed in `except`. */
+/**
+ * The folder below the documents that holds the desktop app's other tenants when the documents are its default
+ * ones (`TENANT_DOCUMENTS_SUBDIR` in `core/src/tenants.rs`): no path may lie in it.
+ */
+export const TENANTS_DIR = "Mandanten";
+/** A folder paths may lie in, without the folders of it listed in `except` (nor those themselves). */
 type Root = { given: string; real: string; except?: Root[] };
 
 let connected: { process: HostProcess; own: Root[]; remote: Root[]; archives: Root[]; desktopUploads: Root; backups: string } | null = null;
@@ -127,7 +132,8 @@ export function useHostProcess(next: HostProcess | null, folders?: HostFolders):
     connected = null;
     return;
   }
-  const [documents, uploads] = [folders.documents, folders.uploads].map((folder) => root(folder));
+  const documents = root(folders.documents, [join(folders.documents, TENANTS_DIR)]);
+  const uploads = root(folders.uploads);
   const cache = root(folders.cache, [join(folders.cache, VALIDATOR_WORK_FOLDER)]);
   connected = {
     process: next,
@@ -170,7 +176,7 @@ function realPathInside(path: string, roots: Root[]): string | null {
   if (!roots.some((r) => below(r.given, resolved) || below(r.real, resolved))) return null;
   try {
     const real = realPath(resolved);
-    return roots.some((r) => below(r.real, real) && !r.except?.some((folder) => below(folder.real, real))) ? real : null;
+    return roots.some((r) => below(r.real, real) && !r.except?.some((folder) => isAtOrBelowOne(folder.real, real))) ? real : null;
   } catch {
     return null;
   }
@@ -368,6 +374,29 @@ export function keptOutOfBackups(command: string, args: Record<string, unknown>,
     if (isRecord(company) && inBackups(company.logoPath)) kept[name] = { ...document, company: { ...company, logoPath: null } };
   }
   return kept;
+}
+
+/** The folders `layoutProblem` keeps apart: what devices may name, and what is the server's alone. */
+export type Layout = { documents: string; cache: string; state: string; database: string };
+
+/**
+ * Why the documents or the cache overlap the server's state or hold its database (`check_layout` in
+ * `path_rules.rs`, which refuses such a layout as well); null when they lie apart. The roots admit by real
+ * path, so with both apart no path inside them reaches the device tokens or the database.
+ */
+export function layoutProblem({ documents, cache, state, database }: Layout): string | null {
+  for (const open of [documents, cache]) {
+    const overlap = [
+      [state, open],
+      [open, state],
+      [database, open],
+    ].find(([inner, outer]) => isAtOrBelow(inner, [root(outer)]));
+    if (overlap) {
+      const [inner, outer] = overlap.map((path) => resolve(path));
+      return `Die Ordner des Servers überschneiden sich: ${inner} liegt in ${outer}. Dokumente und Cache müssen getrennt vom Ordner state und von der Datenbank des Servers liegen.`;
+    }
+  }
+  return null;
 }
 
 /** The roots of a test, as `useHostProcess` builds them. */

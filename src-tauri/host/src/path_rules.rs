@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use zettel_core::paths::simplify;
-use zettel_core::{backup, files, validator, Context};
+use zettel_core::{backup, files, tenants, validator, Context};
 
 use crate::{code, Failure};
 
@@ -253,21 +253,64 @@ pub struct Folders {
     pub validator_work: PathBuf,
     /// The server's backups, which a device may add to but not change (`documents/Backups`).
     pub backups: PathBuf,
+    /// The server's own state, the devices' tokens among it (`state`): apart from the documents and the
+    /// cache, so that no path a device may name reaches it.
+    pub state: PathBuf,
+    /// The server's database (`zettel.db`), apart from the documents and the cache like `state`.
+    pub database: PathBuf,
+    /// The documents of the desktop app's other tenants (`documents/Mandanten`) when the documents are its
+    /// default ones: no path may lie in it.
+    pub tenants: PathBuf,
 }
 
 impl Folders {
     pub fn of(ctx: &Context) -> Result<Self, String> {
         let documents = ctx.documents_root()?;
-        Ok(Self {
+        let folders = Self {
             backups: documents.join(backup::BACKUPS_DIR),
+            tenants: documents.join(tenants::TENANT_DOCUMENTS_SUBDIR),
             documents,
             cache: ctx.cache_dir.clone(),
             uploads: ctx.data_dir.join(UPLOADS_DIR),
             desktop_uploads: ctx.cache_dir.join(UPLOADS_DIR),
             archives: ctx.cache_dir.join(files::EXPORT_DIR),
             validator_work: ctx.cache_dir.join(validator::WORK_ROOT_DIR),
-        })
+            state: ctx.data_dir.clone(),
+            database: tenants::active_db_file(&ctx.data_dir, &ctx.config_dir),
+        };
+        folders.check_layout()?;
+        Ok(folders)
     }
+
+    /// Refuses a layout in which the documents or the cache overlap the server's state or hold its
+    /// database (`layoutProblem` in `core-host.ts`): the roots admit by real path, so with both apart no
+    /// path inside them reaches the tokens or the database.
+    fn check_layout(&self) -> Result<(), String> {
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        for open in [&self.documents, &self.cache] {
+            let inside = |inner: &Path, outer: &Path| at_or_below(&text(inner), &Root::new(outer));
+            let overlap = [
+                (&self.state, open),
+                (open, &self.state),
+                (&self.database, open),
+            ]
+            .into_iter()
+            .find(|(inner, outer)| inside(inner, outer));
+            if let Some((inner, outer)) = overlap {
+                return Err(layout_problem(inner, outer));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The message for a layout `check_layout` refuses.
+fn layout_problem(inner: &Path, outer: &Path) -> String {
+    format!(
+        "Die Ordner des Servers überschneiden sich: {} liegt in {}. Dokumente und Cache müssen getrennt vom Ordner state und von der Datenbank des Servers liegen.",
+        inner.display(),
+        outer.display()
+    )
 }
 
 /// A folder as named and as it really is; `real` is None when it cannot be resolved (a link into
@@ -296,6 +339,7 @@ struct Resolved {
     archives: Root,
     validator_work: Root,
     backups: Root,
+    tenants: Root,
 }
 
 impl Resolved {
@@ -308,6 +352,7 @@ impl Resolved {
             archives: Root::new(&folders.archives),
             validator_work: Root::new(&folders.validator_work),
             backups: Root::new(&folders.backups),
+            tenants: Root::new(&folders.tenants),
         }
     }
 
@@ -450,7 +495,8 @@ impl Check<'_> {
         let admitted = roots
             .iter()
             .any(|root| root.real.as_deref().is_some_and(|r| below(r, &real)));
-        (admitted && !at_or_below(path, &self.folders.validator_work)).then_some(real)
+        let closed = [&self.folders.validator_work, &self.folders.tenants];
+        (admitted && !closed.iter().any(|zone| at_or_below(path, zone))).then_some(real)
     }
 
     /// The document of a sidecar command (`checkedDocument` in `core-host.ts`): the output of a writing

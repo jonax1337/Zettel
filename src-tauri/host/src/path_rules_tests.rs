@@ -751,6 +751,100 @@ fn an_absent_optional_path_names_nothing_and_one_outside_is_refused() {
         .contains(OUTSIDE));
 }
 
+#[test]
+fn the_documents_of_other_tenants_are_closed_to_every_caller() {
+    let server = Server::new("tenants");
+    let other = server.file("documents/Mandanten/abc/Rechnungen/RE-1.pdf");
+    let own = server.file("documents/Rechnungen/RE-1.pdf");
+
+    for caller in [Caller::Device, Caller::Server] {
+        server.refusal(caller, "list_pdf_versions", json!({ "path": other }));
+        server.refusal(
+            caller,
+            "list_pdf_versions",
+            json!({ "path": server.path("documents/Mandanten") }),
+        );
+        server.accepts(caller, "list_pdf_versions", json!({ "path": own }));
+    }
+}
+
+/// The documents or the cache overlapping the server's state or holding its database: every path is
+/// refused, as `serve` refuses to start, though the roots alone would admit the tokens.
+#[test]
+fn a_layout_whose_folders_overlap_the_servers_state_is_refused() {
+    let server = Server::new("layout");
+    let tokens = server.file("state/devices.json");
+    let database = server.file("zettel.db");
+    let import = json!({ "srcPath": tokens });
+    let with = |documents: PathBuf, cache: PathBuf| Context {
+        documents: Documents::Fixed(documents),
+        cache_dir: cache,
+        ..server.ctx()
+    };
+    let root = server.root.clone();
+    let layouts = [
+        (
+            "documents are the data directory",
+            with(root.clone(), root.join("cache")),
+        ),
+        (
+            "documents are the state",
+            with(root.join("state"), root.join("cache")),
+        ),
+        (
+            "documents below the state",
+            with(root.join("state").join("documents"), root.join("cache")),
+        ),
+        (
+            "cache is the data directory",
+            with(root.join("documents"), root.clone()),
+        ),
+    ];
+
+    for (layout, ctx) in &layouts {
+        let failure = checked_payload(ctx, Caller::Device, "import_expense_pdf", import.clone())
+            .expect_err(layout);
+        assert_eq!(failure.code, code::PATH_REFUSED, "{layout}");
+        assert!(
+            failure
+                .message
+                .starts_with("Die Ordner des Servers überschneiden sich"),
+            "{layout}: {}",
+            failure.message
+        );
+    }
+    let database_inside = Context {
+        config_dir: root.join("documents"),
+        ..server.ctx()
+    };
+    assert!(Folders::of(&database_inside).is_err());
+    assert!(fs::metadata(&database).is_ok());
+    // Negative control: the server's own layout passes, and so the token file is refused as outside.
+    let message = server.refusal(Caller::Device, "import_expense_pdf", import);
+    assert!(message.contains(OUTSIDE), "{message}");
+}
+
+#[test]
+fn a_cache_linked_into_the_state_is_refused_as_an_overlap() {
+    let server = Server::new("layout-link");
+    let cache = server.root.join("linked-cache");
+    if !link_dir(&cache, &server.root.join("state")) {
+        eprintln!("skipped: no folder link here");
+        return;
+    }
+    let ctx = Context {
+        cache_dir: cache,
+        ..server.ctx()
+    };
+
+    let failure = Folders::of(&ctx).err().expect("a cache inside the state");
+
+    assert!(
+        failure.starts_with("Die Ordner des Servers überschneiden sich"),
+        "{failure}"
+    );
+}
+
 mod documents {
     use super::*;
 

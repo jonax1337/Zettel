@@ -23,8 +23,10 @@ import {
   isAtOrBelow,
   isPathLikeField,
   isWin32Ambiguous,
+  layoutProblem,
   refusedArgument,
   rootsOf,
+  TENANTS_DIR,
   useHostProcess,
   VALIDATOR_WORK_FOLDER,
 } from "./core-host";
@@ -356,6 +358,29 @@ describe("isAtOrBelow, for checks that refuse", () => {
   });
 });
 
+describe("layoutProblem", () => {
+  const layout = (documents: string, cache = join(base, "cache")) => ({ documents, cache, state: join(base, "state"), database: join(base, "zettel.db") });
+  const OVERLAP = /^Die Ordner des Servers überschneiden sich: /;
+
+  it("passes the server's own layout and a documents folder elsewhere", () => {
+    expect(layoutProblem(layout(documents))).toBeNull();
+    expect(layoutProblem(layout(join(tmpdir(), "anderswo", "Zettel")))).toBeNull();
+  });
+
+  it("refuses documents or a cache that hold or lie in the state, or hold the database", () => {
+    for (const refused of [layout(base), layout(join(base, "state")), layout(join(base, "state", "documents")), layout(documents, base)]) {
+      expect(layoutProblem(refused)).toMatch(OVERLAP);
+    }
+    expect(layoutProblem({ ...layout(documents), database: join(documents, "zettel.db") })).toMatch(OVERLAP);
+  });
+
+  it("refuses a documents folder linked into the state", () => {
+    symlinkSync(join(base, "state"), join(base, "Dokumente"), "junction");
+
+    expect(layoutProblem(layout(join(base, "Dokumente")))).toMatch(OVERLAP);
+  });
+});
+
 describe("host.call on the server", () => {
   const forwarded = vi.fn(async (_command: string, _payload: object, _caller: string) => ({ success: true }));
 
@@ -371,6 +396,22 @@ describe("host.call on the server", () => {
   });
 
   afterEach(() => useHostProcess(null));
+
+  it("keeps the documents of the desktop app's other tenants out of reach, the folder itself included", async () => {
+    const other = join(documents, TENANTS_DIR, "abc", "Rechnungen", "RE-1.pdf");
+    mkdirSync(join(other, ".."), { recursive: true });
+    writeFileSync(other, "%PDF");
+    const refused = [
+      host.call("list_pdf_versions", { path: other }),
+      host.call("list_pdf_versions", { path: join(documents, TENANTS_DIR) }),
+      asRemoteCall(() => host.call("list_pdf_versions", { path: other })),
+    ];
+
+    for (const call of refused) await expect(call).rejects.toThrow(/nicht im Datenbestand/);
+    expect(forwarded).not.toHaveBeenCalled();
+    await host.call("list_pdf_versions", { path: join(documents, "Rechnungen", "RE-1.pdf") });
+    expect(forwarded).toHaveBeenCalledTimes(1);
+  });
 
   it("sends a sidecar command the document without a logo and an output file it did not check", async () => {
     const output = join(documents, "Rechnungen", "RE-1.pdf");

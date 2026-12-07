@@ -22,9 +22,9 @@ import {
   type AutoBackupSchedule,
 } from "./backups";
 import { CHANGE_HOLD_MS, ChangeFeed, publishWrites } from "./changes";
-import { useHostProcess } from "./core-host";
+import { layoutProblem, useHostProcess } from "./core-host";
 import { ServerDatabase } from "./database";
-import { prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
+import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
 import { createApi, type ApiContext } from "./http";
@@ -278,6 +278,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const { log } = options;
   const now = options.now ?? Date.now;
   const { desktop } = options;
+  // Checked before anything is created: in companion mode the folders would land in the app's documents.
+  const overlap = layoutProblem({ ...dataDirAt(options.dataDir), ...desktop });
+  if (overlap) throw new Error(overlap);
   const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
   // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
