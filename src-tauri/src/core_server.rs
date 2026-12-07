@@ -328,6 +328,12 @@ struct ErrorDetail {
 #[derive(Default)]
 pub struct CoreServer(Mutex<Option<Arc<CoreClient>>>);
 
+/// Pairing, unpairing and choosing the mode of the next start take turns. Choosing "connected" checks the
+/// pairing and writes the flag in one turn, so no unpairing falls between the check and the write and
+/// leaves a connected start without a pairing.
+#[derive(Default)]
+pub struct PairingChanges(Mutex<()>);
+
 /// Sends one request of calls (`{module, name, args}`) and returns one result per call.
 #[tauri::command]
 pub async fn core_calls<R: Runtime>(
@@ -344,13 +350,14 @@ pub async fn core_calls<R: Runtime>(
 pub async fn pair_core_server<R: Runtime>(
     app: AppHandle<R>,
     server: State<'_, CoreServer>,
+    changes: State<'_, PairingChanges>,
     link: String,
     device_name: String,
 ) -> Result<ServerInfo, String> {
     forget_choices(&app);
     let store = KeyStore::of(&app);
     let version = app.package_info().version.to_string();
-    pair_and_keep(&server, store, version, &link, &device_name).await
+    pair_and_keep(&changes, &server, store, version, &link, &device_name).await
 }
 
 /// A pairing or unpairing changes what the webview shows: what the user picked or chose before does not carry over.
@@ -365,6 +372,7 @@ fn forget_choices<R: Runtime>(app: &AppHandle<R>) {
 /// even if the server does not describe itself right away: the caller then asks again, and the
 /// code is spent.
 async fn pair_and_keep(
+    changes: &PairingChanges,
     server: &CoreServer,
     store: impl PairingStore,
     version: String,
@@ -372,6 +380,7 @@ async fn pair_and_keep(
     device_name: &str,
 ) -> Result<ServerInfo, String> {
     let target = parse_link(link).map_err(|e| e.to_string())?;
+    let _turn = changes.0.lock().await;
     let checked = store.clone();
     off_runtime(move || checked.check()).await?;
     let stored = pair(&target, device_name, LIMITS.short_timeout).await?;
@@ -386,6 +395,33 @@ async fn pair_and_keep(
         Err(e) => Err(e),
     };
     Ok(described.unwrap_or_else(|_| ServerInfo::paired(stored.server)))
+}
+
+/// Chooses the mode of the next start (`set_connection_mode`); connected only with a pairing.
+pub(crate) async fn choose_mode<R: Runtime>(
+    app: &AppHandle<R>,
+    changes: &PairingChanges,
+    data_dir: &Path,
+    mode: ConnectionMode,
+) -> Result<(), String> {
+    choose_mode_in(changes, KeyStore::of(app), data_dir, mode).await
+}
+
+async fn choose_mode_in(
+    changes: &PairingChanges,
+    store: impl PairingStore,
+    data_dir: &Path,
+    mode: ConnectionMode,
+) -> Result<(), String> {
+    if mode == ConnectionMode::Local {
+        // Never connects a start, so it needs neither the pairing nor a turn (a locked key store can hold one).
+        return connection_mode::store_in(data_dir, mode);
+    }
+    let _turn = changes.0.lock().await;
+    if off_runtime(move || store.load()).await?.is_none() {
+        return Err(connection_mode::NOT_PAIRED.to_owned());
+    }
+    connection_mode::store_in(data_dir, mode)
 }
 
 /// The paired server's address, read from the key store without asking the server; `None` when the
@@ -459,20 +495,23 @@ pub async fn unpair_core_server<R: Runtime>(
     app: AppHandle<R>,
     server: State<'_, CoreServer>,
     events: State<'_, CoreEvents>,
+    changes: State<'_, PairingChanges>,
 ) -> Result<(), String> {
     forget_choices(&app);
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    unpair(&server, &events, KeyStore::of(&app), &data_dir).await
+    unpair(&changes, &server, &events, KeyStore::of(&app), &data_dir).await
 }
 
 /// The mode goes to local first, so no start is ever connected without a pairing, also when removing
 /// the pairing fails; when the mode cannot be stored, the pairing stays.
 async fn unpair(
+    changes: &PairingChanges,
     server: &CoreServer,
     events: &CoreEvents,
     store: impl PairingStore,
     data_dir: &Path,
 ) -> Result<(), String> {
+    let _turn = changes.0.lock().await;
     connection_mode::store_in(data_dir, ConnectionMode::Local)?;
     off_runtime(move || store.remove()).await?;
     server.forget().await;
@@ -1566,6 +1605,8 @@ pub(crate) mod tests {
         loads: Arc<std::sync::atomic::AtomicUsize>,
         without_key_store: bool,
         save_fails: bool,
+        /// Each load, having read the pairing, meets the test here twice: once to say so, once to go on.
+        paused_loads: Option<Arc<std::sync::Barrier>>,
     }
 
     impl FakeStore {
@@ -1607,10 +1648,16 @@ pub(crate) mod tests {
         fn load(&self) -> Result<Option<Pairing>, String> {
             self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.check()?;
-            self.kept()
+            let loaded = self
+                .kept()
                 .map(|json| pairing_from(Ok(json)))
                 .transpose()
-                .map(Option::flatten)
+                .map(Option::flatten);
+            if let Some(pause) = &self.paused_loads {
+                pause.wait();
+                pause.wait();
+            }
+            loaded
         }
 
         fn check(&self) -> Result<(), String> {
@@ -1647,6 +1694,7 @@ pub(crate) mod tests {
         pairing: &Pairing,
     ) -> Result<ServerInfo, String> {
         async_runtime::block_on(pair_and_keep(
+            &PairingChanges::default(),
             server,
             store.clone(),
             SERVER_VERSION.to_owned(),
@@ -1676,6 +1724,7 @@ pub(crate) mod tests {
         let server = CoreServer::default();
 
         let refused = async_runtime::block_on(pair_and_keep(
+            &PairingChanges::default(),
             &server,
             store.clone(),
             SERVER_VERSION.to_owned(),
@@ -1778,9 +1827,15 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
 
-            unpair(&server, &events, store.clone(), data.path())
-                .await
-                .unwrap();
+            unpair(
+                &PairingChanges::default(),
+                &server,
+                &events,
+                store.clone(),
+                data.path(),
+            )
+            .await
+            .unwrap();
 
             assert_eq!(
                 connection_mode::stored_in(data.path()),
@@ -1796,6 +1851,73 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn connected_is_chosen_only_with_a_pairing() {
+        let (pairing, _) = serve(None);
+        let data = crate::testutil::TempDir::new("choose-mode");
+        let changes = PairingChanges::default();
+        let choose = |store: &FakeStore, mode| {
+            async_runtime::block_on(choose_mode_in(&changes, store.clone(), data.path(), mode))
+        };
+
+        assert_eq!(
+            choose(&FakeStore::default(), ConnectionMode::Connected),
+            Err(connection_mode::NOT_PAIRED.to_owned())
+        );
+        assert_eq!(
+            connection_mode::stored_in(data.path()),
+            ConnectionMode::Local
+        );
+
+        let paired = FakeStore::holding(&pairing, "token");
+        assert_eq!(choose(&paired, ConnectionMode::Connected), Ok(()));
+        assert_eq!(
+            connection_mode::stored_in(data.path()),
+            ConnectionMode::Connected
+        );
+        assert_eq!(choose(&FakeStore::default(), ConnectionMode::Local), Ok(()));
+        assert_eq!(
+            connection_mode::stored_in(data.path()),
+            ConnectionMode::Local
+        );
+    }
+
+    #[test]
+    fn an_unpairing_waits_for_a_choice_of_connected_that_has_found_the_pairing() {
+        let (pairing, _) = serve(None);
+        let pause = Arc::new(std::sync::Barrier::new(2));
+        let store = FakeStore {
+            paused_loads: Some(pause.clone()),
+            ..FakeStore::holding(&pairing, "token")
+        };
+        let data = crate::testutil::TempDir::new("choose-mode-unpair");
+        let dir = data.path().to_path_buf();
+        let changes = Arc::new(PairingChanges::default());
+
+        let choosing = async_runtime::spawn({
+            let (changes, store, dir) = (changes.clone(), store.clone(), dir.clone());
+            async move { choose_mode_in(&changes, store, &dir, ConnectionMode::Connected).await }
+        });
+        pause.wait(); // The choice has the pairing in hand.
+        let unpairing = async_runtime::spawn({
+            let (changes, store, dir) = (changes.clone(), store.clone(), dir.clone());
+            async move {
+                let events = CoreEvents::default();
+                unpair(&changes, &CoreServer::default(), &events, store, &dir).await
+            }
+        });
+        // An unpairing that did not wait for its turn would be done by now.
+        std::thread::sleep(Duration::from_millis(300));
+        pause.wait();
+
+        async_runtime::block_on(async {
+            choosing.await.unwrap().unwrap();
+            unpairing.await.unwrap().unwrap();
+        });
+        assert_eq!(store.kept(), None);
+        assert_eq!(connection_mode::stored_in(&dir), ConnectionMode::Local);
+    }
+
+    #[test]
     fn unpairing_keeps_the_pairing_when_the_next_start_cannot_be_made_local() {
         let (pairing, _) = serve(None);
         let store = FakeStore::holding(&pairing, "old-token");
@@ -1804,6 +1926,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(flag.join("in-the-way")).unwrap();
 
         let result = async_runtime::block_on(unpair(
+            &PairingChanges::default(),
             &CoreServer::default(),
             &CoreEvents::default(),
             store.clone(),

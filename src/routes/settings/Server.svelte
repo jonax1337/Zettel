@@ -123,6 +123,8 @@
       toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Geräteverwaltung sperren.");
     } catch (e) {
       toast.error("Kopplung konnte nicht entfernt werden", errorMessage(e));
+      // Rust makes the next start local before it removes the pairing: that may have happened.
+      await loadNextMode();
     } finally {
       busy = false;
     }

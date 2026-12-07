@@ -101,6 +101,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(core_server::CoreServer::default())
+        .manage(core_server::PairingChanges::default())
         .manage(picked_files::PickedFiles::default())
         .manage(picked_files::SaveTargets::default())
         .manage(tenants::TenantDatabases::default())

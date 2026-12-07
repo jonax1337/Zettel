@@ -11,9 +11,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use tauri::plugin::TauriPlugin;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Runtime, State};
 
-use crate::core_server::core_server_address;
+use crate::core_server::{choose_mode, PairingChanges};
 use crate::paths::app_data_dir;
 
 pub(crate) const CONNECTED_FLAG_FILE: &str = "connected.flag";
@@ -90,13 +90,14 @@ pub async fn next_connection_mode(app: AppHandle) -> Result<ConnectionMode, Stri
     Ok(stored_in(&app_data_dir(&app)?))
 }
 
-/// Chooses the mode of the next start; connected only with a pairing.
+/// Chooses the mode of the next start; connected only with a pairing, in turn with pairing and unpairing.
 #[tauri::command]
-pub async fn set_connection_mode(app: AppHandle, mode: ConnectionMode) -> Result<(), String> {
-    if mode == ConnectionMode::Connected && core_server_address(app.clone()).await?.is_none() {
-        return Err(NOT_PAIRED.to_owned());
-    }
-    store_in(&app_data_dir(&app)?, mode)
+pub async fn set_connection_mode(
+    app: AppHandle,
+    changes: State<'_, PairingChanges>,
+    mode: ConnectionMode,
+) -> Result<(), String> {
+    choose_mode(&app, &changes, &app_data_dir(&app)?, mode).await
 }
 
 #[cfg(test)]
