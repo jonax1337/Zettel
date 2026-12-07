@@ -173,7 +173,7 @@
   <FormSection
     level={3}
     title="Lokal oder verbunden"
-    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder, nur ihre Struktur zieht ein Programm-Update nach. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von docs/server-betrieb.md)."
+    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von docs/server-betrieb.md)."
   >
     <div class="space-y-2">
       <Field label="Betriebsart" hint={modeHint}>
