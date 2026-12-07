@@ -14,8 +14,9 @@ members = [".", "core", "host", "client"]
 name = "zettel_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-# Mock runtime for the tests that open a database with the real SQL plugin
-# (src/plugin_migrations_test.rs). Dev-only: `tauri build` does not see it.
+# Mock runtime for the tests that start the app with and without the SQL plugin and open a
+# database with the real plugin (src/lib.rs, src/local_db_tests.rs). Dev-only: `tauri build`
+# does not see it.
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -29,6 +30,10 @@ zettel-core = { path = "core" }
 zettel-client = { path = "client" }
 tauri = { version = "2", features = [] }
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+# The webview's database is opened here, not by the plugin (src/local_db.rs): the plugin's sqlx, whose
+# pool it is handed, and SQLite's C API for the authorizer on each connection.
+sqlx = { version = "=0.8.6", default-features = false, features = ["sqlite", "runtime-tokio"] }
+libsqlite3-sys = { version = "0.30", default-features = false }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"

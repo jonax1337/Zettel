@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
-const load = vi.hoisted(() => vi.fn());
+const get = vi.hoisted(() => vi.fn());
 const watch = vi.hoisted(() => ({ start: vi.fn(), known: vi.fn(), requestFailed: vi.fn(), onConnected: vi.fn(), report: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
-vi.mock("@tauri-apps/plugin-sql", () => ({ default: { load } }));
+vi.mock("@tauri-apps/plugin-sql", () => ({ default: { get } }));
 vi.mock("$lib/device/connection-watch.svelte", () => ({ connectionWatch: watch }));
 
 import { encode } from "$lib/core/codec";
@@ -23,7 +23,7 @@ describe("installDataSource", () => {
     setDbDriver(null);
     invoke.mockReset();
     listen.mockReset();
-    load.mockReset();
+    get.mockReset();
     watch.start.mockReset();
     watch.known.mockReset();
     watch.requestFailed.mockReset();
@@ -35,7 +35,8 @@ describe("installDataSource", () => {
 
     expect(isConnected()).toBe(true);
     await expect(select("SELECT 1")).rejects.toThrow("Keine Datenbank verbunden.");
-    expect(load).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("open_database");
   });
 
   it("connected, follows what other devices change on the server while the link is usable", async () => {
@@ -87,15 +88,16 @@ describe("installDataSource", () => {
     expect(watch.start).toHaveBeenCalledOnce();
   });
 
-  it("locally, runs the db layer on this computer's SQLite, installs no transport and never asks a server", async () => {
+  it("locally, runs the db layer on the database Rust opened, installs no transport and never asks a server", async () => {
     invoke.mockResolvedValue("sqlite:zettel.db");
-    load.mockResolvedValue({ select: vi.fn().mockResolvedValue([{ one: 1 }]) });
+    get.mockReturnValue({ select: vi.fn().mockResolvedValue([{ one: 1 }]) });
 
     installDataSource("local");
 
     expect(isConnected()).toBe(false);
     await expect(select("SELECT 1")).resolves.toEqual([{ one: 1 }]);
-    expect(load).toHaveBeenCalledWith("sqlite:zettel.db");
+    expect(invoke).toHaveBeenCalledWith("open_database");
+    expect(get).toHaveBeenCalledWith("sqlite:zettel.db");
     expect(watch.start).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith("core_server_state");
     expect(listen).not.toHaveBeenCalled();

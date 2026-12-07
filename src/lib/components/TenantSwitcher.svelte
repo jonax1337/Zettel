@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { open, save } from "$lib/device/dialog";
+  import { chooseSaveTarget, open, save } from "$lib/device/dialog";
   import { writeDatabaseCopy } from "$lib/db/database-copy";
   import {
     addTenant,
@@ -135,15 +135,12 @@
 
   // Move the *active* DB to a new location (e.g. a cloud folder). Uses
   // VACUUM INTO for a consistent copy of the open DB; the old local file
-  // stays behind as a backup.
+  // stays behind as a backup. The copy goes only to a place chosen in Rust's
+  // save dialog (`local_db.rs`).
   async function moveToCloud(t: TenantEntry) {
     if (actionsLocked || !t.current) return;
     const label = tenantDisplayName(t);
-    const dest = await save({
-      title: "Datenbank verschieben",
-      defaultPath: `${slugify(label)}.db`,
-      filters: [{ name: "SQLite-Datenbank", extensions: ["db"] }],
-    });
+    const dest = await chooseSaveTarget(`${slugify(label)}.db`, [{ name: "SQLite-Datenbank", extensions: ["db"] }]);
     if (!dest) return;
     await changeTenantAndRelaunch("Verschieben fehlgeschlagen", async () => {
       await writeDatabaseCopy(dest);

@@ -4,10 +4,9 @@
 //! `zettel-sandbox.db` zu schalten, kann der aktive Tenant auf eine beliebige
 //! `.db`-Datei zeigen (z. B. in OneDrive für Geräte-Unabhängigkeit).
 //!
-//! Die Migrations-Registry des SQL-Plugins ordnet Migrationen per **exaktem
-//! URL-String** zu. Darum wird der aktive Custom-Pfad beim Start gelesen und
-//! seine URL in `lib.rs` mitregistriert — `client.ts` lädt dieselbe URL via
-//! `get_active_db_url`. Sandbox hat Vorrang vor dem aktiven Tenant.
+//! Die Datenbank des aktiven Tenants öffnet und migriert Rust für den Webview
+//! (`local_db.rs`, über `resolve_active_url`); ein Wechsel gilt nach dem
+//! Neustart. Sandbox hat Vorrang vor dem aktiven Tenant.
 //!
 //! Die Auflösung (aktive DB, Dokumente-Ordner) liegt in `zettel_core::tenants`;
 //! hier stehen die Commands und die Verwaltung der Tenants.
@@ -16,15 +15,15 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::AppHandle;
-pub use zettel_core::tenants::{active_documents_root, DEFAULT_DB_URL, SANDBOX_DB_URL};
+pub use zettel_core::tenants::active_documents_root;
 use zettel_core::tenants::{
-    db_url_for_path, load_config, load_config_or_default, resolve_active_url, sandbox_active,
-    write_config, TenantConfig, DEFAULT_ID,
+    load_config, load_config_or_default, resolve_active_url, sandbox_active, write_config,
+    TenantConfig, DEFAULT_ID,
 };
 
 use crate::eric::pending;
 use crate::local_reads::allow_resolve;
-use crate::paths::{app_data_dir, app_data_dir_static, documents_dir};
+use crate::paths::{app_data_dir, documents_dir};
 
 const DEFAULT_LABEL: &str = "Standard";
 const RELOCATED_DEFAULT_LABEL: &str = "Cloud-DB";
@@ -53,16 +52,6 @@ pub async fn get_documents_root(app: AppHandle) -> Result<String, String> {
     Ok(active_documents_root_for(&app)?
         .to_string_lossy()
         .into_owned())
-}
-
-/// Custom-Tenant-URL, für die beim Start zusätzlich Migrationen registriert
-/// werden müssen (Default + Sandbox sind in `lib.rs` ohnehin registriert).
-/// `None`, wenn der aktive Tenant der eingebaute Standard ist.
-pub fn active_custom_db_url_static() -> Option<String> {
-    let dir = app_data_dir_static()?;
-    load_config_or_default(&dir)
-        .active_custom_tenant()
-        .map(|t| db_url_for_path(&t.path))
 }
 
 #[tauri::command]

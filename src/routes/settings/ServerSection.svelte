@@ -7,6 +7,7 @@
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { isConnected } from "$lib/core/transport";
+  import { nextConnectionMode, type ConnectionMode } from "$lib/device/connection-mode";
   import {
     coreServerAddress,
     coreServerInfo,
@@ -15,7 +16,6 @@
     unpairCoreServer,
     type ServerInfo,
   } from "$lib/device/core-server";
-  import type { ConnectionMode } from "$lib/device/connection-mode";
   import {
     applyRestart,
     askRestart,
@@ -55,8 +55,17 @@
   );
 
   onMount(() => {
+    loadNextMode();
     if (section.developer) loadPairing();
   });
+
+  async function loadNextMode() {
+    try {
+      section.chosenMode = await nextConnectionMode();
+    } catch (e) {
+      toast.error("Betriebsart konnte nicht gelesen werden", errorMessage(e));
+    }
+  }
 
   async function loadPairing() {
     try {
@@ -88,8 +97,14 @@
   /** The user's own check: asks the server now. */
   const checkServer = () => (connected ? connectionWatch.refresh() : loadInfo());
 
-  function toggleDeveloper(on: boolean) {
-    section = switchDeveloper(section, on);
+  async function toggleDeveloper(on: boolean) {
+    try {
+      section = await switchDeveloper(section, on);
+    } catch (e) {
+      section.developer = !on;
+      toast.error("Betriebsart konnte nicht gespeichert werden", errorMessage(e));
+      return;
+    }
     if (on) loadPairing();
   }
 
@@ -112,7 +127,7 @@
       await unpairCoreServer();
       address = null;
       info = null;
-      section = unpaired(section);
+      section = await unpaired(section);
       toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Geräteverwaltung sperren.");
     } catch (e) {
       toast.error("Kopplung konnte nicht entfernt werden", errorMessage(e));
@@ -123,7 +138,7 @@
 
   async function restart() {
     try {
-      applyRestart(section);
+      await applyRestart(section);
       await relaunchApp();
     } catch (e) {
       toast.error("Zettel konnte nicht neu starten", errorMessage(e));

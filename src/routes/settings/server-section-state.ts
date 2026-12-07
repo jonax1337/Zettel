@@ -1,16 +1,16 @@
 /**
  * What the settings section for the Zettel Server decides: when a restart applies the chosen mode,
  * what leaving the developer switch or unpairing while connected asks for, and what a cancelled
- * restart keeps. The component holds the state and shows it; storage goes through the same store
- * `device/connection-mode.ts` uses.
+ * restart keeps. The component holds the state and shows it; the developer switch is kept in the same
+ * store `device/connection-mode.ts` uses, the mode of the next start in Rust.
  */
 import type { ConnectionView } from "$lib/device/connection-state";
 import type { ServerInfo } from "$lib/device/server-types";
 import {
+  nextConnectionMode,
   serverDeveloperSwitch,
   setConnectionMode,
   setServerDeveloperSwitch,
-  storedConnectionMode,
   type ConnectionMode,
   type Store,
 } from "$lib/device/connection-mode";
@@ -40,15 +40,20 @@ export function infoFromWatch(view: ConnectionView): { info: ServerInfo | null; 
   return { info: null, error: view.state === "checking" ? null : view.message };
 }
 
+/**
+ * Until the mode of the next start is read (`nextConnectionMode`), the running one stands for it. A
+ * connected run shows the section with the switch off too: Rust started it connected, so leaving is a
+ * choice here.
+ */
 export function openingState(
   runningMode: ConnectionMode,
   store: Store = localStorage,
 ): ServerSectionState {
   return {
     runningMode,
-    developer: serverDeveloperSwitch(store),
+    developer: serverDeveloperSwitch(store) || runningMode === "connected",
     paired: false,
-    chosenMode: storedConnectionMode(store),
+    chosenMode: runningMode,
     restartOpen: false,
     leaving: false,
     pairingAfterRestart: false,
@@ -77,16 +82,16 @@ export function restartTarget(state: ServerSectionState): ConnectionMode {
 }
 
 /** Switching off while connected waits for the restart; anything else takes effect at once. */
-export function switchDeveloper(
+export async function switchDeveloper(
   state: ServerSectionState,
   on: boolean,
   store: Store = localStorage,
-): ServerSectionState {
+): Promise<ServerSectionState> {
   if (!on && state.runningMode === "connected") {
     return { ...state, developer: false, leaving: true, restartOpen: true };
   }
-  setServerDeveloperSwitch(on, store);
-  return { ...state, developer: on, leaving: false, chosenMode: storedConnectionMode(store) };
+  await setServerDeveloperSwitch(on, store);
+  return { ...state, developer: on, leaving: false, chosenMode: await nextConnectionMode() };
 }
 
 export function askRestart(state: ServerSectionState): ServerSectionState {
@@ -99,8 +104,8 @@ export function cancelRestart(state: ServerSectionState): ServerSectionState {
 }
 
 /** After unpairing the next start is local; while connected it still needs the restart. */
-export function unpaired(state: ServerSectionState, store: Store = localStorage): ServerSectionState {
-  setConnectionMode("local", store);
+export async function unpaired(state: ServerSectionState): Promise<ServerSectionState> {
+  await setConnectionMode("local");
   const connected = state.runningMode === "connected";
   return {
     ...state,
@@ -112,7 +117,7 @@ export function unpaired(state: ServerSectionState, store: Store = localStorage)
 }
 
 /** Stores what the restart applies: the switch off, or the chosen mode. */
-export function applyRestart(state: ServerSectionState, store: Store = localStorage): void {
-  if (state.leaving) setServerDeveloperSwitch(false, store);
-  else setConnectionMode(state.chosenMode, store);
+export async function applyRestart(state: ServerSectionState, store: Store = localStorage): Promise<void> {
+  if (state.leaving) await setServerDeveloperSwitch(false, store);
+  else await setConnectionMode(state.chosenMode);
 }

@@ -4,7 +4,8 @@
  * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
  * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle, and `choose_save_target`, the save dialog whose choice is the only place a paired app writes to; the token stays in this computer's key store)
  * and the files it downloads from there (`download_server_*`, `open_server_file`, `save_server_file`).
- * Local-only commands (sandbox, tenants, the CLI) exist only while the app keeps
+ * The mode of the next start (`next_connection_mode`, `set_connection_mode`) is the device's too.
+ * Local-only commands (sandbox, tenants, the CLI, `open_database`) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
  *
  * Host commands (where the data lives) go through `host.call` in `$lib/host`.
@@ -13,6 +14,7 @@
  */
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { CallResult, WireCall } from "$lib/core/codec";
+import type { ConnectionMode } from "./connection-mode";
 import type { ConnectionState, ServerDevice, ServerInfo } from "./core-server";
 import type { EricFilingRecord } from "$lib/db/eric-filings";
 import type { EricClaim, EricResult, EricStatus, EricSubmission, KeptEricFilings } from "$lib/elster/eric";
@@ -79,6 +81,8 @@ export type DeviceCommands = {
   choose_save_target: [{ defaultPath: string; filters: FileFilter[] }, string | null];
   upload_to_server: [{ handle: string; purpose: UploadPurpose }, UploadedFile];
   watch_core_server: [NoArgs, void];
+  next_connection_mode: [NoArgs, ConnectionMode];
+  set_connection_mode: [{ mode: ConnectionMode }, void];
 };
 
 export type LocalOnlyCommands = {
@@ -93,6 +97,7 @@ export type LocalOnlyCommands = {
   open_inbox_folder: [NoArgs, void];
   cli_path: [NoArgs, string | null];
   import_logo: [{ srcPath: string }, string];
+  open_database: [NoArgs, string];
 };
 
 type Commands = DeviceCommands & LocalOnlyCommands;
@@ -140,6 +145,8 @@ export const DEVICE_COMMAND_ARGS = {
   choose_save_target: ["defaultPath", "filters"],
   upload_to_server: ["handle", "purpose"],
   watch_core_server: [],
+  next_connection_mode: [],
+  set_connection_mode: ["mode"],
 } as const satisfies ArgNames<DeviceCommands>;
 
 export const LOCAL_ONLY_COMMAND_ARGS = {
@@ -154,6 +161,7 @@ export const LOCAL_ONLY_COMMAND_ARGS = {
   open_inbox_folder: [],
   cli_path: [],
   import_logo: ["srcPath"],
+  open_database: [],
 } as const satisfies ArgNames<LocalOnlyCommands>;
 
 type CallArgs<C extends DeviceCommand> = keyof ArgsOf<C> extends never ? [] : [args: ArgsOf<C>];
