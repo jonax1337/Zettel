@@ -420,6 +420,78 @@ fn a_path_outside_the_callers_folders_is_refused_before_the_command_runs() {
     assert_eq!(responses[3]["success"], true, "{}", responses[3]);
 }
 
+/// serde reads an argument struct from a list too, by position: a list of arguments must never pass
+/// the path check unread (each of these ran before as the device's call).
+#[test]
+fn arguments_as_a_list_are_refused_before_any_command_runs() {
+    let data = Data::new("list-args");
+    let state = data.root.join("state");
+    let tokens = state.join("devices.json");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(&tokens, b"{\"token\": \"geheim\"}").unwrap();
+    let database = data.root.join("zettel.db");
+    fs::write(&database, b"SQLite format 3").unwrap();
+    let backup = data
+        .root
+        .join("documents")
+        .join("Backups")
+        .join("auto-mon.zip");
+    fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    fs::write(&backup, b"PK backup").unwrap();
+    let snapshot = data.root.join("cache").join("zettel.backup.tmp.db");
+    fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+    fs::write(&snapshot, b"SQLite format 3").unwrap();
+    let moved = data
+        .root
+        .join("documents")
+        .join("Rechnungen")
+        .join("RE-1.pdf");
+    let as_device = |id: u32, command: &str, args: Value| {
+        json!({ "id": id, "command": command, "payload": args, "caller": "device" }).to_string()
+    };
+
+    let responses = session(
+        &data.ctx(),
+        &[
+            as_device(1, "import_expense_pdf", json!([tokens, null])),
+            as_device(
+                2,
+                "write_year_archive",
+                json!([state.join("evil.zip"), [], []]),
+            ),
+            as_device(3, "bundle_backup", json!([snapshot, backup, null, 1, null])),
+            as_device(4, "restore_pdf_version", json!([database, moved])),
+            as_device(5, "list_inbox", json!("x")),
+        ],
+    );
+
+    for response in &responses {
+        assert_eq!(response["error"]["code"], code::PATH_REFUSED, "{response}");
+    }
+    assert_eq!(responses.len(), 5);
+    assert!(!data
+        .root
+        .join("documents")
+        .join("Eingangsrechnungen")
+        .exists());
+    assert!(!state.join("evil.zip").exists());
+    assert_eq!(fs::read(&backup).unwrap(), b"PK backup");
+    assert!(database.exists() && !moved.exists());
+}
+
+#[test]
+fn a_command_reads_its_arguments_from_an_object_only() {
+    let data = Data::new("list-dispatch");
+    let failure =
+        dispatch(&data.ctx(), "import_expense_pdf", json!(["/x/a.pdf", null])).unwrap_err();
+
+    assert_eq!(failure.code, code::INVALID_ARGS);
+    assert_eq!(
+        dispatch(&data.ctx(), "list_inbox", Value::Null),
+        Ok(json!([]))
+    );
+}
+
 #[test]
 fn a_pending_command_is_refused_with_the_step_that_brings_it() {
     let pending = [("backup_cloud", "5c")];

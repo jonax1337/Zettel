@@ -335,8 +335,9 @@ pub fn checked_payload(
     let mut args = match payload {
         Value::Null => Map::new(),
         Value::Object(args) => args,
-        // Not the arguments of a command at all: the command refuses it as such.
-        other => return Ok(other),
+        // serde reads the arguments of a command from a list too, by position, which no name
+        // checked here: anything but the object of the arguments is refused.
+        _ => return Err(refused(not_an_object(command))),
     };
     let folders = Folders::of(ctx).map_err(|e| Failure::new(code::PATH_REFUSED, e))?;
     let check = Check {
@@ -354,6 +355,11 @@ pub fn checked_payload(
         check.argument(name, rule, value).map_err(refused)?;
     }
     Ok(Value::Object(args))
+}
+
+/// The message for arguments that are not one object of named values.
+pub(crate) fn not_an_object(command: &str) -> String {
+    format!("Die Argumente von {command} müssen ein Objekt mit Namen sein.")
 }
 
 fn refused(message: String) -> Failure {
