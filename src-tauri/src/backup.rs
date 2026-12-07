@@ -3,6 +3,7 @@
 use tauri::AppHandle;
 use zettel_core::backup::{self, PartialRestoreSections};
 
+use crate::local_reads::allow_resolve;
 use crate::paths::{app_config_dir_static, app_data_dir_static, context, documents_dir};
 
 /// The SQL plugin opens the database after this, so it must run before the Tauri
@@ -37,6 +38,7 @@ pub async fn bundle_backup(
     db_schema_version: u32,
     password: Option<String>,
 ) -> Result<String, String> {
+    allow_resolve(&app, &[&snapshot_path, &target_zip]).await?;
     backup::bundle_backup(
         &context(&app)?,
         &snapshot_path,
@@ -54,6 +56,7 @@ pub async fn stage_restore(
     sections: Option<PartialRestoreSections>,
     password: Option<String>,
 ) -> Result<String, String> {
+    allow_resolve(&app, &[&source_zip]).await?;
     backup::stage_restore(&context(&app)?, &source_zip, sections, password)
 }
 

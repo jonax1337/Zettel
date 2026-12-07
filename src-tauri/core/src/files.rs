@@ -5,19 +5,27 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::paths::simplify;
 use crate::Context;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const INCOMING_INVOICES_DIR: &str = "Eingangsrechnungen";
 /// Receipts of Vorgänge (other income and expenses, private movements, tax payments), one folder per year of payment.
 pub const TRANSACTION_DOCUMENTS_DIR: &str = "Vorgaenge";
 /// Protocols of filed tax returns, below the documents root.
 pub const TAX_FILINGS_DIR: &str = "Steuer";
+/// The company logo, below the documents root; a server keeps the logos uploaded to it there too.
+pub const LOGO_DIR: &str = "Logo";
+const LOGO_STEM: &str = "Logo";
+const LOGO_HASH_DIGITS: usize = 16;
+/// How far into a file the root element of an SVG may start (comments, a doctype or an XML
+/// declaration can come first); `invoice/logo.py` in the sidecar takes the same rule.
+const SVG_SNIFF_BYTES: usize = 64 * 1024;
 const VAT_RETURNS_DIR: &str = "UStVA";
 const EUER_RETURNS_DIR: &str = "EUER";
 const ANNUAL_VAT_RETURNS_DIR: &str = "USt";
@@ -365,6 +373,79 @@ pub fn file_mtime(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+/// Copies the logo the user picked to `Logo/Logo-<hash>.<ext>` below the documents root and returns
+/// that path, as a server does with an uploaded logo: the settings then name a file Zettel keeps, and
+/// the sidecar is never handed a path elsewhere for it. Only a PNG, JPEG or SVG by its content. Zettel
+/// deletes no logo: a documents folder synced between machines with data of their own can share a copy.
+pub fn import_logo(ctx: &Context, src_path: &str) -> Result<String, String> {
+    let data = fs::read(src_path).map_err(|e| format!("Logo nicht lesbar: {src_path}: {e}"))?;
+    let ext = logo_extension(&data).ok_or("Das Logo ist kein PNG-, JPG- oder SVG-Bild.")?;
+    let dir = ctx.documents_root()?.join(LOGO_DIR);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let hash = format!("{:x}", Sha256::digest(&data));
+    let logo = dir.join(format!("{LOGO_STEM}-{}.{ext}", &hash[..LOGO_HASH_DIGITS]));
+    if !logo.is_file() {
+        fs::write(&logo, &data).map_err(|e| format!("Logo nicht gespeichert: {e}"))?;
+    }
+    Ok(path_string(&logo))
+}
+
+fn logo_extension(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("png");
+    }
+    if data.starts_with(b"\xff\xd8\xff") {
+        return Some("jpg");
+    }
+    is_svg(data).then_some("svg")
+}
+
+/// Whether the first element of `data`, after an optional BOM, XML declaration, comments and
+/// doctype, is `<svg`, starting within the first [`SVG_SNIFF_BYTES`]. The sidecar's `is_svg`
+/// decides the same; both run the cases of `sidecar/tests/fixtures/svg-sniff.json`.
+fn is_svg(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(SVG_SNIFF_BYTES)];
+    let mut rest = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    loop {
+        let text = rest.iter().position(|b| !b.is_ascii_whitespace());
+        rest = &rest[text.unwrap_or(rest.len())..];
+        let skipped = if rest.starts_with(b"<?") {
+            after(rest, 2, b"?>")
+        } else if rest.starts_with(b"<!--") {
+            after(rest, 4, b"-->")
+        } else if rest.starts_with(b"<!DOCTYPE") {
+            after_doctype(rest)
+        } else {
+            return rest.starts_with(b"<svg")
+                && rest
+                    .get(4)
+                    .is_some_and(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/');
+        };
+        match skipped {
+            Some(next) => rest = next,
+            None => return false,
+        }
+    }
+}
+
+/// What follows the first `end` at or after `start`.
+fn after<'a>(data: &'a [u8], start: usize, end: &[u8]) -> Option<&'a [u8]> {
+    let at = data
+        .get(start..)?
+        .windows(end.len())
+        .position(|window| window == end)?;
+    Some(&data[start + at + end.len()..])
+}
+
+/// What follows the doctype at the start of `data`; one with an internal subset ends after its `]`.
+fn after_doctype(data: &[u8]) -> Option<&[u8]> {
+    let close = data.iter().position(|&b| b == b'>' || b == b'[')?;
+    if data[close] == b'>' {
+        return Some(&data[close + 1..]);
+    }
+    after(after(data, close, b"]")?, 0, b">")
+}
+
 /// `<dir>/<base>.<ext>`, or `<dir>/<base>-<n>.<ext>` for the first free `n >= 2`.
 pub fn first_free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
     let mut candidate = dir.join(format!("{base}.{ext}"));
@@ -453,6 +534,32 @@ pub fn cache_subdir(
         ));
     }
     Ok(dir)
+}
+
+/// `resolved` for a check whose answer decides where something is read or written: `None` for a
+/// path that is relative or has `.` or `..` in it (in a part that does not exist yet they would stay
+/// as written and only be applied by whoever uses the path), or of which nothing exists. What it
+/// returns is the path to use, so the check and the use see the same one.
+pub fn resolved_checked(path: &Path) -> Option<PathBuf> {
+    let plain = path.is_absolute()
+        && !path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir));
+    if !plain {
+        return None;
+    }
+    let mut missing = Vec::new();
+    let mut existing = path;
+    let base = loop {
+        match fs::canonicalize(existing) {
+            Ok(canonical) => break simplify(canonical),
+            Err(_) => {
+                missing.push(existing.file_name()?);
+                existing = existing.parent()?;
+            }
+        }
+    };
+    Some(missing.iter().rev().fold(base, |acc, name| acc.join(name)))
 }
 
 /// `path` with symlinks and `..` resolved as far as it exists; the rest is kept as written.
@@ -571,7 +678,7 @@ pub fn downloaded_preview_path(ctx: &Context, name: &str) -> Result<PathBuf, Str
 /// Where the host writes what an export (the year archive, the audit export) packs for a connected
 /// app to download, below the cache directory: the one folder of the cache a device may name as the
 /// target of `write_year_archive` (`archives` of the server's data directory).
-const EXPORT_DIR: &str = "archives";
+pub const EXPORT_DIR: &str = "archives";
 
 /// The file an export is written to, `<cache>/archives/<unique folder>/<filename>`. Each export gets a
 /// folder of its own, so two apps exporting at once do not take each other's file. The server deletes
@@ -654,6 +761,148 @@ pub fn sanitize_segment(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    fn a_day_old(path: &Path) {
+        let a_day_ago = SystemTime::now() - std::time::Duration::from_secs(24 * 60 * 60);
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(a_day_ago)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_picked_logo_is_copied_below_the_documents_root_by_its_content() {
+        let dir = TempDir::new("logo-import");
+        let ctx = context(&dir);
+        let picked = dir.path().join("Bilder").join("firmenlogo.dat");
+        fs::create_dir_all(picked.parent().unwrap()).unwrap();
+        fs::write(&picked, PNG).unwrap();
+
+        let logo = PathBuf::from(import_logo(&ctx, &picked.to_string_lossy()).unwrap());
+
+        assert_eq!(
+            logo.parent(),
+            Some(ctx.documents_root().unwrap().join(LOGO_DIR).as_path())
+        );
+        assert_eq!(logo.extension().unwrap(), "png");
+        assert_eq!(fs::read(&logo).unwrap(), PNG);
+        let again = import_logo(&ctx, &picked.to_string_lossy()).unwrap();
+        assert_eq!(PathBuf::from(again), logo);
+    }
+
+    #[test]
+    fn a_file_that_is_no_image_is_no_logo() {
+        let dir = TempDir::new("logo-import-text");
+        let ctx = context(&dir);
+        let text = dir.path().join("geheim.png");
+        fs::write(&text, "Passwort hunter2").unwrap();
+
+        assert!(import_logo(&ctx, &text.to_string_lossy()).is_err());
+        assert!(!ctx
+            .documents_root()
+            .unwrap()
+            .join(LOGO_DIR)
+            .join("geheim.png")
+            .exists());
+        let svg = dir.path().join("logo.svg");
+        fs::write(
+            &svg,
+            "\u{feff}\n<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        )
+        .unwrap();
+        assert!(import_logo(&ctx, &svg.to_string_lossy())
+            .unwrap()
+            .ends_with(".svg"));
+    }
+
+    #[test]
+    fn a_picked_logo_deletes_no_other_logo() {
+        let dir = TempDir::new("logo-import-others");
+        let ctx = context(&dir);
+        let logos = ctx.documents_root().unwrap().join(LOGO_DIR);
+        fs::create_dir_all(&logos).unwrap();
+        // The saved settings' logo, one a second machine syncing this folder uses, and the user's own file.
+        let saved = logos.join("Logo-00000000000000aa.png");
+        let other_machine = logos.join("Logo-00000000000000bb.png");
+        let own = logos.join("Firmenlogo.png");
+        for path in [&saved, &other_machine, &own] {
+            fs::write(path, PNG).unwrap();
+            a_day_old(path);
+        }
+        let picked = dir.path().join("neu.png");
+        fs::write(&picked, b"\x89PNG\r\n\x1a\nneu").unwrap();
+
+        let logo = import_logo(&ctx, &picked.to_string_lossy()).unwrap();
+
+        assert!(Path::new(&logo).is_file());
+        assert!(saved.is_file() && other_machine.is_file() && own.is_file());
+    }
+
+    #[test]
+    fn an_svg_is_known_by_its_root_element_as_the_sidecar_knows_it() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../sidecar/tests/fixtures/svg-sniff.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let pad = usize::try_from(case["pad"].as_u64().unwrap()).unwrap();
+            let content = format!(
+                "{}{}{}",
+                case["before"].as_str().unwrap(),
+                "x".repeat(pad),
+                case["after"].as_str().unwrap()
+            );
+            let svg = case["svg"].as_bool().unwrap();
+
+            assert_eq!(is_svg(content.as_bytes()), svg, "{}", case["name"]);
+            assert_eq!(
+                logo_extension(content.as_bytes()) == Some("svg"),
+                svg,
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_checked_path_has_no_dots_and_is_resolved_through_what_exists() {
+        let dir = TempDir::new("resolved-checked");
+        let documents = dir.path().join("Zettel");
+        fs::create_dir_all(&documents).unwrap();
+        let real = resolved(&documents);
+
+        assert_eq!(
+            resolved_checked(&documents.join("Rechnungen").join("2026").join("a.pdf")),
+            Some(real.join("Rechnungen").join("2026").join("a.pdf"))
+        );
+        // A `.` inside a path is no component in Rust; what comes back, and is used, has none.
+        assert_eq!(
+            resolved_checked(&documents.join(".").join("a.pdf")),
+            Some(real.join("a.pdf"))
+        );
+        for unchecked in [
+            documents
+                .join("fehlt")
+                .join("..")
+                .join("..")
+                .join("evil.bat"),
+            PathBuf::from("Zettel/a.pdf"),
+            PathBuf::from("./Zettel/a.pdf"),
+        ] {
+            assert_eq!(
+                resolved_checked(&unchecked),
+                None,
+                "{}",
+                unchecked.display()
+            );
+        }
+    }
 
     #[test]
     fn sanitize_replaces_path_separators_and_trims_dots() {

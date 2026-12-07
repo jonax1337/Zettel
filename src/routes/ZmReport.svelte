@@ -337,6 +337,7 @@
           description={`Zusammenfassende Meldung ${zmPeriodLabel(period)}. Zettel hält die Meldezeilen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so beim BZSt angekommen ist.`}
           channelLabels={MANUAL_ZM_FILING_CHANNEL_LABELS}
           protocolForm="zm"
+          table="zm"
           year={period.year}
           record={(entry) => recordZmFiling({ ...entry, period, lines: report.lines })}
           onRecorded={() => zm.reload()}

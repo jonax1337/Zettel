@@ -26,15 +26,31 @@ const MIGRATIONS = import.meta.glob<string>("./migrations/*.sql", { query: "?raw
 
 const migrationName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
-/** All migrations, or with `before` (a file name prefix such as "0035") only those sorting before it. */
-export function migratedDatabase(before?: string): SqliteDatabase {
-  // Some migrations rebuild tables through sqlite_master, which node:sqlite's defensive mode forbids.
-  const db = new DatabaseSync(":memory:", { defensive: false }) as SqliteDatabase;
+/**
+ * All migrations, or with `before` (a file name prefix such as "0035") only those sorting before it; in memory, or in
+ * the file `path` (in WAL mode, as the app opens it), which `openDatabase` opens a second time.
+ */
+export function migratedDatabase(before?: string, path?: string): SqliteConnection {
+  const db = openDatabase(":memory:");
   for (const path of Object.keys(MIGRATIONS).sort()) {
     if (before !== undefined && migrationName(path) >= before) break;
     db.exec(MIGRATIONS[path]);
   }
-  return db;
+  if (path === undefined) return db;
+  // Migrated in memory and copied: on a file, every statement of the migrations would wait for the disk.
+  db.exec(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
+  db.close();
+  const file = openDatabase(path);
+  file.exec("PRAGMA journal_mode = WAL");
+  return file;
+}
+
+export type SqliteConnection = SqliteDatabase & { close(): void };
+
+/** A connection to the database `path`. */
+export function openDatabase(path: string): SqliteConnection {
+  // Some migrations rebuild tables through sqlite_master, which node:sqlite's defensive mode forbids.
+  return new DatabaseSync(path, { defensive: false }) as SqliteConnection;
 }
 
 /** Runs the one migration whose file name starts with `prefix`, for tests of what it does to existing data. */

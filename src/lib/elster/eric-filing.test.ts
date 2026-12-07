@@ -1,14 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { migratedDatabase, type SqliteState } from "$lib/db/sqlite-test-db";
-
-const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
-vi.mock("$lib/db/client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("$lib/db/client")>()),
-  ...(await import("$lib/db/sqlite-test-db")).sqliteClient(sqlite),
-}));
-
-import { ANNUAL_FILING_CHANNEL_LABELS, listAnnualFilings } from "$lib/db/annual-filings";
-import { annualEricFiling, type EricResult, type EricSubmission } from "./eric";
+import { describe, expect, it } from "vitest";
+import type { Settings } from "$lib/db/schema";
+import { annualEricFiling, zmEricFiling, type EricSubmission } from "./eric";
 
 const SUBMISSION: EricSubmission = {
   return: { kind: "ust", year: 2025 },
@@ -17,40 +9,28 @@ const SUBMISSION: EricSubmission = {
   supplier: "Müller IT-Services",
 };
 
-const ACCEPTED: EricResult = {
-  code: 0,
-  message: "",
-  details: "",
-  serverResponse: null,
-  transferTicket: "et9z8y7x",
-  delivery: "accepted",
-  protocolPath: "Steuer/USt/2025/Umsatzsteuererklaerung_2025_Protokoll.pdf",
-  protocolError: null,
-  testTransmission: false,
-};
-
-beforeEach(() => {
-  sqlite.current = migratedDatabase();
-});
-
 describe("annualEricFiling", () => {
-  it("sends what the page built and records the send as a filing through ERiC", async () => {
-    const filing = annualEricFiling("vat_return", 2025, { resultCent: 179_976, kennzahlen: { "816": 179_976 } }, () => SUBMISSION);
+  it("sends what the page built and records its figures as an annual return", () => {
+    const values = { resultCent: 179_976, kennzahlen: { "816": 179_976 } };
+    const filing = annualEricFiling({ kind: "vat_return", year: 2025, values, isCorrection: true }, () => SUBMISSION);
 
     expect(filing.submission("00000")).toBe(SUBMISSION);
-    await filing.record(ACCEPTED, 1_780_000_000);
-
-    const [recorded] = await listAnnualFilings("vat_return", 2025);
-    expect(recorded).toMatchObject({
-      channel: "eric",
-      filedAt: 1_780_000_000,
-      isCorrection: false,
-      resultCent: 179_976,
-      kennzahlen: { "816": 179_976 },
-      transferTicket: "et9z8y7x",
-      protocolPath: "Steuer/USt/2025/Umsatzsteuererklaerung_2025_Protokoll.pdf",
-      note: null,
+    expect(filing.record).toEqual({
+      table: "annual",
+      filing: { kind: "vat_return", year: 2025, resultCent: 179_976, kennzahlen: { "816": 179_976 }, isCorrection: true },
     });
-    expect(ANNUAL_FILING_CHANNEL_LABELS[recorded.channel]).toBe("aus Zettel an ELSTER gesendet");
+  });
+});
+
+describe("zmEricFiling", () => {
+  it("records every line the BZSt has after the send", () => {
+    const period = { year: 2025, firstMonth: 7, lastMonth: 9 };
+    const lines = [{ countryCode: "PL", vatNumber: "5630292567", kind: "L" as const, amountCent: 1_234_500 }];
+    const report = { period, lines, problems: [], periodHints: [] };
+    const first = zmEricFiling({ report, filedLines: null, settings: {} as Settings });
+    const correction = zmEricFiling({ report, filedLines: [], settings: {} as Settings });
+
+    expect(first.record).toEqual({ table: "zm", filing: { period, lines, isCorrection: false } });
+    expect(correction.record).toMatchObject({ filing: { isCorrection: true } });
   });
 });

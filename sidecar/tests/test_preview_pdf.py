@@ -113,7 +113,7 @@ class TestPreview:
 
         written = render_preview_pdf(kind, build(payloads, engine, target))
 
-        assert written == target.resolve()
+        assert written == str(target)
         assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == ["preview.pdf"]
 
     def test_marks_every_page_as_a_draft(self, payloads, tmp_path, engine, kind):
@@ -210,15 +210,18 @@ class TestIssuedPdfIsUnchanged:
 
 
 class TestGeneratePreviewCommand:
-    def test_writes_the_preview_and_reports_its_path(self, payloads, tmp_path):
-        target = tmp_path / "preview.pdf"
-        payload = _invoice(payloads, "weasyprint", target)
+    def test_writes_the_preview_and_reports_its_path_as_given(self, payloads, tmp_path):
+        # Resolved, the path would read differently (a mapped drive turns into its share path); the app
+        # stores what comes back, so it must be the path it handed over.
+        (tmp_path / "a").mkdir()
+        given = f"{(tmp_path / 'a').as_posix()}/../preview.pdf"
+        payload = {**_invoice(payloads, "weasyprint", tmp_path), "outputPath": given}
 
         response = main.handle({"command": "generate_preview", "payload": {**payload, "kind": "invoice"}})
 
         assert response["success"] is True
-        assert Path(response["pdfPath"]) == target.resolve()
-        assert target.is_file()
+        assert response["pdfPath"] == given
+        assert (tmp_path / "preview.pdf").is_file()
 
     def test_needs_a_kind(self, payloads, tmp_path):
         payload = _invoice(payloads, "weasyprint", tmp_path / "preview.pdf")

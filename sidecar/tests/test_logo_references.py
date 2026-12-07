@@ -57,7 +57,7 @@ def _logo_naming_other_resources(tmp_path: Path, url: str) -> Path:
     return svg
 
 
-def _render(payloads, tmp_path: Path, engine: str, logo: Path | None) -> Path:
+def _render(payloads, tmp_path: Path, engine: str, logo: Path | None) -> str:
     payload = payloads("01-standard-19.json")
     payload["company"]["logoPath"] = str(logo) if logo else None
     payload["settings"] = {"pdf_theme": "classic", "pdf_renderer": engine}

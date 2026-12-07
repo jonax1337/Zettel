@@ -50,7 +50,7 @@ describe("annual filings", () => {
 
   it("marks every later filing of the year as a correction and keeps the recording order", async () => {
     await recordAnnualFiling(FILING);
-    await recordAnnualFiling({ ...FILING, filedAt: FILING.filedAt - 86_400, resultCent: 3_800_000 });
+    await recordAnnualFiling({ ...FILING, filedAt: FILING.filedAt - 86_400, resultCent: 3_800_000, transferTicket: "et4d5e6f" });
 
     expect((await listAnnualFilings("euer", 2025)).map((f) => [f.isCorrection, f.resultCent])).toEqual([
       [false, 3_765_500],

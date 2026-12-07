@@ -1,8 +1,8 @@
 /**
  * Commands that stay on the computer the app runs on, whoever holds the data: the
- * mail program, the operating system's text recognition, ERiC (certificate and PIN
+ * mail program, the operating system's text recognition (connected: of a file the server holds, read here), ERiC (certificate and PIN
  * never leave the computer), the updater, "Speichern unter", the PDF viewer, and the
- * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle; the token stays in this computer's key store)
+ * connection to a Zettel Server (`core_calls`, the pairing, its change feed, and `pick_files` and `upload_to_server`, which open the dialog and send a file picked here by its handle, and `choose_save_target`, the save dialog whose choice is the only place a paired app writes to; the token stays in this computer's key store)
  * and the files it downloads from there (`download_server_*`, `open_server_file`, `save_server_file`).
  * Local-only commands (sandbox, tenants, the CLI) exist only while the app keeps
  * its data itself; a connected app will hide what uses them.
@@ -14,7 +14,8 @@
 import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import type { CallResult, WireCall } from "$lib/core/codec";
 import type { ConnectionState, ServerDevice, ServerInfo } from "./core-server";
-import type { EricResult, EricStatus, EricSubmission } from "$lib/elster/eric";
+import type { EricFilingRecord } from "$lib/db/eric-filings";
+import type { EricClaim, EricResult, EricStatus, EricSubmission, KeptEricFilings } from "$lib/elster/eric";
 import type { MailMessage, MailOutcome } from "$lib/mail/send";
 import type { RecognizedText } from "./text-recognition";
 import type { UpdateChannel, UpdateMetadata } from "./updater";
@@ -32,6 +33,7 @@ type NoArgs = Record<never, never>;
 
 export type DeviceCommands = {
   recognize_document_text: [{ path: string }, RecognizedText];
+  recognize_server_file: [{ path: string }, RecognizedText];
   save_text_file: [{ path: string; content: string }, string];
   save_binary_file: [{ path: string; content: number[] }, string];
   open_pdf_preview: [{ path: string }, void];
@@ -49,9 +51,22 @@ export type DeviceCommands = {
   eric_open_privacy_notice: [NoArgs, void];
   eric_validate: [{ submission: EricSubmission }, EricResult];
   eric_send: [
-    { submission: EricSubmission; certificatePath: string; pin: string; protocolStem: string },
+    {
+      submission: EricSubmission;
+      certificatePath: string;
+      pin: string;
+      protocolStem: string;
+      dataSet: string;
+      record: EricFilingRecord;
+    },
     EricResult,
   ];
+  eric_pending_filings: [NoArgs, KeptEricFilings];
+  eric_upload_protocol: [{ id: string }, UploadedFile];
+  eric_save_protocol: [{ id: string }, string | null];
+  eric_claim_filing: [{ id: string }, EricClaim];
+  eric_release_filing: [{ id: string }, void];
+  eric_forget_filing: [{ id: string }, void];
   core_calls: [{ calls: WireCall[] }, CallResult[]];
   pair_core_server: [{ link: string; deviceName: string }, ServerInfo];
   core_server_address: [NoArgs, string | null];
@@ -61,6 +76,7 @@ export type DeviceCommands = {
   core_server_set_device_locked: [{ id: string; locked: boolean }, ServerDevice];
   unpair_core_server: [NoArgs, void];
   pick_files: [{ title: string | null; filters: FileFilter[]; multiple: boolean }, PickedByRust[]];
+  choose_save_target: [{ defaultPath: string; filters: FileFilter[] }, string | null];
   upload_to_server: [{ handle: string; purpose: UploadPurpose }, UploadedFile];
   watch_core_server: [NoArgs, void];
 };
@@ -76,6 +92,7 @@ export type LocalOnlyCommands = {
   get_active_db_url: [NoArgs, string];
   open_inbox_folder: [NoArgs, void];
   cli_path: [NoArgs, string | null];
+  import_logo: [{ srcPath: string }, string];
 };
 
 type Commands = DeviceCommands & LocalOnlyCommands;
@@ -87,6 +104,7 @@ type ArgNames<T> = { [C in keyof T]: T[C] extends [infer A, unknown] ? readonly 
 
 export const DEVICE_COMMAND_ARGS = {
   recognize_document_text: ["path"],
+  recognize_server_file: ["path"],
   save_text_file: ["path", "content"],
   save_binary_file: ["path", "content"],
   open_pdf_preview: ["path"],
@@ -103,7 +121,13 @@ export const DEVICE_COMMAND_ARGS = {
   eric_record_consent: [],
   eric_open_privacy_notice: [],
   eric_validate: ["submission"],
-  eric_send: ["submission", "certificatePath", "pin", "protocolStem"],
+  eric_send: ["submission", "certificatePath", "pin", "protocolStem", "dataSet", "record"],
+  eric_pending_filings: [],
+  eric_upload_protocol: ["id"],
+  eric_save_protocol: ["id"],
+  eric_claim_filing: ["id"],
+  eric_release_filing: ["id"],
+  eric_forget_filing: ["id"],
   core_calls: ["calls"],
   pair_core_server: ["link", "deviceName"],
   core_server_address: [],
@@ -113,6 +137,7 @@ export const DEVICE_COMMAND_ARGS = {
   core_server_set_device_locked: ["id", "locked"],
   unpair_core_server: [],
   pick_files: ["title", "filters", "multiple"],
+  choose_save_target: ["defaultPath", "filters"],
   upload_to_server: ["handle", "purpose"],
   watch_core_server: [],
 } as const satisfies ArgNames<DeviceCommands>;
@@ -128,6 +153,7 @@ export const LOCAL_ONLY_COMMAND_ARGS = {
   get_active_db_url: [],
   open_inbox_folder: [],
   cli_path: [],
+  import_logo: ["srcPath"],
 } as const satisfies ArgNames<LocalOnlyCommands>;
 
 type CallArgs<C extends DeviceCommand> = keyof ArgsOf<C> extends never ? [] : [args: ArgsOf<C>];

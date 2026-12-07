@@ -24,11 +24,11 @@ MIN_BOTTOM_CLEARANCE_PT = 14  # 5 mm: printers cut off what sits closer to the e
 
 
 def _render(render, payload: dict, tmp_path: Path, engine: str, theme: str = "classic") -> Path:
-    return render({
+    return Path(render({
         **payload,
         "settings": {"pdf_theme": theme, "pdf_renderer": engine},
         "outputPath": str(tmp_path / f"{engine}-{theme}.pdf"),
-    })
+    }))
 
 
 def _words(pdf: Path) -> set[str]:

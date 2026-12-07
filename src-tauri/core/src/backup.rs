@@ -30,7 +30,7 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::files::{
-    first_free_path, pdf_versions, resolved, INCOMING_INVOICES_DIR, TAX_FILINGS_DIR,
+    first_free_path, pdf_versions, resolved, INCOMING_INVOICES_DIR, LOGO_DIR, TAX_FILINGS_DIR,
     TRANSACTION_DOCUMENTS_DIR,
 };
 use crate::inbox::INBOX_DIR;
@@ -45,9 +45,6 @@ pub const CURRENT_SCHEMA: u32 = 54;
 
 const MANIFEST_NAME: &str = "manifest.json";
 const DB_ENTRY: &str = "zettel.db";
-/// Where a backup carries the logo, which the user picks anywhere on the machine;
-/// the server keeps the logos uploaded to it there too.
-const LOGO_DIR: &str = "Logo";
 
 /// A column that holds the absolute path of a document, and the folder of the
 /// documents root that holds such documents (the same names serve as ZIP folders).
@@ -117,7 +114,8 @@ const DOCUMENT_COLUMNS: [DocumentColumn; 7] = [
 /// protocols relative to the root, so they need no repointing after a restore, and
 /// the receipts in the Eingang wait as files alone until an expense takes them.
 const DOCUMENT_ONLY_DIRS: [&str; 2] = [TAX_FILINGS_DIR, INBOX_DIR];
-const BACKUPS_DIR: &str = "Backups";
+/// The backups folder below the documents root.
+pub const BACKUPS_DIR: &str = "Backups";
 const PENDING_DIR: &str = "pending_restore";
 const PENDING_MARKER: &str = "RESTORE_PENDING";
 const RESTORE_MODE_FILE: &str = "restore_mode.json";

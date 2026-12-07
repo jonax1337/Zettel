@@ -15,7 +15,9 @@ use tauri_plugin_opener::OpenerExt;
 use zettel_core::files::{self, sanitize_segment};
 
 use crate::core_server::CoreServer;
+use crate::local_reads::{allow_resolve, allow_write, will_allow_write};
 use crate::paths::context;
+use crate::picked_files::SaveTargets;
 
 /// Below the cache folder of the app.
 const DOWNLOAD_DIR: &str = "server-files";
@@ -110,9 +112,17 @@ pub async fn download_server_file(
     server: State<'_, CoreServer>,
     path: String,
 ) -> Result<String, String> {
-    fetch(&app, &server, &path, &cache_name(&path)?)
-        .await
-        .map(into_text)
+    fetch_to_cache(&app, &server, &path).await.map(into_text)
+}
+
+/// Downloads a file of the server into a folder of its own in the cache and returns where it is;
+/// `discard_folder_of` removes it again.
+pub(crate) async fn fetch_to_cache(
+    app: &AppHandle,
+    server: &CoreServer,
+    path: &str,
+) -> Result<PathBuf, String> {
+    fetch(app, server, path, &cache_name(path)?).await
 }
 
 /// Downloads a draft preview PDF of the server into the preview folder, where the viewer's command
@@ -173,6 +183,7 @@ pub async fn reveal_server_file(
 /// opener plugin's scope does not cover the cache, and the webview must not name any other file.
 #[tauri::command]
 pub async fn reveal_download(app: AppHandle, path: String) -> Result<(), String> {
+    allow_resolve(&app, &[&path]).await?;
     let file = downloaded_file(&downloads_dir(&app)?, Path::new(&path))?;
     app.opener()
         .reveal_item_in_dir(&file)
@@ -185,11 +196,14 @@ pub async fn reveal_download(app: AppHandle, path: String) -> Result<(), String>
 pub async fn save_server_file(
     app: AppHandle,
     server: State<'_, CoreServer>,
+    targets: State<'_, SaveTargets>,
     path: String,
     target: String,
 ) -> Result<String, String> {
+    will_allow_write(&targets, &target)?;
     let file = fetch(&app, &server, &path, SAVED_FILE_NAME).await?;
-    let saved = place_at(&file, Path::new(&target));
+    // Used up once there is something to save: a failed download leaves the choice for a retry.
+    let saved = allow_write(&targets, &target).and_then(|()| place_at(&file, Path::new(&target)));
     discard_folder_of(&file);
     saved?;
     Ok(target)
@@ -252,7 +266,7 @@ fn mark_as_from_the_internet(file: &Path) {
 fn mark_as_from_the_internet(_file: &Path) {}
 
 /// Removes the folder a download was made in (it holds nothing else).
-fn discard_folder_of(file: &Path) {
+pub(crate) fn discard_folder_of(file: &Path) {
     if let Some(dir) = file.parent() {
         let _ = fs::remove_dir_all(dir);
     }

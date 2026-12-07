@@ -14,7 +14,6 @@ import { decode, encode, MAX_CORE_BODY_BYTES, MAX_CORE_CALLS, type CallResult } 
 import type { CallQueue } from "$lib/db/driver-node";
 import { badRequest } from "./api-values";
 import type { ChangeFeed } from "./changes";
-import { asRemoteCall } from "./core-host";
 import { CORE_TABLE, type CoreFunction } from "./core-table";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply } from "./reply";
 
@@ -140,7 +139,7 @@ export async function coreCalls(core: CallQueue, body: Record<string, unknown>, 
   const calls = parsedCalls(body, serverVersion);
   const results: CallResult[] = [];
   for (const call of calls) {
-    const result = await asRemoteCall(() => run(core, call));
+    const result = await run(core, call);
     const unseen = UNSEEN_CHANGES.get(`${call.module}.${call.name}`);
     if (result.ok && unseen) changes.publish(unseen);
     results.push(result);

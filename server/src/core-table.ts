@@ -11,6 +11,7 @@ import * as db_bankStatements from "$lib/db/bank-statements";
 import * as db_catalog from "$lib/db/catalog";
 import * as db_customerOverview from "$lib/db/customer-overview";
 import * as db_danger from "$lib/db/danger";
+import * as db_ericFilings from "$lib/db/eric-filings";
 import * as db_expenseCategories from "$lib/db/expense-categories";
 import * as db_expenseDiscounts from "$lib/db/expense-discounts";
 import * as db_expensePayments from "$lib/db/expense-payments";
@@ -143,6 +144,10 @@ export const CORE_TABLE: ReadonlyMap<string, ReadonlyMap<string, CoreFunction>> 
     ["resetNumberingCounters", db_danger.resetNumberingCounters],
     ["wipeAllBusinessData", db_danger.wipeAllBusinessData],
     ["wipeTables", db_danger.wipeTables],
+  ])],
+  ["db/eric-filings", new Map<string, CoreFunction>([
+    ["filingWithTicket", db_ericFilings.filingWithTicket],
+    ["recordEricFiling", db_ericFilings.recordEricFiling],
   ])],
   ["db/expense-categories", new Map<string, CoreFunction>([
     ["createCategory", db_expenseCategories.createCategory],

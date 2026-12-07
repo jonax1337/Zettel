@@ -26,6 +26,7 @@ import { addToInbox, removeInboxFile } from "$lib/inbox";
 import type { TimeEntryTiming } from "$lib/time/entry-timing";
 import { nowUnix } from "$lib/utils/date";
 import { badRequest, calendarDay, rowId, text, unixSeconds } from "./api-values";
+import { asServerCall } from "./core-host";
 import type { Device } from "./devices";
 import { entryOut, ok } from "./mobile-read";
 import { error, HttpError, type Reply } from "./reply";
@@ -286,7 +287,8 @@ export async function uploadReceipt(core: CallQueue, uploads: ReceiptUploads, de
     if (!type) return error(415, "UNSUPPORTED_FILE", "Als Beleg gehen PDF, JPEG, PNG, HEIC, WebP, TIFF und E-Rechnungen (XML).");
     const named = join(dir, receiptName(capturedAt, type.ext));
     renameSync(received, named);
-    const [copied] = await addToInbox([named]);
+    // The server's own call: a phone's upload waits in state/uploads, which no device may name.
+    const [copied] = await asServerCall(() => addToInbox([named]));
     if (!copied) throw new Error(`zettel-host hat ${named} nicht in den Eingangsordner übernommen.`);
     // The copy stays only with its record: a phone that gets 503 BUSY sends again, and that must not
     // find the first copy next to its own.

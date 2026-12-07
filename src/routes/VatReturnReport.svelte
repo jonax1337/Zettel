@@ -301,6 +301,7 @@
             description={`Umsatzsteuererklärung ${ret.year}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Kennzahl 816 muss ${centsToEur(values.resultCent)} lauten.`}
             channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
             protocolForm="ust"
+            table="annual"
             year={ret.year}
             record={(entry) => recordAnnualFiling({ ...values, ...entry, kind: "vat_return", year: ret.year })}
             onRecorded={() => report.reload()}
@@ -314,7 +315,7 @@
               description={`Umsatzsteuererklärung ${ret.year}, Kennzahl 816: ${centsToEur(values.resultCent)}.`}
               noun="Erklärung"
               sentMessage="Umsatzsteuererklärung gesendet"
-              prepare={() => annualEricFiling("vat_return", ret.year, values, () => ustSubmission(shown))}
+              prepare={() => annualEricFiling({ kind: "vat_return", year: ret.year, values, isCorrection }, () => ustSubmission(shown))}
               protocolStem={`Umsatzsteuererklaerung_${ret.year}${isCorrection ? "_berichtigt" : ""}_Protokoll`}
               onConsented={loadEricStatus}
               onSent={() => report.reload()}

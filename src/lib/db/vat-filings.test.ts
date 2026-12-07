@@ -8,9 +8,6 @@ vi.mock("./client", async (importOriginal) => ({
 }));
 
 import { listVatFilings, recordVatFiling, type NewVatFiling } from "./vat-filings";
-import { ericVatFiling, type EricResult } from "$lib/elster/eric";
-import type { UstvaXmlInput } from "$lib/elster/ustva-xml";
-import type { Settings } from "./schema";
 
 const NOVEMBER = { year: 2026, kind: "month", index: 11 } as const;
 const FILING: NewVatFiling = {
@@ -51,7 +48,7 @@ describe("vat filings", () => {
 
   it("marks every later filing of the period as a correction", async () => {
     await recordVatFiling(FILING);
-    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt + 86_400, payableCent: 180_000 });
+    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt + 86_400, payableCent: 180_000, transferTicket: "et4d5e6f" });
 
     expect((await listVatFilings(NOVEMBER)).map((f) => [f.isCorrection, f.payableCent])).toEqual([
       [false, 177_655],
@@ -61,7 +58,7 @@ describe("vat filings", () => {
 
   it("keeps the recording order when a correction is dated before the first filing", async () => {
     await recordVatFiling(FILING);
-    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt - 86_400, payableCent: 150_000 });
+    await recordVatFiling({ ...FILING, filedAt: FILING.filedAt - 86_400, payableCent: 150_000, transferTicket: "et4d5e6f" });
 
     expect((await listVatFilings(NOVEMBER)).map((f) => [f.isCorrection, f.payableCent])).toEqual([
       [false, 177_655],
@@ -69,49 +66,21 @@ describe("vat filings", () => {
     ]);
   });
 
+  it("records a transfer ticket once", async () => {
+    await recordVatFiling(FILING);
+
+    expect(await recordVatFiling({ ...FILING, transferTicket: ` ${FILING.transferTicket} `, payableCent: 1 })).toBeNull();
+    expect(await recordVatFiling({ ...FILING, transferTicket: null })).toEqual(expect.any(Number));
+    expect(await recordVatFiling({ ...FILING, transferTicket: "  " })).toEqual(expect.any(Number));
+
+    expect((await listVatFilings(NOVEMBER)).map((f) => f.transferTicket)).toEqual(["et1a2b3c", null, null]);
+  });
+
   it("keeps months and quarters apart", async () => {
     await recordVatFiling(FILING);
 
     expect(await listVatFilings({ year: 2026, kind: "quarter", index: 4 })).toEqual([]);
     expect(await listVatFilings({ year: 2025, kind: "month", index: 11 })).toEqual([]);
-  });
-
-  it("records a Voranmeldung ELSTER accepted through ERiC, and the next one as its correction", async () => {
-    const input: UstvaXmlInput = {
-      report: {
-        period: NOVEMBER,
-        dateFrom: 0,
-        dateTo: 0,
-        vatAccounting: "accrual",
-        rows: [
-          { kz: "81", label: "", amount: 1_000_000, wholeEuros: true, computedFrom: "" },
-          { kz: "66", label: "", amount: 12_345, wholeEuros: false, computedFrom: "" },
-        ],
-      },
-      summary: { kind: "computed", outputVatCent: 190_000, inputVatCent: 12_345, payableCent: 177_655 },
-      settings: {} as Settings,
-      isCorrection: false,
-      createdOn: new Date(2026, 11, 3),
-    };
-    const accepted: EricResult = {
-      code: 0,
-      message: "",
-      details: "",
-      serverResponse: null,
-      transferTicket: "eh33abc",
-      delivery: "accepted",
-      protocolPath: "Steuer/UStVA/2026/UStVA_2026-11_Protokoll.pdf",
-      protocolError: null,
-      testTransmission: false,
-    };
-
-    await recordVatFiling(ericVatFiling(input, accepted, 1_796_000_000));
-    await recordVatFiling(ericVatFiling({ ...input, isCorrection: true }, { ...accepted, transferTicket: "eh33def" }, 1_796_100_000));
-
-    expect((await listVatFilings(NOVEMBER)).map((f) => [f.channel, f.transferTicket, f.isCorrection, f.kennzahlen])).toEqual([
-      ["eric", "eh33abc", false, { "81": 1_000_000, "66": 12_345 }],
-      ["eric", "eh33def", true, { "81": 1_000_000, "66": 12_345 }],
-    ]);
   });
 
   it("logs the filing in the audit log", async () => {

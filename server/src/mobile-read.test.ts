@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startOfWeekUnix } from "$lib/dashboard/weeks";
 import { countOverdueInvoices, listOverdueInvoices } from "$lib/db/reminders";
 import { addDaysUnix, nowUnix, SECONDS_PER_DAY, startOfDayUnix, toIsoDate } from "$lib/utils/date";
@@ -89,7 +90,27 @@ function seedEntry(day: number, minutes: number | null, options: { invoiceId?: n
   return Number(result.lastInsertRowid);
 }
 
+/** Where the fake zettel-host notes each request with its caller (set before the server of a test starts it). */
+let hostCalls: string;
+beforeAll(() => {
+  hostCalls = join(mkdtempSync(join(tmpdir(), "zettel-host-calls-")), "calls.jsonl");
+  vi.stubEnv("FAKE_HOST_CALLS", hostCalls);
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(join(hostCalls, ".."), { recursive: true, force: true });
+});
+
 describe("overview", () => {
+  it("asks zettel-host as a device would: a phone's request is no call of the server's own", async () => {
+    writeFileSync(hostCalls, "");
+
+    await get("/api/v1/overview");
+
+    const calls = readFileSync(hostCalls, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(calls).toEqual([{ command: "list_inbox", caller: "device" }]);
+  });
+
   it("counts open and overdue invoices, the time of today and this week, and the receipts to record", async () => {
     seedEveryInvoiceKind();
     seedProjects();

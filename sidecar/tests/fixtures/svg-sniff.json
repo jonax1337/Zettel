@@ -1,0 +1,96 @@
+{
+  "_comment": "Whether a file is an SVG logo, as zettel_core::files::is_svg and invoice/logo.py decide it. A case's content is before + pad × 'x' + after, written as UTF-8.",
+  "cases": [
+    {
+      "name": "a bare svg element",
+      "before": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>",
+      "pad": 0,
+      "after": "",
+      "svg": true
+    },
+    {
+      "name": "BOM, XML declaration and a line break first",
+      "before": "\ufeff<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<svg>",
+      "pad": 0,
+      "after": "</svg>",
+      "svg": true
+    },
+    {
+      "name": "the root element on its own line, attributes on the next",
+      "before": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+      "pad": 0,
+      "after": "",
+      "svg": true
+    },
+    {
+      "name": "a comment longer than 1 KB before the root",
+      "before": "<?xml version=\"1.0\"?>\n<!-- ",
+      "pad": 4000,
+      "after": " -->\n<svg/>",
+      "svg": true
+    },
+    {
+      "name": "a doctype with an internal subset holding a >",
+      "before": "<?xml version=\"1.0\"?>\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\" [\n  <!ENTITY arrow \">\">\n]>\n<svg>",
+      "pad": 0,
+      "after": "</svg>",
+      "svg": true
+    },
+    {
+      "name": "the root's name and the byte after it end exactly at 64 KiB",
+      "before": "<!--",
+      "pad": 65524,
+      "after": "--><svg/>",
+      "svg": true
+    },
+    {
+      "name": "the byte after the root's name lies beyond 64 KiB",
+      "before": "<!--",
+      "pad": 65525,
+      "after": "--><svg/>",
+      "svg": false
+    },
+    {
+      "name": "HTML with an inline svg",
+      "before": "<!DOCTYPE html><html><body><svg/></body></html>",
+      "pad": 0,
+      "after": "",
+      "svg": false
+    },
+    {
+      "name": "text that mentions an svg element",
+      "before": "Passwort hunter2 <svg/>",
+      "pad": 0,
+      "after": "",
+      "svg": false
+    },
+    {
+      "name": "another element whose name starts with svg",
+      "before": "<svgx/>",
+      "pad": 0,
+      "after": "",
+      "svg": false
+    },
+    {
+      "name": "a comment that never ends",
+      "before": "<!-- <svg/>",
+      "pad": 0,
+      "after": "",
+      "svg": false
+    },
+    {
+      "name": "a declaration that never ends",
+      "before": "<?xml version=\"1.0\" <svg/>",
+      "pad": 0,
+      "after": "",
+      "svg": false
+    },
+    {
+      "name": "nothing but the start of a root",
+      "before": "<svg",
+      "pad": 0,
+      "after": "",
+      "svg": false
+    }
+  ]
+}

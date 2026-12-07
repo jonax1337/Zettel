@@ -13,9 +13,9 @@
  * \`ZETTEL_HOST\` names the executable (\`cargo build -p zettel-host\`). Without it the tests are skipped, except in
  * CI, where a missing one fails.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setDbDriver } from "$lib/db/client";
@@ -147,11 +147,18 @@ async function appBackup(app: Side, name: string, dbSchemaVersion = CURRENT_DB_S
   }
 }
 
-/** The app's full restore: staged by \`stage_restore\`, applied before its database opens. */
+/**
+ * The app's full restore: staged by \`stage_restore\`, applied before its database opens. The app restores a file
+ * of its own computer; the stand-in's \`zettel-host\` reads only from its own folders, so the backup comes into
+ * its cache first, as a download does.
+ */
 async function appRestore(app: Side, zip: string): Promise<string[]> {
+  const downloaded = join(app.data, "cache", basename(zip));
+  mkdirSync(dirname(downloaded), { recursive: true });
+  copyFileSync(zip, downloaded);
   const host = HostProcess.start(launcher, app.data);
   try {
-    await host.call("stage_restore", { sourceZip: zip, sections: null, password: null });
+    await host.call("stage_restore", { sourceZip: downloaded, sections: null, password: null });
   } finally {
     await host.stop();
   }

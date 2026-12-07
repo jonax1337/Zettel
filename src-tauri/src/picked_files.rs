@@ -6,16 +6,19 @@
 //! of Rust, not from the webview). Each file gets a random handle; `upload_to_server` takes a handle,
 //! not a path, and uses it once.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, Runtime, State, Webview, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
+use zettel_core::files;
 
-use crate::core_server::{CoreServer, NOT_PAIRED};
+use crate::local_reads::{paired, reaches_beyond};
+use crate::paths::context;
 
 /// What the webview hears when files are dropped: the files with their handles.
 pub const DROPPED_EVENT: &str = "zettel://files-dropped";
@@ -27,6 +30,10 @@ const MAX_PICKED: usize = 256;
 /// How long a pick stays usable. A user picks a file to send it now; a handle that is older was
 /// forgotten, and a taken-over webview should not be able to use it later.
 const PICK_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// How long a picked file stays readable: long enough to fill in the form it belongs to, which
+/// reads the file when it is saved.
+const READ_TTL: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// A file the user picked: the handle to send it with, and the path and name to show and to read the text from.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -46,13 +53,72 @@ pub struct Taken {
 /// A pick: its handle, the file and when it was made.
 type Pick = (String, PathBuf, Instant);
 
-/// The picked files by handle, oldest first.
+/// A picked file as the read rule knows it: the path resolved at the pick (a path beyond this
+/// computer as it was picked), what the file was then, and when.
+struct Chosen {
+    resolved: PathBuf,
+    identity: Option<FileIdentity>,
+    picked_at: Instant,
+}
+
+/// What tells a file from another one put at the same path later: on Windows the volume and file
+/// index, elsewhere device and inode, and everywhere length and modification time (an edited file
+/// counts as another one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileIdentity {
+    id: (u64, u64),
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+fn identity_of(path: &Path) -> Option<FileIdentity> {
+    let file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    Some(FileIdentity {
+        id: file_id(&file, &meta)?,
+        len: meta.len(),
+        modified: meta.modified().ok(),
+    })
+}
+
+#[cfg(windows)]
+fn file_id(file: &fs::File, _: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle belongs to `file`, which outlives the call; `info` is a valid out pointer.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(unix)]
+fn file_id(_: &fs::File, meta: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// The picked files by handle, oldest first, and the files the user picked or dropped for reading
+/// (at most `MAX_PICKED`, oldest first).
 #[derive(Default)]
-pub struct PickedFiles(Mutex<Vec<Pick>>);
+pub struct PickedFiles {
+    picks: Mutex<Vec<Pick>>,
+    /// For reading only, so bound to `READ_TTL` instead of `PICK_TTL`: a paired app that works
+    /// locally reads a receipt when its form is saved, which can be long after the pick.
+    chosen: Mutex<Vec<Chosen>>,
+}
 
 impl PickedFiles {
     fn entries(&self) -> std::sync::MutexGuard<'_, Vec<Pick>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.picks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn chosen(&self) -> std::sync::MutexGuard<'_, Vec<Chosen>> {
+        self.chosen.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Makes the files (not folders) available for sending and returns them with their handles.
@@ -89,6 +155,32 @@ impl PickedFiles {
         }
         let surplus = entries.len().saturating_sub(MAX_PICKED);
         entries.drain(..surplus);
+        drop(entries);
+        let read: Vec<Chosen> = picked
+            .iter()
+            .map(|file| {
+                let as_picked = PathBuf::from(&file.path);
+                // A path beyond this computer is kept as picked: resolving it again would open it.
+                let resolved = if reaches_beyond(&as_picked) {
+                    as_picked.clone()
+                } else {
+                    files::resolved(&as_picked)
+                };
+                Chosen {
+                    identity: identity_of(&resolved),
+                    resolved,
+                    picked_at: now,
+                }
+            })
+            .collect();
+        let mut chosen = self.chosen();
+        chosen.retain(|known| {
+            !expired_for_reading(known.picked_at, now)
+                && read.iter().all(|new| new.resolved != known.resolved)
+        });
+        chosen.extend(read);
+        let surplus = chosen.len().saturating_sub(MAX_PICKED);
+        chosen.drain(..surplus);
         picked
     }
 
@@ -111,10 +203,132 @@ impl PickedFiles {
         self.entries()
             .push((handle.to_owned(), taken.path, taken.picked_at));
     }
+
+    /// Whether the user picked or dropped the file at `path` here in the last `READ_TTL`, whether its
+    /// handle ran out or was used or not, and it is still the file that was picked. A paired app
+    /// reads nothing else of this computer that lies outside Zettel's folders (`local_reads.rs`).
+    pub fn holds(&self, path: &Path) -> bool {
+        self.holds_at(path, Instant::now())
+    }
+
+    fn holds_at(&self, path: &Path, now: Instant) -> bool {
+        // A path beyond this computer counts only as it was picked: resolving it would open it.
+        let wanted = if reaches_beyond(path) {
+            path.to_path_buf()
+        } else {
+            files::resolved(path)
+        };
+        let picked = self
+            .chosen()
+            .iter()
+            .find(|known| !expired_for_reading(known.picked_at, now) && known.resolved == wanted)
+            .and_then(|known| known.identity.clone());
+        picked.is_some_and(|identity| identity_of(&wanted) == Some(identity))
+    }
+
+    /// Forgets what the user picked for reading; a pairing or unpairing changes what the webview
+    /// shows, so a pick made before does not carry over.
+    pub fn forget_reads(&self) {
+        self.chosen().clear();
+    }
+}
+
+/// The files of this computer a connected app sent to its server, by the path the server keeps the
+/// copy under (`upload_to_server`): the text recognition reads the original here instead of
+/// downloading the copy it just sent. Kept as long and as many as the picks.
+#[derive(Default)]
+pub struct UploadedPicks(Mutex<Vec<(String, PathBuf, Instant)>>);
+
+impl UploadedPicks {
+    fn entries(&self) -> std::sync::MutexGuard<'_, Vec<(String, PathBuf, Instant)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn remember(&self, on_server: &str, original: PathBuf) {
+        self.remember_at(on_server, original, Instant::now());
+    }
+
+    fn remember_at(&self, on_server: &str, original: PathBuf, now: Instant) {
+        let mut entries = self.entries();
+        entries.retain(|(_, _, sent_at)| !expired(*sent_at, now));
+        entries.push((on_server.to_owned(), original, now));
+        let surplus = entries.len().saturating_sub(MAX_PICKED);
+        entries.drain(..surplus);
+    }
+
+    /// The file on this computer the server's copy at `on_server` was sent from, while it is remembered.
+    pub fn original_of(&self, on_server: &str) -> Option<PathBuf> {
+        self.original_at(on_server, Instant::now())
+    }
+
+    fn original_at(&self, on_server: &str, now: Instant) -> Option<PathBuf> {
+        self.entries()
+            .iter()
+            .rev()
+            .find(|(path, _, sent_at)| path == on_server && !expired(*sent_at, now))
+            .map(|(_, original, _)| original.clone())
+    }
+}
+
+/// The places the user chose in the save dialog Rust opened (`choose_save_target`), by the path the
+/// dialog gave, for `PICK_TTL`: the export commands write nowhere else, and each choice once
+/// (`local_reads::allow_write`).
+#[derive(Default)]
+pub struct SaveTargets(Mutex<Vec<(PathBuf, Instant)>>);
+
+impl SaveTargets {
+    fn entries(&self) -> std::sync::MutexGuard<'_, Vec<(PathBuf, Instant)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn register(&self, target: PathBuf) {
+        self.register_at(target, Instant::now());
+    }
+
+    fn register_at(&self, target: PathBuf, now: Instant) {
+        let mut entries = self.entries();
+        entries.retain(|(_, chosen_at)| !expired(*chosen_at, now));
+        entries.push((target, now));
+        let surplus = entries.len().saturating_sub(MAX_PICKED);
+        entries.drain(..surplus);
+    }
+
+    /// Whether the user chose `path` in the dialog, exactly as the dialog gave it, and uses the
+    /// choice up; nothing is resolved, so a share named here is not contacted.
+    pub fn take(&self, path: &Path) -> bool {
+        self.take_at(path, Instant::now())
+    }
+
+    fn take_at(&self, path: &Path, now: Instant) -> bool {
+        let mut entries = self.entries();
+        entries.retain(|(_, chosen_at)| !expired(*chosen_at, now));
+        let Some(index) = entries.iter().position(|(target, _)| target == path) else {
+            return false;
+        };
+        entries.remove(index);
+        true
+    }
+
+    /// Whether the user chose `path` in the dialog, without using the choice up.
+    pub fn holds(&self, path: &Path) -> bool {
+        let now = Instant::now();
+        let mut entries = self.entries();
+        entries.retain(|(_, chosen_at)| !expired(*chosen_at, now));
+        entries.iter().any(|(target, _)| target == path)
+    }
+
+    /// Forgets every choice; a pairing or unpairing changes what the webview shows.
+    pub fn forget(&self) {
+        self.entries().clear();
+    }
 }
 
 fn expired(picked_at: Instant, now: Instant) -> bool {
     now.saturating_duration_since(picked_at) >= PICK_TTL
+}
+
+fn expired_for_reading(picked_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(picked_at) >= READ_TTL
 }
 
 fn random_handle() -> String {
@@ -164,30 +378,61 @@ pub async fn pick_files<R: Runtime>(
     Ok(picked.register(&paths))
 }
 
-/// Whether a failed read of the pairing is more than "there is none".
-fn is_failure(reason: &str) -> bool {
-    reason != NOT_PAIRED
+/// The folder the save dialog opens in: the one `default` names, unless that is a share or device
+/// path (the dialog would contact it), then the documents folder.
+fn dialog_directory(default: &Path, documents: Option<PathBuf>) -> Option<PathBuf> {
+    let dir = default.parent().filter(|dir| !dir.as_os_str().is_empty())?;
+    if reaches_beyond(dir) {
+        documents
+    } else {
+        Some(dir.to_path_buf())
+    }
+}
+
+/// Opens the save dialog of the operating system and returns the place the user chose (`None` when
+/// the dialog is closed); it is kept in `SaveTargets`, so a paired app writes only there.
+#[tauri::command]
+pub async fn choose_save_target(
+    window: WebviewWindow,
+    targets: State<'_, SaveTargets>,
+    default_path: String,
+    filters: Vec<DialogFilter>,
+) -> Result<Option<String>, String> {
+    let mut dialog = window.dialog().file().set_parent(&window);
+    let default = Path::new(&default_path);
+    let documents = context(window.app_handle()).and_then(|ctx| ctx.documents_root());
+    if let Some(dir) = dialog_directory(default, documents.ok()) {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = default.file_name() {
+        dialog = dialog.set_file_name(name.to_string_lossy());
+    }
+    for filter in &filters {
+        let extensions: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+        dialog = dialog.add_filter(&filter.name, &extensions);
+    }
+    let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(file) = chosen else {
+        return Ok(None);
+    };
+    let target = file.into_path().map_err(|e| e.to_string())?;
+    targets.register(target.clone());
+    Ok(Some(target.to_string_lossy().into_owned()))
 }
 
 /// Registers the files dropped on the window and tells the webview which handles they got, when the
 /// app is paired with a server (the pairing is what makes an upload possible at all). A paired app
 /// that works locally registers its drops too: the handles are only used by an upload, expire after
-/// `PICK_TTL` and are never sent unasked. Without a pairing the drop is not registered, and that is the
-/// normal case of a local app and stays quiet; any other reason (a key store that fails) is logged.
+/// `PICK_TTL` and are never sent unasked. Without a pairing (`local_reads::paired`, the same rule
+/// that decides what a paired app reads) the drop is not registered.
 pub fn files_dropped<R: Runtime>(webview: &Webview<R>, paths: &[PathBuf]) {
     let webview = webview.clone();
     let paths = paths.to_vec();
     tauri::async_runtime::spawn(async move {
         let app = webview.app_handle();
-        let paired = match app.state::<CoreServer>().client(app).await {
-            Ok(_) => true,
-            Err(reason) => {
-                if is_failure(&reason) {
-                    eprintln!("[picked_files] files dropped but not registered: {reason}");
-                }
-                false
-            }
-        };
+        let paired = paired(app).await;
         let files = app.state::<PickedFiles>().register_drop(paired, &paths);
         if !files.is_empty() {
             let _ = webview.emit_to(webview.label().to_owned(), DROPPED_EVENT, files);
@@ -331,12 +576,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_pairing_that_cannot_be_read_is_worth_a_log_line_not_the_lack_of_one() {
-        assert!(!is_failure(NOT_PAIRED));
-        assert!(is_failure("Der Schlüsselspeicher antwortet nicht."));
-    }
-
-    #[test]
     fn a_drop_on_an_app_that_is_not_paired_registers_nothing() {
         let dir = TempDir::new("picked-drop");
         let registry = PickedFiles::default();
@@ -365,6 +604,156 @@ mod tests {
                 file.name
             );
         }
+    }
+
+    #[test]
+    fn a_pick_stays_readable_for_a_while_after_its_handle_ran_out_or_was_used() {
+        let dir = TempDir::new("picked-holds");
+        let registry = PickedFiles::default();
+        let start = Instant::now();
+        let paths = files(&dir, &["a.pdf", "anderer.pdf", "neu.pdf"]);
+        let picked = registry.register_at(&paths[..1], start);
+        // Through a folder that exists: Linux walks `x` before `..`, Windows drops both by their text.
+        fs::create_dir(dir.path().join("x")).unwrap();
+
+        assert!(registry.holds_at(&paths[0], start));
+        assert!(registry.holds_at(&dir.path().join("x").join("..").join("a.pdf"), start));
+        assert!(!registry.holds_at(&paths[1], start));
+
+        registry.register_at(&paths[2..], start + PICK_TTL);
+        assert_eq!(registry.take(&picked[0].handle), None);
+        assert!(registry.holds_at(&paths[0], start + PICK_TTL));
+        assert!(registry.holds_at(&paths[0], start + READ_TTL - Duration::from_secs(1)));
+        assert!(!registry.holds_at(&paths[0], start + READ_TTL));
+    }
+
+    #[test]
+    fn another_file_put_at_a_picked_path_is_not_readable() {
+        let dir = TempDir::new("picked-swapped");
+        let registry = PickedFiles::default();
+        let paths = files(&dir, &["scan.pdf"]);
+        registry.register(&paths);
+        assert!(registry.holds(&paths[0]));
+
+        fs::remove_file(&paths[0]).unwrap();
+        fs::write(&paths[0], b"ein anderer Inhalt").unwrap();
+
+        assert!(!registry.holds(&paths[0]));
+    }
+
+    #[test]
+    fn a_pairing_or_unpairing_forgets_what_was_picked_for_reading() {
+        let dir = TempDir::new("picked-forget");
+        let registry = PickedFiles::default();
+        let paths = files(&dir, &["scan.pdf"]);
+        let picked = registry.register(&paths);
+
+        registry.forget_reads();
+
+        assert!(!registry.holds(&paths[0]));
+        assert!(registry.take(&picked[0].handle).is_some());
+    }
+
+    #[test]
+    fn the_save_dialog_opens_no_share_it_was_not_chosen_from() {
+        let documents = PathBuf::from("C:/Users/x/Documents/Zettel");
+
+        assert_eq!(
+            dialog_directory(Path::new("EUER_2025.csv"), Some(documents.clone())),
+            None
+        );
+        assert_eq!(
+            dialog_directory(
+                Path::new("C:/Export/EUER_2025.csv"),
+                Some(documents.clone())
+            ),
+            Some(PathBuf::from("C:/Export"))
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                dialog_directory(
+                    Path::new(r"\\attacker\x\EUER_2025.csv"),
+                    Some(documents.clone())
+                ),
+                Some(documents)
+            );
+        }
+    }
+
+    #[test]
+    fn a_save_target_is_used_once_as_the_dialog_gave_it_before_it_runs_out() {
+        let targets = SaveTargets::default();
+        let start = Instant::now();
+        let chosen = PathBuf::from("C:/Users/x/Export/EUER_2025.csv");
+        targets.register_at(chosen.clone(), start);
+
+        assert!(!targets.take_at(Path::new("C:/Users/x/Export/../EUER_2025.csv"), start));
+        assert!(!targets.take_at(Path::new("C:/Users/x/geheim.csv"), start));
+        assert!(targets.take_at(&chosen, start));
+        assert!(!targets.take_at(&chosen, start), "one choice, one write");
+
+        targets.register_at(chosen.clone(), start);
+        assert!(!targets.take_at(&chosen, start + PICK_TTL));
+
+        targets.register(chosen.clone());
+        targets.forget();
+        assert!(!targets.take(&chosen));
+    }
+
+    #[test]
+    fn only_the_latest_picks_stay_readable() {
+        let dir = TempDir::new("picked-holds-bounded");
+        let registry = PickedFiles::default();
+        let first = files(&dir, &["erste.pdf"]);
+        registry.register(&first);
+        let names: Vec<String> = (0..MAX_PICKED).map(|n| format!("{n}.pdf")).collect();
+        let later = files(&dir, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        registry.register(&later);
+
+        assert!(!registry.holds(&first[0]));
+        assert!(registry.holds(&later[0]));
+    }
+
+    #[test]
+    fn an_uploaded_pick_names_its_original_until_it_runs_out() {
+        let uploads = UploadedPicks::default();
+        let start = Instant::now();
+        uploads.remember_at(
+            "/srv/cache/uploads/1/scan.png",
+            PathBuf::from("C:/Scans/scan.png"),
+            start,
+        );
+
+        assert_eq!(
+            uploads.original_at("/srv/cache/uploads/1/scan.png", start),
+            Some(PathBuf::from("C:/Scans/scan.png"))
+        );
+        assert_eq!(
+            uploads.original_at("/srv/documents/Eingang/scan.png", start),
+            None
+        );
+        assert_eq!(
+            uploads.original_at("/srv/cache/uploads/1/scan.png", start + PICK_TTL),
+            None
+        );
+    }
+
+    #[test]
+    fn the_oldest_uploads_give_way_after_the_limit() {
+        let uploads = UploadedPicks::default();
+        for n in 0..=MAX_PICKED {
+            uploads.remember(
+                &format!("/srv/{n}"),
+                PathBuf::from(format!("/lokal/{n}.pdf")),
+            );
+        }
+
+        assert_eq!(uploads.original_of("/srv/0"), None);
+        assert_eq!(
+            uploads.original_of("/srv/1"),
+            Some(PathBuf::from("/lokal/1.pdf"))
+        );
+        assert_eq!(uploads.entries().len(), MAX_PICKED);
     }
 
     #[test]
