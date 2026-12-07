@@ -162,6 +162,7 @@ pub fn run() {
             validator::validate_einvoice_xml,
             validator::validate_einvoice_pdf,
             sandbox::is_sandbox,
+            sandbox::next_sandbox,
             sandbox::set_sandbox,
             tenants::get_active_db_url,
             local_db::open_database,

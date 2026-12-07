@@ -14,7 +14,7 @@
     type TenantEntry,
   } from "$lib/device/data-set";
   import { loadSettings } from "$lib/db/queries";
-  import { relaunchApp } from "$lib/device/relaunch";
+  import { relaunchApp, relaunchOrTakeBack } from "$lib/device/relaunch";
   import { version as appVersion } from "../../../package.json";
   import {
     Button,
@@ -104,21 +104,21 @@
       busy = false;
       return;
     }
-    try {
-      await relaunchApp();
-    } catch (e) {
-      let kept = "Zettel bleibt beim geöffneten Mandanten.";
-      try {
-        if (undo) await undo();
-        else kept = "Starte Zettel neu, bevor du weiterarbeitest: Der Mandant zeigt schon auf die Kopie.";
-      } catch (undoError) {
-        console.error("Taking back the tenant choice failed", undoError);
-        kept = "Zettel bleibt bis zum nächsten Start beim geöffneten Mandanten.";
-      }
-      toast.error("Neustart fehlgeschlagen", `${errorMessage(e)} ${kept}`);
-      await loadTenants();
-      busy = false;
-    }
+    const failed = undo
+      ? await relaunchOrTakeBack(undo)
+      : await relaunchApp().then(
+          () => null,
+          (error: unknown) => ({ error, takenBack: false }),
+        );
+    if (!failed) return;
+    const kept = !undo
+      ? "Starte Zettel neu, bevor du weiterarbeitest: Der Mandant zeigt schon auf die Kopie."
+      : failed.takenBack
+        ? "Zettel bleibt beim geöffneten Mandanten."
+        : "Zettel bleibt bis zum nächsten Start beim geöffneten Mandanten.";
+    toast.error("Neustart fehlgeschlagen", `${errorMessage(failed.error)} ${kept}`);
+    await loadTenants();
+    busy = false;
   }
 
   const takeBackChoice = (open: TenantEntry | null) => () => setActiveTenant(open?.id ?? DEFAULT_TENANT_ID);

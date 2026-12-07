@@ -31,6 +31,11 @@ export function readSandboxFlag(): Promise<boolean> {
   return device.call("is_sandbox");
 }
 
+/** Whether the next start works on the sandbox; it differs from this run's while a switch waits for the restart. */
+export function readNextSandbox(): Promise<boolean> {
+  return device.call("next_sandbox");
+}
+
 /** Takes effect after a restart (`relaunchApp`). */
 export function setSandbox(enabled: boolean): Promise<void> {
   return device.call("set_sandbox", { enabled });

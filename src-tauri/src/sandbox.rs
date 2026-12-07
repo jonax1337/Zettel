@@ -14,6 +14,12 @@ pub async fn is_sandbox(app: AppHandle) -> Result<bool, String> {
     Ok(data_set::of_run(&app)?.active.sandbox)
 }
 
+/// Whether the next start works on the sandbox: what `set_sandbox` chose, or this run's state.
+#[tauri::command]
+pub async fn next_sandbox(app: AppHandle) -> Result<bool, String> {
+    Ok(app_data_dir(&app)?.join(FLAG_FILE).exists())
+}
+
 /// Takes effect at the next start.
 #[tauri::command]
 pub async fn set_sandbox(app: AppHandle, enabled: bool) -> Result<(), String> {

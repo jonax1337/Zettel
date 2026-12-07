@@ -1,18 +1,20 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { readSandboxFlag, setSandbox } from "$lib/device/data-set";
+  import { readNextSandbox, readSandboxFlag, setSandbox } from "$lib/device/data-set";
   import { Button, ConfirmDialog, toast, FormSection } from "$lib/ui";
-  import { relaunchApp } from "$lib/device/relaunch";
+  import { relaunchOrTakeBack } from "$lib/device/relaunch";
 
+  // `sandbox` is this run's data set; `nextSandbox` the next start's, which differs only while a switch waits for the restart.
   let sandbox = $state(false);
+  let nextSandbox = $state(false);
   let busy = $state(false);
   let confirmOpen = $state(false);
   let pendingSandbox = $state(false);
 
   onMount(async () => {
     try {
-      sandbox = await readSandboxFlag();
+      [sandbox, nextSandbox] = await Promise.all([readSandboxFlag(), readNextSandbox()]);
     } catch (e) {
       toast.error("Sandbox-Status konnte nicht gelesen werden", errorMessage(e));
     }
@@ -27,9 +29,30 @@
     busy = true;
     try {
       await setSandbox(pendingSandbox);
-      await relaunchApp();
     } catch (e) {
       toast.error("Sandbox konnte nicht umgeschaltet werden", errorMessage(e));
+      busy = false;
+      return;
+    }
+    nextSandbox = pendingSandbox;
+    const failed = await relaunchOrTakeBack(() => setSandbox(sandbox));
+    if (failed) {
+      if (failed.takenBack) nextSandbox = sandbox;
+      const kept = failed.takenBack
+        ? `Zettel bleibt ${sandbox ? "in der Sandbox" : "bei deinen echten Daten"}.`
+        : "Der nächste Start übernimmt die Umschaltung.";
+      toast.error("Neustart fehlgeschlagen", `${errorMessage(failed.error)} ${kept}`);
+    }
+    busy = false;
+  }
+
+  async function takeBackSwitch() {
+    busy = true;
+    try {
+      await setSandbox(sandbox);
+      nextSandbox = sandbox;
+    } catch (e) {
+      toast.error("Umschaltung konnte nicht zurückgenommen werden", errorMessage(e));
     } finally {
       busy = false;
     }
@@ -49,6 +72,14 @@
   >
     {sandbox ? "Sandbox verlassen" : "Sandbox aktivieren"}
   </Button>
+  {#if nextSandbox !== sandbox}
+    <p class="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+      {nextSandbox
+        ? "Beim nächsten Start arbeitet Zettel in der Sandbox."
+        : "Beim nächsten Start verlässt Zettel die Sandbox."}
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onclick={takeBackSwitch}>Zurücknehmen</Button>
+    </p>
+  {/if}
 </FormSection>
 
 <ConfirmDialog

@@ -91,6 +91,7 @@ export type DeviceCommands = {
 
 export type LocalOnlyCommands = {
   is_sandbox: [NoArgs, boolean];
+  next_sandbox: [NoArgs, boolean];
   set_sandbox: [{ enabled: boolean }, void];
   list_tenants: [NoArgs, TenantEntry[]];
   choose_tenant_database: [{ choice: DatabaseChoice; fileName: string | null }, string | null];
@@ -157,6 +158,7 @@ export const DEVICE_COMMAND_ARGS = {
 
 export const LOCAL_ONLY_COMMAND_ARGS = {
   is_sandbox: [],
+  next_sandbox: [],
   set_sandbox: ["enabled"],
   list_tenants: [],
   choose_tenant_database: ["choice", "fileName"],
