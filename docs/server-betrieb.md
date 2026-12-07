@@ -167,7 +167,7 @@ Mit einem eigenen Namen und einem echten Zertifikat (etwa Let's Encrypt) steht e
 
 - **Rollen:** Der Server spricht HTTP nur auf `127.0.0.1`, der Proxy macht TLS.
 - **Prüfung:** Die Apps prüfen das Zertifikat dann wie ein Browser; im QR-Code steht kein Fingerabdruck.
-- **Einrichtung:** Der Link im Protokoll trägt die Adresse aus `--public-url`; der Proxy muss `/setup` an den Server weiterreichen (die Beispiele unten leiten alles weiter).
+- **Einrichtung:** Der Link im Protokoll trägt die Adresse aus `--public-url`; der Proxy muss `/setup` und `/api/setup` an den Server weiterreichen (die Beispiele unten leiten alles weiter) und sollte die Kopfzeilen `X-Zettel-Setup` und `X-Zettel-Setup-Session` nicht protokollieren: Mit ihnen hätte ein Leser des Proxy-Protokolls die Einrichtung.
 
 ```
 zettel-server serve --data <Datenverzeichnis> --behind-proxy --port 8420 --public-url https://zettel.example.de
