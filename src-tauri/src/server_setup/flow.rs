@@ -63,7 +63,10 @@ pub struct Place {
     pub app_data_dir: PathBuf,
     /// `server/zettel-server.exe` of the installed app's resources.
     pub server_executable: PathBuf,
-    pub surroundings: Surroundings,
+    /// Builds what the data folder must stay out of: it reads the registry and `tenants.json`, so it runs
+    /// when a folder is judged (the check and the install) and for nothing else; the state and the removal
+    /// do not depend on those reads.
+    pub surroundings: Box<dyn Fn() -> Result<Surroundings, String> + Send + Sync>,
     pub system: Box<dyn System>,
 }
 
@@ -81,19 +84,20 @@ pub enum FolderCheck {
     },
 }
 
-pub fn check_folder(place: &Place, text: &str) -> FolderCheck {
-    match folder::check_folder(text, &place.surroundings, &|path| {
-        place.system.drive_kind(path)
-    }) {
-        Ok(checked) => FolderCheck::Ok {
-            path: checked.path().to_string_lossy().into_owned(),
-            state: checked.state(),
+pub fn check_folder(place: &Place, text: &str) -> Result<FolderCheck, String> {
+    let surroundings = (place.surroundings)()?;
+    Ok(
+        match folder::check_folder(text, &surroundings, &|path| place.system.drive_kind(path)) {
+            Ok(checked) => FolderCheck::Ok {
+                path: checked.path().to_string_lossy().into_owned(),
+                state: checked.state(),
+            },
+            Err(problem) => FolderCheck::Refused {
+                problem,
+                message: problem.message().to_owned(),
+            },
         },
-        Err(problem) => FolderCheck::Refused {
-            problem,
-            message: problem.message().to_owned(),
-        },
-    }
+    )
 }
 
 /// What the assistant answers when the task at the place of its own is somebody else's. The setup
@@ -158,7 +162,7 @@ pub fn install(
     port: u16,
     run_elevated: RunElevated,
 ) -> Result<SetupState, String> {
-    let data = folder::check_folder(data_dir, &place.surroundings, &|path| {
+    let data = folder::check_folder(data_dir, &(place.surroundings)()?, &|path| {
         place.system.drive_kind(path)
     })
     .map_err(|problem| problem.message().to_owned())?;
@@ -257,6 +261,18 @@ mod tests {
         .to_string()
     }
 
+    /// The surroundings of a place: the folders of the app it names, no synchronized folder.
+    fn around(
+        app_folders: Vec<PathBuf>,
+    ) -> Box<dyn Fn() -> Result<Surroundings, String> + Send + Sync> {
+        Box::new(move || {
+            Ok(Surroundings {
+                app_folders: app_folders.clone(),
+                synced_roots: vec![],
+            })
+        })
+    }
+
     fn place_with(dir: &TempDir, facts: String) -> Place {
         Place {
             app_data_dir: dir.path().join("appdata"),
@@ -265,10 +281,7 @@ mod tests {
                 .join("resources")
                 .join("server")
                 .join(script::SERVER_EXECUTABLE_NAME),
-            surroundings: Surroundings {
-                app_folders: vec![dir.path().join("appdata")],
-                synced_roots: vec![],
-            },
+            surroundings: around(vec![dir.path().join("appdata")]),
             system: Box::new(Fake::with_facts(facts)),
         }
     }
@@ -594,13 +607,47 @@ mod tests {
         assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), Some(file));
     }
 
+    /// The registry and `tenants.json` are read to judge a folder, and for nothing else: a value of the
+    /// registry or a file that cannot be read must not keep the state and the removal from working.
+    #[test]
+    fn broken_surroundings_stop_the_judging_of_a_folder_and_nothing_else() {
+        let dir = TempDir::new("flow-surroundings");
+        let removals = Cell::new(0);
+        let mut place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = reads.clone();
+        place.surroundings = Box::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err("tenants.json ist kaputt".to_owned())
+        });
+        let data = dir.path().join("Zettel Server");
+
+        assert!(state(&place).is_ok());
+        assert!(remove(&place, &|_| {
+            removals.set(removals.get() + 1);
+            Ok(Elevated::Exited(0))
+        })
+        .is_ok());
+        assert_eq!(removals.get(), 1);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            check_folder(&place, &data.to_string_lossy()),
+            Err("tenants.json ist kaputt".to_owned())
+        );
+        assert_eq!(
+            install(&place, &data.to_string_lossy(), 8420, &must_not_run),
+            Err("tenants.json ist kaputt".to_owned())
+        );
+        assert!(!data.exists());
+    }
+
     #[test]
     fn the_verdict_on_a_folder_carries_the_message_for_the_user() {
         let dir = TempDir::new("flow-check");
         let place = place_in(&dir);
 
-        let refused = check_folder(&place, "Zettel");
-        let fine = check_folder(&place, &dir.path().join("Server").to_string_lossy());
+        let refused = check_folder(&place, "Zettel").unwrap();
+        let fine = check_folder(&place, &dir.path().join("Server").to_string_lossy()).unwrap();
 
         assert_eq!(
             refused,
@@ -654,10 +701,12 @@ mod on_a_runner {
             Place {
                 app_data_dir: PathBuf::from(variable("APP_DATA")?),
                 server_executable: PathBuf::from(executable),
-                surroundings: Surroundings {
-                    app_folders: vec![],
-                    synced_roots: vec![],
-                },
+                surroundings: Box::new(|| {
+                    Ok(Surroundings {
+                        app_folders: vec![],
+                        synced_roots: vec![],
+                    })
+                }),
                 system: Box::new(Real),
             },
             variable("DATA")?,
@@ -750,7 +799,7 @@ mod on_a_runner {
     /// The elevated install text for `data`, as the app would send it.
     fn install_script(place: &Place, data: &str, port: u16, user: &Sid) -> String {
         let executable = ServerExecutable::new(&place.server_executable).unwrap();
-        let checked = folder::check_folder(data, &place.surroundings, &|path| {
+        let checked = folder::check_folder(data, &(place.surroundings)().unwrap(), &|path| {
             place.system.drive_kind(path)
         })
         .unwrap();

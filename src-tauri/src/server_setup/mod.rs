@@ -76,7 +76,9 @@ fn synced_roots(system: &dyn System) -> Result<Vec<PathBuf>, String> {
     Ok(roots)
 }
 
-fn place(app: &AppHandle) -> Result<Place, String> {
+/// The folders the data folder of the server must stay out of. Read when a folder is judged only: the
+/// registry (OneDrive) and `tenants.json` are not what the state and the removal depend on.
+fn surroundings_of(app: &AppHandle) -> Result<Surroundings, String> {
     let documents = documents_dir();
     let data_dir = app_data_dir(app)?;
     let mut app_folders = vec![
@@ -89,17 +91,22 @@ fn place(app: &AppHandle) -> Result<Place, String> {
         app_folders.push(documents.join(DOCUMENTS_SUBDIR));
         app_folders.push(documents.join(SANDBOX_DOCUMENTS_SUBDIR));
     }
+    Ok(Surroundings {
+        app_folders,
+        synced_roots: synced_roots(&platform::Real)?,
+    })
+}
+
+fn place(app: &AppHandle) -> Result<Place, String> {
     let resources = app
         .path()
         .resource_dir()
         .map_err(|e| format!("Der Ressourcenordner der App ist nicht zu ermitteln: {e}"))?;
+    let judged = app.clone();
     Ok(Place {
-        app_data_dir: data_dir,
+        app_data_dir: app_data_dir(app)?,
         server_executable: server_executable_in(resources),
-        surroundings: Surroundings {
-            app_folders,
-            synced_roots: synced_roots(&platform::Real)?,
-        },
+        surroundings: Box::new(move || surroundings_of(&judged)),
         system: Box::new(platform::Real),
     })
 }
@@ -131,7 +138,7 @@ pub async fn server_setup_check_folder(
 ) -> Result<FolderCheck, String> {
     supported()?;
     let place = place(&app)?;
-    run_blocking(move || Ok(flow::check_folder(&place, &path))).await
+    run_blocking(move || flow::check_folder(&place, &path)).await
 }
 
 /// What is set up: the task, the rule, the profile of the home network, whether the server runs.
