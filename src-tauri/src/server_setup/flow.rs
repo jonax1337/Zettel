@@ -22,6 +22,12 @@ pub type RunElevated<'a> = &'a dyn Fn(&str) -> Result<Elevated, String>;
 /// stopped, so what it did and what it did not do is what the state shows.
 const UNFINISHED: &str = "Der erhöhte Schritt war nach fünf Minuten noch nicht fertig. Er läuft weiter und kann noch abschließen. Bitte lies den Zustand der Einrichtung neu: Er zeigt, was eingerichtet ist.";
 
+/// What the assistant says when the elevated step was started but its outcome is not known (the wait for it
+/// failed): as with [UNFINISHED] it may be done, and the state shows what is.
+fn lost_message(detail: &str) -> String {
+    format!("Der Ausgang des erhöhten Schritts ist nicht bekannt: {detail} Er kann trotzdem fertig geworden sein. Bitte lies den Zustand der Einrichtung neu: Er zeigt, was eingerichtet ist.")
+}
+
 /// The folders a path needed made, so that an aborted setup takes back exactly those and leaves no
 /// folder of the user's that was there before.
 struct MadeFolders(Vec<PathBuf>);
@@ -171,8 +177,9 @@ pub fn install(
             made.take_back();
             return Err(script::failure_message(code));
         }
-        // The command may still make the task: the folder stays for it.
+        // The command may still make the task (or has made it): the folder stays for it.
         Ok(Elevated::Unfinished) => return Err(UNFINISHED.to_owned()),
+        Ok(Elevated::Lost(detail)) => return Err(lost_message(&detail)),
         Err(message) => {
             made.take_back();
             return Err(message);
@@ -211,6 +218,7 @@ pub fn remove(place: &Place, run_elevated: RunElevated) -> Result<SetupState, St
             Elevated::Exited(0) => {}
             Elevated::Exited(code) => return Err(script::failure_message(code)),
             Elevated::Unfinished => return Err(UNFINISHED.to_owned()),
+            Elevated::Lost(detail) => return Err(lost_message(&detail)),
         }
     }
     setup_file::remove(&place.app_data_dir)?;
@@ -537,7 +545,7 @@ mod tests {
             match outcome {
                 Err(message) => assert_eq!(error, message),
                 Ok(Elevated::Exited(code)) => assert_eq!(error, script::failure_message(code)),
-                Ok(Elevated::Unfinished) => unreachable!(),
+                Ok(Elevated::Unfinished | Elevated::Lost(_)) => unreachable!(),
             }
             assert!(!data.exists() && !parent.exists(), "{error}");
             assert!(dir.path().exists());
@@ -565,6 +573,25 @@ mod tests {
         assert_eq!(error, UNFINISHED);
         assert!(data.is_dir());
         assert_eq!(setup_file::read(&dir.path().join("appdata")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_step_whose_outcome_is_lost_keeps_the_folder_and_the_file_and_says_so() {
+        let dir = TempDir::new("flow-lost");
+        let data = dir.path().join("Zettel Server");
+        let lost = || Ok(Elevated::Lost("Fehler 6.".to_owned()));
+
+        let error = install_ending_as(&dir, &data, lost()).unwrap_err();
+        let place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
+        let file = SetupFile::new("D:\\Server".to_owned(), 8420, "x");
+        setup_file::write(&place.app_data_dir, &file).unwrap();
+        let removal = remove(&place, &|_| lost()).unwrap_err();
+
+        assert_eq!(error, lost_message("Fehler 6."));
+        assert_eq!(removal, error);
+        assert!(error.contains("Fehler 6."));
+        assert!(data.is_dir(), "the step may still have used the folder");
+        assert_eq!(setup_file::read(&place.app_data_dir).unwrap(), Some(file));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use windows::core::{w, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, LocalFree, ERROR_BUFFER_OVERFLOW, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND,
-    ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE, HLOCAL, WAIT_TIMEOUT,
+    ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE, HLOCAL, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
@@ -378,13 +378,38 @@ pub fn run_elevated(script: &str) -> Result<Elevated, String> {
         }
     })?;
     let process = Handle(info.hProcess);
-    if unsafe { WaitForSingleObject(process.0, ELEVATED_TIMEOUT_MS) } == WAIT_TIMEOUT {
-        return Ok(Elevated::Unfinished);
+    let waited = unsafe { WaitForSingleObject(process.0, ELEVATED_TIMEOUT_MS) };
+    Ok(elevated_after_wait(
+        waited,
+        windows::core::Error::from_thread,
+        || {
+            let mut code = 0u32;
+            unsafe { GetExitCodeProcess(process.0, &mut code) }.map_err(|e| {
+                windows_error("Das Ergebnis des erhöhten Schritts ist nicht lesbar", &e)
+            })?;
+            Ok(code)
+        },
+    ))
+}
+
+/// How the elevated command stands after `WaitForSingleObject`: only a signalled process has an exit code
+/// to read. A timeout leaves it running, and a failed wait (or an exit code that cannot be read) says nothing
+/// about it, which is not the same as it having failed: the caller must not undo what it may have done.
+fn elevated_after_wait(
+    waited: WAIT_EVENT,
+    failure: impl FnOnce() -> windows::core::Error,
+    exit_code: impl FnOnce() -> Result<u32, String>,
+) -> Elevated {
+    if waited == WAIT_OBJECT_0 {
+        exit_code().map_or_else(Elevated::Lost, Elevated::Exited)
+    } else if waited == WAIT_TIMEOUT {
+        Elevated::Unfinished
+    } else {
+        Elevated::Lost(windows_error(
+            "Das Warten auf den erhöhten Schritt ist fehlgeschlagen",
+            &failure(),
+        ))
     }
-    let mut code = 0u32;
-    unsafe { GetExitCodeProcess(process.0, &mut code) }
-        .map_err(|e| windows_error("Das Ergebnis des erhöhten Schritts ist nicht lesbar", &e))?;
-    Ok(Elevated::Exited(code))
 }
 
 fn powershell(script: &str) -> Result<Command, String> {
@@ -528,6 +553,35 @@ mod tests {
             Ok(vec![])
         );
         sync_roots().unwrap();
+    }
+
+    #[test]
+    fn only_a_process_that_ended_has_an_exit_code_and_a_failed_wait_is_not_an_exit() {
+        use windows::Win32::Foundation::{WAIT_ABANDONED_0, WAIT_FAILED};
+
+        let failure = || windows::core::Error::from_hresult(HRESULT::from_win32(6));
+        let code = |value: u32| move || Ok(value);
+        let unreadable = || Err("kein Ergebnis".to_owned());
+        let never = || -> Result<u32, String> { panic!("no exit code to read without a signal") };
+
+        assert_eq!(
+            elevated_after_wait(WAIT_OBJECT_0, failure, code(23)),
+            Elevated::Exited(23)
+        );
+        assert_eq!(
+            elevated_after_wait(WAIT_TIMEOUT, failure, never),
+            Elevated::Unfinished
+        );
+        assert_eq!(
+            elevated_after_wait(WAIT_OBJECT_0, failure, unreadable),
+            Elevated::Lost("kein Ergebnis".to_owned())
+        );
+        for waited in [WAIT_FAILED, WAIT_ABANDONED_0] {
+            let Elevated::Lost(message) = elevated_after_wait(waited, failure, never) else {
+                panic!("{waited:?} is no exit");
+            };
+            assert!(message.contains("Das Warten"), "{message}");
+        }
     }
 
     #[test]
