@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { migratedDatabase, type SqliteState } from "./sqlite-test-db";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { migratedDatabase, openDatabase, type SqliteState } from "./sqlite-test-db";
 
 const sqlite = vi.hoisted((): SqliteState => ({ current: null, beforeExecute: null }));
 vi.mock("./client", async (importOriginal) => ({
@@ -104,6 +107,24 @@ describe("recordEricFiling", () => {
       ["elster_form", false],
       ["eric", false],
     ]);
+  });
+
+  it("records a send once when two connections to one database file try it, as two apps do", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "zettel-eric-filings-"));
+    const first = migratedDatabase(undefined, join(dir, "zettel.db"));
+    const second = openDatabase(join(dir, "zettel.db"));
+    try {
+      sqlite.current = first;
+      expect(await recordEricFiling(VAT, RECEIPT)).toBe(true);
+      sqlite.current = second;
+      expect(await recordEricFiling(VAT, RECEIPT)).toBe(false);
+
+      expect(await listVatFilings(NOVEMBER)).toHaveLength(1);
+    } finally {
+      first.close();
+      second.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("leaves a send alone that was recorded by hand with its ticket and protocol", async () => {
