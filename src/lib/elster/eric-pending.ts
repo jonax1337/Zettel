@@ -100,7 +100,13 @@ export async function recordPendingEricFiling(pending: PendingEricFiling): Promi
     await device.call("eric_release_filing", { id }).catch(() => {});
     throw error;
   }
-  await device.call("eric_forget_filing", { id });
+  try {
+    await device.call("eric_forget_filing", { id });
+  } catch (error) {
+    // The filing is recorded: the next round finds its ticket recorded and forgets the send then.
+    console.warn("[eric] a recorded send could not be forgotten", error);
+    await device.call("eric_release_filing", { id }).catch(() => {});
+  }
   return recorded;
 }
 

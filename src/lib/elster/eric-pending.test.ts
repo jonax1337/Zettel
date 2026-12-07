@@ -9,6 +9,7 @@ const device = vi.hoisted(() => ({
   calls: [] as [string, unknown][],
   upload: null as null | ((id: string) => Promise<{ path: string; name: string }>),
   claim: "claimed" as EricClaim,
+  forgetFails: false,
 }));
 const core = vi.hoisted(() => ({
   connected: false,
@@ -27,6 +28,7 @@ vi.mock("$lib/device/commands", () => ({
       if (command === "eric_pending_filings") return { filings: device.pending, unreadable: device.unreadable };
       if (command === "eric_upload_protocol") return device.upload!(args!.id);
       if (command === "eric_claim_filing") return device.claim;
+      if (command === "eric_forget_filing" && device.forgetFails) throw new Error("Zugriff verweigert (os error 5)");
       if (command === "eric_release_filing" || command === "eric_forget_filing") return undefined;
       throw new Error(`Kein Geräte-Befehl im Test: ${command}`);
     },
@@ -93,6 +95,7 @@ beforeEach(() => {
   device.calls = [];
   device.upload = null;
   device.claim = "claimed";
+  device.forgetFails = false;
   core.connected = false;
   core.gate = null;
   core.recorded = [];
@@ -184,6 +187,16 @@ describe("pending ERiC filings", () => {
     await expect(recordPendingEricFiling(pending("a"))).rejects.toThrow("nicht geantwortet");
 
     expect([released(), forgotten()]).toEqual([["a"], []]);
+  });
+
+  it("counts a send as recorded when only forgetting it failed, and leaves it to the next round", async () => {
+    device.forgetFails = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    device.pending = [pending("a")];
+
+    expect(await recordPendingEricFilings()).toEqual({ recorded: 1, failed: [], elsewhere: [], unreadable: [] });
+    expect(released()).toEqual(["a"]);
+    warn.mockRestore();
   });
 
   it("forgets a send whose filing is recorded already, without counting it again", async () => {
