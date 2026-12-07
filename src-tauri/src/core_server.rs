@@ -380,7 +380,7 @@ async fn pair_and_keep(
     device_name: &str,
 ) -> Result<ServerInfo, String> {
     let target = parse_link(link).map_err(|e| e.to_string())?;
-    let _turn = changes.0.lock().await;
+    let turn = changes.0.lock().await;
     let checked = store.clone();
     off_runtime(move || checked.check()).await?;
     let stored = pair(&target, device_name, LIMITS.short_timeout).await?;
@@ -389,6 +389,8 @@ async fn pair_and_keep(
     off_runtime(move || kept.save(&json))
         .await
         .map_err(|e| format!("{CODE_SPENT} {e}"))?;
+    // The pairing is kept: asking the server about it is no change, and an unreachable one must not hold up the others.
+    drop(turn);
     server.forget().await;
     let described = match server.client_from(store, version).await {
         Ok(client) => client.info().await,
@@ -1750,6 +1752,41 @@ pub(crate) mod tests {
             format!("{CODE_SPENT} Der Schlüsselspeicher ist voll.")
         );
         assert_eq!(store.kept(), None);
+    }
+
+    #[test]
+    fn pairing_gives_up_its_turn_before_it_asks_the_server_about_itself() {
+        let (pairing, _) = serve(json_response("201 Created", PAIRED_REPLY));
+        let pause = Arc::new(std::sync::Barrier::new(2));
+        let store = FakeStore {
+            paused_loads: Some(pause.clone()),
+            ..FakeStore::default()
+        };
+        let changes = Arc::new(PairingChanges::default());
+        let link = link_to(&pairing);
+
+        let pairing_task = async_runtime::spawn({
+            let (changes, store) = (changes.clone(), store.clone());
+            async move {
+                let server = CoreServer::default();
+                pair_and_keep(
+                    &changes,
+                    &server,
+                    store,
+                    SERVER_VERSION.to_owned(),
+                    &link,
+                    "Büro-PC",
+                )
+                .await
+            }
+        });
+        pause.wait(); // Saved; the client for asking the server reads it now.
+        let turn_free = changes.0.try_lock().is_ok();
+        pause.wait();
+
+        async_runtime::block_on(pairing_task).unwrap().unwrap();
+        assert!(turn_free);
+        assert!(store.kept().is_some());
     }
 
     #[test]
