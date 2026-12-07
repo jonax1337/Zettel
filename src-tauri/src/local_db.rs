@@ -9,7 +9,8 @@
 //!
 //! Every connection of that pool carries an authorizer that keeps SQL from reaching other files: no
 //! `ATTACH` but of an empty place Rust handed out for a copy of the database (`VACUUM INTO` attaches its
-//! target underneath, so the backup snapshot and a place chosen in Rust's save dialog stay possible), no
+//! target underneath, so the backup snapshot and a new tenant database chosen in Rust's dialog stay
+//! possible), no
 //! pragma that moves SQLite's own files elsewhere, no `load_extension` (sqlx leaves extension loading
 //! off anyway). The database itself stays the webview's: arbitrary SQL on it remains possible.
 
@@ -30,7 +31,7 @@ use tauri_plugin_sql::{DbInstances, DbPool};
 use zettel_core::tenants::resolve_active_url;
 
 use crate::paths::{app_config_dir, context};
-use crate::picked_files::SaveTargets;
+use crate::tenants::TenantDatabases;
 
 pub(crate) const NO_LOCAL_DATABASE: &str =
     "Verbunden arbeitet Zettel mit den Daten des Zettel Servers und öffnet keine Datenbank auf diesem Rechner.";
@@ -74,9 +75,10 @@ impl DatabaseOfRun {
 pub async fn open_database(app: AppHandle) -> Result<String, String> {
     let instances = webview_pools(&app)?;
     let snapshot = zettel_core::backup::snapshot_file(&context(&app)?);
-    let saves = app.clone();
-    let targets =
-        copy_targets(move |path| path == snapshot || saves.state::<SaveTargets>().holds(path));
+    let chosen = app.clone();
+    let targets = copy_targets(move |path| {
+        path == snapshot || chosen.state::<TenantDatabases>().holds_new(path)
+    });
     open_once(
         &instances,
         &app.state::<DatabaseOfRun>(),
@@ -120,8 +122,8 @@ fn database_file(config_dir: &Path, url: &str) -> Result<PathBuf, String> {
     Ok(config_dir.join(name))
 }
 
-/// A copy goes to a place Rust handed out (the backup snapshot, a place the user chose in Rust's save
-/// dialog), and only while nothing is there: `VACUUM INTO` needs an empty target, and an `ATTACH` of
+/// A copy goes to a place Rust handed out (the backup snapshot, a place the user chose as a new tenant
+/// database in Rust's dialog), and only while nothing is there: `VACUUM INTO` needs an empty target, and an `ATTACH` of
 /// such a place reads nothing.
 pub(crate) fn copy_targets(
     handed_out: impl Fn(&Path) -> bool + Send + Sync + 'static,
@@ -131,7 +133,8 @@ pub(crate) fn copy_targets(
     })))
 }
 
-fn holds_nothing(path: &Path) -> bool {
+/// Whether nothing is at `path` yet: no file, or an empty one.
+pub(crate) fn holds_nothing(path: &Path) -> bool {
     match fs::metadata(path) {
         Ok(meta) => meta.len() == 0,
         Err(e) => e.kind() == io::ErrorKind::NotFound,

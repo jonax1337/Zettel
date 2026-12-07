@@ -34,7 +34,6 @@ const STAYS_ON_THIS_COMPUTER: Record<string, string> = {
   "./dialog.ts": "the dialog's own module",
   "../../routes/parts/entity/file-drop.ts": "the listener itself; its callers pick",
   "../../routes/parts/reports/EricSendDialog.svelte": "the ELSTER certificate and its PIN never leave this computer (ERiC runs here)",
-  "../components/TenantSwitcher.svelte": "data sets of this computer; connected has none",
   "../../routes/settings/BackupSection.svelte": "restoring a backup file: moves to the server with 5.6",
 };
 

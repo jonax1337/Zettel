@@ -273,8 +273,8 @@ mod tests {
         Write,
         /// `checked_document` before it is used: `outputPath` and `company.logoPath` (`sidecar.rs`).
         Document,
-        /// `chosen_database` before it is used: a database chosen in Rust's dialogs, never a share
-        /// or device path (`tenants.rs`).
+        /// `chosen_database` or `chosen_new_database` before it is used: a database chosen in
+        /// `choose_tenant_database`, never a share or device path (`tenants.rs`).
         Chosen,
         /// Nothing the webview could aim at a file of this computer, for the reason given.
         NoPath(&'static str),
@@ -287,7 +287,7 @@ mod tests {
                 Rule::Resolve => &["allow_resolve(", "unresolvable("],
                 Rule::Write => &["allow_write(", "will_allow_write("],
                 Rule::Document => &["checked_document("],
-                Rule::Chosen => &["chosen_database("],
+                Rule::Chosen => &["chosen_database(", "chosen_new_database("],
                 Rule::NoPath(_) => &[],
             }
         }
@@ -408,10 +408,15 @@ mod tests {
         ("extract_text_fields", "text", TEXT),
         ("parse_bank_statement", "path", Rule::Read),
         ("parse_bank_statement", "format", TEXT),
+        (
+            "choose_tenant_database",
+            "file_name",
+            Rule::NoPath("a file name the save dialog suggests; only its last part is used"),
+        ),
         ("add_tenant", "label", TEXT),
         ("add_tenant", "path", Rule::Chosen),
         ("set_active_tenant", "id", TEXT),
-        ("relocate_active_tenant", "path", Rule::Resolve),
+        ("relocate_active_tenant", "path", Rule::Chosen),
         ("relocate_active_tenant", "label", TEXT),
         ("remove_tenant", "id", TEXT),
         ("write_year_archive", "target", Rule::Write),

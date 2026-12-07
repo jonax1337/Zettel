@@ -31,6 +31,9 @@ export type TenantEntry = {
   current: boolean;
 };
 
+/** What a tenant's database is chosen as in Rust's dialog: a new file or an existing database of Zettel's. */
+export type DatabaseChoice = "new" | "existing";
+
 type NoArgs = Record<never, never>;
 
 export type DeviceCommands = {
@@ -89,6 +92,7 @@ export type LocalOnlyCommands = {
   is_sandbox: [NoArgs, boolean];
   set_sandbox: [{ enabled: boolean }, void];
   list_tenants: [NoArgs, TenantEntry[]];
+  choose_tenant_database: [{ choice: DatabaseChoice; fileName: string | null }, string | null];
   add_tenant: [{ label: string; path: string }, string];
   set_active_tenant: [{ id: string }, void];
   relocate_active_tenant: [{ path: string; label: string }, void];
@@ -153,6 +157,7 @@ export const LOCAL_ONLY_COMMAND_ARGS = {
   is_sandbox: [],
   set_sandbox: ["enabled"],
   list_tenants: [],
+  choose_tenant_database: ["choice", "fileName"],
   add_tenant: ["label", "path"],
   set_active_tenant: ["id"],
   relocate_active_tenant: ["path", "label"],

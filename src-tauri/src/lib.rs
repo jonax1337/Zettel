@@ -101,6 +101,7 @@ pub fn run() {
         .manage(core_server::CoreServer::default())
         .manage(picked_files::PickedFiles::default())
         .manage(picked_files::SaveTargets::default())
+        .manage(tenants::TenantDatabases::default())
         .manage(picked_files::UploadedPicks::default())
         .on_webview_event(|webview, event| {
             // Files dropped on the window are registered here, in Rust, not from what the webview reports.
@@ -165,6 +166,7 @@ pub fn run() {
             connection_mode::set_connection_mode,
             tenants::get_documents_root,
             tenants::list_tenants,
+            tenants::choose_tenant_database,
             tenants::add_tenant,
             tenants::set_active_tenant,
             tenants::relocate_active_tenant,

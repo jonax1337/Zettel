@@ -1,8 +1,8 @@
 import { isConnected } from "$lib/core/transport";
-import { device, type TenantEntry } from "./commands";
+import { device, type DatabaseChoice, type TenantEntry } from "./commands";
 import { coreServerAddress } from "./core-server";
 
-export type { TenantEntry };
+export type { DatabaseChoice, TenantEntry };
 
 let sandboxPromise: Promise<boolean> | null = null;
 
@@ -40,7 +40,16 @@ export function listTenants(): Promise<TenantEntry[]> {
   return device.call("list_tenants");
 }
 
-/** Registers an existing or new database file as a tenant; returns its id. */
+/**
+ * Opens Rust's dialog for a tenant's database (a new file, with `fileName` suggested, or an existing database of
+ * Zettel's) and returns the path the user chose, or null when the dialog was closed. `addTenant` and
+ * `relocateActiveTenant` take only such a path, once.
+ */
+export function chooseTenantDatabase(choice: DatabaseChoice, fileName: string | null): Promise<string | null> {
+  return device.call("choose_tenant_database", { choice, fileName });
+}
+
+/** Registers a database chosen with `chooseTenantDatabase` as a tenant; returns its id. */
 export function addTenant(label: string, path: string): Promise<string> {
   return device.call("add_tenant", { label, path });
 }
@@ -50,7 +59,7 @@ export function setActiveTenant(id: string): Promise<void> {
   return device.call("set_active_tenant", { id });
 }
 
-/** Points the active tenant at a copy of its database at `path` (see `writeDatabaseCopy`). */
+/** Points the active tenant at a copy of its database at `path`, a new database chosen with `chooseTenantDatabase` (see `writeDatabaseCopy`). */
 export function relocateActiveTenant(path: string, label: string): Promise<void> {
   return device.call("relocate_active_tenant", { path, label });
 }

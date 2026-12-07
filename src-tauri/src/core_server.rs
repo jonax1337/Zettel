@@ -22,6 +22,7 @@ use zettel_client::tls::{self, CertificateProblem};
 use crate::connection_mode::{self, ConnectionMode};
 use crate::core_events::CoreEvents;
 use crate::picked_files::{PickedFiles, SaveTargets};
+use crate::tenants::TenantDatabases;
 
 /// The key store entry of the pairing; its service is the app's identifier, so a dev build keeps its
 /// own.
@@ -346,11 +347,17 @@ pub async fn pair_core_server<R: Runtime>(
     link: String,
     device_name: String,
 ) -> Result<ServerInfo, String> {
-    app.state::<PickedFiles>().forget_reads();
-    app.state::<SaveTargets>().forget();
+    forget_choices(&app);
     let store = KeyStore::of(&app);
     let version = app.package_info().version.to_string();
     pair_and_keep(&server, store, version, &link, &device_name).await
+}
+
+/// A pairing or unpairing changes what the webview shows: what the user picked or chose before does not carry over.
+fn forget_choices<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<PickedFiles>().forget_reads();
+    app.state::<SaveTargets>().forget();
+    app.state::<TenantDatabases>().forget();
 }
 
 /// A malformed link is refused before the key store is touched. Without a key store there is
@@ -453,8 +460,7 @@ pub async fn unpair_core_server<R: Runtime>(
     server: State<'_, CoreServer>,
     events: State<'_, CoreEvents>,
 ) -> Result<(), String> {
-    app.state::<PickedFiles>().forget_reads();
-    app.state::<SaveTargets>().forget();
+    forget_choices(&app);
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     unpair(&server, &events, KeyStore::of(&app), &data_dir).await
 }

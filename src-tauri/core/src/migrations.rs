@@ -10,9 +10,12 @@
 //! move this crate along (docs/server-und-mobile.md, "Risiken").
 
 use std::borrow::Cow;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 
 use futures_core::future::BoxFuture;
+use rusqlite::OpenFlags;
 use sqlx::error::BoxDynError;
 use sqlx::migrate::{MigrateDatabase, Migration, MigrationSource, MigrationType, Migrator};
 use sqlx::sqlite::SqlitePool;
@@ -200,6 +203,32 @@ pub fn migrate(db: &Path) -> Result<Vec<i64>, String> {
     })
 }
 
+/// The first bytes of every SQLite database file.
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+
+/// Whether the file at `db` is a database of Zettel's: an SQLite file by its header that a migration
+/// already ran on (its bookkeeping table or a `user_version` above 0), read without writing to it.
+/// [`migrate`] writes every migration into any SQLite file it is given, so a file the desktop app is
+/// to migrate at every start is checked with this first.
+pub fn is_zettel_database(db: &Path) -> Result<bool, String> {
+    let mut header = [0u8; SQLITE_HEADER.len()];
+    match File::open(db).and_then(|mut file| file.read_exact(&mut header)) {
+        Ok(()) if &header == SQLITE_HEADER => {}
+        Ok(()) => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    }
+    let conn = rusqlite::Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')
+             OR (SELECT user_version FROM pragma_user_version) > 0",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Versions recorded as applied; none before the first migration created the table.
 async fn applied(pool: &SqlitePool) -> Result<Vec<i64>, String> {
     let exists: bool = sqlx::query_scalar(
@@ -222,6 +251,36 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use sqlx::sqlite::SqliteConnectOptions;
+
+    #[test]
+    fn a_migrated_file_is_a_zettel_database() {
+        let dir = TempDir::new("zettel-database-migrated");
+        let db = dir.path().join("zettel.db");
+        migrate(&db).unwrap();
+
+        assert_eq!(is_zettel_database(&db), Ok(true));
+    }
+
+    #[test]
+    fn another_sqlite_file_or_a_file_of_another_kind_is_none_and_stays_unchanged() {
+        let dir = TempDir::new("zettel-database-foreign");
+        let foreign = dir.path().join("fremd.sqlite");
+        rusqlite::Connection::open(&foreign)
+            .unwrap()
+            .execute_batch("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('x');")
+            .unwrap();
+        let before = std::fs::read(&foreign).unwrap();
+        let receipt = dir.path().join("beleg.pdf");
+        std::fs::write(&receipt, b"%PDF-1.7 ein Beleg").unwrap();
+        let empty = dir.path().join("leer.db");
+        std::fs::write(&empty, b"").unwrap();
+
+        assert_eq!(is_zettel_database(&foreign), Ok(false));
+        assert_eq!(std::fs::read(&foreign).unwrap(), before);
+        assert_eq!(is_zettel_database(&receipt), Ok(false));
+        assert_eq!(is_zettel_database(&empty), Ok(false));
+        assert!(is_zettel_database(&dir.path().join("fehlt.db")).is_err());
+    }
 
     #[test]
     fn migration_versions_are_contiguous_from_one() {
