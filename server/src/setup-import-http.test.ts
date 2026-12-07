@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { error, HttpError } from "./reply";
 import { startServer, type RunningServer, type ServerOptions } from "./server";
 import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "./setup-import";
+import { LINK_PREFIX } from "./testing/setup-client";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
 import { setupClient } from "./testing/setup-client";
@@ -24,6 +25,7 @@ let dataDir: string;
 let server: RunningServer;
 let logged: string[];
 
+const importedFlag = () => JSON.parse(readFileSync(join(dataDir, "state", "setup.json"), "utf8")).imported;
 const folder = () => join(dataDir, "documents", "Backups");
 const filesInFolder = () => (existsSync(folder()) ? readdirSync(folder()).sort() : []);
 const client = setupClient(() => server, () => logged);
@@ -342,6 +344,75 @@ describe("the restore", () => {
     await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
 
     expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(409);
+  });
+});
+
+describe("a server that took a backup over the link", () => {
+  const restoreAcme = async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    return client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+  };
+
+  it("gives no link after a restart without a device, answers 404 for the page, and says how to pair", async () => {
+    expect((await restoreAcme()).status).toBe(200);
+    expect(importedFlag()).toBe(true);
+    await server.close();
+    logged = [];
+
+    server = await start();
+
+    expect(logged.filter((line) => line.startsWith(LINK_PREFIX))).toEqual([]);
+    expect(logged).toContain(`Backup eingespielt, kein Einrichtungslink mehr; erstes Gerät mit „zettel-server pair --data ${dataDir} --role desktop“ koppeln.`);
+    for (const path of ["/setup", "/api/setup"]) expect((await client.call("GET", path)).status, path).toBe(404);
+    expect(customerNames()).toEqual(["Acme GmbH"]);
+  });
+
+  it("keeps the session of this run: the owner pairs the first device on the same page", async () => {
+    await restoreAcme();
+
+    const code = await client.call("POST", "/api/setup/codes", { role: "desktop" });
+
+    expect(code.status).toBe(201);
+    expect(importedFlag()).toBe(true);
+  });
+
+  it("gives the link back after a restart when the import was refused", async () => {
+    await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("kein Backup, nur der Anfang")]));
+
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(422);
+
+    expect(importedFlag()).toBe(false);
+    await server.close();
+    logged = [];
+    server = await start();
+    expect(logged.some((line) => line.startsWith(LINK_PREFIX))).toBe(true);
+  });
+
+  it("stays imported when a later restore is refused: the data of the first one is still there", async () => {
+    await restoreAcme();
+    await client.upload(Buffer.concat([ZIP_MAGIC, Buffer.from("kein Backup, nur der Anfang")]));
+
+    const refused = await client.call("POST", "/api/setup/restore", { name: "import-2026-12-07_12-00-00-2.zip" });
+
+    expect(refused.status).toBe(422);
+    expect(importedFlag()).toBe(true);
+    expect(customerNames()).toEqual(["Acme GmbH"]);
+  });
+
+  it("restores nothing when setup.json cannot be written: 500, the data and the upload unchanged, and a retry goes through", async () => {
+    await client.upload(await backupWith("Acme GmbH"));
+    // The file is written through a temporary one beside it: a directory of that name fails the write.
+    mkdirSync(join(dataDir, "state", "setup.json.tmp"));
+
+    const failed = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
+
+    expect(failed).toMatchObject({ status: 500, body: { error: { code: "SETUP_WRITE_FAILED" } } });
+    expect(customerNames()).toEqual([]);
+    expect(filesInFolder()).toEqual([FIRST_NAME]);
+    expect(importedFlag()).toBe(false);
+    rmSync(join(dataDir, "state", "setup.json.tmp"), { recursive: true });
+    expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(200);
+    expect(customerNames()).toEqual(["Acme GmbH"]);
   });
 });
 

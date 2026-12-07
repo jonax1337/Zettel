@@ -14,6 +14,7 @@ import { backupFolder, formatRestore, IMPORT_PREFIX, type BackupService } from "
 import type { Log } from "./log";
 import { receiveFile, sizeText, tooLarge } from "./mobile-write";
 import { error, HttpError, type Reply } from "./reply";
+import { SETUP_FILE, type SetupStore } from "./setup";
 
 const GIGABYTE = 1024 ** 3;
 /** Database and all documents of a data set; a larger file is refused before it is read. */
@@ -68,7 +69,7 @@ export function removeLeftoverUploads(folder: string): string[] {
   return leftovers;
 }
 
-export type SetupImportDeps = { backups: BackupService; folder: string; now: () => number; log: Log; freeBytes: FreeBytes };
+export type SetupImportDeps = { backups: BackupService; setup: SetupStore; folder: string; now: () => number; log: Log; freeBytes: FreeBytes };
 
 export class SetupImport {
   /** The name of the uploaded backup that waits for `restore`; the next upload replaces it. */
@@ -135,16 +136,49 @@ export class SetupImport {
     if (this.busy) return error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen.");
     if (name !== this.stored) return error(409, "NOT_UPLOADED", "Dieses Backup ist nicht hochgeladen worden. Zuerst die Datei hochladen.");
     this.busy = true;
+    const importedBefore = this.deps.setup.imported;
+    let replaced = false;
     try {
-      // Replaced or not, the file is no longer the one that waits: it is the source of the data now, or gone.
-      const report = await this.deps.backups.restore(name, password, { ownsFile: true, onKept: () => (this.stored = null) });
+      this.markImported();
+      const report = await this.deps.backups.restore(name, password, {
+        ownsFile: true,
+        // The file is no longer the one that waits: it is the source of the data now.
+        onKept: () => {
+          replaced = true;
+          this.stored = null;
+        },
+      });
       return { status: 200, body: { ...report, text: formatRestore(report) } };
     } catch (e) {
       // The service removed the file unless the data set came from it (`onKept`) or the restore never started.
       if (!existsSync(this.path(name))) this.stored = null;
+      if (!replaced) this.setImported(importedBefore);
       throw e;
     } finally {
       this.busy = false;
+    }
+  }
+
+  /**
+   * Before anything is replaced, so that a crash in between leaves a server that gives no link either: an import is
+   * not the setup of an empty server, and a link in the log would let whoever reads it replace the data again.
+   */
+  private markImported(): void {
+    try {
+      this.deps.setup.setImported(true);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      this.deps.log(`Das Backup wurde nicht eingespielt: ${SETUP_FILE} ließ sich nicht schreiben (${why}).`);
+      throw new HttpError(error(500, "SETUP_WRITE_FAILED", `Der Zustand der Einrichtung ließ sich nicht schreiben (${why}). Das Backup wurde nicht eingespielt, die Daten sind unverändert.`));
+    }
+  }
+
+  /** The restore did not replace the data: the flag goes back to what it was. A failed write is logged, the restore's own error stays. */
+  private setImported(value: boolean): void {
+    try {
+      this.deps.setup.setImported(value);
+    } catch (e) {
+      this.deps.log(`${SETUP_FILE} ließ sich nicht zurücksetzen: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 }

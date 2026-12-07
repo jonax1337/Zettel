@@ -150,12 +150,12 @@ describe("the backup section of the setup page", () => {
     path === "/api/setup/backup" ? { status: 201, body: UPLOADED } : { status: 200, body: { text: REPORT_TEXT } };
   const bodyOf = (request: { body: unknown }) => JSON.parse(request.body as string);
 
-  it("is shown with the limit and tells that the setup stays open afterwards", async () => {
+  it("is shown with the limit and tells that a restart gives no link after the import", async () => {
     const page = await pageWithFile(pickedFile("PK"), importing);
 
     expect(page.element("backup-form").hidden).toBe(false);
     expect(page.element("backup-hint").textContent).toContain("bis zu 8 GB");
-    expect(page.element("backup-hint").textContent).toContain("Die Einrichtung bleibt danach offen");
+    expect(page.element("backup-hint").textContent).toContain("Nach einem Neustart gibt es keinen Einrichtungslink mehr");
   });
 
   it("is replaced by the way to restore from the server's terminal once a device is paired", async () => {
@@ -176,7 +176,9 @@ describe("the backup section of the setup page", () => {
     expect(restore).toMatchObject({ method: "POST", path: "/api/setup/restore", headers: { "x-zettel-setup-session": "KEY" } });
     expect(bodyOf(restore)).toEqual({ name: UPLOADED.name, password: null });
     expect(page.element("backup-report")).toMatchObject({ textContent: REPORT_TEXT, hidden: false });
-    expect(page.element("status").textContent).toContain("Die Einrichtung bleibt offen");
+    expect(page.element("status").textContent).toContain("Koppele jetzt unten die Geräte");
+    expect(page.element("status").textContent).toContain("Nach einem Neustart des Servers gibt es keinen Einrichtungslink mehr");
+    expect(page.element("status").textContent).toContain("zettel-server pair --role desktop");
     expect(page.element("setup").hidden).toBe(false);
     expect(page.element("closed").hidden).toBe(true);
     expect(page.element("backup-button").disabled).toBe(false);

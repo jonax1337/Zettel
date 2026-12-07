@@ -193,7 +193,7 @@ function renderBackup(info) {
   el("backup-hint").textContent = info.setupLink.import
     ? "Soll dieser Server die Daten einer Desktop-App oder eines anderen Servers übernehmen, spiele das Backup ein, bevor du Geräte koppelst. Es ersetzt die leere Datenbank dieses Servers. Backups erzeugt die Desktop-App unter Einstellungen → Daten und Backup, ein Server mit „zettel-server backup“. Erlaubt sind bis zu " +
       info.backupMaxBytes / GIGABYTE +
-      " GB; der Server braucht freien Platz für das Doppelte der Größe plus 1 GB. Die Einrichtung bleibt danach offen."
+      " GB; der Server braucht freien Platz für das Doppelte der Größe plus 1 GB. Danach koppelst du hier die Geräte, bevor du den Server neu startest: Nach einem Neustart gibt es keinen Einrichtungslink mehr."
     : IMPORT_LOCKED;
 }
 
@@ -262,7 +262,7 @@ el("backup-form").addEventListener("submit", (event) => {
       const report = await importBackup(el("backup-file").files[0]);
       el("backup-report").textContent = report.text;
       el("backup-report").hidden = false;
-      say("Das Backup ist eingespielt. Die Einrichtung bleibt offen: Koppele unten die Geräte und schließe mit „Fertig“ ab.", true);
+      say("Das Backup ist eingespielt. Koppele jetzt unten die Geräte und schließe mit „Fertig“ ab. Nach einem Neustart des Servers gibt es keinen Einrichtungslink mehr; das erste Gerät koppelst du dann am Server mit „zettel-server pair --role desktop“.", true);
     } finally {
       el("backup-button").disabled = false;
     }

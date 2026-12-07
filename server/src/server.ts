@@ -303,7 +303,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   if (desktop === undefined && devices.hasRole("desktop")) finishSetupOrLog({ setup, log }, "eine Desktop-App ist schon gekoppelt");
   // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode, and never
   // once any device is paired: the log can be read by more than the owner, and a paired server has its owner.
-  const setupLink = desktop === undefined && setup.state === "open" && devices.list().length === 0 ? new SetupLink(now()) : null;
+  // Nor after a backup was imported over the link: that server got its data, and a link in the log would let whoever
+  // reads it replace them again.
+  const awaitsFirstDevice = desktop === undefined && setup.state === "open" && devices.list().length === 0;
+  const setupLink = awaitsFirstDevice && !setup.imported ? new SetupLink(now()) : null;
   // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
   const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
   sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
@@ -380,7 +383,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Before the first request: an upload that was half received when the last run ended is no backup.
       const leftovers = removeLeftoverUploads(backupFolder(documents));
       if (leftovers.length > 0) log(`Nicht vollständig hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
-      if (setupLink) ctx.setupImport = new SetupImport({ backups, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf });
+      if (setupLink) ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf });
     }
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
@@ -398,6 +401,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           : `Adresse für Geräte: ${listeningUrl}`,
     );
     log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
+    if (awaitsFirstDevice && setup.imported) {
+      log(`Backup eingespielt, kein Einrichtungslink mehr; erstes Gerät mit „zettel-server pair --data ${options.dataDir} --role desktop“ koppeln.`);
+    }
     if (setupLink) {
       const guessed = publicUrl === null && setup.address === null && listening.candidates !== null;
       for (const line of setupLinkLines({ address: pairing.address(), token: setupLink.token, fingerprint: listener.fingerprint, guessed })) log(line);
