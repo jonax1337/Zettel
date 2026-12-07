@@ -245,7 +245,7 @@ async function exchangeSetupToken({ req, ctx }: Call): Promise<Reply> {
   const exchange = given === undefined ? ({ result: "wrong" } as const) : ctx.setupLink!.exchange(given, ctx.now());
   switch (exchange.result) {
     case "ok":
-      ctx.log("Einrichtungslink eingelöst.");
+      ctx.log(`Einrichtungslink eingelöst von ${ctx.clientAddress(req)}.`);
       return { status: 201, body: { sessionKey: exchange.sessionKey, expiresAt: new Date(exchange.expiresAt).toISOString() } };
     case "used":
       return error(409, "SETUP_LINK_USED", "Der Einrichtungslink ist schon verwendet worden, ein zweiter Browser kommt damit nicht hinein. Den Server neu starten für einen neuen Link.");
@@ -269,6 +269,14 @@ async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   }
   changeSetup(ctx, body);
   return setupInfo(ctx);
+}
+
+/** One log line per code, with its role and never the code: the log is the trail of who got into the setup. */
+async function issueCodeOverLink({ req, ctx }: Call): Promise<Reply> {
+  const role = requireRole((await readJson(req)).role);
+  const issued = issueCodeWithQr(ctx, role);
+  ctx.log(`Kopplungscode über den Einrichtungslink erzeugt (${role}).`);
+  return { status: 201, body: issued };
 }
 
 async function finishSetupOverLink({ req, ctx }: Call): Promise<Reply> {
@@ -369,12 +377,7 @@ const ROUTES: Route[] = [
   { method: "POST", path: /^\/api\/setup\/session$/, access: "setup-entry", handle: exchangeSetupToken },
   { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: ({ ctx }) => setupInfo(ctx) },
   { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
-  {
-    method: "POST",
-    path: /^\/api\/setup\/codes$/,
-    access: "setup",
-    handle: async ({ ctx, req }) => ({ status: 201, body: issueCodeWithQr(ctx, requireRole((await readJson(req)).role)) }),
-  },
+  { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
   { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
 ];
 

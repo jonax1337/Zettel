@@ -137,6 +137,17 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
   });
 
   describe("the token", () => {
+    it("is logged with the address it was exchanged from, never with the token", async () => {
+      const token = currentToken();
+
+      await exchange(token, { "x-forwarded-for": "203.0.113.9" });
+
+      const lines = logged.filter((line) => line.startsWith("Einrichtungslink eingelöst von "));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(mode.transport.kind === "proxy" ? /^Einrichtungslink eingelöst von 203\.0\.113\.9\.$/ : /^Einrichtungslink eingelöst von (::ffff:)?127\.0\.0\.1\.$/);
+      expect(lines[0]).not.toContain(token);
+    });
+
     it("is exchanged once for a session key; a second exchange is 409 and no failed attempt", async () => {
       const first = await exchange(currentToken());
       for (let i = 0; i < MAX_FAILURES; i++) expect((await exchange(currentToken())).status).toBe(409);
@@ -300,6 +311,17 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       const code = await web("POST", "/api/setup/codes", { headers: asSession(key), body: { role: "desktop" } });
 
       expect(code).toMatchObject({ status: 201, body: { role: "desktop", link: expect.stringMatching(/^zettel:\/\/pair\?u=/) } });
+    });
+
+    it("logs every code it hands out with its role, and never the code", async () => {
+      const key = await openSession();
+      const codes = [await web("POST", "/api/setup/codes", { headers: asSession(key), body: { role: "phone" } }), await web("POST", "/api/setup/codes", { headers: asSession(key), body: { role: "desktop" } })];
+
+      expect(logged.filter((line) => line.startsWith("Kopplungscode über den Einrichtungslink"))).toEqual([
+        "Kopplungscode über den Einrichtungslink erzeugt (phone).",
+        "Kopplungscode über den Einrichtungslink erzeugt (desktop).",
+      ]);
+      for (const { body } of codes) expect(logged.filter((line) => line.includes(body.code) || line.includes(body.code.replace("-", "")))).toEqual([]);
     });
   });
 
