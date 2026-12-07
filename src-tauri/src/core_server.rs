@@ -61,9 +61,9 @@ const UNEXPECTED: &str = "Der Zettel Server hat unerwartet geantwortet.";
 const NOT_SENT: &str = "Die Anfrage an den Zettel Server ließ sich nicht aufbauen.";
 /// The texts that depend on what a request was: after a lost answer, the calls may have run, the
 /// pairing code may be used up, or only the description is missing.
-struct Wording {
-    no_answer: &'static str,
-    too_large: &'static str,
+pub(crate) struct Wording {
+    pub(crate) no_answer: &'static str,
+    pub(crate) too_large: &'static str,
 }
 
 const UPLOAD: Wording = Wording {
@@ -319,7 +319,7 @@ struct ErrorBody {
 }
 
 #[derive(Deserialize)]
-struct ErrorDetail {
+pub(crate) struct ErrorDetail {
     code: String,
     message: String,
 }
@@ -384,10 +384,22 @@ pub async fn pair_core_server<R: Runtime>(
     link: String,
     device_name: String,
 ) -> Result<ServerInfo, String> {
-    forget_choices(&app);
-    let store = KeyStore::of(&app);
+    pair_app(&app, &server, &changes, &link, &device_name).await
+}
+
+/// Pairs this app with the server of `link` and keeps the pairing in the key store; what
+/// `pair_core_server` does, also for the link that Rust itself builds for the server on this PC.
+pub(crate) async fn pair_app<R: Runtime>(
+    app: &AppHandle<R>,
+    server: &CoreServer,
+    changes: &PairingChanges,
+    link: &str,
+    device_name: &str,
+) -> Result<ServerInfo, String> {
+    forget_choices(app);
+    let store = KeyStore::of(app);
     let version = app.package_info().version.to_string();
-    pair_and_keep(&changes, &server, store, version, &link, &device_name).await
+    pair_and_keep(changes, server, store, version, link, device_name).await
 }
 
 /// A pairing or unpairing changes what the webview shows: what the user picked or chose before does not carry over.
@@ -401,7 +413,7 @@ fn forget_choices<R: Runtime>(app: &AppHandle<R>) {
 /// nowhere to keep the token, so the code is not redeemed. Once the pairing is stored it holds,
 /// even if the server does not describe itself right away: the caller then asks again, and the
 /// code is spent.
-async fn pair_and_keep(
+pub(crate) async fn pair_and_keep(
     changes: &PairingChanges,
     server: &CoreServer,
     store: impl PairingStore,
@@ -632,7 +644,7 @@ async fn off_runtime<T: Send + 'static>(
 }
 
 /// Where the pairing is kept: the system's key store, a stand-in in tests.
-trait PairingStore: Clone + Send + 'static {
+pub(crate) trait PairingStore: Clone + Send + 'static {
     /// The stored pairing; `None` when the app is not paired.
     fn load(&self) -> Result<Option<Pairing>, String>;
     /// Fails when the store cannot keep a pairing; an entry that is missing or unreadable is no failure.
@@ -791,7 +803,7 @@ fn built(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Die Verbindung ließ sich nicht einrichten: {e}"))
 }
 
-fn client_builder(fingerprint: Option<&str>) -> Result<reqwest::ClientBuilder, String> {
+pub(crate) fn client_builder(fingerprint: Option<&str>) -> Result<reqwest::ClientBuilder, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = tls::client_config(fingerprint, provider)
         .map_err(|e| format!("TLS ließ sich nicht einrichten: {e}"))?;
@@ -1074,7 +1086,11 @@ async fn success_body(
 }
 
 /// The body, at most `limit` bytes.
-async fn body(mut response: Response, limit: usize, wording: &Wording) -> Result<Vec<u8>, String> {
+pub(crate) async fn body(
+    mut response: Response,
+    limit: usize,
+    wording: &Wording,
+) -> Result<Vec<u8>, String> {
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)
@@ -1119,13 +1135,13 @@ fn refusal(status: StatusCode, body: &[u8]) -> String {
     }
 }
 
-fn error_detail(body: &[u8]) -> Option<ErrorDetail> {
+pub(crate) fn error_detail(body: &[u8]) -> Option<ErrorDetail> {
     serde_json::from_slice::<ErrorBody>(body)
         .ok()
         .map(|body| body.error)
 }
 
-fn server_message(status: StatusCode, detail: Option<ErrorDetail>) -> String {
+pub(crate) fn server_message(status: StatusCode, detail: Option<ErrorDetail>) -> String {
     detail.map(|detail| detail.message).unwrap_or_else(|| {
         format!(
             "Der Zettel Server hat mit Fehler {} geantwortet.",
@@ -1665,7 +1681,7 @@ pub(crate) mod tests {
 
     /// A key store in memory that counts how often the pairing was read.
     #[derive(Clone, Default)]
-    struct FakeStore {
+    pub(crate) struct FakeStore {
         kept: Arc<std::sync::Mutex<Option<String>>>,
         loads: Arc<std::sync::atomic::AtomicUsize>,
         without_key_store: bool,
@@ -1700,7 +1716,7 @@ pub(crate) mod tests {
             *self.kept.lock().unwrap() = Some(stored.to_string());
         }
 
-        fn kept(&self) -> Option<String> {
+        pub(crate) fn kept(&self) -> Option<String> {
             self.kept.lock().unwrap().clone()
         }
 

@@ -6,6 +6,10 @@
 //! app, it only sets up the task of the Task Scheduler that does.
 
 mod adapters;
+pub(crate) mod admin;
+mod admin_client;
+#[cfg(test)]
+mod admin_live_tests;
 mod flow;
 mod folder;
 mod platform;

@@ -418,6 +418,14 @@ mod tests {
         ),
         ("server_setup_check_folder", "path", SERVER_FOLDER),
         ("server_setup_install", "data_dir", SERVER_FOLDER),
+        (
+            "server_admin_change_setup",
+            "change",
+            Rule::NoPath("the name and the address of the server, text for its admin API"),
+        ),
+        ("server_admin_restore", "path", Rule::Read),
+        ("server_admin_restore", "password", TEXT),
+        ("server_admin_pair_this_app", "device_name", TEXT),
         ("add_tenant", "label", TEXT),
         ("add_tenant", "path", Rule::Chosen),
         ("set_active_tenant", "id", TEXT),
@@ -443,6 +451,7 @@ mod tests {
         "MailRequest",
         "Submission",
         "ArchiveText",
+        "SetupChange",
     ];
     /// Before its gate, an argument may only be bound to another name, not used.
     const USES: &[&str] = &[
