@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::json;
-use zettel_core::{backup, migrations};
+use zettel_core::{backup, migrations, tenants};
 use zettel_core::{Context, Documents};
 
 mod tls;
@@ -64,8 +64,10 @@ fn context(args: &[String], beside_executable: Option<PathBuf>) -> Result<Contex
         *slot = Some(PathBuf::from(value));
     }
     let data: PathBuf = data.ok_or("--data is required")?;
+    let data_dir = data.join(STATE_DIR);
     Ok(Context {
-        data_dir: data.join(STATE_DIR),
+        database: tenants::active_db_file(&data_dir, &data),
+        data_dir,
         cache_dir: data.join(CACHE_DIR),
         snapshot_dir: data.join(CACHE_DIR),
         documents: Documents::Fixed(documents.unwrap_or_else(|| data.join("documents"))),

@@ -276,7 +276,7 @@ impl Folders {
             archives: ctx.cache_dir.join(files::EXPORT_DIR),
             validator_work: ctx.cache_dir.join(validator::WORK_ROOT_DIR),
             state: ctx.data_dir.clone(),
-            database: tenants::active_db_file(&ctx.data_dir, &ctx.config_dir),
+            database: ctx.database.clone(),
         };
         folders.check_layout()?;
         Ok(folders)

@@ -3,8 +3,8 @@
 //! which Windows answers with the user's NTLM credentials), so the webview has no `load`
 //! (`capabilities/default.json`). It asks `open_database` for the database of this run and sends the key
 //! it gets with the plugin's `select` and `execute`. Which database that is Rust settles before the app
-//! is built (`DatabaseOfRun`): a data set chosen during the run, by a command of the webview, takes
-//! effect at the next start, so the webview cannot have Rust open another file now. A connected app has
+//! is built (`DataSetOfRun`, `data_set.rs`): a data set chosen during the run, by a command of the
+//! webview, takes effect at the next start, so the webview cannot have Rust open another file now. A connected app has
 //! no SQL plugin at all (`lib.rs`), so this command fails there.
 //!
 //! Every connection of that pool carries an authorizer that keeps SQL from reaching other files: no
@@ -18,7 +18,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::fs;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -28,8 +28,8 @@ use libsqlite3_sys::{
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions};
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_sql::{DbInstances, DbPool};
-use zettel_core::tenants::resolve_active_url;
 
+use crate::data_set::{self, DataSet};
 use crate::paths::{app_config_dir, context};
 use crate::tenants::TenantDatabases;
 
@@ -45,30 +45,8 @@ const MOVES_FILES: &[&str] = &[
     "lock_proxy_file",
 ];
 
-const NO_DATA_FOLDER: &str = "Kein App-Datenordner ermittelbar.";
-
 /// Whether a copy of the database may be written to a path; asked for every `ATTACH`.
 pub(crate) struct CopyTargets(Box<dyn Fn(&Path) -> bool + Send + Sync>);
-
-/// The `sqlite:` URL of the active data set (sandbox, tenant or default) as it stood when the app
-/// started; `None` without an app data folder.
-pub(crate) struct DatabaseOfRun(Option<String>);
-
-impl DatabaseOfRun {
-    /// From the data folder of the app with `identifier`, the one the tenant commands write to.
-    pub fn at_start(identifier: &str) -> Self {
-        zettel_core::paths::app_data_dir_of(identifier)
-            .map_or(Self(None), |dir| Self::resolved_in(&dir))
-    }
-
-    pub(crate) fn resolved_in(data_dir: &Path) -> Self {
-        Self(Some(resolve_active_url(data_dir)))
-    }
-
-    fn url(&self) -> Result<&str, String> {
-        self.0.as_deref().ok_or_else(|| NO_DATA_FOLDER.to_owned())
-    }
-}
 
 /// Opens the database of this run for the webview, once, and returns the key the webview names it by.
 #[tauri::command]
@@ -81,29 +59,29 @@ pub async fn open_database(app: AppHandle) -> Result<String, String> {
     });
     open_once(
         &instances,
-        &app.state::<DatabaseOfRun>(),
+        data_set::of_run(&app)?,
         &app_config_dir(&app)?,
         targets,
     )
     .await
 }
 
-/// The pool of `run`'s database in `instances`, opened on the first call; the plugin resolves a
-/// relative `sqlite:` URL against `config_dir`.
+/// The pool of `run`'s database in `instances` under its URL, opened on the first call; the built-in
+/// databases lie in `config_dir`.
 pub(crate) async fn open_once(
     instances: &DbInstances,
-    run: &DatabaseOfRun,
+    run: &DataSet,
     config_dir: &Path,
     targets: Arc<CopyTargets>,
 ) -> Result<String, String> {
-    let url = run.url()?;
+    let url = run.url();
     let mut pools = instances.0.write().await;
-    if !pools.contains_key(url) {
+    if !pools.contains_key(&url) {
         fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
-        let pool = open(&database_file(config_dir, url)?, targets).await?;
-        pools.insert(url.to_owned(), DbPool::Sqlite(pool));
+        let pool = open(&run.database, targets).await?;
+        pools.insert(url.clone(), DbPool::Sqlite(pool));
     }
-    Ok(url.to_owned())
+    Ok(url)
 }
 
 /// The pools of the SQL plugin, which only a local app has.
@@ -112,14 +90,6 @@ pub(crate) fn webview_pools<R: Runtime>(
 ) -> Result<State<'_, DbInstances>, String> {
     app.try_state::<DbInstances>()
         .ok_or_else(|| NO_LOCAL_DATABASE.to_owned())
-}
-
-/// Where the plugin put the file of a `sqlite:` URL: relative to the app's config folder.
-fn database_file(config_dir: &Path, url: &str) -> Result<PathBuf, String> {
-    let name = url
-        .strip_prefix("sqlite:")
-        .ok_or_else(|| format!("Keine SQLite-Datenbank: {url}"))?;
-    Ok(config_dir.join(name))
 }
 
 /// A copy goes to a place Rust handed out (the backup snapshot, a place the user chose as a new tenant

@@ -22,7 +22,12 @@ pub fn app_data_dir_of(identifier: &str) -> Option<PathBuf> {
 
 /// The desktop app's config dir, as Tauri's `app_config_dir` resolves it.
 pub fn app_config_dir_static() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join(APP_IDENTIFIER))
+    app_config_dir_of(APP_IDENTIFIER)
+}
+
+/// The config dir Tauri's `app_config_dir` resolves for an app with `identifier`.
+pub fn app_config_dir_of(identifier: &str) -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join(identifier))
 }
 
 /// The user's documents folder. On Windows this is the Known Folder, which

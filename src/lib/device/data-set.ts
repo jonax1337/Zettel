@@ -26,7 +26,7 @@ export async function dataSetKey(): Promise<string> {
   return `server:${address}`;
 }
 
-/** Reads the sandbox flag afresh; unlike `isSandboxActive` it reports a failure instead of assuming no sandbox. */
+/** Whether this run works on the sandbox, asked afresh; unlike `isSandboxActive` it reports a failure instead of assuming no sandbox. */
 export function readSandboxFlag(): Promise<boolean> {
   return device.call("is_sandbox");
 }
@@ -64,7 +64,7 @@ export function relocateActiveTenant(path: string, label: string): Promise<void>
   return device.call("relocate_active_tenant", { path, label });
 }
 
-/** Forgets the tenant; its database file stays where it is. */
+/** Forgets the tenant; its database file stays where it is. Rust refuses the open tenant and the one of the next start. */
 export function removeTenant(id: string): Promise<void> {
   return device.call("remove_tenant", { id });
 }

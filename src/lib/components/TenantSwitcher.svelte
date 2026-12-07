@@ -89,22 +89,45 @@
     return t.id === DEFAULT_TENANT_ID ? companyName || t.label : t.label;
   }
 
-  async function changeTenantAndRelaunch(failureTitle: string, change: () => Promise<unknown>) {
+  // This run stays on the data set it started with (Rust fixed it), whatever the restart does. When the restart fails,
+  // `undo` takes the choice back, so no later start opens a tenant this run only seemed to switch to.
+  async function changeTenantAndRelaunch(
+    failureTitle: string,
+    change: () => Promise<unknown>,
+    undo: (() => Promise<unknown>) | null,
+  ) {
     busy = true;
     try {
       await change();
-      await relaunchApp();
     } catch (e) {
       toast.error(failureTitle, errorMessage(e));
       busy = false;
+      return;
+    }
+    try {
+      await relaunchApp();
+    } catch (e) {
+      let kept = "Zettel bleibt beim geöffneten Mandanten.";
+      try {
+        if (undo) await undo();
+        else kept = "Starte Zettel neu, bevor du weiterarbeitest: Der Mandant zeigt schon auf die Kopie.";
+      } catch (undoError) {
+        console.error("Taking back the tenant choice failed", undoError);
+        kept = "Zettel bleibt bis zum nächsten Start beim geöffneten Mandanten.";
+      }
+      toast.error("Neustart fehlgeschlagen", `${errorMessage(e)} ${kept}`);
+      await loadTenants();
+      busy = false;
     }
   }
+
+  const takeBackChoice = (open: TenantEntry | null) => () => setActiveTenant(open?.id ?? DEFAULT_TENANT_ID);
 
   async function switchTenant(id: string) {
     if (actionsLocked) return;
     const target = tenants.find((t) => t.id === id);
     if (!target || target.current) return;
-    await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () => setActiveTenant(id));
+    await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () => setActiveTenant(id), takeBackChoice(current));
   }
 
   // The dialog is Rust's: `add_tenant` takes only a database the user chose in it.
@@ -119,10 +142,14 @@
 
   async function addAndSwitch() {
     if (actionsLocked || !newLabel.trim() || !newPath) return;
-    await changeTenantAndRelaunch("Mandant konnte nicht angelegt werden", async () => {
-      const id = await addTenant(newLabel.trim(), newPath);
-      await setActiveTenant(id);
-    });
+    await changeTenantAndRelaunch(
+      "Mandant konnte nicht angelegt werden",
+      async () => {
+        const id = await addTenant(newLabel.trim(), newPath);
+        await setActiveTenant(id);
+      },
+      takeBackChoice(current),
+    );
   }
 
   // Move the *active* DB to a new location (e.g. a cloud folder). Uses
@@ -140,10 +167,14 @@
       return;
     }
     if (!dest) return;
-    await changeTenantAndRelaunch("Verschieben fehlgeschlagen", async () => {
-      await writeDatabaseCopy(dest);
-      await relocateActiveTenant(dest, label);
-    });
+    await changeTenantAndRelaunch(
+      "Verschieben fehlgeschlagen",
+      async () => {
+        await writeDatabaseCopy(dest);
+        await relocateActiveTenant(dest, label);
+      },
+      null,
+    );
   }
 
   async function removeTenant(id: string) {
@@ -240,7 +271,7 @@
               Wechseln
             </Button>
           {/if}
-          {#if t.id !== DEFAULT_TENANT_ID}
+          {#if t.id !== DEFAULT_TENANT_ID && !t.current}
             <button
               type="button"
               onclick={() => removeTenant(t.id)}

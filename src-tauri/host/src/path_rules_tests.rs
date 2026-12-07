@@ -238,6 +238,7 @@ impl Server {
             cache_dir: self.root.join("cache"),
             snapshot_dir: self.root.join("cache"),
             resource_dir: None,
+            database: self.root.join("zettel.db"),
             documents: Documents::Fixed(self.root.join("documents")),
         }
     }
@@ -838,7 +839,7 @@ fn a_layout_whose_folders_overlap_the_servers_state_is_refused() {
         );
     }
     let database_inside = Context {
-        config_dir: root.join("documents"),
+        database: root.join("documents").join("zettel.db"),
         ..server.ctx()
     };
     assert!(Folders::of(&database_inside).is_err());

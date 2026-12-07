@@ -5,8 +5,9 @@
 //! `.db`-Datei zeigen (z. B. in OneDrive für Geräte-Unabhängigkeit).
 //!
 //! Die Datenbank des aktiven Tenants öffnet und migriert Rust für den Webview
-//! (`local_db.rs`, über `resolve_active_url`); ein Wechsel gilt nach dem
-//! Neustart. Sandbox hat Vorrang vor dem aktiven Tenant.
+//! (`local_db.rs`); ein Wechsel gilt nach dem Neustart, bis dahin bleibt der
+//! ganze Lauf beim Datenbestand seines Starts (`data_set.rs`). Sandbox hat
+//! Vorrang vor dem aktiven Tenant.
 //!
 //! Die Auflösung (aktive DB, Dokumente-Ordner) liegt in `zettel_core::tenants`;
 //! hier stehen die Commands und die Verwaltung der Tenants.
@@ -17,16 +18,15 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use zettel_core::migrations::is_zettel_database;
-pub use zettel_core::tenants::active_documents_root;
 use zettel_core::tenants::{
-    load_config, load_config_or_default, resolve_active_url, sandbox_active, write_config,
-    TenantConfig, DEFAULT_ID,
+    load_config, load_config_or_default, write_config, ActiveDataSet, TenantConfig, DEFAULT_ID,
 };
 
+use crate::data_set;
 use crate::eric::pending;
 use crate::local_db::holds_nothing;
 use crate::local_reads::{reaches_beyond, NOT_CHOSEN};
-use crate::paths::{app_data_dir, documents_dir};
+use crate::paths::app_data_dir;
 use crate::picked_files::SaveTargets;
 
 const DEFAULT_LABEL: &str = "Standard";
@@ -42,6 +42,9 @@ const OCCUPIED: &str =
 const NEW_DATABASE_TITLE: &str = "Speicherort der Datenbank wählen";
 const EXISTING_DATABASE_TITLE: &str = "Vorhandene Datenbank wählen";
 const DATABASE_FILTER: &str = "SQLite-Datenbank";
+const OPEN_TENANT: &str =
+    "Den geöffneten Mandanten kannst du nicht entfernen. Wechsle zuerst zu einem anderen Mandanten.";
+const NEXT_TENANT: &str = "Diesen Mandanten öffnet Zettel beim nächsten Start. Wechsle zuerst zu einem anderen Mandanten.";
 
 /// Lädt die Konfiguration, wendet `change` an und speichert sie nur bei Erfolg.
 fn update_config<T>(
@@ -61,23 +64,22 @@ fn update_config_in<T>(
     Ok(result)
 }
 
-pub fn active_documents_root_for(app: &AppHandle) -> Result<PathBuf, String> {
-    let documents = documents_dir().ok_or("Kein Dokumente-Ordner ermittelbar.")?;
-    Ok(active_documents_root(&app_data_dir(app)?, &documents))
+/// The documents folder of the data set this run opened.
+pub fn documents_root_of_run(app: &AppHandle) -> Result<PathBuf, String> {
+    data_set::of_run(app)?.documents_root()
 }
 
 /// Single source for where the frontend writes PDFs, matching what backups
-/// collect.
+/// collect: the folder of the data set this run opened.
 #[tauri::command]
 pub async fn get_documents_root(app: AppHandle) -> Result<String, String> {
-    Ok(active_documents_root_for(&app)?
-        .to_string_lossy()
-        .into_owned())
+    Ok(documents_root_of_run(&app)?.to_string_lossy().into_owned())
 }
 
+/// The URL of the database this run opened; the webview keeps what it remembers per data set under it.
 #[tauri::command]
 pub async fn get_active_db_url(app: AppHandle) -> Result<String, String> {
-    Ok(resolve_active_url(&app_data_dir(&app)?))
+    Ok(data_set::of_run(&app)?.url())
 }
 
 #[derive(Serialize)]
@@ -88,14 +90,17 @@ pub struct TenantEntry {
     current: bool,
 }
 
+/// The tenants, the one this run opened marked as current.
 #[tauri::command]
 pub async fn list_tenants(app: AppHandle) -> Result<Vec<TenantEntry>, String> {
     let cfg = load_config_or_default(&app_data_dir(&app)?);
-    Ok(tenant_entries(cfg))
+    Ok(tenant_entries(
+        cfg,
+        data_set::of_run(&app)?.active.tenant_id(),
+    ))
 }
 
-fn tenant_entries(cfg: TenantConfig) -> Vec<TenantEntry> {
-    let active = cfg.active.unwrap_or_else(|| DEFAULT_ID.to_string());
+fn tenant_entries(cfg: TenantConfig, active: &str) -> Vec<TenantEntry> {
     let default_entry = TenantEntry {
         id: DEFAULT_ID.to_string(),
         label: DEFAULT_LABEL.to_string(),
@@ -308,10 +313,10 @@ fn set_active(cfg: &mut TenantConfig, id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Repoint the **active** tenant to a new DB path. The frontend has already
-/// written a consistent copy there via `VACUUM INTO`; this only updates the
-/// config. For the built-in default it creates a tenant for the moved DB and
-/// activates it (the original local `zettel.db` stays as a backup).
+/// Repoint the tenant this run opened to a new DB path and make it the active one.
+/// The frontend has already written a consistent copy there via `VACUUM INTO`;
+/// this only updates the config. For the built-in default it creates a tenant for
+/// the moved DB (the original local `zettel.db` stays as a backup).
 #[tauri::command]
 pub async fn relocate_active_tenant(
     app: AppHandle,
@@ -320,7 +325,8 @@ pub async fn relocate_active_tenant(
     label: String,
 ) -> Result<(), String> {
     chosen_new_database(&databases, &path)?;
-    let Some(id) = relocate_in(&app_data_dir(&app)?, &path, &label)? else {
+    let run = &data_set::of_run(&app)?.active;
+    let Some(id) = relocate_in(&app_data_dir(&app)?, run, &path, &label)? else {
         return Ok(());
     };
     // The default data set moved under a new id: its kept ERiC sends go with it.
@@ -339,15 +345,21 @@ pub async fn relocate_active_tenant(
 
 /// The copy itself (`VACUUM INTO`) only checks that the place was chosen as a new database; the command
 /// uses the choice up (`chosen_new_database`) before it points the tenant there.
-fn relocate_in(data_dir: &Path, path: &str, label: &str) -> Result<Option<String>, String> {
-    ensure_sandbox_inactive(data_dir)?;
-    update_config_in(data_dir, |cfg| relocate(cfg, path, label))
+/// `run`: the data set this run opened, whose database was copied, whatever the next start would open.
+fn relocate_in(
+    data_dir: &Path,
+    run: &ActiveDataSet,
+    path: &str,
+    label: &str,
+) -> Result<Option<String>, String> {
+    ensure_sandbox_inactive(run)?;
+    update_config_in(data_dir, |cfg| relocate(cfg, run.tenant_id(), path, label))
 }
 
 /// In the sandbox the open DB is the sandbox DB, so "moving the active DB"
 /// would turn sandbox data into the real tenant.
-fn ensure_sandbox_inactive(data_dir: &Path) -> Result<(), String> {
-    if sandbox_active(data_dir) {
+fn ensure_sandbox_inactive(run: &ActiveDataSet) -> Result<(), String> {
+    if run.sandbox {
         return Err(
             "Im Sandbox-Modus kann die Datenbank nicht verschoben werden. Bitte zuerst die Sandbox verlassen."
                 .into(),
@@ -356,52 +368,61 @@ fn ensure_sandbox_inactive(data_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves the active data set; returns the new id when it was the default one, which gets an entry of its own.
-fn relocate(cfg: &mut TenantConfig, path: &str, label: &str) -> Result<Option<String>, String> {
+/// Moves the data set `moved` (a tenant id) and makes it the active one; returns the new id when it
+/// was the default one, which gets an entry of its own.
+fn relocate(
+    cfg: &mut TenantConfig,
+    moved: &str,
+    path: &str,
+    label: &str,
+) -> Result<Option<String>, String> {
     if path.trim().is_empty() {
         return Err("Kein Zielpfad.".into());
     }
     let label = label.trim();
 
-    match cfg.active.clone().filter(|id| id != DEFAULT_ID) {
-        Some(active) => {
-            let tenant = cfg
-                .tenants
-                .iter_mut()
-                .find(|t| t.id == active)
-                .ok_or_else(|| "Aktiver Tenant nicht gefunden.".to_string())?;
-            tenant.path = path.to_string();
-            if !label.is_empty() {
-                tenant.label = label.to_string();
-            }
-            Ok(None)
+    if moved != DEFAULT_ID {
+        let tenant = cfg
+            .tenants
+            .iter_mut()
+            .find(|t| t.id == moved)
+            .ok_or_else(|| "Aktiver Tenant nicht gefunden.".to_string())?;
+        tenant.path = path.to_string();
+        if !label.is_empty() {
+            tenant.label = label.to_string();
         }
-        None => {
-            let label = if label.is_empty() {
-                RELOCATED_DEFAULT_LABEL
-            } else {
-                label
-            };
-            let id = cfg.push_tenant(label.to_string(), path.to_string());
-            cfg.active = Some(id.clone());
-            Ok(Some(id))
-        }
+        cfg.active = Some(moved.to_owned());
+        return Ok(None);
     }
+    let label = if label.is_empty() {
+        RELOCATED_DEFAULT_LABEL
+    } else {
+        label
+    };
+    let id = cfg.push_tenant(label.to_string(), path.to_string());
+    cfg.active = Some(id.clone());
+    Ok(Some(id))
 }
 
 #[tauri::command]
 pub async fn remove_tenant(app: AppHandle, id: String) -> Result<(), String> {
-    update_config(&app, |cfg| remove(cfg, &id))
+    let open = data_set::of_run(&app)?.active.tenant_id().to_owned();
+    update_config(&app, |cfg| remove(cfg, &id, &open))
 }
 
-fn remove(cfg: &mut TenantConfig, id: &str) -> Result<(), String> {
+/// Neither the tenant this run opened (`open`) nor the one the next start opens: removing it would part
+/// the open database from the documents folder, which belongs to the tenant by its id.
+fn remove(cfg: &mut TenantConfig, id: &str, open: &str) -> Result<(), String> {
     if id == DEFAULT_ID {
         return Err("Standard-Tenant kann nicht entfernt werden.".into());
     }
-    cfg.tenants.retain(|t| t.id != id);
-    if cfg.active.as_deref() == Some(id) {
-        cfg.active = None;
+    if id == open {
+        return Err(OPEN_TENANT.to_owned());
     }
+    if cfg.active.as_deref() == Some(id) {
+        return Err(NEXT_TENANT.to_owned());
+    }
+    cfg.tenants.retain(|t| t.id != id);
     Ok(())
 }
 
@@ -450,13 +471,25 @@ mod tests {
         assert!(set_active(&mut cfg, "missing".into()).is_err());
     }
 
+    fn run(sandbox: bool, tenant: Option<&zettel_core::tenants::Tenant>) -> ActiveDataSet {
+        ActiveDataSet {
+            sandbox,
+            tenant: tenant.cloned(),
+        }
+    }
+
     #[test]
-    fn relocating_is_refused_while_the_sandbox_is_active() {
+    fn relocating_is_refused_while_this_run_works_on_the_sandbox() {
         let dir = TempDir::new("tenants-relocate-sandbox");
-        assert!(ensure_sandbox_inactive(dir.path()).is_ok());
-        fs::write(dir.path().join(sandbox::FLAG_FILE), b"1").unwrap();
-        let err = ensure_sandbox_inactive(dir.path()).unwrap_err();
+        assert!(ensure_sandbox_inactive(&run(false, None)).is_ok());
+        let err = ensure_sandbox_inactive(&run(true, None)).unwrap_err();
         assert!(err.contains("Sandbox"), "{err}");
+
+        // The sandbox chosen for the next start does not count: this run copied its real database.
+        fs::write(dir.path().join(sandbox::FLAG_FILE), b"1").unwrap();
+        assert!(relocate_in(dir.path(), &run(false, None), "D:/neu.db", "")
+            .unwrap()
+            .is_some());
     }
 
     fn text(path: &Path) -> String {
@@ -480,7 +513,9 @@ mod tests {
         let path = zettel_database_at(&target);
 
         assert_eq!(chosen_new_database(&databases, &path), Ok(()));
-        assert!(relocate_in(dir.path(), &path, "Cloud").unwrap().is_some());
+        assert!(relocate_in(dir.path(), &run(false, None), &path, "Cloud")
+            .unwrap()
+            .is_some());
         assert_eq!(load_config_or_default(dir.path()).tenants[0].path, path);
 
         assert_eq!(
@@ -648,7 +683,7 @@ mod tests {
     #[test]
     fn relocate_from_default_creates_and_activates_a_tenant() {
         let mut cfg = TenantConfig::default();
-        let moved = relocate(&mut cfg, "D:/moved.db", " ").unwrap();
+        let moved = relocate(&mut cfg, DEFAULT_ID, "D:/moved.db", " ").unwrap();
         let tenant = &cfg.tenants[0];
         assert_eq!(tenant.label, RELOCATED_DEFAULT_LABEL);
         assert_eq!(cfg.active.as_deref(), Some(tenant.id.as_str()));
@@ -658,28 +693,72 @@ mod tests {
     #[test]
     fn relocate_repoints_the_active_tenant_and_keeps_label_when_blank() {
         let mut cfg = config_with_active_custom_tenant();
-        assert_eq!(relocate(&mut cfg, "E:/new.db", ""), Ok(None));
+        let id = cfg.tenants[0].id.clone();
+        assert_eq!(relocate(&mut cfg, &id, "E:/new.db", ""), Ok(None));
         assert_eq!(cfg.tenants.len(), 1);
         assert_eq!(cfg.tenants[0].path, "E:/new.db");
         assert_eq!(cfg.tenants[0].label, "Cloud");
     }
 
-    #[test]
-    fn removing_the_active_tenant_falls_back_to_default() {
-        let mut cfg = config_with_active_custom_tenant();
-        let id = cfg.tenants[0].id.clone();
-        remove(&mut cfg, &id).unwrap();
-        assert!(cfg.tenants.is_empty());
-        assert_eq!(cfg.active, None);
-        assert!(remove(&mut cfg, DEFAULT_ID).is_err());
+    /// Tenants with ids of their own (`push_tenant` takes the time in milliseconds).
+    fn config_with(ids: &[&str], active: &str) -> TenantConfig {
+        TenantConfig {
+            active: Some(active.to_owned()),
+            tenants: ids
+                .iter()
+                .map(|id| zettel_core::tenants::Tenant {
+                    id: (*id).to_owned(),
+                    label: format!("Mandant {id}"),
+                    path: format!("D:/{id}.db"),
+                })
+                .collect(),
+        }
     }
 
     #[test]
-    fn entries_list_default_first_and_mark_the_active_one() {
+    fn relocate_moves_the_tenant_of_this_run_even_when_another_was_chosen_for_the_next_start() {
+        let mut cfg = config_with(&["offen", "andere"], "andere");
+
+        assert_eq!(relocate(&mut cfg, "offen", "E:/new.db", ""), Ok(None));
+
+        assert_eq!(cfg.tenants[0].path, "E:/new.db");
+        assert_eq!(cfg.tenants[1].path, "D:/andere.db");
+        assert_eq!(cfg.active.as_deref(), Some("offen"));
+    }
+
+    #[test]
+    fn the_open_tenant_and_the_one_of_the_next_start_cannot_be_removed() {
+        let mut cfg = config_with(&["aktiv", "offen", "andere"], "aktiv");
+
+        assert_eq!(
+            remove(&mut cfg, "offen", "offen"),
+            Err(OPEN_TENANT.to_owned())
+        );
+        assert_eq!(
+            remove(&mut cfg, "aktiv", "offen"),
+            Err(NEXT_TENANT.to_owned())
+        );
+        assert!(remove(&mut cfg, DEFAULT_ID, "offen").is_err());
+        assert_eq!(cfg.tenants.len(), 3);
+
+        remove(&mut cfg, "andere", "offen").unwrap();
+        assert_eq!(cfg.tenants.len(), 2);
+        assert_eq!(cfg.active.as_deref(), Some("aktiv"));
+    }
+
+    #[test]
+    fn entries_mark_the_tenant_this_run_opened() {
         let cfg = config_with_active_custom_tenant();
-        let entries = tenant_entries(cfg);
+        let open = cfg.tenants[0].id.clone();
+
+        let entries = tenant_entries(cfg.clone(), &open);
         assert_eq!(entries[0].id, DEFAULT_ID);
         assert!(!entries[0].current);
         assert!(entries[1].current);
+
+        // Chosen for the next start, not opened yet: the default stays current.
+        let entries = tenant_entries(cfg, DEFAULT_ID);
+        assert!(entries[0].current);
+        assert!(!entries[1].current);
     }
 }

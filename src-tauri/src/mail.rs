@@ -51,7 +51,7 @@ pub async fn compose_mail(
     request: MailRequest,
 ) -> Result<MailOutcome, String> {
     allow_resolve(&app, &[&request.attachment_path]).await?;
-    let documents_root = tenants::active_documents_root_for(&app)?;
+    let documents_root = tenants::documents_root_of_run(&app)?;
     // A connected app attaches the copy it downloaded, which lies in its cache, not in the documents.
     let downloads = core_download::downloads_dir(&app).ok();
     let roots: Vec<&Path> = std::iter::once(documents_root.as_path())

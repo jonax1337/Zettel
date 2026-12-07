@@ -217,14 +217,11 @@ impl StagedRestore {
             .unwrap_or_else(|| tenants::active_db_file(data_dir, config_dir))
     }
 
-    fn resolve_documents_root(
-        &self,
-        data_dir: &Path,
-        documents_dir: Option<&Path>,
-    ) -> Option<PathBuf> {
-        self.documents_root.clone().or_else(|| {
-            documents_dir.map(|documents| tenants::active_documents_root(data_dir, documents))
-        })
+    /// `current_root`: the documents root of the data set now, for files staged by older versions.
+    fn resolve_documents_root(&self, current_root: Option<&Path>) -> Option<PathBuf> {
+        self.documents_root
+            .clone()
+            .or_else(|| current_root.map(Path::to_path_buf))
     }
 }
 
@@ -312,7 +309,7 @@ enum PdfScope {
 impl PdfScope {
     fn of(documents: &Documents) -> Self {
         match documents {
-            Documents::FollowActiveDataSet { .. } => PdfScope::RootAndReferenced,
+            Documents::DataSetOfRun(_) => PdfScope::RootAndReferenced,
             Documents::Fixed(_) => PdfScope::RootOnly,
         }
     }
@@ -1013,7 +1010,7 @@ pub fn stage_restore(
     fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     let mut staged = StagedRestore {
         mode: RestoreMode::from_sections(sections)?,
-        target_db: Some(tenants::active_db_file(&data_dir, &ctx.config_dir)),
+        target_db: Some(ctx.database.clone()),
         documents_root: ctx
             .documents_root()
             .inspect_err(|e| eprintln!("[backup] documents dir unavailable at staging: {e}"))
@@ -1211,10 +1208,12 @@ pub fn apply_pending_full_restore(
     config_dir: &Path,
     documents_dir: Option<&Path>,
 ) {
+    let current_root =
+        documents_dir.map(|documents| tenants::active_documents_root(data_dir, documents));
     match apply_full_restore(
         data_dir,
         config_dir,
-        documents_dir,
+        current_root.as_deref(),
         PdfScope::RootAndReferenced,
     ) {
         Ok(outcome) => {
@@ -1235,23 +1234,24 @@ pub fn apply_pending_full_restore(
 /// otherwise, for the next try. The previous database stays in place and points
 /// at the previous PDFs, so they are not overwritten.
 pub fn apply_pending_restore(ctx: &Context) -> Result<RestoreOutcome, String> {
-    let documents_dir = match &ctx.documents {
-        Documents::FollowActiveDataSet { documents_dir } => documents_dir.as_deref(),
+    let current_root = match &ctx.documents {
+        Documents::DataSetOfRun(root) => root.as_deref(),
         Documents::Fixed(_) => None,
     };
     apply_full_restore(
         &ctx.data_dir,
         &ctx.config_dir,
-        documents_dir,
+        current_root,
         PdfScope::of(&ctx.documents),
     )
 }
 
-/// `reach` says which files the restored rows may point at on this side.
+/// `reach` says which files the restored rows may point at on this side; `current_root` is where
+/// the PDFs of a restore staged by an older version go, which did not record that.
 fn apply_full_restore(
     data_dir: &Path,
     config_dir: &Path,
-    documents_dir: Option<&Path>,
+    current_root: Option<&Path>,
     reach: PdfScope,
 ) -> Result<RestoreOutcome, String> {
     if !data_dir.join(PENDING_MARKER).exists() {
@@ -1291,7 +1291,7 @@ fn apply_full_restore(
             )
         })?;
     }
-    let documents_root = staged.resolve_documents_root(data_dir, documents_dir);
+    let documents_root = staged.resolve_documents_root(current_root);
     let warnings = restore_documents(
         &pending_root,
         documents_root.as_deref(),
