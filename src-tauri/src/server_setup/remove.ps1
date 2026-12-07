@@ -1,4 +1,5 @@
-# The elevated step of the removal: the task (and with it the running server), then the firewall rule.
+# The elevated step of the removal: the task (and with it the running server), then the firewall rule,
+# each when it is ours.
 $Step = 30
 try {
   $Step = 25

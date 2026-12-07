@@ -100,6 +100,15 @@ fn foreign_task_message(user: &Sid) -> String {
     )
 }
 
+/// What the assistant answers when the firewall rule of our name is somebody else's. The setup
+/// neither changes nor removes it.
+fn foreign_rule_message(user: &Sid) -> String {
+    format!(
+        "In der Windows-Firewall liegt unter dem Namen „{}“ schon eine Regel, die nicht zum Server von Zettel gehört. Zettel ändert und entfernt keine fremde Regel. Bitte lösche sie oder gib ihr einen anderen Namen, wenn sie nicht gebraucht wird.",
+        script::rule_name(user)
+    )
+}
+
 fn user_of(system: &dyn System) -> Result<Sid, String> {
     Sid::parse(&system.user_sid()?)
 }
@@ -149,7 +158,10 @@ pub fn install(
     .map_err(|problem| problem.message().to_owned())?;
     let executable = ServerExecutable::new(&place.server_executable)?;
     let port = NonZeroU16::new(port).ok_or("Der Port muss eine Zahl von 1 bis 65535 sein.")?;
-    let (user, _) = read_own_facts(place)?;
+    let (user, facts) = read_own_facts(place)?;
+    if facts.rule_is_ours() == Some(false) {
+        return Err(foreign_rule_message(&user));
+    }
     let script = script::install_script(&executable, &data, port, &user)?;
     let made = MadeFolders::create(data.path())?;
 
@@ -217,9 +229,11 @@ mod tests {
     use crate::testutil::TempDir;
 
     const USER: &str = Fake::USER;
+    /// A rule of ours: it names the server of the place as its program.
+    const OUR_RULE: Option<&str> = Some("");
 
     /// What `read.ps1` answers: a task that runs `action` as `user` and/or a rule.
-    fn facts(task: Option<(&str, &str)>, rule: bool) -> String {
+    fn facts(task: Option<(&str, &str)>, rule: Option<&str>) -> String {
         json!({
             "task": task.map(|(action, user)| json!({
                 "state": "Running",
@@ -227,8 +241,8 @@ mod tests {
                 "actions": [action],
                 "userId": user,
             })),
-            "rule": rule.then(|| json!({
-                "enabled": "True", "profile": "Private", "program": "x", "localPort": "8420"
+            "rule": rule.map(|program| json!({
+                "enabled": "True", "profile": "Private", "program": program, "localPort": "8420"
             })),
             "profiles": [],
         })
@@ -252,11 +266,11 @@ mod tests {
     }
 
     fn place_in(dir: &TempDir) -> Place {
-        place_with(dir, facts(None, false))
+        place_with(dir, facts(None, None))
     }
 
     /// The same place with the server among the resources and the facts of a task that is ours.
-    fn bundled_place(dir: &TempDir, task: Option<(&str, &str)>, rule: bool) -> Place {
+    fn bundled_place(dir: &TempDir, task: Option<(&str, &str)>, rule: Option<&str>) -> Place {
         let mut place = place_in(dir);
         fs::create_dir_all(place.server_executable.parent().unwrap()).unwrap();
         fs::write(&place.server_executable, b"MZ").unwrap();
@@ -268,9 +282,16 @@ mod tests {
             };
             (action, user.to_owned())
         });
+        let rule = rule.map(|program| {
+            if program.is_empty() {
+                place.server_executable.to_string_lossy().into_owned()
+            } else {
+                program.to_owned()
+            }
+        });
         place.system = Box::new(Fake::with_facts(facts(
             task.as_ref().map(|(a, u)| (a.as_str(), u.as_str())),
-            rule,
+            rule.as_deref(),
         )));
         place
     }
@@ -328,7 +349,7 @@ mod tests {
     #[test]
     fn port_zero_is_no_port() {
         let dir = TempDir::new("flow-port");
-        let place = bundled_place(&dir, None, false);
+        let place = bundled_place(&dir, None, None);
         let data = dir.path().join("Zettel Server");
 
         let error = install(&place, &data.to_string_lossy(), 0, &must_not_run).unwrap_err();
@@ -344,7 +365,7 @@ mod tests {
         let foreign = [(r"C:\Tools\other.exe", USER), ("", "S-1-5-21-1-2-3-500")];
 
         for (action, user) in foreign {
-            let place = bundled_place(&dir, Some((action, user)), true);
+            let place = bundled_place(&dir, Some((action, user)), OUR_RULE);
 
             let error = install(&place, &data.to_string_lossy(), 8420, &must_not_run).unwrap_err();
 
@@ -355,9 +376,22 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_of_our_name_for_another_program_stops_the_install_before_anything_is_asked() {
+        let dir = TempDir::new("flow-foreign-rule");
+        let data = dir.path().join("Zettel Server");
+        let place = bundled_place(&dir, None, Some(r"C:\Windows\System32\whoami.exe"));
+
+        let error = install(&place, &data.to_string_lossy(), 8420, &must_not_run).unwrap_err();
+
+        assert_eq!(error, foreign_rule_message(&Sid::parse(USER).unwrap()));
+        assert!(error.contains(&format!("ZettelServer-{USER}")), "{error}");
+        assert!(!data.exists());
+    }
+
+    #[test]
     fn a_task_of_our_name_that_starts_something_else_stops_the_removal_and_keeps_the_file() {
         let dir = TempDir::new("flow-foreign-remove");
-        let place = bundled_place(&dir, Some((r"C:\Tools\other.exe", USER)), true);
+        let place = bundled_place(&dir, Some((r"C:\Tools\other.exe", USER)), OUR_RULE);
         let file = SetupFile::new("D:\\Server".to_owned(), 8420, "x");
         setup_file::write(&place.app_data_dir, &file).unwrap();
 
@@ -373,7 +407,7 @@ mod tests {
     #[test]
     fn a_rule_alone_does_not_start_the_elevated_removal() {
         let dir = TempDir::new("flow-rule-only");
-        let place = bundled_place(&dir, None, true);
+        let place = bundled_place(&dir, None, OUR_RULE);
         setup_file::write(
             &place.app_data_dir,
             &SetupFile::new("D:\\Server".to_owned(), 8420, "x"),
@@ -392,7 +426,7 @@ mod tests {
     #[test]
     fn our_own_task_is_removed_by_one_elevated_step() {
         let dir = TempDir::new("flow-own-remove");
-        let place = bundled_place(&dir, Some(("", USER)), true);
+        let place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
         let (runs, script) = (Cell::new(0), std::cell::RefCell::new(String::new()));
 
         remove(&place, &recording(&runs, &script)).unwrap();
@@ -407,7 +441,7 @@ mod tests {
     #[test]
     fn a_task_of_ours_from_another_place_is_replaced_by_an_install_and_taken_away_by_a_removal() {
         let dir = TempDir::new("flow-other-place");
-        let place = bundled_place(&dir, Some((OLD_PLACE, USER)), true);
+        let place = bundled_place(&dir, Some((OLD_PLACE, USER)), OUR_RULE);
         let data = dir.path().join("Zettel Server");
         let (runs, script) = (Cell::new(0), std::cell::RefCell::new(String::new()));
 
@@ -427,7 +461,7 @@ mod tests {
     #[test]
     fn a_removal_that_failed_or_is_not_done_says_so_and_keeps_the_file() {
         let dir = TempDir::new("flow-remove-ends");
-        let place = bundled_place(&dir, Some(("", USER)), true);
+        let place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
         let file = SetupFile::new("D:\\Server".to_owned(), 8420, "x");
         setup_file::write(&place.app_data_dir, &file).unwrap();
 
@@ -442,7 +476,7 @@ mod tests {
     #[test]
     fn our_own_task_is_replaced_by_a_new_install() {
         let dir = TempDir::new("flow-own-install");
-        let place = bundled_place(&dir, Some(("", USER)), true);
+        let place = bundled_place(&dir, Some(("", USER)), OUR_RULE);
         let data = dir.path().join("Zettel Server");
         let (runs, script) = (Cell::new(0), std::cell::RefCell::new(String::new()));
 
@@ -470,7 +504,7 @@ mod tests {
         data: &Path,
         outcome: Result<Elevated, String>,
     ) -> Result<SetupState, String> {
-        let place = bundled_place(dir, None, false);
+        let place = bundled_place(dir, None, None);
         install(&place, &data.to_string_lossy(), 8420, &|_| outcome.clone())
     }
 
@@ -637,27 +671,56 @@ mod on_a_runner {
         assert_eq!(install_error, foreign_task_message(&user));
         assert_eq!(remove_error, install_error);
 
+        assert_eq!(
+            platform::run_in_elevated_process(&install_script(&place, &data, port, &user)),
+            Ok(Elevated::Exited(25))
+        );
+        assert_eq!(
+            platform::run_in_elevated_process(&script::remove_script(&user)),
+            Ok(Elevated::Exited(25))
+        );
+    }
+
+    /// The workflow made a rule of our name for another program: the app refuses before the prompt, the
+    /// install text stops at step 26, and the removal text leaves it alone.
+    #[test]
+    #[ignore = "runs the elevated scripts of the app on the machine; run by windows-setup.yml"]
+    fn a_foreign_rule_of_our_name_is_refused_and_survives() {
+        let Some((place, data, port)) = from_environment() else {
+            println!("ZETTEL_SETUP_TEST_* is not set: nothing is done.");
+            return;
+        };
+        let user = Sid::parse(&platform::current_user_sid().unwrap()).unwrap();
+
+        let install_error =
+            super::install(&place, &data, port, &platform::run_in_elevated_process).unwrap_err();
+        assert_eq!(install_error, foreign_rule_message(&user));
+        assert!(super::remove(&place, &platform::run_in_elevated_process).is_ok());
+
+        assert_eq!(
+            platform::run_in_elevated_process(&install_script(&place, &data, port, &user)),
+            Ok(Elevated::Exited(26))
+        );
+        assert_eq!(
+            platform::run_in_elevated_process(&script::remove_script(&user)),
+            Ok(Elevated::Exited(0))
+        );
+    }
+
+    /// The elevated install text for `data`, as the app would send it.
+    fn install_script(place: &Place, data: &str, port: u16, user: &Sid) -> String {
         let executable = ServerExecutable::new(&place.server_executable).unwrap();
-        let checked = folder::check_folder(&data, &place.surroundings, &|path| {
+        let checked = folder::check_folder(data, &place.surroundings, &|path| {
             place.system.drive_kind(path)
         })
         .unwrap();
-        let install_script = script::install_script(
+        script::install_script(
             &executable,
             &checked,
             std::num::NonZeroU16::new(port).unwrap(),
-            &user,
+            user,
         )
-        .unwrap();
-        let remove_script = script::remove_script(&user);
-        assert_eq!(
-            platform::run_in_elevated_process(&install_script),
-            Ok(Elevated::Exited(25))
-        );
-        assert_eq!(
-            platform::run_in_elevated_process(&remove_script),
-            Ok(Elevated::Exited(25))
-        );
+        .unwrap()
     }
 
     #[test]

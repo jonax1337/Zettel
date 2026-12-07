@@ -4,6 +4,8 @@ $Step = 20
 try {
   $Step = 25
   Assert-OurTask
+  $Step = 26
+  Assert-OurRule
   $Step = 21
   Remove-Setup
   $Step = 22

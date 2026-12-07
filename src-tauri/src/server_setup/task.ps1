@@ -17,6 +17,11 @@ function Test-ServerProgram([string]$Program) {
   [string]::Equals($name, $ExeName, [StringComparison]::OrdinalIgnoreCase)
 }
 
+function Get-OurRule { Get-NetFirewallRule -Name $RuleName -ErrorAction SilentlyContinue }
+
+# Whether a rule is the one this app made: its program is the server.
+function Test-OurRule($Rule) { Test-ServerProgram ([string]($Rule | Get-NetFirewallApplicationFilter).Program) }
+
 function Get-OurTask { Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue }
 
 # Whether a task is the one this app made: one action, the server, this user.
@@ -31,12 +36,20 @@ function Assert-OurTask {
   if ($task -and -not (Test-OurTask $task)) { throw 'The task at this place does not start the server.' }
 }
 
+# Stops before anything is changed when the rule under the name of ours is not ours.
+function Assert-OurRule {
+  $rule = Get-OurRule
+  if ($rule -and -not (Test-OurRule $rule)) { throw 'The firewall rule under this name is not the one of the server.' }
+}
+
 # The task goes first and is disabled before it is stopped: the trigger that repeats every minute would start the server again.
+# A rule under our name for another program stays, as a task that is not ours does.
 function Remove-Setup {
   if (Get-OurTask) {
     Disable-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName | Out-Null
     Stop-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false
   }
-  Get-NetFirewallRule -Name $RuleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  $rule = Get-OurRule
+  if ($rule -and (Test-OurRule $rule)) { $rule | Remove-NetFirewallRule }
 }

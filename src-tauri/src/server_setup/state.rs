@@ -122,6 +122,12 @@ impl Facts {
         )
     }
 
+    /// Whether the rule found under the name of ours is ours: it names the server as its program.
+    /// `None` when there is none.
+    pub fn rule_is_ours(&self) -> Option<bool> {
+        self.rule.as_ref().map(|rule| is_server(&rule.program))
+    }
+
     pub fn into_state(
         self,
         user: &Sid,
@@ -265,6 +271,26 @@ mod tests {
                 .unwrap()
                 .ours
         );
+    }
+
+    #[test]
+    fn a_rule_is_ours_only_for_the_server_as_its_program() {
+        let rule = |program: &str| {
+            read(&format!(
+                r#"{{"task":null,"rule":{{"enabled":"True","profile":"Private","program":{program},"localPort":"9"}},"profiles":[]}}"#
+            ))
+            .rule_is_ours()
+        };
+
+        assert_eq!(
+            rule(r#""C:\\Program Files\\Zettel\\server\\zettel-server.exe""#),
+            Some(true)
+        );
+        assert_eq!(rule(r#""D:\\Alter Ort\\ZETTEL-SERVER.EXE""#), Some(true));
+        assert_eq!(rule(r#""C:\\Windows\\System32\\whoami.exe""#), Some(false));
+        assert_eq!(rule(r#""Any""#), Some(false));
+        assert_eq!(rule(r#""""#), Some(false));
+        assert_eq!(read(NOTHING_SET_UP).rule_is_ours(), None);
     }
 
     #[test]

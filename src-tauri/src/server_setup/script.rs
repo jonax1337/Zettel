@@ -38,7 +38,7 @@ pub const NOT_BUNDLED: &str = "Dieser Zettel-Installer enthält den Server nicht
 const VERBATIM_PATH: &str = "Der Pfad des Servers beginnt mit \\\\?\\. So nimmt ihn die Aufgabenplanung nicht, und die Firewall-Regel würde an einen Pfad gebunden, den kein Programm so nennt.";
 
 /// What the elevated scripts report by their exit code: the step that failed (the `$Step` lines).
-const STEP_FAILURES: [(u32, &str); 7] = [
+const STEP_FAILURES: [(u32, &str); 8] = [
     (
         20,
         "Beim Einrichten ist ein unerwarteter Fehler aufgetreten.",
@@ -53,6 +53,10 @@ const STEP_FAILURES: [(u32, &str); 7] = [
     (
         25,
         "Am Ort der Zettel-Aufgabe liegt eine Aufgabe, die nicht den Server dieser Zettel-Installation startet. Zettel hat nichts geändert.",
+    ),
+    (
+        26,
+        "Unter dem Namen der Zettel-Regel liegt in der Windows-Firewall eine Regel für ein anderes Programm. Zettel hat nichts geändert.",
     ),
     (
         30,
@@ -654,6 +658,23 @@ mod tests {
             .filter(decisive)
             .all(|line| !line.contains("-eq $Exe")));
         assert!(TASK.contains("[StringComparison]::OrdinalIgnoreCase"));
+    }
+
+    /// A rule under our name for another program is neither removed nor taken for ours.
+    #[test]
+    fn a_rule_is_removed_only_when_it_is_ours_and_checked_before_an_install_changes_anything() {
+        for line in TASK
+            .lines()
+            .filter(|line| !line.trim().starts_with('#') && line.contains("Remove-NetFirewallRule"))
+        {
+            assert!(line.contains("Test-OurRule"), "{line}");
+        }
+        assert!(TASK.contains("Remove-NetFirewallRule"));
+        let install = INSTALL.lines().map(str::trim).collect::<Vec<_>>();
+        let position = |text: &str| install.iter().position(|line| *line == text);
+        assert!(position("Assert-OurRule").is_some());
+        assert!(position("Assert-OurRule") < position("Remove-Setup"));
+        assert!(failure_message(26).contains("nichts geändert"));
     }
 
     #[test]
