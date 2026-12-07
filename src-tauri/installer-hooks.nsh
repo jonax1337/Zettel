@@ -76,10 +76,20 @@
 
 ; Uninstalling takes the server away: the task and the firewall rule go (one prompt of the User Account
 ; Control), through the app itself (`zettel.exe --remove-server`, the same steps as "Entfernen" in the settings), and the
-; data folder of the server stays. An update (`/UPDATE`) keeps all of it. The uninstaller goes on when the
-; removal fails or the prompt is declined, and says what is left.
+; data folder of the server stays. The uninstaller goes on when the removal fails or the prompt is declined, and says what
+; is left.
+;
+; Only a real uninstall does that. The template (tauri-bundler, `installer.nsi`, `PageLeaveReinstall`, label
+; `reinst_uninstall`) also runs the old uninstaller when the user installs again over an installed version by hand:
+; `"$INSTDIR\uninstall.exe" _?=$INSTDIR`, with `/UPDATE` added only by the updater. With `_?=` NSIS does not copy the
+; uninstaller to the temp folder but runs it where it lies, so $EXEDIR is the install folder; a real uninstall (Settings,
+; "Programs and Features") starts the file, which copies itself to %TEMP% and runs from there with `_?=` pointing back
+; to the install folder, so $EXEDIR is the temp folder. A run in place is part of a reinstall, which puts the files
+; back: it keeps the server, its task and its rule, as `/UPDATE` does. `tools/test-installer-hooks.nsi` builds a real
+; uninstaller and `windows-setup.yml` runs it in all three ways.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
     ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
       Push $0
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-server' $0

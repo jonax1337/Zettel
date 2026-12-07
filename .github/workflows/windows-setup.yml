@@ -176,7 +176,9 @@ jobs:
         run: Copy-Item src-tauri\target\debug\zettel.exe "$env:APP_DIR\zettel.exe"
 
       # NSIS compiles tools/test-installer-hooks.nsi, which includes the real hooks of the installer: the update (pre-install
-      # hook, the files of the next version, post-install hook) and the pre-uninstall hook, with and without `/UPDATE`.
+      # hook, the files of the next version, post-install hook) and a real uninstaller (WriteUninstaller) with the pre-uninstall
+      # hook. The third file is the control for the guard of the uninstall hook: the same hooks without the line that keeps the
+      # server when the uninstaller runs in place.
       - name: Compile the installer hooks
         shell: pwsh
         run: |
@@ -195,9 +197,15 @@ jobs:
             & $makensis /V2 @defines "/DHOOKS=$hooks" "/DOUT=$out\$name.exe" $script
             if ($LASTEXITCODE -ne 0) { throw "makensis failed for $name" }
           }
-          Compile 'update' @('/DSTEP=update', '/DUPDATE_MODE=0', "/DNEW_APP_DIR=$env:NEXT_APP_DIR")
-          Compile 'uninstall-update' @('/DSTEP=uninstall', '/DUPDATE_MODE=1')
-          Compile 'uninstall' @('/DSTEP=uninstall', '/DUPDATE_MODE=0')
+          Compile 'update' @('/DSTEP=update', "/DNEW_APP_DIR=$env:NEXT_APP_DIR")
+          Compile 'uninstall' @('/DSTEP=uninstall')
+          $guard = '${AndIf} $EXEDIR != $INSTDIR'
+          $source = Get-Content -Raw -LiteralPath $hooks
+          if (-not $source.Contains($guard)) { throw 'the guard of the uninstall hook is not in installer-hooks.nsh: the control below would prove nothing' }
+          $unguarded = "$out\installer-hooks-unguarded.nsh"
+          [IO.File]::WriteAllText($unguarded, $source.Replace($guard, ''))
+          $hooks = $unguarded
+          Compile 'uninstall-unguarded' @('/DSTEP=uninstall')
 
       - name: Choose a free port and the folders
         shell: pwsh
@@ -576,9 +584,11 @@ jobs:
           Check (-not $answers) 'nothing answers on the port'
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
-      # The uninstaller (plan 6.6): the pre-uninstall hook of an update (`/UPDATE`) changes nothing; the one of a real
-      # uninstall takes the task and the rule away through `zettel.exe --remove-server` (the app itself, as the installed one),
-      # ends the server, and leaves the data folder.
+      # The uninstaller (plan 6.6). tools/test-installer-hooks.nsi builds a real one, which runs the pre-uninstall hook. The
+      # template runs the old uninstaller in place (`_?=<folder>`, with `/UPDATE` from the updater only) when the user
+      # installs over an installed version; that must keep the server, its task and its rule, which the install puts back
+      # in use. Only an uninstall that copies itself to %TEMP% takes them away (through `zettel.exe --remove-server`,
+      # one prompt of the User Account Control here answered by the elevated runner) and leaves the data folder.
       - name: Set up again for the uninstaller
         working-directory: src-tauri
         env:
@@ -588,7 +598,7 @@ jobs:
           ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
         run: cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::install --nocapture
 
-      - name: The uninstaller of an update leaves the server alone
+      - name: An uninstaller that runs in place keeps the server
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -596,23 +606,61 @@ jobs:
           $failures = @()
           function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
           foreach ($i in 1..60) { if (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 1 }
-          $installer = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall-update.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
-          Check ($installer.ExitCode -eq 0) 'the uninstaller ends well'
-          Check ($null -ne (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) 'the task is still there'
-          Check ($null -ne (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) 'the firewall rule is still there'
-          Check (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json") 'server-setup.json is still there'
-          Check ($null -ne (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)) 'the server still runs'
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          Check ($written.ExitCode -eq 0 -and (Test-Path -LiteralPath "$env:APP_DIR\uninstall.exe")) 'the installer wrote a real uninstaller'
+          foreach ($form in @('/UPDATE', '')) {
+            $arguments = @('/S') + @($form | Where-Object { $_ }) + "_?=$env:APP_DIR"
+            $run = Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList $arguments -Wait -PassThru
+            $name = "uninstall.exe $($arguments -join ' ')"
+            Check ($run.ExitCode -eq 0) "$name ends well"
+            Check ($null -ne (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) "$name: the task is still there"
+            Check ($null -ne (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) "$name: the firewall rule is still there"
+            Check (Test-Path -LiteralPath "$env:SETUP_APP_DATA\server-setup.json") "$name: server-setup.json is still there"
+            Check ($null -ne (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue)) "$name: the server still runs"
+          }
           if ($failures) { throw "$($failures.Count) check(s) failed" }
 
-      - name: The uninstaller removes the task and the rule and keeps the data
+      # Control: the same hooks without the guard take the server away from an uninstaller that runs in place, so the step
+      # above would catch a hook that lost it.
+      - name: Without the guard, the uninstaller in place removes the server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall-unguarded.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          if ($written.ExitCode -ne 0) { throw 'the installer of the control failed' }
+          $run = Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList '/S', "_?=$env:APP_DIR" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "the uninstaller of the control ended with $($run.ExitCode)" }
+          if (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue) { throw 'the control did not remove the task: the in-place step above proves nothing' }
+          Write-Host 'ok: without the guard the task is gone'
+
+      - name: Set up once more for the real uninstall
+        working-directory: src-tauri
+        env:
+          ZETTEL_SETUP_TEST_EXE: ${{ env.SERVER_EXE }}
+          ZETTEL_SETUP_TEST_DATA: ${{ env.SETUP_DATA }}
+          ZETTEL_SETUP_TEST_APP_DATA: ${{ env.SETUP_APP_DATA }}
+          ZETTEL_SETUP_TEST_PORT: ${{ env.SETUP_PORT }}
+        run: cargo test --lib --locked -- --ignored --exact server_setup::flow::on_a_runner::install --nocapture
+
+      - name: A real uninstall removes the task and the rule and keeps the data
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           $failures = @()
           function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
-          $installer = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          foreach ($i in 1..60) { if (Get-Process -Name 'zettel-server' -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 1 }
+          $written = Start-Process -FilePath "$env:RUNNER_TEMP\hooks\uninstall.exe" -ArgumentList '/S', "/D=$env:APP_DIR" -Wait -PassThru
+          if ($written.ExitCode -ne 0) { throw 'the installer failed' }
+          # Without `_?=` the uninstaller copies itself to %TEMP% (as Un_A.exe), starts the copy and ends at once.
+          $installer = Start-Process -FilePath "$env:APP_DIR\uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           Check ($installer.ExitCode -eq 0) 'the uninstaller ends well'
+          foreach ($i in 1..180) {
+            Start-Sleep -Seconds 1
+            if (-not (Get-Process -Name 'Un_*' -ErrorAction SilentlyContinue)) { break }
+          }
+          Check (-not (Get-Process -Name 'Un_*' -ErrorAction SilentlyContinue)) 'the copy of the uninstaller in %TEMP% has ended'
           Check (-not (Get-ScheduledTask -TaskPath '\Zettel\' -TaskName "Server $me" -ErrorAction SilentlyContinue)) 'task is gone'
           Check (-not (Get-NetFirewallRule -Name "ZettelServer-$me" -ErrorAction SilentlyContinue)) 'firewall rule is gone'
           Check (-not (Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue)) 'no server process is left'
