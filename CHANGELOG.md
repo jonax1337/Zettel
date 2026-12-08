@@ -54,7 +54,7 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 - `zettel-server stop`, `zettel-server start`, `zettel-server admin` und die Optionen `--setup-file`, `--log-file` und `--resources` von `serve`.
 
 ### Security
-- Die Verwaltung des Servers im Browser ist durch ein Passwort geschützt (scrypt-Hash in `state/admin-password.json`), mit serverseitigen Sitzungen im Speicher und Cookie `__Host-zettel-admin` (`Secure`, `HttpOnly`, `SameSite=Strict`), CSRF-Kopfzeile plus Prüfung von Origin und Fetch-Metadata, eigener Begrenzung der Fehlversuche, strenger Content-Security-Policy ohne Inline-Skript und Zugriff standardmäßig nur aus dem eigenen Netz. Zurücksetzen geht nur über `docker compose exec`. Ein Geräte-Token hat auf die Verwaltung keinen Zugriff. Siehe `SECURITY.md`.
+- Die Verwaltung des Servers im Browser ist durch ein Passwort geschützt (scrypt-Hash in `state/admin-password.json`), mit serverseitigen Sitzungen im Speicher und Cookie `__Host-zettel-admin` (`Secure`, `HttpOnly`, `SameSite=Strict`), CSRF-Kopfzeile plus Prüfung von Origin und Fetch-Metadata, eigener Begrenzung der Fehlversuche, strenger Content-Security-Policy ohne Inline-Skript und Zugriff standardmäßig nur aus dem eigenen Netz. Eine Sitzung gilt nur für die Adresse der Anmeldung, und hinter einem Proxy ohne `X-Forwarded-For` bleibt die Verwaltung zu. Zurücksetzen geht nur über `docker compose exec`. Ein Geräte-Token hat auf die Verwaltung keinen Zugriff. Siehe `SECURITY.md`.
 - Entfallen sind der erhöhte Schritt (Benutzerkontensteuerung), die geplante Aufgabe, die Firewall-Regel und die Rechtevergabe am Datenordner, die der Windows-Assistent brauchte.
 
 ## [0.28.0]
