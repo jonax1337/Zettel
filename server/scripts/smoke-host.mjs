@@ -7,8 +7,7 @@
 //       prints the requests, one JSON line each, for `zettel-host serve --data <dir>`
 //   node server/scripts/smoke-host.mjs verify
 //       reads the answers on stdin and exits 1 with the problems if one is not what it should be
-// smoke.mjs (the archive) imports the two functions; server.yml (the image) calls the commands
-// through `docker exec -i … zettel-host serve --data /data`.
+// server.yml (the image) calls the commands through `docker exec -i … zettel-host serve --data /data`.
 // The PDF path ends in `documents/Rechnungen/RE-SMOKE.pdf` below the data directory. The Jahresarchiv goes
 // where zettel-host lets a device write one, `cache/archives/` (plan 5.13): `export_target` makes that
 // folder, which zettel-host empties when it starts, as a connected app's export does.
