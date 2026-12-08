@@ -12,6 +12,7 @@
     "build:web": "vite build --config web/vite.config.ts",
     "check:web": "svelte-check --tsconfig web/tsconfig.json",
     "dev:web": "vite --config web/vite.config.ts",
+    "mock:web": "node web/dev/serve.mjs",
     "dev": "node scripts/dev.mjs"
   },
   "dependencies": {

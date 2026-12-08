@@ -1,36 +1,48 @@
 <script lang="ts">
-  import { Button, ConfirmDialog, Dialog, DropdownItem, DropdownMenu, EmptyState, Field, Input, MoreActionsTrigger, Segmented, Select, StatusBadge, Tabs, Toaster, toast, Stat, StatRow } from "$lib/ui";
-  import { ArrowRight } from "$lib/brand-icons";
+  import { onMount } from "svelte";
+  import { Loader2 } from "$lib/brand-icons";
+  import Button from "$lib/ui/Button.svelte";
+  import Toaster from "$lib/ui/Toaster.svelte";
+  import BarFrame from "../ui/BarFrame.svelte";
+  import CodeBlock from "../ui/CodeBlock.svelte";
+  import Notice from "../ui/Notice.svelte";
+  import ResultScreen from "../ui/ResultScreen.svelte";
+  import lockedImage from "../../../../src/assets/brand/sleepy.svg";
+  import errorImage from "../../../../src/assets/brand/error.svg";
+  import { RESET_COMMAND } from "./admin-state";
+  import AdminShell from "./AdminShell.svelte";
+  import Login from "./Login.svelte";
+  import { loadSession, session } from "./session.svelte";
 
-  let dialog = $state(false);
-  let confirm = $state(false);
-  let select = $state("a");
-  let seg = $state("phone");
-  const table = { active: { label: "Aktiv", variant: "paid" as const } };
-  // A QR stand-in as a data: image.
-  const qr = "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><rect x="1" y="1" width="3" height="3"/></svg>');
+  onMount(loadSession);
 </script>
 
-<main class="p-8">
-  <Tabs items={[{ href: "/", label: "Eins" }, { href: "/zwei", label: "Zwei" }]} active="/" />
-  <StatRow><Stat label="Geräte" value="2" /><Stat label="Daten" value="1,2 GB" /></StatRow>
-  <Button id="open-dialog" onclick={() => (dialog = true)}>Dialog <ArrowRight class="size-4" /></Button>
-  <Button variant="outline" id="open-confirm" onclick={() => (confirm = true)}>Bestätigen</Button>
-  <Button variant="outline" id="toast" onclick={() => toast.success("Gespeichert", "Details")}>Toast</Button>
-  <Select items={[{ value: "a", label: "Eins" }, { value: "b", label: "Zwei" }]} bind:value={select} aria-label="Auswahl" id="select" />
-  <Segmented bind:value={seg} items={[{ value: "phone", label: "Handy" }, { value: "desktop", label: "Desktop" }]} ariaLabel="Art" />
-  <DropdownMenu triggerLabel="Aktionen" triggerClass="menu-trigger">
-    {#snippet trigger()}<MoreActionsTrigger variant="ghost" />{/snippet}
-    <DropdownItem>Umbenennen</DropdownItem>
-    <DropdownItem destructive>Entfernen</DropdownItem>
-  </DropdownMenu>
-  <StatusBadge status="active" {table} />
-  <Field label="Name"><Input value="x" /></Field>
-  <img src={qr} alt="QR" width="120" height="120" />
-  <EmptyState message="Noch nichts da." />
-  <p class="font-display font-extrabold">Nunito 800 <span class="italic">kursiv</span></p>
-</main>
+{#if session.phase === "signed-in"}
+  <AdminShell />
+{:else}
+  <BarFrame suffix="Verwaltung">
+    {#if session.phase === "loading"}
+      <p role="status" class="flex items-center gap-2 pt-10 text-sm text-muted-foreground"><Loader2 class="size-4 animate-spin" />Die Verwaltung wird geöffnet…</p>
+    {:else if session.phase === "failed"}
+      <div class="mx-auto max-w-md space-y-3 pt-10">
+        <Notice tone="bad"><b>Die Verwaltung lässt sich nicht öffnen.</b> {session.message}</Notice>
+        <Button type="button" variant="outline" onclick={loadSession}>Erneut versuchen</Button>
+      </div>
+    {:else if session.phase === "blocked"}
+      <ResultScreen image={lockedImage} title="Von hier aus nicht erreichbar" message={session.message} />
+    {:else if session.phase === "no-password"}
+      <ResultScreen
+        image={errorImage}
+        title="Für diesen Server ist kein Passwort gesetzt"
+        message="Solange es kein Passwort gibt, bleibt die Verwaltung zu: Wer sie zuerst öffnete, würde den Server übernehmen. Auf dem Rechner, auf dem der Server läuft, legt dieser Befehl ein Passwort fest und zeigt es einmal an."
+      >
+        <div class="w-full text-left"><CodeBlock text={RESET_COMMAND} ariaLabel="Befehl kopieren" /></div>
+        <Button type="button" variant="outline" onclick={loadSession}>Seite neu laden</Button>
+      </ResultScreen>
+    {:else}
+      <Login />
+    {/if}
+  </BarFrame>
+{/if}
 
-<Dialog bind:open={dialog} title="Titel" description="Beschreibung"><p>Inhalt</p></Dialog>
-<ConfirmDialog bind:open={confirm} title="Wirklich?" confirmLabel="Ja" onConfirm={() => {}} />
 <Toaster />

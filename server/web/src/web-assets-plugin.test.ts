@@ -25,7 +25,7 @@ function writeDist(files: Record<string, string>) {
 
 /** The module the plugin loads for `virtual:zettel-web`, as the map it exports. */
 function embedded(mode: "required" | "empty"): Embedded {
-  const plugin = webAssets(mode, dist) as { resolveId: (id: string) => string | undefined; load: (id: string) => string | undefined };
+  const plugin = webAssets(mode, dist) as unknown as { resolveId: (id: string) => string | undefined; load: (id: string) => string | undefined };
   const code = plugin.load(plugin.resolveId(MODULE)!)!;
   expect(code.startsWith(PREFIX)).toBe(true);
   return JSON.parse(code.slice(PREFIX.length, -1));

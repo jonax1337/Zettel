@@ -46,6 +46,9 @@ jobs:
         env:
           ZETTEL_HOST: ${{ github.workspace }}/src-tauri/target/debug/zettel-host
       - run: pnpm build
+      # The server's setup and admin pages: build them and prove that the bundle keeps to the CSP of the server.
+      - run: pnpm --filter zettel-server build:web
+      - run: node server/web/scripts/check-bundle.mjs
 
   sidecar:
     name: Sidecar (pytest)

@@ -3,3 +3,42 @@
 /* The kit and the icons live outside this app's root. */
 @source "../../../src/lib/ui";
 @source "../../../src/lib/brand-icons";
+
+@layer components {
+  /* The kit has no monospace face (amounts use tabular Nunito); commands, codes and fingerprints read better in the system's. */
+  .mono {
+    font-family: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    font-variant-numeric: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/*
+ * The kit is sized for a mouse (36 px controls). Below 768 px these pages are used on a phone: controls grow to
+ * the 44 px touch target. Unlayered, so that it wins over the utility classes of the kit's components.
+ */
+@media (max-width: 767px) {
+  :where(button, [role="combobox"], [role="menuitem"], input:not([type="checkbox"]):not([type="radio"]):not([type="file"])) {
+    min-height: 44px;
+  }
+  :where(button[data-variant="default"], button[data-variant="outline"], button[data-variant="destructive"], button[data-variant="ghost"], a[data-variant]) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* The kit's dialog close button is the icon alone: its padding makes the hit area, not the 16 px icon. */
+[data-dialog-close] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+}
+@media (max-width: 767px) {
+  [data-dialog-close] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
