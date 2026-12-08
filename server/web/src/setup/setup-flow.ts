@@ -1,4 +1,5 @@
-import { ApiError } from "../api";
+import { errorMessage } from "$lib/utils/error-message";
+import { ApiError, NOT_FOUND_CODE, PASSWORD_MISSING_CODE } from "../api";
 import type { SetupInfo } from "../contract";
 import { durationText, formatBytes } from "../format";
 
@@ -28,8 +29,6 @@ export function takeToken(location: Pick<Location, "hash" | "pathname">, history
 /** The step a setup opens on: the password comes first, and a server that has one carries on with the server itself. */
 export const firstStep = (info: Pick<SetupInfo, "adminPasswordSet">): StepId => (info.adminPasswordSet ? "server" : "password");
 
-export const stepNumber = (step: StepId): number => STEPS.findIndex((s) => s.id === step) + 1;
-
 const USED_LINK =
   "Dieser Link wurde schon verwendet. Hast du ihn nicht selbst geöffnet, war es jemand anderes: Starte den Server neu (das gibt einen neuen Link) und prüfe die gekoppelten Geräte in der Verwaltung.";
 export const NO_LINK = `Öffne den Link aus dem Protokoll des Servers (${LOG_COMMAND}): die Zeile „Einrichtung im Browser“.`;
@@ -43,8 +42,9 @@ export type SetupProblem =
   | { kind: "other"; message: string };
 
 export function classifyProblem(e: unknown): SetupProblem {
-  if (!(e instanceof ApiError)) return { kind: "other", message: e instanceof Error ? e.message : String(e) };
-  if (e.status === 404) return { kind: "closed" };
+  if (!(e instanceof ApiError)) return { kind: "other", message: errorMessage(e) };
+  // Only the server's own answer says the setup is over: a proxy's 404 (no such code) is an error like any other.
+  if (e.status === 404 && e.code === NOT_FOUND_CODE) return { kind: "closed" };
   switch (e.code) {
     case "SETUP_LINK_USED":
     case "SETUP_SESSION_INVALID":
@@ -53,7 +53,7 @@ export function classifyProblem(e: unknown): SetupProblem {
       return { kind: "stopped", title: "Der Link ist abgelaufen", message: e.message };
     case "SETUP_TOKEN_INVALID":
       return { kind: "stopped", title: "Der Link ist ungültig", message: e.message };
-    case "ADMIN_PASSWORD_MISSING":
+    case PASSWORD_MISSING_CODE:
       return { kind: "password-missing", message: PASSWORD_MISSING };
     case "TOO_MANY_ATTEMPTS":
       return { kind: "other", message: e.retryAfterSeconds ? `Zu viele Fehlversuche. Versuche es in ${durationText(e.retryAfterSeconds)} noch einmal.` : e.message };
@@ -122,8 +122,19 @@ const BACKUP_REMOVED = "Der Server hat das hochgeladene Backup gelöscht; für e
 /** A server that refuses an upload before it reads it closes the connection: what the setup allows now says whether the cause was the lock. */
 export const brokenUploadText = (info: Pick<SetupInfo, "setupLink">): string => (info.setupLink.import ? UPLOAD_BROKEN : IMPORT_LOCKED);
 
-/** A failed restore says when the server removed the upload with it. */
-export const restoreFailureText = (e: ApiError): string => (e.removed ? `${e.message} ${BACKUP_REMOVED}` : e.message);
+/** A failed restore says when the server removed the upload with it; `message` is the problem's text (see `classifyProblem`). */
+export const restoreFailureText = (e: ApiError, message: string = e.message): string => (e.removed ? `${message} ${BACKUP_REMOVED}` : message);
+
+/** The upload cap of the server (`MAX_BACKUP_UPLOAD_BYTES`, pinned by a test) and the room it keeps free besides the file's double. */
+export const BACKUP_MAX_BYTES = 8 * GIGABYTE;
+export const BACKUP_FREE_RESERVE_BYTES = GIGABYTE;
+
+/** What the setup tells (`backupFitsBytes`) worked out from the free space, for a page that only knows that. */
+export const backupLimits = (freeBytes: number): BackupLimits => ({
+  backupMaxBytes: BACKUP_MAX_BYTES,
+  backupFitsBytes: Math.min(BACKUP_MAX_BYTES, Math.max(0, Math.floor((freeBytes - BACKUP_FREE_RESERVE_BYTES) / 2))),
+  backupFreeBytes: freeBytes,
+});
 
 export function certificateHint(fingerprint: string | null): string {
   return fingerprint

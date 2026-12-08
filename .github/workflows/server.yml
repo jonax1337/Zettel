@@ -104,6 +104,10 @@ jobs:
           ZETTEL_REQUIRE_VALIDATOR: '1'
         run: cargo test -p zettel-host --locked -- sidecar_tests validator_tests
 
+      # The setup and admin pages the executable embeds (package.mjs builds the executable with them required).
+      - name: Build the web interface
+        run: pnpm --filter zettel-server build:web
+
       # The folder the image is built from, and the compose file of the release, both in $RUNNER_TEMP/server.
       - name: Package
         run: node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host --sidecar sidecar/dist/zettel-sidecar --validator tools/kosit-validator --jre tools/jre --out "$RUNNER_TEMP/server"

@@ -31,12 +31,26 @@ describe("checkBundle", () => {
     ["a classic script", { "admin.html": PAGE('<script src="/assets/a.js"></script>') }, /no module/],
     ["Tauri code", { "assets/a.js": 'invoke("plugin:sql|load")' }, /Tauri code \(plugin:sql\)/],
     ["Tauri internals", { "assets/a.js": "window.__TAURI_INTERNALS__" }, /Tauri code \(__TAURI\)/],
-    ["eval", { "assets/a.js": "eval(code)" }, /eval\(\)/],
-    ["new Function", { "assets/a.js": "new Function('return 1')" }, /new Function/],
+    ["eval", { "assets/a.js": "eval(code)" }, /: eval$/m],
+    ["new Function", { "assets/a.js": "new Function('return 1')" }, /Function\(\)/],
+    ["Function without new", { "assets/a.js": "const f = Function('return 1')" }, /Function\(\)/],
+    ["an indirect eval", { "assets/a.js": "(0, eval)('1')" }, /eval/],
+    ["eval through window", { "assets/a.js": "window.eval('1')" }, /eval/],
+    ["the stub of a Node module", { "assets/a.js": 'const fs = __vite-browser-external;' }, /__vite-browser-external/],
+    ["a style element made by script", { "assets/a.js": "document.createElement('style')" }, /createElement\("style"\)/],
+    ["a style attribute set by script", { "assets/a.js": 'el.setAttribute("style", "color:red")' }, /setAttribute\("style"\)/],
+    ["a single-quoted external script", { "setup.html": PAGE("<script type='module' src='https://cdn.example/x.js'></script>") }, /external reference/],
+    ["an unquoted external script", { "setup.html": PAGE("<script type=module src=https://cdn.example/x.js></script>") }, /external reference/],
+    ["a single-quoted reference to a missing asset", { "setup.html": PAGE("<link rel=stylesheet href='/assets/gone.css'>") }, /not in assets/],
+    ["a data url in a stylesheet", { "assets/a.css": "@font-face{src:url(data:font/woff2;base64,AAAA)}" }, /data: url/],
     ["a stylesheet import", { "assets/a.css": '@import "x.css";' }, /@import/],
     ["an external font", { "assets/a.css": "@font-face{src:url(https://fonts.example/x.woff2)}" }, /external url/],
     ["too much script", { "assets/a.js": "x".repeat(MAX_SCRIPT_BYTES + 1) }, /more than/],
   ] as const)("flags %s", (_what, files, expected) => expect(checkBundle(bundle(files)).join("\n")).toMatch(expected));
+
+  it("does not take a method or a name for Function", () => {
+    expect(checkBundle(bundle({ "assets/a.js": "isFunction(x); obj.Function(1); const FunctionLike = 1;" }))).toEqual([]);
+  });
 
   it("reports a missing page and a missing assets folder", () => {
     expect(checkBundle(mkdtempSync(join(tmpdir(), "zettel-empty-")))).toEqual(["setup.html is missing", "admin.html is missing", "assets/ is missing"]);

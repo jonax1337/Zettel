@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
 import {
-  addressMode, addressProblem, backupProblem, brokenUploadText, certificateHint, classifyProblem, firstStep, GIGABYTE, IMPORT_LOCKED,
-  isEncryptedBackup, pointsToThisMachine, proposedAddress, restoreFailureText, stepNumber, summarize, takeToken,
+  addressMode, addressProblem, backupLimits, backupProblem, brokenUploadText, certificateHint, classifyProblem, firstStep, GIGABYTE, IMPORT_LOCKED,
+  isEncryptedBackup, pointsToThisMachine, proposedAddress, restoreFailureText, summarize, takeToken,
 } from "./setup-flow";
 
 const error = (status: number, code: string, message = "Text.", wait: number | null = null, removed = false) => new ApiError(status, code, message, wait, removed);
@@ -32,11 +32,13 @@ describe("steps", () => {
     expect(firstStep({ adminPasswordSet: false })).toBe("password");
     expect(firstStep({ adminPasswordSet: true })).toBe("server");
   });
-  it("numbers from one", () => expect([stepNumber("password"), stepNumber("finish")]).toEqual([1, 5]));
 });
 
 describe("classifyProblem", () => {
-  it("treats a 404 as a closed setup", () => expect(classifyProblem(error(404, "NOT_FOUND"))).toEqual({ kind: "closed" }));
+  it("treats the server's own 404 as a closed setup", () => expect(classifyProblem(error(404, "NOT_FOUND"))).toEqual({ kind: "closed" }));
+  it("does not take a proxy's 404 for a closed setup", () => {
+    expect(classifyProblem(error(404, "HTTP", "Der Server antwortete mit 404."))).toEqual({ kind: "other", message: "Der Server antwortete mit 404." });
+  });
   it.each(["SETUP_LINK_USED", "SETUP_SESSION_INVALID"])("stops the setup for %s and warns about a stranger", (code) => {
     const problem = classifyProblem(error(409, code));
     expect(problem).toMatchObject({ kind: "stopped", title: "Der Link gilt nicht mehr" });
@@ -100,6 +102,15 @@ describe("backups", () => {
   it("blames the lock for a broken upload only when the import is locked", () => {
     expect(brokenUploadText({ setupLink: { address: true, import: false } })).toBe(IMPORT_LOCKED);
     expect(brokenUploadText({ setupLink: { address: true, import: true } })).toMatch(/Verbindung brach/);
+  });
+  it("keeps the problem's own text when it adds that the upload was removed", () => {
+    expect(restoreFailureText(error(429, "TOO_MANY_ATTEMPTS", "x", 90, true), "Zu viele Fehlversuche.")).toMatch(/^Zu viele Fehlversuche\. Der Server hat/);
+  });
+  it("works out what fits from the free room like the server", () => {
+    expect(backupLimits(0).backupFitsBytes).toBe(0);
+    expect(backupLimits(GIGABYTE).backupFitsBytes).toBe(0);
+    expect(backupLimits(5 * GIGABYTE).backupFitsBytes).toBe(2 * GIGABYTE);
+    expect(backupLimits(100 * GIGABYTE)).toEqual({ backupMaxBytes: 8 * GIGABYTE, backupFitsBytes: 8 * GIGABYTE, backupFreeBytes: 100 * GIGABYTE });
   });
   it("adds that the upload was removed when the server says so", () => {
     expect(restoreFailureText(error(422, "RESTORE_FAILED", "Passwort falsch.", null, true))).toMatch(/Passwort falsch\. Der Server hat das hochgeladene Backup gelöscht/);

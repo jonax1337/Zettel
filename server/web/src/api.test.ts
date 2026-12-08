@@ -53,11 +53,23 @@ describe("createRequester", () => {
 describe("createSetupApi", () => {
   it("exchanges the token in its own header and sends the session key afterwards", async () => {
     const { calls, fetchFn } = recorder(() => json(200, {}));
-    const api = createSetupApi(() => "key", createRequester(() => ({ [SETUP_SESSION_HEADER]: "key" }), fetchFn));
+    const api = createSetupApi(() => "key", fetchFn);
     await api.exchangeToken("tok");
     await api.info();
     expect(calls[0].init.headers).toMatchObject({ [SETUP_TOKEN_HEADER]: "tok" });
     expect(calls[1].init.headers).toMatchObject({ [SETUP_SESSION_HEADER]: "key" });
+  });
+
+  it("sends no stale session key with the token", async () => {
+    const { calls, fetchFn } = recorder(() => json(200, {}));
+    await createSetupApi(() => "stale", fetchFn).exchangeToken("tok");
+    expect(calls[0].init.headers).not.toHaveProperty(SETUP_SESSION_HEADER);
+  });
+
+  it("sends no session header while there is no key", async () => {
+    const { calls, fetchFn } = recorder(() => json(200, {}));
+    await createSetupApi(() => null, fetchFn).info();
+    expect(calls[0].init.headers).not.toHaveProperty(SETUP_SESSION_HEADER);
   });
 });
 
@@ -113,6 +125,36 @@ describe("createAdminApi", () => {
     await expect(other.api.overview()).rejects.toBeInstanceOf(ApiError);
     expect(wrong.onSignedOut).not.toHaveBeenCalled();
     expect(other.onSignedOut).not.toHaveBeenCalled();
+  });
+
+  it("signs out when an upload finds the session gone, and not at a wrong password", async () => {
+    class FakeRequest {
+      static status = 401;
+      static code = "UNAUTHORIZED";
+      status = 0;
+      responseText = "";
+      upload: Record<string, unknown> = {};
+      onload: () => void = () => undefined;
+      onerror: () => void = () => undefined;
+      open() {}
+      setRequestHeader() {}
+      send() {
+        this.status = FakeRequest.status;
+        this.responseText = JSON.stringify({ error: { code: FakeRequest.code, message: "x" } });
+        this.onload();
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", FakeRequest);
+    try {
+      const { api, onSignedOut } = withRequest(() => json(200, {}));
+      await expect(api.uploadBackup(new Blob(["x"]), () => undefined)).rejects.toMatchObject({ status: 401 });
+      expect(onSignedOut).toHaveBeenCalledTimes(1);
+      FakeRequest.code = "LOGIN_FAILED";
+      await expect(api.uploadBackup(new Blob(["x"]), () => undefined)).rejects.toMatchObject({ code: "LOGIN_FAILED" });
+      expect(onSignedOut).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not sign out at the login itself: a 401 there is the wrong password or a missing one", async () => {

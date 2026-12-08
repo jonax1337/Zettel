@@ -14,13 +14,15 @@
   import StatusBadge from "$lib/ui/StatusBadge.svelte";
   import { toast } from "$lib/ui/toast.svelte";
   import { errorMessage } from "$lib/utils/error-message";
+  import { ApiError, LOGIN_FAILED_CODE } from "../../api";
   import type { BackupInfo, RestoreReport } from "../../contract";
+  import { warnBeforeLeaving } from "../../leave-warning";
   import { createLoader } from "../../loader.svelte";
   import { formatBytes, formatDateTime } from "../../format";
   import ListSummary from "../../ui/ListSummary.svelte";
   import LoadBoundary from "../../ui/LoadBoundary.svelte";
   import Notice from "../../ui/Notice.svelte";
-  import { ENCRYPTED_MAGIC, isEncryptedBackup } from "../../setup/setup-flow";
+  import { BACKUP_MAX_BYTES, backupLimits, backupProblem, ENCRYPTED_MAGIC, isEncryptedBackup, restoreFailureText } from "../../setup/setup-flow";
   import { BACKUP_KIND_STATUS } from "../admin-state";
   import { adminApi } from "../session.svelte";
 
@@ -37,7 +39,11 @@
   let source = $state<Source>("list");
   let chosen = $state<string | undefined>();
   let file = $state<File | null>(null);
+  /** The first bytes of the file, what the checks before the upload read. */
+  let head = $state("");
   let encrypted = $state(false);
+  /** The upload that a wrong password at the restore left on the server: the next try restores it instead of sending the file again. */
+  let uploaded = $state<string | null>(null);
   let backupPassword = $state("");
   let adminPassword = $state("");
   let problems = $state<{ source?: string; backupPassword?: string; adminPassword?: string }>({});
@@ -48,6 +54,8 @@
   let failure = $state<string | null>(null);
   let restoreForm = $state<HTMLFormElement>();
 
+  const busy = $derived(phase !== "idle");
+  $effect(() => (busy ? warnBeforeLeaving() : undefined));
   const percent = $derived(file && file.size > 0 ? Math.min(100, Math.floor((sent / file.size) * 100)) : 0);
   const items = $derived((backups.data ?? []).map((b) => ({ value: b.name, label: `${b.name} (${formatBytes(b.size)}, ${formatDateTime(b.modified)})` })));
   const target = $derived(source === "list" ? chosen : file?.name);
@@ -67,7 +75,16 @@
 
   async function pickFile(event: Event) {
     file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null;
-    encrypted = file !== null && isEncryptedBackup(await file.slice(0, ENCRYPTED_MAGIC.length).text());
+    uploaded = null;
+    head = file ? await file.slice(0, ENCRYPTED_MAGIC.length).text() : "";
+    encrypted = isEncryptedBackup(head);
+  }
+
+  /** What the server would refuse after the first bytes or at its room check, asked before the upload costs minutes. */
+  async function uploadProblem(chosen: File): Promise<string | null> {
+    const overview = await adminApi.overview().catch(() => null);
+    const unknownRoom = { backupMaxBytes: BACKUP_MAX_BYTES, backupFitsBytes: BACKUP_MAX_BYTES, backupFreeBytes: BACKUP_MAX_BYTES };
+    return backupProblem(chosen, head, overview ? backupLimits(overview.storage.free) : unknownRoom);
   }
 
   async function ask(event: SubmitEvent) {
@@ -78,6 +95,10 @@
       ...(source === "upload" && encrypted && backupPassword === "" ? { backupPassword: "Das Backup ist verschlüsselt: Gib sein Passwort ein." } : {}),
       ...(adminPassword === "" ? { adminPassword: "Gib dein Passwort für die Verwaltung ein." } : {}),
     };
+    if (!problems.source && source === "upload" && file && !uploaded) {
+      const refused = await uploadProblem(file);
+      if (refused) problems = { ...problems, source: refused };
+    }
     if (Object.keys(problems).length > 0) {
       await tick();
       return void focusFirstInvalid(restoreForm!);
@@ -85,26 +106,46 @@
     confirming = true;
   }
 
+  /** Runs from the confirmation, which has closed by then: the progress is on the page, not behind a dialog that looks as if it could cancel. */
   async function restore() {
+    const fromList = source === "list";
+    const encryptedUpload = !fromList && encrypted;
     report = null;
     failure = null;
     try {
-      let name = chosen!;
-      if (source === "upload") {
+      let name = fromList ? chosen! : uploaded;
+      if (!name) {
         phase = "uploading";
         sent = 0;
         name = (await adminApi.uploadBackup(file!, (loaded) => (sent = loaded))).name;
+        uploaded = name;
       }
       phase = "restoring";
-      report = await adminApi.restore({ name, password: source === "upload" && encrypted ? backupPassword : null, adminPassword });
+      report = await adminApi.restore({ name, password: encryptedUpload ? backupPassword : null, adminPassword });
+      uploaded = null;
       adminPassword = "";
       backupPassword = "";
       await backups.load();
     } catch (e) {
-      failure = errorMessage(e);
+      // Idle first: the fields are disabled while it runs, and the focus goes to one of them.
+      phase = "idle";
+      await failed(e, fromList);
     } finally {
       phase = "idle";
     }
+  }
+
+  async function failed(e: unknown, fromList: boolean) {
+    if (e instanceof ApiError && e.code === LOGIN_FAILED_CODE && !e.removed) {
+      // The server kept the upload: only the password is asked for again.
+      problems = { adminPassword: "Das Passwort stimmt nicht." };
+      adminPassword = "";
+      if (fromList) uploaded = null;
+      await tick();
+      return void focusFirstInvalid(restoreForm!);
+    }
+    uploaded = null;
+    failure = e instanceof ApiError ? restoreFailureText(e) : errorMessage(e);
   }
 </script>
 
@@ -165,23 +206,23 @@
     description="Spielt ein Backup ein und ersetzt den ganzen Datenbestand des Servers. Der aktuelle Datenbestand bleibt als Backup „pre-restore-…“ erhalten."
   >
     <div class="space-y-4">
-      <Segmented bind:value={() => source, (value) => ((source = value as Source), (problems = {}))} items={SOURCES} ariaLabel="Quelle des Backups" />
+      <Segmented bind:value={() => source, (value) => ((source = value as Source), ((problems = {}), (uploaded = null)))} items={SOURCES} ariaLabel="Quelle des Backups" />
       {#if source === "list"}
         <Field label="Backup" required error={problems.source}>
           <Select items={items} bind:value={chosen} placeholder="Backup wählen…" aria-label="Backup" />
         </Field>
       {:else}
         <Field label="Backup (ZIP-Datei)" required error={problems.source} hint="Die Datei wird zum Server hochgeladen und dort wie ein Backup der Liste eingespielt.">
-          <Input type="file" accept=".zip,application/zip" autocomplete="off" onchange={pickFile} />
+          <Input type="file" accept=".zip,application/zip" autocomplete="off" disabled={busy} onchange={pickFile} />
         </Field>
         {#if encrypted}
           <Field label="Passwort des Backups" required error={problems.backupPassword} hint="Das Backup ist verschlüsselt (ZETTEL-ENC-1).">
-            <Input type="password" name="backup-password" autocomplete="off" bind:value={backupPassword} />
+            <Input type="password" name="backup-password" autocomplete="off" disabled={busy} bind:value={backupPassword} />
           </Field>
         {/if}
       {/if}
       <Field label="Dein Passwort für die Verwaltung" required error={problems.adminPassword} hint="Zur Sicherheit fragt die Wiederherstellung noch einmal danach.">
-        <Input type="password" name="admin-password" autocomplete="current-password" bind:value={adminPassword} />
+        <Input type="password" name="admin-password" autocomplete="current-password" disabled={busy} bind:value={adminPassword} />
       </Field>
 
       {#if phase === "uploading"}
@@ -192,6 +233,9 @@
       {:else if phase === "restoring"}
         <p role="status" class="flex items-center gap-2 text-[13px]"><Loader2 class="size-4 animate-spin" />Das Backup wird eingespielt. Lass die Seite offen.</p>
       {/if}
+      {#if uploaded && !busy}
+        <Notice>Das Backup „{uploaded}“ liegt schon auf dem Server und wird nicht noch einmal hochgeladen. Gib dein Passwort ein und starte die Wiederherstellung erneut.</Notice>
+      {/if}
       {#if failure}<Notice tone="bad">{failure}</Notice>{/if}
       {#if report}
         <div class="space-y-3">
@@ -200,7 +244,7 @@
         </div>
       {/if}
 
-      <Button type="submit" variant="destructive" disabled={phase !== "idle"}>Wiederherstellen…</Button>
+      <Button type="submit" variant="destructive" disabled={busy}>Wiederherstellen…</Button>
     </div>
   </FormSection>
 </form>
@@ -212,5 +256,5 @@
   confirmLabel="Datenbestand ersetzen"
   cancelLabel="Abbrechen"
   destructive
-  onConfirm={restore}
+  onConfirm={() => void restore()}
 />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import type { BackupInfo, DeviceInfo, Overview } from "../contract";
-import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, loginProblem, overviewStats, serverDetails, storageDetails, transportText } from "./admin-state";
+import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, COOKIE_NOT_KEPT, loginProblem, overviewStats, serverDetails, settingsChange, storageDetails, transportText } from "./admin-state";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const GB = 1024 ** 3;
@@ -96,4 +96,17 @@ describe("loginProblem", () => {
     expect(loginProblem(new ApiError(500, "INTERNAL", "Kaputt."))).toBe("Kaputt.");
     expect(loginProblem(new Error("boom"))).toBe("boom");
   });
+});
+
+describe("settingsChange", () => {
+  it("leaves the address out while the field still holds what the server has", () => {
+    expect(settingsChange({ name: " Büro ", address: "https://10.0.0.5:8420 " }, "https://10.0.0.5:8420")).toEqual({ name: "Büro" });
+  });
+  it("sends the address once it differs", () => {
+    expect(settingsChange({ name: "Büro", address: "https://neu.example" }, "https://10.0.0.5:8420")).toEqual({ name: "Büro", address: "https://neu.example" });
+  });
+});
+
+describe("loginProblem for a browser that drops the session", () => {
+  it("passes the explanation on as it is", () => expect(loginProblem(new Error(COOKIE_NOT_KEPT))).toBe(COOKIE_NOT_KEPT));
 });

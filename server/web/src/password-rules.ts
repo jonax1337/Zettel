@@ -1,13 +1,20 @@
 export const MIN_PASSWORD_LENGTH = 12;
+export const MAX_PASSWORD_LENGTH = 256;
 
 export type PasswordProblems = { password?: string; repeat?: string };
 export type ChangeProblems = { current?: string; password?: string; repeat?: string };
 
 const NO_REPEAT = "Wiederhole das Passwort.";
 
-function tooShort(password: string): string | undefined {
+/** The server hashes the NFC form and counts code points (`checkPasswordPolicy`): so does this, or "é" typed two ways would count differently. */
+const lengthOf = (password: string): number => [...password.normalize("NFC")].length;
+
+function lengthProblem(password: string): string | undefined {
   if (password.length === 0) return `Gib ein Passwort mit mindestens ${MIN_PASSWORD_LENGTH} Zeichen ein.`;
-  if (password.length < MIN_PASSWORD_LENGTH) return `Das Passwort hat ${password.length} Zeichen, mindestens ${MIN_PASSWORD_LENGTH} sind nötig.`;
+  if (/\p{Surrogate}/u.test(password.normalize("NFC"))) return "Das Passwort enthält ungültige Zeichen.";
+  const length = lengthOf(password);
+  if (length < MIN_PASSWORD_LENGTH) return `Das Passwort hat ${length} Zeichen, mindestens ${MIN_PASSWORD_LENGTH} sind nötig.`;
+  if (length > MAX_PASSWORD_LENGTH) return `Das Passwort hat ${length} Zeichen, höchstens ${MAX_PASSWORD_LENGTH} sind erlaubt.`;
   return undefined;
 }
 
@@ -17,7 +24,7 @@ const mismatch = (password: string, repeat: string): string | undefined =>
 /** What is wrong with a new password and its repetition, per field; an empty object when nothing. */
 export function passwordProblems(password: string, repeat: string): PasswordProblems {
   const problems: PasswordProblems = {};
-  const short = tooShort(password);
+  const short = lengthProblem(password);
   if (short) problems.password = short;
   if (repeat === "") problems.repeat = NO_REPEAT;
   else if (!short) {

@@ -11,6 +11,10 @@ export const CSRF_HEADER = "x-zettel-admin-csrf";
 export const LOGIN_CSRF_VALUE = "1";
 
 export const NETWORK_ERROR_CODE = "NETWORK";
+/** The server's own answer for a path it has no route for (`server/src/http.ts`); a proxy's 404 carries no such code. */
+export const NOT_FOUND_CODE = "NOT_FOUND";
+/** The 409 of a call that needs the administration password while the server has none. */
+export const PASSWORD_MISSING_CODE = "ADMIN_PASSWORD_MISSING";
 /** The 401 of a wrong password at the login (plan 3.2) and, assumed, wherever a call asks for the password again: not a lost session. */
 export const LOGIN_FAILED_CODE = "LOGIN_FAILED";
 const NETWORK_MESSAGE = "Der Server antwortet nicht. Läuft er noch, und ist die Adresse im Browser richtig?";
@@ -102,14 +106,20 @@ export function uploadZip(path: string, file: Blob, headers: HeaderMap, onProgre
 const encode = encodeURIComponent;
 
 /** The setup page's calls (plan 3.6), authorised by the session key the link's token was exchanged for. */
-export function createSetupApi(session: () => string | null, request: Requester = createRequester((): HeaderMap => (session() ? { [SETUP_SESSION_HEADER]: session()! } : {}))) {
-  const sessionHeader = (): HeaderMap => ({ [SETUP_SESSION_HEADER]: session() ?? "" });
+export function createSetupApi(session: () => string | null, fetchFn?: Fetch) {
+  const sessionHeaders = (): HeaderMap => {
+    const key = session();
+    return key ? { [SETUP_SESSION_HEADER]: key } : {};
+  };
+  const request = createRequester(sessionHeaders, fetchFn);
+  // The token buys a session: a key left over from an earlier visit has no place in that call.
+  const anonymous = createRequester(() => ({}), fetchFn);
   return {
-    exchangeToken: (token: string) => request<SetupSession>("POST", "/api/setup/session", {}, { [SETUP_TOKEN_HEADER]: token }),
+    exchangeToken: (token: string) => anonymous<SetupSession>("POST", "/api/setup/session", {}, { [SETUP_TOKEN_HEADER]: token }),
     info: () => request<SetupInfo>("GET", "/api/setup"),
     setPassword: (password: string) => request<void>("PUT", "/api/setup/password", { password }),
     change: (change: { name?: string; address?: string }) => request<SetupInfo>("PUT", "/api/setup", change),
-    upload: (file: Blob, onProgress: UploadProgress) => uploadZip("/api/setup/backup", file, sessionHeader(), onProgress),
+    upload: (file: Blob, onProgress: UploadProgress) => uploadZip("/api/setup/backup", file, sessionHeaders(), onProgress),
     restore: (name: string, password: string | null) => request<RestoreReport>("POST", "/api/setup/restore", { name, password }),
     issueCode: (role: Role) => request<IssuedCode>("POST", "/api/setup/codes", { role }),
     finish: () => request<SetupInfo>("POST", "/api/setup/done", {}),
@@ -126,11 +136,14 @@ export type SetupApi = ReturnType<typeof createSetupApi>;
 export function createAdminApi(csrf: () => string | null, onSignedOut: () => void, fetchFn?: Fetch) {
   const csrfHeaders = (): HeaderMap => (csrf() ? { [CSRF_HEADER]: csrf()! } : {});
   const request = createRequester(csrfHeaders, fetchFn);
+  const signOutOnLostSession = (e: unknown) => {
+    if (e instanceof ApiError && e.status === 401 && e.code !== LOGIN_FAILED_CODE) onSignedOut();
+  };
   const guarded: Requester = async (method, path, body, headers) => {
     try {
       return await request(method, path, body, headers);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401 && e.code !== LOGIN_FAILED_CODE) onSignedOut();
+      signOutOnLostSession(e);
       throw e;
     }
   };
@@ -153,7 +166,14 @@ export function createAdminApi(csrf: () => string | null, onSignedOut: () => voi
     createBackup: async (): Promise<BackupInfo> => (await guarded<{ backup: BackupInfo }>("POST", "/api/admin/backups", {})).backup,
     /** A plain link: the browser downloads it with the session cookie, no script holds the file. */
     downloadHref: (name: string) => `/api/admin/backups/${encode(name)}/download`,
-    uploadBackup: (file: Blob, onProgress: UploadProgress) => uploadZip("/api/admin/backups/upload", file, csrfHeaders(), onProgress),
+    uploadBackup: async (file: Blob, onProgress: UploadProgress) => {
+      try {
+        return await uploadZip("/api/admin/backups/upload", file, csrfHeaders(), onProgress);
+      } catch (e) {
+        signOutOnLostSession(e);
+        throw e;
+      }
+    },
     restore: (restore: { name: string; password: string | null; adminPassword: string }) => guarded<RestoreReport>("POST", "/api/admin/restore", restore),
     events: async (limit: number): Promise<EventRow[]> => (await guarded<EventsAnswer>("GET", `/api/admin/events?limit=${limit}`)).events,
   };

@@ -19,6 +19,8 @@ const FINGERPRINT = "9F:3A:1C:77:D2:48:AB:06:5E:91:C3:D4:7B:E0:28:6F:B1:55:0A:93
 export const SCENARIOS = [
   "setup", "setup-password-set", "setup-paired", "setup-public-url", "setup-proxy", "setup-used", "setup-expired", "setup-closed",
   "admin", "admin-empty", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
+  // The setup finds the password gone at the server step; the login is accepted but its cookie is not kept.
+  "setup-password-lost", "admin-cookie-dropped",
 ];
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -142,6 +144,10 @@ async function setup(world, req, path, readBody) {
   }
   if (world.password === null) return err(409, "ADMIN_PASSWORD_MISSING", "Lege zuerst das Passwort für die Verwaltung fest.");
   if (route === "PUT /api/setup") {
+    if (world.scenario === "setup-password-lost") {
+      world.password = null;
+      return err(409, "ADMIN_PASSWORD_MISSING", "Lege zuerst das Passwort für die Verwaltung fest.");
+    }
     const body = await readBody();
     if (body.name !== undefined) world.name = body.name;
     if (body.address !== undefined) world.address = body.address;
@@ -208,7 +214,8 @@ async function adminApi(world, req, url, readBody) {
     if (password !== world.password) return err(401, "LOGIN_FAILED", "Das Passwort stimmt nicht.");
     const id = randomBytes(16).toString("hex");
     world.sessions.set(id, { csrf: randomBytes(12).toString("hex") });
-    return noContent({ "set-cookie": `mock-session=${id}; Path=/; HttpOnly; SameSite=Strict` });
+    // A browser that drops the cookie (http against a Secure cookie, a proxy) never sends the session back.
+    return noContent(world.scenario === "admin-cookie-dropped" ? {} : { "set-cookie": `mock-session=${id}; Path=/; HttpOnly; SameSite=Strict` });
   }
   const current = session(world, req);
   if (!current) return err(401, "UNAUTHORIZED", "Melde dich an.");

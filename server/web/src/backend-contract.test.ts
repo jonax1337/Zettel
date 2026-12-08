@@ -5,9 +5,15 @@ import { afterAll, describe, expect, it } from "vitest";
 // Test-only imports of the server's own modules: the pages keep to what they define, and this fails when they drift.
 import { checkCsrfHeader, CSRF_HEADER as SERVER_CSRF_HEADER, LOGIN_CSRF_VALUE as SERVER_LOGIN_CSRF_VALUE } from "../../src/admin-web/csrf";
 import { ADMIN_ACTIONS, AdminEventLog, type AdminAction, type AdminEvent } from "../../src/admin-web/events";
+import { checkPasswordPolicy, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../../src/admin-web/password";
+import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "../../src/setup-import";
+import { ADMIN_API_HEADERS, ASSET_HEADERS, PAGE_HEADERS, CONTENT_SECURITY_POLICY } from "../../src/web-headers";
+import * as dev from "../dev/headers.mjs";
 import { CSRF_HEADER, createAdminApi, LOGIN_CSRF_VALUE } from "./api";
 import { EVENT_ACTION_LABEL, eventActionLabel, eventDetailText } from "./admin/admin-state";
 import type { EventAction, EventDetail, EventRow } from "./contract";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
+import { BACKUP_FREE_RESERVE_BYTES, BACKUP_MAX_BYTES, backupLimits } from "./setup/setup-flow";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // Compile-time: the web's action list and event row are the server's, exactly.
@@ -39,6 +45,51 @@ describe("CSRF header", () => {
     const headers = await sentHeaders((api) => api.revokeSessions());
     expect(checkCsrfHeader(headers, { kind: "session", token: "session-token" })).toBeNull();
     expect(checkCsrfHeader(headers, { kind: "login" })).toBe("csrf-wrong");
+  });
+});
+
+describe("backup limits", () => {
+  it("are the server's", () => {
+    expect(BACKUP_MAX_BYTES).toBe(MAX_BACKUP_UPLOAD_BYTES);
+    expect(BACKUP_FREE_RESERVE_BYTES).toBe(FREE_SPACE_RESERVE_BYTES);
+  });
+
+  it.each([0, 3e9, 5 * 1024 ** 3, 20e9, 100 * 1024 ** 3])("fit exactly what the server's room check lets in at %d bytes free", (free) => {
+    const { backupFitsBytes } = backupLimits(free);
+    expect(backupFitsBytes === 0 || requiredFreeBytes(backupFitsBytes) <= free).toBe(true);
+    if (backupFitsBytes < MAX_BACKUP_UPLOAD_BYTES) expect(requiredFreeBytes(backupFitsBytes + 1)).toBeGreaterThan(free);
+  });
+});
+
+describe("password rules", () => {
+  it("have the server's limits", () => {
+    expect(MIN_PASSWORD_LENGTH).toBe(PASSWORD_MIN_LENGTH);
+    expect(MAX_PASSWORD_LENGTH).toBe(PASSWORD_MAX_LENGTH);
+  });
+
+  // The page refuses what the server would refuse (apart from the server's name, which the page does not check).
+  it.each([
+    ["too short", "kurz"],
+    ["11 letters", "x".repeat(11)],
+    ["12 letters", "x".repeat(12)],
+    ["12 emoji", "😀".repeat(12)],
+    ["11 letters with a combining accent", "e\u0301".repeat(11)],
+    ["12 letters with a combining accent", "e\u0301".repeat(12)],
+    ["the maximum", "x".repeat(256)],
+    ["one more than the maximum", "x".repeat(257)],
+    ["a lone surrogate", "x".repeat(12) + "\ud800"],
+  ])("agree with the server on %s", (_what, password) => {
+    expect(passwordProblems(password, password).password === undefined, password).toBe(checkPasswordPolicy(password, "Mein Server") === null);
+  });
+});
+
+describe("dev server headers", () => {
+  // The CSP spike and the screenshots run under these; the server sends the other copy.
+  it("are the server's headers", () => {
+    expect(dev.CSP).toBe(CONTENT_SECURITY_POLICY);
+    expect({ ...dev.PAGE_HEADERS, "content-security-policy": dev.CSP }).toEqual(PAGE_HEADERS);
+    expect(dev.ASSET_HEADERS).toEqual(ASSET_HEADERS);
+    expect(dev.API_HEADERS).toEqual(ADMIN_API_HEADERS);
   });
 });
 

@@ -1,5 +1,6 @@
 import type { StatusTable } from "$lib/ui/status-meta";
-import { ApiError } from "../api";
+import { errorMessage } from "$lib/utils/error-message";
+import { ApiError, LOGIN_FAILED_CODE } from "../api";
 import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventAction, EventRow, EventVia, Overview, Role } from "../contract";
 import { durationText, formatBytes, formatDateTime, relativeTime, uptimeText } from "../format";
 
@@ -183,10 +184,20 @@ export function storageDetails(overview: Overview): DetailRow[] {
 
 /** The login's refusal as text: a wrong password says so at the field, too many attempts names the wait. */
 export function loginProblem(e: unknown): string {
-  if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
+  if (!(e instanceof ApiError)) return errorMessage(e);
   if (e.status === 429) return e.retryAfterSeconds ? `Zu viele Versuche. Versuche es in ${durationText(e.retryAfterSeconds)} noch einmal.` : e.message;
-  if (e.code === "LOGIN_FAILED") return "Das Passwort stimmt nicht.";
+  if (e.code === LOGIN_FAILED_CODE) return "Das Passwort stimmt nicht.";
   return e.message;
 }
 
+/** What saving the server's settings sends: the address only when the field differs from what the server has, so that an address it works out itself stays that way. */
+export function settingsChange(fields: { name: string; address: string }, savedAddress: string): { name: string; address?: string } {
+  const address = fields.address.trim();
+  return { name: fields.name.trim(), ...(address === savedAddress ? {} : { address }) };
+}
+
 export const SIGNED_OUT_NOTICE = "Deine Sitzung ist abgelaufen. Melde dich neu an.";
+
+/** The server took the password, and the next question found the browser still without a session. */
+export const COOKIE_NOT_KEPT =
+  "Das Passwort stimmt, aber dein Browser hat die Anmeldung nicht behalten. Die Verwaltung setzt ein Cookie, das nur über https gilt: Öffne sie unter der https-Adresse des Servers. Steht ein Proxy davor, muss er das Cookie und die Header der Verwaltung durchreichen.";

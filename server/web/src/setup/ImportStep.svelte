@@ -9,9 +9,10 @@
   import { ApiError, NETWORK_ERROR_CODE, type SetupApi } from "../api";
   import type { RestoreReport, SetupInfo } from "../contract";
   import { formatBytes } from "../format";
+  import { warnBeforeLeaving } from "../leave-warning";
   import Notice from "../ui/Notice.svelte";
   import StepActions from "../ui/StepActions.svelte";
-  import { backupProblem, brokenUploadText, ENCRYPTED_MAGIC, GIGABYTE, IMPORT_LOCKED, isEncryptedBackup, restoreFailureText } from "./setup-flow";
+  import { backupProblem, brokenUploadText, classifyProblem, ENCRYPTED_MAGIC, GIGABYTE, IMPORT_LOCKED, isEncryptedBackup, restoreFailureText } from "./setup-flow";
 
   type Props = {
     api: SetupApi;
@@ -39,6 +40,7 @@
   let form = $state<HTMLFormElement>();
 
   const busy = $derived(phase !== "idle");
+  $effect(() => (busy ? warnBeforeLeaving() : undefined));
   const percent = $derived(file && file.size > 0 ? Math.min(100, Math.floor((sent / file.size) * 100)) : 0);
 
   async function choose(event: Event) {
@@ -81,7 +83,9 @@
     try {
       onImported(await api.restore(name, encrypted ? backupPassword : null));
     } catch (e) {
-      formError = e instanceof ApiError && e.status !== 404 ? restoreFailureText(e) : fail(e);
+      // A lost session, a closed setup or a missing password change the page; only the rest is this restore's own failure.
+      const problem = classifyProblem(e);
+      formError = problem.kind === "other" && e instanceof ApiError ? restoreFailureText(e, problem.message) : fail(e);
     }
   }
 

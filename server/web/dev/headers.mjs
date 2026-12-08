@@ -29,4 +29,4 @@ export const ASSET_HEADERS = {
   "cache-control": "public, max-age=31536000, immutable",
 };
 
-export const API_HEADERS = { "cache-control": "no-store", "x-frame-options": "DENY" };
+export const API_HEADERS = { "cache-control": "no-store", "x-frame-options": "DENY", "cross-origin-resource-policy": "same-origin" };

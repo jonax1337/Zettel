@@ -12,6 +12,7 @@
   import type { SetupDescription } from "../../contract";
   import Notice from "../../ui/Notice.svelte";
   import { addressProblem, LOCALHOST_WARNING, pointsToThisMachine } from "../../setup/setup-flow";
+  import { settingsChange } from "../admin-state";
   import { adminApi, session } from "../session.svelte";
 
   type Props = { current: SetupDescription; onSaved: (saved: SetupDescription) => void };
@@ -21,6 +22,8 @@
   // The fields start from what the server has; they are the user's from then on.
   let name = $state(untrack(() => current.name));
   let address = $state(untrack(() => current.address ?? current.effectiveAddress));
+  // What the field started with, then what the server last saved: only a change is sent, so that saving the name alone leaves an address the server works out itself (and one --public-url overrides) as it is.
+  let savedAddress = $state(untrack(() => current.address ?? current.effectiveAddress));
   let nameProblem = $state<string | null>(null);
   let addressError = $state<string | null>(null);
   let busy = $state(false);
@@ -31,14 +34,16 @@
   async function save(event: SubmitEvent) {
     event.preventDefault();
     nameProblem = name.trim() === "" ? "Gib dem Server einen Namen, an dem du ihn auf deinen Geräten erkennst." : null;
-    addressError = addressProblem(address);
+    const change = settingsChange({ name, address }, savedAddress);
+    addressError = change.address === undefined ? null : addressProblem(address);
     if (nameProblem || addressError) {
       await tick();
       return void focusFirstInvalid(form!);
     }
     busy = true;
     try {
-      const saved = await adminApi.changeSetup({ name: name.trim(), address: address.trim() });
+      const saved = await adminApi.changeSetup(change);
+      savedAddress = saved.address ?? saved.effectiveAddress;
       session.serverName = saved.name;
       onSaved(saved);
       toast.success("Einstellungen gespeichert");

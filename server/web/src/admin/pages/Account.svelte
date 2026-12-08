@@ -10,7 +10,7 @@
   import AdminPageHeader from "../../ui/AdminPageHeader.svelte";
   import { toast } from "$lib/ui/toast.svelte";
   import { errorMessage } from "$lib/utils/error-message";
-  import { ApiError } from "../../api";
+  import { ApiError, LOGIN_FAILED_CODE } from "../../api";
   import { changeProblems, hasProblems, MIN_PASSWORD_LENGTH, type ChangeProblems } from "../../password-rules";
   import { loginProblem } from "../admin-state";
   import { adminApi, endSession, loadSession } from "../session.svelte";
@@ -40,7 +40,7 @@
       await loadSession();
       toast.success("Passwort geändert", "Alle anderen Sitzungen sind abgemeldet.");
     } catch (e) {
-      const wrongCurrent = e instanceof ApiError && e.code === "LOGIN_FAILED";
+      const wrongCurrent = e instanceof ApiError && e.code === LOGIN_FAILED_CODE;
       problems = wrongCurrent ? { current: "Das aktuelle Passwort stimmt nicht." } : { password: loginProblem(e) };
       await tick();
       focusFirstInvalid(form!);

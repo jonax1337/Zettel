@@ -1,6 +1,8 @@
-import { ApiError, createAdminApi } from "../api";
+import { errorMessage } from "$lib/utils/error-message";
+import { toast } from "$lib/ui/toast.svelte";
+import { ApiError, createAdminApi, PASSWORD_MISSING_CODE } from "../api";
 import type { AdminState } from "../contract";
-import { SIGNED_OUT_NOTICE } from "./admin-state";
+import { COOKIE_NOT_KEPT, SIGNED_OUT_NOTICE } from "./admin-state";
 
 export type SessionPhase = "loading" | "failed" | "blocked" | "no-password" | "signed-out" | "signed-in";
 
@@ -37,23 +39,38 @@ export async function loadSession(): Promise<void> {
   try {
     apply(await adminApi.state());
   } catch (e) {
-    session.message = e instanceof Error ? e.message : String(e);
+    session.message = errorMessage(e);
     session.phase = e instanceof ApiError && e.code === "ADMIN_NOT_FROM_HERE" ? "blocked" : "failed";
   }
 }
 
+/**
+ * Logs in and asks where the browser stands now. A server that has no password after all shows that screen instead;
+ * a login the server accepted but the browser does not carry (a cookie it dropped) is said out loud, not answered
+ * with the same login again. Throws what the login field shows.
+ */
 export async function signIn(password: string): Promise<void> {
-  await adminApi.login(password);
+  try {
+    await adminApi.login(password);
+  } catch (e) {
+    if (e instanceof ApiError && e.code === PASSWORD_MISSING_CODE) return loadSession();
+    throw e;
+  }
   session.notice = null;
   await loadSession();
+  if (session.phase === "signed-out") throw new Error(COOKIE_NOT_KEPT);
 }
 
+/** Ends the session on the server first: a logout that did not arrive leaves the session alive, so the page does not claim it is over. */
 export async function signOut(): Promise<void> {
   try {
     await adminApi.logout();
-  } finally {
-    signOutLocally(null);
+  } catch (e) {
+    // A 401 means the session was gone already, and the page has gone to the login by itself.
+    if (session.phase === "signed-in") toast.error("Abmelden hat nicht geklappt", `${errorMessage(e)} Die Sitzung läuft weiter.`);
+    return;
   }
+  signOutLocally(null);
 }
 
 /** The sessions are gone (all revoked, or the password changed elsewhere): back to the login with the reason. */

@@ -22,8 +22,9 @@ let running: ChildProcess | null = null;
 
 beforeAll(async () => {
   tempDir = mkdtempSync(join(tmpdir(), "zettel-stop-"));
-  const cli = serverBuildConfig(join(tempDir, "cli"));
-  const server = serverBuildConfig(join(tempDir, "server"));
+  // Neither bundle serves a page: no web build is needed to run this test.
+  const cli = serverBuildConfig(join(tempDir, "cli"), { web: "empty" });
+  const server = serverBuildConfig(join(tempDir, "server"), { web: "empty" });
   await Promise.all([build(cli), build({ ...server, build: { ...server.build, ssr: resolve(here, "testing/stoppable-server.ts") } })]);
   cliBundle = join(tempDir, "cli", BUNDLE_NAME);
   serverBundle = join(tempDir, "server", BUNDLE_NAME);

@@ -1,8 +1,8 @@
 <script lang="ts">
+  import type { DetailRow } from "../admin/admin-state";
   import CopyButton from "./CopyButton.svelte";
 
-  type Row = { label: string; value: string; note?: string; mono?: boolean; copy?: boolean };
-  let { rows }: { rows: Row[] } = $props();
+  let { rows }: { rows: DetailRow[] } = $props();
 </script>
 
 <dl class="divide-y border-y">

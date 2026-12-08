@@ -31,6 +31,8 @@
   let done = $state<ReadonlySet<StepId>>(new Set());
   let imported = $state<RestoreReport | null>(null);
   let codes = $state(0);
+  /** Why the page went back to the password step: shown there, since the step that failed is gone with the switch. */
+  let passwordNotice = $state<string | null>(null);
 
   const stepIndex = $derived(STEPS.findIndex((s) => s.id === step));
 
@@ -49,11 +51,20 @@
         phase = "stopped";
         return null;
       case "password-missing":
+        passwordNotice = problem.message;
+        if (info) info = { ...info, adminPasswordSet: false };
         step = "password";
-        return problem.message;
+        return null;
       default:
         return problem.message;
     }
+  }
+
+  /** The setup is over and its key worth nothing: it leaves the tab with it. */
+  function finished() {
+    session = null;
+    sessionStorage.removeItem(SESSION_STORE);
+    phase = "finished";
   }
 
   const complete = (id: StepId) => (done = new Set([...done, id]));
@@ -63,6 +74,7 @@
 
   function advance(from: StepId, updated?: SetupInfo) {
     if (updated) info = updated;
+    if (from === "password") passwordNotice = null;
     complete(from);
     next();
   }
@@ -116,7 +128,7 @@
         {#key step}
           <div class="animate-route">
             {#if step === "password"}
-              <PasswordStep {api} {info} {fail} onDone={(updated) => advance("password", updated)} />
+              <PasswordStep {api} {info} {fail} notice={passwordNotice} onDone={(updated) => advance("password", updated)} />
             {:else if step === "server"}
               <ServerStep {api} {info} {fail} onBack={back} onDone={(updated) => advance("server", updated)} />
             {:else if step === "import"}
@@ -130,7 +142,7 @@
             {:else if step === "pair"}
               <PairStep {api} onIssued={() => (codes += 1)} onBack={back} onNext={() => advance("pair")} />
             {:else}
-              <FinishStep {api} {info} {imported} {codes} {fail} onBack={back} onFinished={() => (phase = "finished")} />
+              <FinishStep {api} {info} {imported} {codes} {fail} onBack={back} onFinished={finished} />
             {/if}
           </div>
         {/key}

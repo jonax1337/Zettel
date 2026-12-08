@@ -18,8 +18,10 @@
     onDone: (info: SetupInfo) => void;
     /** Turns a failed call into the message for this step, or null where the page changed instead. */
     fail: (e: unknown) => string | null;
+    /** Why the page came back here: a later step found that there is no password yet. */
+    notice?: string | null;
   };
-  let { api, info, onDone, fail }: Props = $props();
+  let { api, info, onDone, fail, notice = null }: Props = $props();
 
   let password = $state("");
   let repeat = $state("");
@@ -57,6 +59,7 @@
     description="Damit meldest du dich später im Browser unter /admin an: Geräte verwalten, Backups ziehen, den Server einstellen. Ohne dieses Passwort geht in der Einrichtung nichts weiter."
   >
     <div class="space-y-4">
+      {#if notice}<Notice tone="warning">{notice}</Notice>{/if}
       {#if info.adminPasswordSet}
         <Notice>Das Passwort ist schon festgelegt. Gib hier ein neues ein, um es zu ersetzen, oder gehe einfach weiter.</Notice>
       {/if}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeProblems, hasProblems, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
+import { changeProblems, hasProblems, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
 
 const LONG = "x".repeat(MIN_PASSWORD_LENGTH);
 
@@ -13,6 +13,19 @@ describe("passwordProblems", () => {
     expect(passwordProblems("", "")).toMatchObject({ repeat: "Wiederhole das Passwort." });
     expect(passwordProblems(LONG, "")).toEqual({ repeat: "Wiederhole das Passwort." });
   });
+});
+
+describe("password length as the server counts it", () => {
+  it("counts a code point once, not its two UTF-16 units", () => expect(passwordProblems("😀".repeat(MIN_PASSWORD_LENGTH), "😀".repeat(MIN_PASSWORD_LENGTH))).toEqual({}));
+  it("counts the composed form of a letter typed in two parts as one", () => {
+    const decomposed = "e\u0301".repeat(MIN_PASSWORD_LENGTH - 1);
+    expect(passwordProblems(decomposed, decomposed).password).toBe("Das Passwort hat 11 Zeichen, mindestens 12 sind nötig.");
+  });
+  it("allows the maximum and refuses one more", () => {
+    expect(passwordProblems("x".repeat(MAX_PASSWORD_LENGTH), "x".repeat(MAX_PASSWORD_LENGTH))).toEqual({});
+    expect(passwordProblems("x".repeat(MAX_PASSWORD_LENGTH + 1), "x".repeat(MAX_PASSWORD_LENGTH + 1)).password).toMatch(/höchstens 256/);
+  });
+  it("refuses a lone surrogate", () => expect(passwordProblems("x".repeat(12) + "\ud800", "x").password).toMatch(/ungültige Zeichen/));
 });
 
 describe("changeProblems", () => {
