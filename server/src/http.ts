@@ -62,8 +62,6 @@ export type ApiContext = {
   changes: ChangeFeed;
   /** How long a poll for changes waits when nothing changed. */
   changeHoldMs: number;
-  /** Asks the process to end like SIGTERM does (the admin API's `POST /api/stop`). */
-  stop: () => void;
 };
 
 /**
@@ -127,7 +125,7 @@ export const REQUEST_TIMEOUT_MS = 300_000;
 const BACKUP_UPLOAD = /^\/api\/setup\/backup$/;
 
 /** Ends the setup, once; `reason` goes into the log. */
-export function finishSetup(ctx: ApiContext, reason: string): void {
+function finishSetup(ctx: ApiContext, reason: string): void {
   if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
 }
 
@@ -143,11 +141,11 @@ export function finishSetupOrLog(ctx: Pick<ApiContext, "setup" | "log">, reason:
   }
 }
 
-/** What the admin API and the setup page show of the setup: see `describeSetup`. */
-export const describedSetup = (ctx: ApiContext) => describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing);
+/** What the setup page shows of the setup: see `describeSetup`. */
+const describedSetup = (ctx: ApiContext) => describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing);
 
 /** Applies the name and address a PUT asks for. */
-export function changeSetup(ctx: ApiContext, body: Record<string, unknown>): void {
+function changeSetup(ctx: ApiContext, body: Record<string, unknown>): void {
   ctx.setup.update(parseSetupChange(body));
   ctx.log("Name oder Adresse des Servers geändert.");
 }
@@ -223,10 +221,6 @@ async function pair({ req, ctx }: Call): Promise<Reply> {
   ctx.log(`Gerät gekoppelt: ${device.name} (${device.role}, ${device.id})`);
   if (role === "desktop") finishSetupOrLog(ctx, "die erste Desktop-App ist gekoppelt");
   return { status: 201, body: { token, deviceId: device.id, role } };
-}
-
-async function newCode({ req, ctx }: Call): Promise<Reply> {
-  return { status: 201, body: issueCode(ctx, requireRole((await readJson(req)).role)) };
 }
 
 /** A desktop app that is paired ends the setup, also where writing that down failed: the file is not the truth then. */
@@ -370,18 +364,6 @@ const ROUTES: Route[] = [
           },
   },
   { method: "POST", path: /^\/api\/v1\/pair$/, access: "public", handle: pair },
-  { method: "GET", path: /^\/api\/v1\/devices$/, access: DESKTOP, handle: ({ ctx }) => ({ status: 200, body: { devices: ctx.devices.list() } }) },
-  {
-    method: "POST",
-    path: /^\/api\/v1\/devices\/([\w-]+)\/(lock|unlock)$/,
-    access: DESKTOP,
-    handle: ({ ctx, device, params: [id, action] }) =>
-      // Locked out of its own settings, a desktop app could not undo it; the admin page still can.
-      device!.id === id && action === "lock"
-        ? error(409, "OWN_DEVICE", "Das eigene Gerät lässt sich nicht sperren.")
-        : setDeviceLocked(ctx, id, action === "lock"),
-  },
-  { method: "POST", path: /^\/api\/v1\/pairing-codes$/, access: DESKTOP, handle: newCode },
   {
     method: "POST",
     path: /^\/api\/core\/calls$/,

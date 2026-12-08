@@ -7,7 +7,7 @@ import type { HostLauncher } from "./zettel-host";
 /** The automatic backup is looked at once an hour; the settings decide how often it is made. */
 const AUTO_BACKUP_CHECK_MS = 3_600_000;
 
-/** Runs the server until SIGINT, SIGTERM or the admin API's stop ends the process (exit code 0). */
+/** Runs the server until SIGINT or SIGTERM ends the process (exit code 0). */
 export async function serve(args: ServeArgs, zettelHost: HostLauncher): Promise<void> {
   stdoutLog(`Zettel Server ${version}`);
   const server = await startServer({
@@ -36,5 +36,4 @@ export async function serve(args: ServeArgs, zettelHost: HostLauncher): Promise<
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  void server.stopRequested.then(stop);
 }

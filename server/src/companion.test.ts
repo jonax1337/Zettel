@@ -111,7 +111,6 @@ describe("companion mode", () => {
     await client.pairDevice("desktop");
 
     expect(existsSync(join(dataDir, "state", "setup.json"))).toBe(false);
-    expect((await client.admin("GET", "/api/setup")).body).toMatchObject({ state: "done" });
   });
 
   it("writes no setup.json when the desktop app's database is missing and the start fails", async () => {
