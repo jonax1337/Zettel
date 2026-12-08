@@ -1,7 +1,0 @@
-{
-  "bundle": {
-    "resources": {
-      "../server/release/installer": "server"
-    }
-  }
-}

@@ -172,7 +172,7 @@ describe("infoFromWatch", () => {
     expect(infoFromWatch({ state: "connected", info: INFO })).toEqual({ info: INFO, error: null });
   });
 
-  it.each(["locked", "unreachable", "unpaired", "refused"] as const)("shows no server and the reason while the link is %s, so the device lists stay unloaded", (state) => {
+  it.each(["locked", "unreachable", "unpaired", "refused"] as const)("shows no server and the reason while the link is %s, so no server info is shown", (state) => {
     expect(infoFromWatch({ state, message: "Grund" })).toEqual({ info: null, error: "Grund" });
   });
 

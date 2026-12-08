@@ -17,14 +17,3 @@ export type ServerInfo = {
 export type ConnectionState =
   | { state: "connected"; info: ServerInfo }
   | { state: "unreachable" | "locked" | "unpaired" | "refused"; message: string };
-
-/** A device of the server's list. */
-export type ServerDevice = {
-  id: string;
-  name: string;
-  role: "desktop" | "phone";
-  platform: string;
-  created: string;
-  lastSeen: string | null;
-  locked: boolean;
-};

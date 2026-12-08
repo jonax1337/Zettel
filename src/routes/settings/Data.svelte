@@ -27,8 +27,8 @@
       <p class="text-[13px] text-muted-foreground">
         Automatische Backups macht der Server nach seinem eigenen Zeitplan in seinem Backup-Ordner
         (<code>documents/Backups/</code> in seinem Datenverzeichnis). Ein Backup von Hand, die Liste und die
-        Wiederherstellung laufen auf dem Server: <code>zettel-server backup</code>, <code>zettel-server backups</code>
-        und <code>zettel-server restore</code>.
+        Wiederherstellung laufen auf dem Server: in dessen Verwaltung im Browser unter Backups oder auf der Kommandozeile mit
+        <code>zettel-server backup</code>, <code>zettel-server backups</code> und <code>zettel-server restore</code>.
       </p>
     </FormSection>
   {:else}
