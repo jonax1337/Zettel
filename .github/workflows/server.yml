@@ -17,6 +17,7 @@ on:
       - 'tools/download-validator.sh'
       - 'tools/build-jre.sh'
       - 'tools/licenses/**'
+      # The server's web interface is built from the desktop's UI kit, theme and fonts.
       - 'src/lib/ui/**'
       - 'src/lib/brand-icons/**'
       - 'src/lib/theme.svelte.ts'
