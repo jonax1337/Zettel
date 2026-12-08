@@ -50,6 +50,7 @@
   import SettingsAppearance from "./routes/settings/Appearance.svelte";
   import SettingsData from "./routes/settings/Data.svelte";
   import SettingsServer from "./routes/settings/Server.svelte";
+  import SettingsServerSetup from "./routes/settings/ServerSetup.svelte";
   import SettingsUpdates from "./routes/settings/Updates.svelte";
   import SettingsAdvanced from "./routes/settings/Advanced.svelte";
   import Export from "./routes/Export.svelte";
@@ -150,6 +151,7 @@
     "/settings/appearance": SettingsAppearance,
     "/settings/data": SettingsData,
     "/settings/server": SettingsServer,
+    "/settings/server/setup": SettingsServerSetup,
     "/settings/updates": SettingsUpdates,
     "/settings/advanced": SettingsAdvanced,
     "/export": Export,
