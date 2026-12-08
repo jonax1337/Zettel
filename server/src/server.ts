@@ -304,7 +304,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // Checked before anything is created: in companion mode the folders would land in the app's documents.
   const overlap = layoutProblem({ ...dataDirAt(options.dataDir), ...desktop });
   if (overlap) throw new Error(overlap);
-  const dir = prepareDataDir(options.dataDir, desktop);
+  const dir = prepareDataDir(options.dataDir, desktop, log);
   const publicUrl = checkedPublicUrl(options);
   const devicesFile = join(dir.state, "devices.json");
   // The start that creates the database sets the server up (plan 6.1); a folder the user made empty counts.

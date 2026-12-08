@@ -58,11 +58,11 @@ const STEP_FAILURES: [(u32, &str); 8] = [
     (24, "Die Aufgabe ließ sich nicht starten."),
     (
         25,
-        "Am Ort der Zettel-Aufgabe liegt eine Aufgabe, die nicht den Server dieser Zettel-Installation startet. Zettel hat nichts geändert.",
+        "Am Ort der Zettel-Aufgabe liegt eine Aufgabe, die nicht den Server dieser Zettel-Installation startet. Zettel hat an Aufgabe und Firewall-Regel nichts geändert.",
     ),
     (
         26,
-        "Unter dem Namen der Zettel-Regel liegt in der Windows-Firewall eine Regel für ein anderes Programm. Zettel hat nichts geändert.",
+        "Unter dem Namen der Zettel-Regel liegt in der Windows-Firewall eine Regel für ein anderes Programm. Zettel hat an Aufgabe und Firewall-Regel nichts geändert.",
     ),
     (
         30,

@@ -75,6 +75,7 @@ pub enum FolderProblem {
     NotEmpty,
     TooLong,
     OtherDrive,
+    Linked,
 }
 
 impl FolderProblem {
@@ -91,7 +92,8 @@ impl FolderProblem {
             Self::Synchronized => "Dieser Ordner liegt in einem synchronisierten Ordner (OneDrive, Dropbox und ähnliche). Die Datenbank des Servers ist ständig geöffnet, die Synchronisierung kann sie beschädigen.",
             Self::NotAFolder => "An diesem Ort liegt eine Datei, kein Ordner.",
             Self::NotCreatable => "Dieser Ordner lässt sich nicht anlegen: Ein übergeordneter Ordner fehlt oder ist eine Datei.",
-            Self::OtherDrive => "Dieser Ordner liegt über ein Laufwerk, das auf einen anderen Ort zeigt (subst oder eine Verknüpfung auf eine andere Platte). Bitte wähle den Ordner über den Laufwerksbuchstaben der Platte, auf der er liegt.",
+            Self::OtherDrive => "Dieser Ordner liegt über ein Laufwerk, das auf einen anderen Ort zeigt (subst). Bitte wähle den Ordner über den Laufwerksbuchstaben der Platte, auf der er liegt.",
+            Self::Linked => "Der Pfad enthält eine Verknüpfung (Junction oder symbolischer Link). Der Server legt seine Daten nicht über eine Verknüpfung ab: Zugriffsrechte und Prüfungen träfen sonst einen anderen Ordner als den, den die Aufgabe startet. Bitte wähle den Ordner über seinen echten Pfad.",
             Self::TooLong => "Der Pfad ist länger als 200 Zeichen. Der Server legt darunter weitere Ordner und Dateien an, und Windows kommt in vielen Programmen nicht über 260 Zeichen im ganzen Pfad hinaus. Bitte wähle einen kürzeren Pfad.",
             Self::NotEmpty => "Der Ordner ist nicht leer und enthält keine Daten eines Zettel-Servers. Bitte wähle einen leeren oder einen neuen Ordner.",
         }
@@ -117,14 +119,18 @@ impl CheckedFolder {
 }
 
 /// Checks `text` as the data folder of the server. `drive_of` names the kind of drive a resolved
-/// path lies on. Links (junctions, symbolic links) are followed before the place is judged, so a
-/// folder cannot reach into OneDrive or a share through one.
+/// path lies on. A link (junction, symbolic link) in the path or in the folder itself is refused, so
+/// the folder the checks judge, the one that gets its rights and the one the task starts are the same.
+/// What stays resolved is a `subst` drive.
 pub fn check_folder(
     text: &str,
     surroundings: &Surroundings,
     drive_of: &dyn Fn(&Path) -> DriveKind,
 ) -> Result<CheckedFolder, FolderProblem> {
     let path = plain_path(text.trim())?;
+    if has_link(&path) {
+        return Err(FolderProblem::Linked);
+    }
     let resolved = resolve(&path)?;
     if reaches_beyond(&resolved) {
         return Err(FolderProblem::NotOnLocalDisk);
@@ -152,6 +158,29 @@ pub fn check_folder(
     }
     let state = state_of(&resolved)?;
     Ok(CheckedFolder { path, state })
+}
+
+/// Whether `metadata` (read without following) is that of a link: a symbolic link, or on Windows any
+/// reparse point (a junction is one).
+pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+/// Whether the folder or anything between it and the root of its drive is a link. What does not exist
+/// yet is none; the root of the drive is not looked at (a volume may be mounted there).
+fn has_link(path: &Path) -> bool {
+    path.ancestors()
+        .filter(|ancestor| ancestor.parent().is_some())
+        .any(|ancestor| fs::symlink_metadata(ancestor).is_ok_and(|metadata| is_link(&metadata)))
 }
 
 /// The drive of a path as text, without the case: `c:` for `C:\x`; none for a path without one.
@@ -305,17 +334,32 @@ fn state_of(resolved: &Path) -> Result<FolderState, FolderProblem> {
     if entries.next().is_none() {
         return Ok(FolderState::Empty);
     }
-    let has_marker = SERVER_MARKERS.iter().any(|marker| {
-        marker
-            .iter()
-            .fold(resolved.to_owned(), |path, part| path.join(part))
-            .is_file()
-    });
+    let has_marker = SERVER_MARKERS
+        .iter()
+        .any(|marker| is_plain_file(resolved, marker));
     if has_marker {
         Ok(FolderState::ExistingServerData)
     } else {
         Err(FolderProblem::NotEmpty)
     }
+}
+
+/// Whether `root`/`parts` is a file whose folders are folders and itself a file, judged without following
+/// a link (`symlink_metadata` reports a link as neither): a link `state` that leads to the folder of a
+/// server does not make this the folder of one.
+fn is_plain_file(root: &Path, parts: &[&str]) -> bool {
+    let mut path = root.to_owned();
+    for (index, part) in parts.iter().enumerate() {
+        path.push(part);
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            return false;
+        };
+        let is_last = index + 1 == parts.len();
+        if (is_last && !metadata.is_file()) || (!is_last && !metadata.is_dir()) {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -743,23 +787,62 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_link_into_a_synchronized_or_app_folder_does_not_hide_it() {
-        let dir = TempDir::new("folder-link");
-        let app = dir.path().join("app");
-        fs::create_dir(&app).unwrap();
-        let link = dir.path().join("harmless");
-        std::os::unix::fs::symlink(&app, &link).unwrap();
-        let around = Surroundings {
-            app_folders: vec![app],
-            synced_roots: vec![],
-        };
+    /// A link to a folder, made the way the system allows without a privilege: a junction on Windows,
+    /// a symbolic link elsewhere.
+    fn link(link: &Path, target: &Path) {
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
 
+    #[test]
+    fn a_link_in_the_path_or_as_the_folder_is_refused_whatever_it_leads_to() {
+        let dir = TempDir::new("folder-link");
+        let target = dir.path().join("target");
+        fs::create_dir(&target).unwrap();
+        let harmless = dir.path().join("harmless");
+        link(&harmless, &target);
+
+        for path in [
+            harmless.clone(),
+            harmless.join("Server"),
+            harmless.join("a").join("b"),
+        ] {
+            assert_eq!(check(&path), Err(FolderProblem::Linked), "{path:?}");
+        }
         assert_eq!(
-            check_folder(&link.join("x").to_string_lossy(), &around, &fixed),
-            Err(FolderProblem::InsideAppFolder)
+            check(&target.join("Server")).map(|folder| folder.state()),
+            Ok(FolderState::New),
+            "control: the same folder by its real path is fine"
         );
+    }
+
+    #[test]
+    fn a_state_folder_that_is_a_link_to_the_folder_of_a_server_does_not_make_a_server_folder() {
+        let dir = TempDir::new("folder-link-state");
+        let real = dir.path().join("real");
+        fs::create_dir_all(real.join("state")).unwrap();
+        fs::write(real.join("state").join("setup.json"), b"{}").unwrap();
+        let foreign = dir.path().join("foreign");
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("zettel.db"), b"x").unwrap();
+        link(&foreign.join("state"), &real.join("state"));
+        assert_eq!(
+            check(&real).unwrap().state(),
+            FolderState::ExistingServerData,
+            "control: the folder with its own state folder is one"
+        );
+
+        assert_eq!(check(&foreign), Err(FolderProblem::NotEmpty));
     }
 
     #[cfg(windows)]

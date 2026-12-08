@@ -6,7 +6,9 @@ name: Windows setup
 # of the installer's layout (a program without a console window, the installer's sidecar, validator and JRE
 # beside it) through the smoke test; the hooks of src-tauri/installer-hooks.nsh, compiled and run by NSIS, over a
 # server that is set up and running (the update stops it, replaces it and starts the task again) and for the
-# uninstaller. ci.yml runs only under Linux and server.yml does not see src-tauri/src, so nothing else runs these
+# uninstaller. The data folder is made below the root of C:, where a new folder inherits "Modify" for the
+# authenticated users, and must come out closed to everyone but the user, the system and the administrators.
+# ci.yml runs only under Linux and server.yml does not see src-tauri/src, so nothing else runs these
 # steps. Not covered: the real installer (build.yml builds it for tags), the UAC prompt (the runner is elevated and
 # never asks), the task for a user whose prompt another administrator confirms, a reboot, a phone in the WLAN.
 on:
@@ -223,15 +225,75 @@ jobs:
           $port = $listener.LocalEndpoint.Port
           $listener.Stop()
           "SETUP_PORT=$port" >> $env:GITHUB_ENV
-          "SETUP_DATA=$env:LOCALAPPDATA\Zettel Server CI" >> $env:GITHUB_ENV
+          "SETUP_DATA=C:\Zettel Server CI" >> $env:GITHUB_ENV
+          "SETUP_CONTROL=C:\Zettel Control CI" >> $env:GITHUB_ENV
           # Where the installer's hooks look for server-setup.json: the real app data folder of the runner's user.
           "SETUP_APP_DATA=$env:APPDATA\digital.laux.zettel" >> $env:GITHUB_ENV
+          # The control for the check of the data folder: a folder made the plain way below the root of C:.
+          New-Item -ItemType Directory -Path 'C:\Zettel Control CI' | Out-Null
+          icacls C:\
+          icacls 'C:\Zettel Control CI'
           Write-Host "port $port, runner elevated: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
 
       # The tests of the module itself (adapters, folders, scripts, state) and the parse of every script by PowerShell.
       - name: Unit tests
         working-directory: src-tauri
         run: cargo test --lib --locked server_setup
+
+      # What this elevated runner can and cannot prove. It can: the rights that come out (protected, exactly the
+      # three, nothing inherited from C:\, where the authenticated users get "Modify"), the owner checks (it holds
+      # the privilege to give a file to another account), and a junction in a folder that inherits that grant. It
+      # cannot: a user who owns a folder but may not change its rights (the runner is an administrator and may
+      # change anything), the prompt, and a PC with a second account. The refusal for rights the user may not
+      # change is covered by a unit test that takes the right away from the owner (Unit tests above).
+      #
+      # The server closes the data directory of an older setup, which took its rights from the folder above, when
+      # it starts: those five of its tests run here, on Windows, where the folder rights exist (the closing, the
+      # one that is closed already, a data directory that is a link, the silence when it closes as it should, the
+      # warning about files of another owner). The others count the entries icacls lists or need an owner who may
+      # not change the rights, which differ on an elevated runner (a folder made there gets entries of the token's
+      # default rights, and the administrator may change anything), so they run on a developer's PC only. 5 passed:
+      # a filter that matches fewer tests, or none, also exits 0.
+      - name: The server closes an old data directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run server/src/data-dir.test.ts -t "an existing data directory|closed already" 2>&1 | tee "$RUNNER_TEMP/data-dir.log"
+          # The colors of the report are in the log: strip them before the count is read.
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/data-dir.log" | grep -Eq 'Tests +5 passed'
+
+      # A junction (or symbolic link) inside a data folder refuses the folder, and nothing is changed: the rights
+      # of what it leads to stay as they were. The folders are made below C:\ and take the grant of the
+      # authenticated users in, so a change that followed the junction would show. 1 passed: a filter that matches
+      # no test also exits 0.
+      - name: A junction in an open folder is refused
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --lib --locked -- --ignored below_the_drive_root --nocapture 2>&1 | tee "$RUNNER_TEMP/junction.log"
+          grep -q 'test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/junction.log"
+
+      # The default place of the server data (%LOCALAPPDATA%\Zettel Server) is accepted: the folders above it are the
+      # user's own, as Windows sets them up. 1 passed: a filter that matches no test also exits 0.
+      - name: The default data folder passes the check of its parents
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --lib --locked -- --ignored default_place_of_the_server_data --nocapture 2>&1 | tee "$RUNNER_TEMP/parents.log"
+          grep -q 'test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/parents.log"
+
+      # The owner check of the files the app reads from the data folder (admin.json, cert.pem): a file given to
+      # another account is refused, and so is a data folder with such a file in it. Giving a file to somebody else
+      # needs the privilege to restore, which this elevated runner has and a developer's shell has not.
+      - name: Files of another owner are refused
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --lib --locked -- --ignored of_another_owner --nocapture 2>&1 | tee "$RUNNER_TEMP/owner.log"
+          grep -q 'test result: ok. 4 passed; 0 failed' "$RUNNER_TEMP/owner.log"
 
       # What the app must never touch: a task of the old name in its own folder, one in another folder and one
       # at the root, a rule of the old name, a rule that has the new name's prefix. They stay through the
@@ -426,6 +488,51 @@ jobs:
           Write-Host "GET /api/v1/meta: $($answer.StatusCode) $($answer.Content)"
           if ($answer.StatusCode -ne 200) { throw "status $($answer.StatusCode)" }
           Get-CimInstance Win32_Process -Filter "Name='zettel-server.exe' OR Name='zettel-host.exe'" | Select-Object Name, ProcessId, SessionId | Format-Table
+
+      # The data folder was made below the root of C:, which gives every authenticated user "Modify" on what it
+      # inherits. After the install it has rights of its own (protected, nothing from C:) for the user, the system
+      # and the administrators, and nothing in it has an entry for anyone else (the server narrows state/,
+      # documents/ and cache/ further, to the user and SYSTEM, only where it makes them itself: the data folder
+      # is made by the app first, with the three, and the server leaves it as it is). The control is a folder made the plain way next to it: it must
+      # fail the same tests, or they could not fail at all. Compared by SID, not by name.
+      - name: The data folder is closed to everyone else
+        shell: pwsh
+        run: |
+          $failures = @()
+          function Check([bool]$ok, [string]$what) { if ($ok) { Write-Host "ok: $what" } else { Write-Host "::error::FAILED: $what"; $script:failures += $what } }
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $allowed = @($me, 'S-1-5-18', 'S-1-5-32-544') | Sort-Object
+          function Sids($acl) { @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) }
+          function SameAs($a, $b) { ($a -join ',') -eq ($b -join ',') }
+          # Whether a file or folder has an entry for anyone but those three.
+          function HasOthers([string]$path) { (Sids (Get-Acl -LiteralPath $path) | Where-Object { $allowed -notcontains $_ }).Count -gt 0 }
+          # The folder itself: protected, only the three, nothing inherited.
+          function ClosedFolder([string]$path) {
+            $acl = Get-Acl -LiteralPath $path
+            $acl.AreAccessRulesProtected -and (SameAs (Sids $acl) $allowed) -and -not ($acl.Access | Where-Object { $_.IsInherited })
+          }
+          Write-Host '--- control, a folder made the plain way:'
+          icacls $env:SETUP_CONTROL
+          Check (-not (ClosedFolder $env:SETUP_CONTROL)) 'control: a plain folder below C:\ is not closed (the test can fail)'
+          $control = Get-Acl -LiteralPath $env:SETUP_CONTROL
+          Check (-not $control.AreAccessRulesProtected) 'control: it inherits from C:\'
+          Check (HasOthers $env:SETUP_CONTROL) 'control: it has a principal that is not the user, the system or the administrators'
+          Set-Content -LiteralPath (Join-Path $env:SETUP_CONTROL 'child.txt') -Value 'x'
+          Check (HasOthers (Join-Path $env:SETUP_CONTROL 'child.txt')) 'control: a file made in it has one too (the check of the files can fail)'
+          Write-Host '--- data folder:'
+          icacls $env:SETUP_DATA
+          Check (ClosedFolder $env:SETUP_DATA) 'data folder is protected, has exactly the user, SYSTEM and Administrators, and nothing inherited'
+          $owner = (Get-Acl -LiteralPath $env:SETUP_DATA).GetOwner([Security.Principal.SecurityIdentifier]).Value
+          Check ($allowed -contains $owner) "data folder is owned by one of them ($owner)"
+          $below = @(Get-ChildItem -LiteralPath $env:SETUP_DATA -Recurse -Force)
+          Check ($below.Count -gt 0) "the server made files in it ($($below.Count))"
+          foreach ($name in 'state\admin.json', 'state\tls\cert.pem') {
+            Check (Test-Path -LiteralPath (Join-Path $env:SETUP_DATA $name)) "$name exists"
+          }
+          $wrong = @($below | Where-Object { HasOthers $_.FullName })
+          $wrong | ForEach-Object { Write-Host "wrong: $($_.FullName)"; icacls $_.FullName }
+          Check ($wrong.Count -eq 0) 'nothing the server made has an entry for anyone else (the server narrows its own subfolders to the user and SYSTEM)'
+          if ($failures) { throw "$($failures.Count) check(s) failed" }
 
       # The task has no console and the program has no console window: what the server says is in its log file, as
       # UTF-8 with the time on each line. And the server hands the folder of the app to zettel-host (--resources).
@@ -776,3 +883,4 @@ jobs:
           }
           Get-NetFirewallRule -Name "ZettelServer-$me", 'ZettelServer', 'ZettelServer-Decoy' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           Get-Process -Name 'zettel-server', 'zettel-host' -ErrorAction SilentlyContinue | Stop-Process -Force
+          Remove-Item -LiteralPath 'C:\Zettel Server CI', 'C:\Zettel Control CI' -Recurse -Force -ErrorAction SilentlyContinue

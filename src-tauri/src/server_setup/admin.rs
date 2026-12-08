@@ -16,6 +16,7 @@ use zettel_client::pairing::server_address;
 use zettel_client::tls::fingerprint;
 
 use super::admin_client::{LocalServer, LOOPBACK, QUICK, RESTORE};
+use super::platform;
 use super::supported;
 use crate::core_server::{check_pinned, pair_local_app, CoreServer, LocalPairing, PairingChanges};
 use crate::local_reads::allow_restore;
@@ -194,7 +195,13 @@ pub(super) async fn self_pairing_link(local: &LocalServer) -> Result<String, Str
 }
 
 fn certificate_fingerprint(path: &Path) -> Result<String, String> {
-    let pem = std::fs::read(path).map_err(|_| NO_CERTIFICATE.to_owned())?;
+    let pem = platform::read_trusted(path).map_err(|e| {
+        if platform::is_untrusted(&e) {
+            e.to_string()
+        } else {
+            NO_CERTIFICATE.to_owned()
+        }
+    })?;
     let certificate = CertificateDer::from_pem_slice(&pem)
         .map_err(|_| format!("{} enthält kein Zertifikat.", path.display()))?;
     Ok(fingerprint(certificate.as_ref()))
@@ -226,7 +233,6 @@ mod tests {
 
     use super::super::setup_file::{self, SetupFile};
     use super::*;
-    use crate::testutil::TempDir;
 
     const FINGERPRINT: &str = "7a1dd22a9f30aa76f90dd046d0f08a9c82aae1f5159964980c413643adcaa82e";
 
@@ -236,7 +242,7 @@ mod tests {
 
     #[test]
     fn a_missing_certificate_is_found_before_a_code_is_issued() {
-        let app_data = TempDir::new("admin-order");
+        let app_data = platform::closed_temp_dir("admin-order");
         setup_file::write(
             app_data.path(),
             &SetupFile::new("data".to_owned(), 8420, "Zettel Server"),
@@ -262,7 +268,7 @@ mod tests {
     #[test]
     fn a_certificate_file_that_is_not_the_servers_is_found_before_a_code_is_issued() {
         let (device_port, _) = crate::core_server::tests::silent_tls_server();
-        let app_data = TempDir::new("admin-foreign-cert");
+        let app_data = platform::closed_temp_dir("admin-foreign-cert");
         setup_file::write(
             app_data.path(),
             &SetupFile::new("data".to_owned(), device_port, "Zettel Server"),
@@ -308,7 +314,7 @@ mod tests {
     #[test]
     fn the_fingerprint_is_the_one_of_the_certificate_in_the_pem_file() {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-        let folder = TempDir::new("admin-cert");
+        let folder = platform::closed_temp_dir("admin-cert");
         let path = folder.path().join("cert.pem");
         std::fs::write(&path, certified.cert.pem()).unwrap();
 
@@ -319,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_missing_or_foreign_certificate_file_is_reported() {
-        let folder = TempDir::new("admin-no-cert");
+        let folder = platform::closed_temp_dir("admin-no-cert");
         let text = folder.path().join("cert.pem");
         std::fs::write(&text, "not a certificate").unwrap();
 
@@ -332,6 +338,26 @@ mod tests {
         assert!(certificate_fingerprint(&text)
             .unwrap_err()
             .ends_with("enthält kein Zertifikat."));
+    }
+
+    /// An elevated process can give a file to another owner: run by windows-setup.yml.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "gives a file to another owner, which needs an elevated process; run by windows-setup.yml"]
+    fn a_certificate_file_of_another_owner_is_refused() {
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let folder = platform::closed_temp_dir("admin-cert-owner");
+        let path = folder.path().join("cert.pem");
+        std::fs::write(&path, certified.cert.pem()).unwrap();
+        assert!(
+            certificate_fingerprint(&path).is_ok(),
+            "control: the file is the user's"
+        );
+
+        platform::set_owner(&path, "S-1-1-0").unwrap();
+        let error = certificate_fingerprint(&path).unwrap_err();
+
+        assert!(error.contains("gehört einem anderen Benutzer"), "{error}");
     }
 
     #[test]

@@ -4,7 +4,6 @@
 //! `admin.rs`, which add it. The listener is plain HTTP on loopback, so this client speaks to
 //! `127.0.0.1` and to nothing else.
 
-use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,6 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
 
+use super::platform;
 use super::setup_file::{self, SetupFile};
 use crate::core_server::{body, client_builder, error_detail, server_message, Wording};
 
@@ -116,11 +116,13 @@ struct AdminAccess {
 }
 
 fn read_access(path: &Path) -> Result<AdminAccess, String> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
+    let bytes = match platform::read_trusted(path) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => return Err(NOT_RUNNING.to_owned()),
+        Err(e) if platform::is_untrusted(&e) => return Err(e.to_string()),
         Err(e) => return Err(format!("{} ist nicht lesbar: {e}", path.display())),
     };
+    let text = String::from_utf8(bytes).map_err(|_| BROKEN_ACCESS.to_owned())?;
     // The parser's own message may quote the content, and the content is the key.
     let access: AdminAccess = serde_json::from_str(&text).map_err(|_| BROKEN_ACCESS.to_owned())?;
     if access.port == 0 || access.key.is_empty() {
@@ -244,6 +246,7 @@ fn refusal(status: StatusCode, body: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -251,7 +254,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testutil::TempDir;
 
     fn setup_in(app_data: &Path, data_dir: &str, port: u16) {
         setup_file::write(
@@ -350,7 +352,7 @@ mod tests {
 
     #[test]
     fn no_setup_file_means_no_server_was_set_up() {
-        let app_data = TempDir::new("admin-none");
+        let app_data = platform::closed_temp_dir("admin-none");
 
         let error = LocalServer::locate(app_data.path()).err();
 
@@ -359,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_relative_data_folder_counts_from_the_setup_file() {
-        let app_data = TempDir::new("admin-relative");
+        let app_data = platform::closed_temp_dir("admin-relative");
         setup_in(app_data.path(), "server-data", 8420);
 
         let local = LocalServer::locate(app_data.path()).unwrap();
@@ -378,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_missing_admin_file_says_the_server_does_not_run() {
-        let app_data = TempDir::new("admin-missing");
+        let app_data = platform::closed_temp_dir("admin-missing");
         setup_in(app_data.path(), "data", 8420);
 
         let error = LocalServer::locate(app_data.path()).unwrap().admin().err();
@@ -388,7 +390,7 @@ mod tests {
 
     #[test]
     fn a_broken_admin_file_is_reported_without_quoting_it() {
-        let app_data = TempDir::new("admin-broken");
+        let app_data = platform::closed_temp_dir("admin-broken");
         setup_in(app_data.path(), "data", 8420);
         let local = LocalServer::locate(app_data.path()).unwrap();
         for text in [
@@ -408,9 +410,31 @@ mod tests {
         }
     }
 
+    /// An elevated process can give a file to another owner: run by windows-setup.yml.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "gives a file to another owner, which needs an elevated process; run by windows-setup.yml"]
+    fn an_admin_file_of_another_owner_is_refused_and_does_not_leak_its_key() {
+        let app_data = platform::closed_temp_dir("admin-foreign-owner");
+        setup_in(app_data.path(), "data", 8420);
+        let data = app_data.path().join("data");
+        write_admin_json(
+            &data,
+            &json!({ "port": 8421, "key": "the-secret-key" }).to_string(),
+        );
+        let local = LocalServer::locate(app_data.path()).unwrap();
+        assert!(local.admin().is_ok(), "control: the file is the user's");
+
+        platform::set_owner(&data.join(STATE_DIR).join(ADMIN_FILE), "S-1-1-0").unwrap();
+        let error = local.admin().err().unwrap();
+
+        assert!(error.contains("gehört einem anderen Benutzer"), "{error}");
+        assert!(!error.contains("the-secret-key"), "{error}");
+    }
+
     #[test]
     fn the_admin_file_gives_the_client_of_its_port_and_key() {
-        let app_data = TempDir::new("admin-file");
+        let app_data = platform::closed_temp_dir("admin-file");
         setup_in(app_data.path(), "data", 8420);
         let (port, received) = serve_once(json_reply("200 OK", "{}"));
         write_admin_json(

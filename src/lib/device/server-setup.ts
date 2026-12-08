@@ -31,7 +31,8 @@ export type FolderProblem =
   | "notCreatable"
   | "notEmpty"
   | "tooLong"
-  | "otherDrive";
+  | "otherDrive"
+  | "linked";
 
 /** The verdict on a data folder; a refusal carries the German text for the user. */
 export type FolderCheck =

@@ -2,12 +2,17 @@
 //! prompt of the User Account Control. On a system other than Windows every function answers
 //! [UNSUPPORTED].
 
+use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(any(windows, test))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 
 use super::adapters::RawAdapter;
 use super::folder::DriveKind;
+use super::script::Sid;
 
 pub const UNSUPPORTED: &str = "Auf diesem System richtet Zettel den Server noch nicht ein.";
 
@@ -52,6 +57,45 @@ impl Drop for InFlight {
     }
 }
 
+/// A file of the server that the app does not read, because another user owns it or may change it: it may
+/// not come from the server of this PC. Made by [read_trusted] (Windows only) and told apart by
+/// [is_untrusted].
+#[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Untrusted {
+    path: PathBuf,
+    /// What is wrong with it, as the end of a German sentence that starts with the file.
+    why: &'static str,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Untrusted {
+    pub fn new(path: &Path, why: &'static str) -> Self {
+        Self {
+            path: path.to_owned(),
+            why,
+        }
+    }
+}
+
+impl fmt::Display for Untrusted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Die Datei {} {}. Zettel liest sie nicht, weil sie dann nicht vom Server dieses PCs stammen muss. Bitte prüfe, wer Zugriff auf den Datenordner des Servers hat.",
+            self.path.display(),
+            self.why
+        )
+    }
+}
+
+impl std::error::Error for Untrusted {}
+
+/// Whether `error` is the refusal of [read_trusted] for a file that is not trusted.
+pub fn is_untrusted(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Untrusted>())
+}
+
 /// What the setup asks of the system. [Real] answers from Windows; the tests of the flow bring their
 /// own, so that they run on any system and decide what the system says.
 pub trait System: Send + Sync {
@@ -65,6 +109,15 @@ pub trait System: Send + Sync {
     fn sync_roots(&self) -> Result<Vec<PathBuf>, String>;
     /// Asks the running server to end and waits until it has.
     fn stop_server(&self, executable: &Path, setup_file: &Path) -> Result<(), String>;
+    /// Limits who may touch `folder` and everything in it to `user`, the system and the administrators
+    /// (see `platform::windows`); an error says, in German, why the user cannot have that folder.
+    fn restrict_folder(&self, folder: &Path, user: &Sid) -> Result<(), String>;
+    /// Makes a folder that does not exist yet, with those rights from the first moment (no time in which
+    /// it inherits what the folder above grants). A folder that is there already is refused.
+    fn create_protected_folder(&self, folder: &Path, user: &Sid) -> Result<(), String>;
+    /// Refuses a folder below one that other accounts may rename or delete: they could put another folder
+    /// in its place, and the server would start in it.
+    fn check_parents(&self, folder: &Path, user: &Sid) -> Result<(), String>;
 }
 
 pub struct Real;
@@ -93,12 +146,40 @@ impl System for Real {
     fn stop_server(&self, executable: &Path, setup_file: &Path) -> Result<(), String> {
         stop_server(executable, setup_file)
     }
+
+    fn create_protected_folder(&self, folder: &Path, user: &Sid) -> Result<(), String> {
+        create_protected_folder(folder, user)
+    }
+
+    fn restrict_folder(&self, folder: &Path, user: &Sid) -> Result<(), String> {
+        restrict_folder(folder, user)
+    }
+
+    fn check_parents(&self, folder: &Path, user: &Sid) -> Result<(), String> {
+        check_parents(folder, user)
+    }
 }
 
+#[cfg(windows)]
+mod acl;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+/// A fresh temp folder that only the user, the system and the administrators reach, like a data folder.
+/// A test that lets the app read files from one needs it: the temp folder of a PC may grant other accounts
+/// the right to write (a sandbox adds its own), and the app refuses files that others may change.
+#[cfg(test)]
+pub fn closed_temp_dir(label: &str) -> crate::testutil::TempDir {
+    let dir = crate::testutil::TempDir::new(label);
+    #[cfg(windows)]
+    {
+        let user = Sid::parse(&current_user_sid().unwrap()).unwrap();
+        restrict_folder(dir.path(), &user).unwrap();
+    }
+    dir
+}
 
 #[cfg(not(windows))]
 mod other;
@@ -113,6 +194,14 @@ pub struct Fake {
     pub sync_roots: Vec<PathBuf>,
     /// What reading the adapters answers instead of none, when set.
     pub adapters_error: Option<String>,
+    /// The folders that were restricted, in the order they were asked for.
+    pub restricted: Arc<Mutex<Vec<PathBuf>>>,
+    /// The folders that were made with those rights, in the order they were asked for.
+    pub created: Arc<Mutex<Vec<PathBuf>>>,
+    /// What restricting a folder answers instead of success, when set.
+    pub restrict_error: Option<String>,
+    /// What checking the folders above a data folder answers instead of success, when set.
+    pub parents_error: Option<String>,
 }
 
 #[cfg(test)]
@@ -124,6 +213,10 @@ impl Fake {
             facts,
             sync_roots: vec![],
             adapters_error: None,
+            restricted: Arc::default(),
+            created: Arc::default(),
+            restrict_error: None,
+            parents_error: None,
         }
     }
 }
@@ -155,6 +248,27 @@ impl System for Fake {
 
     fn stop_server(&self, _: &Path, _: &Path) -> Result<(), String> {
         Ok(())
+    }
+
+    fn restrict_folder(&self, folder: &Path, _: &Sid) -> Result<(), String> {
+        if let Some(message) = &self.restrict_error {
+            return Err(message.clone());
+        }
+        self.restricted.lock().unwrap().push(folder.to_owned());
+        Ok(())
+    }
+
+    fn create_protected_folder(&self, folder: &Path, _: &Sid) -> Result<(), String> {
+        if let Some(message) = &self.restrict_error {
+            return Err(message.clone());
+        }
+        std::fs::create_dir(folder).map_err(|e| e.to_string())?;
+        self.created.lock().unwrap().push(folder.to_owned());
+        Ok(())
+    }
+
+    fn check_parents(&self, _: &Path, _: &Sid) -> Result<(), String> {
+        self.parents_error.clone().map_or(Ok(()), Err)
     }
 }
 
