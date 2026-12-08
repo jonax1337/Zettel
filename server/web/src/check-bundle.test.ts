@@ -45,8 +45,15 @@ describe("checkBundle", () => {
     ["a data url in a stylesheet", { "assets/a.css": "@font-face{src:url(data:font/woff2;base64,AAAA)}" }, /data: url/],
     ["a stylesheet import", { "assets/a.css": '@import "x.css";' }, /@import/],
     ["an external font", { "assets/a.css": "@font-face{src:url(https://fonts.example/x.woff2)}" }, /external url/],
+    ["an SVG as a file of its own", { "assets/logo.svg": "<svg/>" }, /a file the server does not serve/],
+    ["an HTML file among the assets", { "assets/x.html": "<p/>" }, /a file the server does not serve/],
     ["too much script", { "assets/a.js": "x".repeat(MAX_SCRIPT_BYTES + 1) }, /more than/],
   ] as const)("flags %s", (_what, files, expected) => expect(checkBundle(bundle(files)).join("\n")).toMatch(expected));
+
+  it("lets a page carry its icon as a data: image, and flags a data: reference that is no image", () => {
+    expect(checkBundle(bundle({ "setup.html": PAGE('<link rel="icon" href="data:image/svg+xml,%3Csvg%2F%3E">') }))).toEqual([]);
+    expect(checkBundle(bundle({ "setup.html": PAGE('<link rel="icon" href="data:text/html,x">') })).join("\n")).toMatch(/not in assets/);
+  });
 
   it("does not take a method or a name for Function", () => {
     expect(checkBundle(bundle({ "assets/a.js": "isFunction(x); obj.Function(1); const FunctionLike = 1;" }))).toEqual([]);

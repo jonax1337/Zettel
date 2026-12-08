@@ -14,7 +14,7 @@ import { stdoutLog } from "./log";
 import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatResetPassword, listBackups, listDevices, requestPairingCode, resetAdminPassword, restoreBackup } from "./admin-client";
 import { formatRestore, restoreExitCode } from "./backups";
 import { serve } from "./serve";
-import { EMPTY_WEB_ASSETS } from "./web-assets";
+import web from "virtual:zettel-web";
 
 function defaultZettelHost(): string {
   return join(dirname(process.execPath), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
@@ -22,7 +22,7 @@ function defaultZettelHost(): string {
 
 async function main(): Promise<void> {
   const args = parseCommand(process.argv.slice(2));
-  if (args.command === "serve") return serve(args, { command: args.zettelHost ?? defaultZettelHost() }, EMPTY_WEB_ASSETS);
+  if (args.command === "serve") return serve(args, { command: args.zettelHost ?? defaultZettelHost() }, web);
   // Only asks the running server, which prepared the directory; creates nothing (no documents/ in companion mode).
   const { state } = dataDirAt(args.dataDir);
   if (args.command === "pair") console.log(formatPairing(await requestPairingCode(state, args.role)));
