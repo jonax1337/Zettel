@@ -1,7 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
-import { arrivalLimits, BACKUP_UPLOAD, continuations, finishSetupOrLog, isSetupAccess, refuseWhileImporting, tooManyAttempts, type ApiContext, type Call, type Route } from "./api-kit";
+import { admit, adminAddress, isAdminPath } from "./admin-web/gate";
+import { ADMIN_ROUTES } from "./admin-web/routes";
+import { arrivalLimits, BACKUP_UPLOAD, continuations, finishSetupOrLog, isAdminAccess, isSetupAccess, refuseWhileImporting, tooManyAttempts, type ApiContext, type Call, type Route } from "./api-kit";
 import { coreCalls } from "./core-calls";
 import { coreFile } from "./core-files";
 import { uploadDesktopFile } from "./desktop-upload";
@@ -12,6 +14,7 @@ import { applyOp, isApplied, uploadReceipt } from "./mobile-write";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
 import { MAX_BODY_BYTES, readJson } from "./request-body";
 import { setupOpen, setupSessionRefused, SETUP_ROUTES } from "./setup-routes";
+import { ADMIN_API_HEADERS } from "./web-headers";
 
 export { MAX_BODY_BYTES };
 
@@ -116,6 +119,7 @@ const ROUTES: Route[] = [
     },
   },
   ...SETUP_ROUTES,
+  ...ADMIN_ROUTES,
 ];
 
 /**
@@ -168,8 +172,19 @@ function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device |
   };
 }
 
+/** Until the first request knows its way, the setup of this server has no password: see `Route.beforePassword`. */
+const passwordMissing = () => error(409, "ADMIN_PASSWORD_MISSING", "Zuerst das Passwort der Verwaltung festlegen: ohne es geht in der Einrichtung nichts weiter.");
+
 async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, url: URL): Promise<Reply> {
   const path = url.pathname;
+  // The administration is looked at before any route is looked for: from an address it may not be reached from, even a path
+  // that does not exist and a wrong method answer the same 403 (plan 3.7).
+  let askedFrom: string | null = null;
+  if (isAdminPath(path)) {
+    const at = adminAddress(ctx, req);
+    if ("reply" in at) return at.reply;
+    askedFrom = at.address;
+  }
   // A closed setup has no routes: not even a wrong method on one of them is answered differently from any other path.
   const onPath = ROUTES.filter((route) => route.path.test(path) && (!isSetupAccess(route.access) || setupOpen(ctx)));
   if (onPath.length === 0) return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
@@ -180,8 +195,15 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, u
   }
   const params = route.path.exec(path)!.slice(1);
   if (isSetupAccess(route.access)) {
-    const refused = route.access === "setup" ? setupSessionRefused(ctx, req) : null;
-    return refused ?? route.handle({ req, params, query: url.searchParams, device: null, ctx });
+    const refused = route.access === "setup" ? (setupSessionRefused(ctx, req) ?? (route.beforePassword || ctx.admin.password.isSet ? null : passwordMissing())) : null;
+    return refused ?? route.handle({ req, params, query: url.searchParams, device: null, admin: null, ctx });
+  }
+  if (isAdminAccess(route.access)) {
+    // A route of the administration on a path outside it was never checked for its address: refused, not guessed at.
+    if (askedFrom === null) throw new Error(`Die Verwaltungsroute ${route.path.source} liegt nicht unter /admin oder /api/admin.`);
+    const admitted = admit(ctx, route, req, askedFrom);
+    if ("reply" in admitted) return admitted.reply;
+    return route.handle({ req, params, query: url.searchParams, device: null, admin: admitted.admin, ctx });
   }
   const auth = authenticate(ctx, req);
   if ("reply" in auth) return auth.reply;
@@ -191,7 +213,7 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, u
     if (!route.access.includes(device.role)) return error(403, "FORBIDDEN", "Das darf ein Gerät dieser Rolle nicht.");
   }
   if (device) ctx.devices.seen(device, ctx.now());
-  return route.handle({ req, params, query: url.searchParams, device, ctx });
+  return route.handle({ req, params, query: url.searchParams, device, admin: null, ctx });
 }
 
 /** The request target as URL, or null when it is none (`//`, `http://[`). */
@@ -208,14 +230,15 @@ export const requestPath = (target: string | undefined): string | null => reques
 export function send(res: ServerResponse, reply: Reply, fileIdleMs = FILE_IDLE_TIMEOUT_MS): void {
   const { file } = reply;
   res.writeHead(reply.status, {
-    "content-type": "application/json; charset=utf-8",
+    // A 204 has no body, so it names no type for one: a client that reads the type would parse an empty text.
+    ...(reply.status === 204 ? {} : { "content-type": "application/json; charset=utf-8" }),
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
-    ...(file ? { "content-length": String(file.size) } : {}),
+    ...(file ? { "content-length": String(file.size) } : reply.bytes ? { "content-length": String(reply.bytes.length) } : {}),
     ...reply.headers,
   });
   if (file) sendFile(res, file, fileIdleMs);
-  else res.end(reply.text ?? JSON.stringify(reply.body));
+  else res.end(reply.bytes ?? reply.text ?? JSON.stringify(reply.body));
 }
 
 /** A file transfer that moves no byte for this long is cut: a client that stopped reading must not hold the handle for good. */
@@ -290,6 +313,8 @@ export function createApi(ctx: ApiContext): Api {
     } catch (e) {
       reply = replyForError(e, ctx.log, `${method} ${path}`);
     }
+    // One place for every answer of the administration, errors and refusals included (wiring note 8): under what a route sets itself.
+    if (path !== null && isAdminPath(path)) reply = { ...reply, headers: { ...ADMIN_API_HEADERS, ...reply.headers } };
     // A reply before the body is in (a refusal from the headers) ends the connection: the rest is not worth reading.
     send(res, req.complete ? reply : { ...reply, headers: { ...reply.headers, connection: "close" } });
     ctx.log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);

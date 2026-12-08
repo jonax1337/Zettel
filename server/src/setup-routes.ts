@@ -1,26 +1,22 @@
 import type { IncomingMessage } from "node:http";
-import { PAGE_HEADERS } from "./admin-page";
-import { arrivalLimits, BACKUP_UPLOAD, continuations, issueCodeWithQr, requireRole, singleHeader, tooManyAttempts, type ApiContext, type Call, type Route } from "./api-kit";
+import { recordEvent } from "./admin-web/audit";
+import { PasswordPolicyError } from "./admin-web/password";
+import { changeSetup, describedSetup, issueCodeWithQr, requireRole, singleHeader, tooManyAttempts, uploadAccepted, type ApiContext, type Call, type Route } from "./api-kit";
+import type { SetupLock } from "./backup-upload";
 import { readJson } from "./request-body";
 import { error, type Reply } from "./reply";
-import { describeSetup, parseSetupChange } from "./setup";
-import { lockedImport, MAX_BACKUP_UPLOAD_BYTES, refuseUnread } from "./setup-import";
+import { lockedImport, MAX_BACKUP_UPLOAD_BYTES, refuseUnread } from "./backup-upload";
 import { SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER } from "./setup-link";
-import { SETUP_CSS, SETUP_JS, SETUP_PAGE } from "./setup-page";
 
-/** Ends the setup, once; `reason` goes into the log. */
-function finishSetup(ctx: ApiContext, reason: string): void {
-  if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
+/** Ends the setup, once; `reason` goes into the log. False when it was over already. */
+function finishSetup(ctx: ApiContext, reason: string): boolean {
+  const ended = ctx.setup.finish();
+  if (ended) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
+  return ended;
 }
 
-/** What the setup page shows of the setup: see `describeSetup`. */
-const describedSetup = (ctx: ApiContext) => describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing);
-
-/** Applies the name and address a PUT asks for. */
-function changeSetup(ctx: ApiContext, body: Record<string, unknown>): void {
-  ctx.setup.update(parseSetupChange(body));
-  ctx.log("Name oder Adresse des Servers geändert.");
-}
+/** The setup link's own address in the event log: who used it is the address it came from. */
+const linkDoer = (ctx: ApiContext, req: IncomingMessage) => ({ via: "setup", address: ctx.clientAddress(req) }) as const;
 
 /** A desktop app that is paired ends the setup, also where writing that down failed: the file is not the truth then. */
 export const setupOpen = (ctx: ApiContext) => ctx.setupLink !== null && ctx.setup.state === "open" && !ctx.devices.hasRole("desktop");
@@ -73,10 +69,11 @@ const setupInfo = async (ctx: ApiContext): Promise<Reply> => ({
   status: 200,
   body: {
     ...describedSetup(ctx),
+    adminPasswordSet: ctx.admin.password.isSet,
     publicUrl: ctx.pairing.publicUrl,
     fingerprint: ctx.pairing.fingerprint,
     backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,
-    ...(await ctx.setupImport!.room()),
+    ...(await ctx.backupUpload!.room()),
   },
 });
 
@@ -85,66 +82,81 @@ async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   if (body.address !== undefined && !ctx.setup.linkRights(ctx.devices.list().length).address) {
     return error(409, "SETUP_LOCKED", "Ein Gerät ist schon gekoppelt: Die Adresse lässt sich hier nicht mehr ändern, nur in der Verwaltung des Servers.");
   }
-  changeSetup(ctx, body);
+  const fields = changeSetup(ctx, body);
+  recordEvent(ctx, { action: "setup-changed", detail: { fields }, ...linkDoer(ctx, req) });
   return setupInfo(ctx);
 }
 
 /** Whether the setup link may still import: no device is paired and the setup is open. */
 export const importOpen = (ctx: ApiContext) => ctx.setup.linkRights(ctx.devices.list().length).import;
 
-/** The backup as body; see `SetupImport.upload`. The refusal of a locked import comes before anything of the body is read. */
+/** What only the setup link adds to an import: it ends with the first paired device. */
+const setupLock = (ctx: ApiContext): SetupLock => ({ open: () => importOpen(ctx), setup: ctx.setup });
+
+/** The backup as body; see `BackupUpload.upload`. The refusal of a locked import comes before anything of the body is read. */
 async function uploadBackupOverLink({ req, ctx }: Call): Promise<Reply> {
   if (!importOpen(ctx)) refuseUnread(req, lockedImport());
   // Only here, past route, method, session and the refusals from the headers, the upload leaves the short time for its idle time.
-  return ctx.setupImport!.upload(req, () => {
-    arrivalLimits.get(req)?.();
-    continuations.get(req)?.();
-  });
+  const reply = await ctx.backupUpload!.upload(req, () => uploadAccepted(req), setupLock(ctx));
+  if (reply.status === 201) recordEvent(ctx, { action: "backup-uploaded", detail: { name: (reply.body as { name: string }).name }, ...linkDoer(ctx, req) });
+  return reply;
 }
 
 /**
  * Unlike a restore through the admin API this leaves the running setup open: the server has no device after it (they
  * are not part of a backup), and the page's last step is the codes that pair the first ones. A restart then gives no
- * link any more (`SetupStore.imported`). The lock is checked inside `SetupImport.restore`, under its busy flag.
+ * link any more (`SetupStore.imported`). The lock is checked inside `BackupUpload.restoreUploaded`, under its busy flag.
  */
 async function restoreBackupOverLink({ req, ctx }: Call): Promise<Reply> {
   const { name, password } = await readJson(req);
   if (typeof name !== "string" || name === "") return error(400, "BAD_REQUEST", "name fehlt: der Name, unter dem der Server das Backup abgelegt hat.");
   if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
-  return ctx.setupImport!.restore(name, password ?? null);
+  const reply = await ctx.backupUpload!.restoreUploaded(name, password ?? null, setupLock(ctx)).catch((e: unknown) => {
+    recordEvent(ctx, { action: "restore", detail: { result: "error", name }, ...linkDoer(ctx, req) });
+    throw e;
+  });
+  recordEvent(ctx, { action: "restore", detail: { result: reply.status === 200 ? "ok" : "error", name }, ...linkDoer(ctx, req) });
+  return reply;
 }
 
 /** One log line per code, with its role and never the code: the log is the trail of who got into the setup. */
 async function issueCodeOverLink({ req, ctx }: Call): Promise<Reply> {
   const role = requireRole((await readJson(req)).role);
   const issued = issueCodeWithQr(ctx, role);
-  ctx.log(`Kopplungscode über den Einrichtungslink erzeugt (${role}).`);
+  recordEvent(ctx, { action: "code-issued", detail: { role }, ...linkDoer(ctx, req) });
   return { status: 201, body: issued };
 }
 
 async function finishSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   await readJson(req);
-  finishSetup(ctx, "über den Einrichtungslink");
+  if (finishSetup(ctx, "über den Einrichtungslink")) recordEvent(ctx, { action: "setup-done", ...linkDoer(ctx, req) });
   return setupInfo(ctx);
 }
 
-/** A file of the setup page, with the headers of `PAGE_HEADERS`. */
-const setupAsset = (path: RegExp, type: string, text: string): Route => ({
-  method: "GET",
-  path,
-  access: "setup-entry",
-  handle: () => ({ status: 200, body: null, text, headers: { ...PAGE_HEADERS, "content-type": type } }),
-});
+/** Sets or replaces the password of the administration while the setup is open (plan 3.6); the one step every other setup route waits for. */
+async function setPasswordOverLink({ req, ctx }: Call): Promise<Reply> {
+  const { password } = await readJson(req);
+  if (typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
+  try {
+    await ctx.admin.password.set(password, ctx.setup.name, ctx.now());
+  } catch (e) {
+    if (e instanceof PasswordPolicyError) return error(400, "PASSWORD_POLICY", e.message);
+    throw e;
+  }
+  // A password that replaces one ends the sessions of the old: whoever held them does not hold the new password.
+  ctx.admin.sessions.revokeAll();
+  recordEvent(ctx, { action: "password-set", ...linkDoer(ctx, req) });
+  return { status: 204, body: null, text: "" };
+}
 
 export const SETUP_ROUTES: Route[] = [
-  setupAsset(/^\/setup$/, "text/html; charset=utf-8", SETUP_PAGE),
-  setupAsset(/^\/setup\.js$/, "text/javascript; charset=utf-8", SETUP_JS),
-  setupAsset(/^\/setup\.css$/, "text/css; charset=utf-8", SETUP_CSS),
+  { method: "GET", path: /^\/setup$/, access: "setup-entry", handle: ({ ctx }) => ctx.web.page("/setup") },
   { method: "POST", path: /^\/api\/setup\/session$/, access: "setup-entry", handle: exchangeSetupToken },
-  { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: async ({ ctx }) => setupInfo(ctx) },
+  { method: "GET", path: /^\/api\/setup$/, access: "setup", beforePassword: true, handle: async ({ ctx }) => setupInfo(ctx) },
+  { method: "PUT", path: /^\/api\/setup\/password$/, access: "setup", beforePassword: true, handle: setPasswordOverLink },
   { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
   { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
   { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
-  { method: "POST", path: BACKUP_UPLOAD, access: "setup", handle: uploadBackupOverLink },
+  { method: "POST", path: /^\/api\/setup\/backup$/, access: "setup", handle: uploadBackupOverLink },
   { method: "POST", path: /^\/api\/setup\/restore$/, access: "setup", handle: restoreBackupOverLink },
 ];

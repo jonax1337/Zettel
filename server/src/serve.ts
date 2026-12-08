@@ -2,13 +2,14 @@ import { version } from "../package.json";
 import type { ServeArgs } from "./args";
 import { stdoutLog } from "./log";
 import { startServer } from "./server";
+import type { WebAssets } from "./web-assets";
 import type { HostLauncher } from "./zettel-host";
 
 /** The automatic backup is looked at once an hour; the settings decide how often it is made. */
 const AUTO_BACKUP_CHECK_MS = 3_600_000;
 
 /** Runs the server until SIGINT or SIGTERM ends the process (exit code 0). */
-export async function serve(args: ServeArgs, zettelHost: HostLauncher): Promise<void> {
+export async function serve(args: ServeArgs, zettelHost: HostLauncher, web: WebAssets): Promise<void> {
   stdoutLog(`Zettel Server ${version}`);
   const server = await startServer({
     dataDir: args.dataDir,
@@ -19,6 +20,8 @@ export async function serve(args: ServeArgs, zettelHost: HostLauncher): Promise<
     zettelHost,
     desktop: args.desktop,
     autoBackupEveryMs: args.autoBackup ? AUTO_BACKUP_CHECK_MS : undefined,
+    adminFromAnywhere: args.adminFromAnywhere,
+    web,
     log: stdoutLog,
   });
   let stopping = false;

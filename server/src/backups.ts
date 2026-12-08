@@ -10,7 +10,7 @@
  */
 import { constants, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { copyFile, mkdir, realpath } from "node:fs/promises";
+import { copyFile, mkdir, open, realpath, type FileHandle } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { CHANGE_TOPICS } from "$lib/core/change-topics";
 import type { CallQueue } from "$lib/db/driver-node";
@@ -204,6 +204,27 @@ export class BackupService {
       .filter((entry) => entry.isFile() && entry.name.endsWith(".zip"))
       .map((entry) => this.info(entry.name))
       .sort((a, b) => b.modified.localeCompare(a.modified) || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * A backup of the listing opened for a download: only a name the listing shows, which is never a path (a separator or
+   * `..` is no listed name). Null for any other, and for a file that vanished meanwhile.
+   */
+  async openListed(name: string): Promise<{ handle: FileHandle; size: number } | null> {
+    if (!this.list().some((backup) => backup.name === name)) return null;
+    let handle: FileHandle;
+    try {
+      handle = await open(join(this.folder, name), "r");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e;
+    }
+    try {
+      return { handle, size: (await handle.stat()).size };
+    } catch (e) {
+      await handle.close();
+      throw e;
+    }
   }
 
   /** A backup now, as `manual-<time>.zip`: the app's safety backup, unencrypted. */
