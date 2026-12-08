@@ -1,6 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { writeJsonAtomic } from "./atomic-file";
+import { writeJsonAtomic } from "../atomic-file";
+import { readStateFile } from "./state-file";
 
 /** Plan 3.3: one of the OWASP scrypt settings, 32 MiB (128 * N * r) per hash, light enough for a small NAS. */
 export type ScryptParams = { N: number; r: number; p: number };
@@ -23,7 +23,7 @@ const RESET_GROUP = 4;
 
 type PasswordFile = { version: 1; algorithm: "scrypt"; N: number; r: number; p: number; salt: string; hash: string; changedAt: string };
 
-/** The hash queue is full; the caller answers 503 `BUSY` with `retry-after`. */
+/** The login queue is full; the caller answers 503 `BUSY` with `retry-after`. */
 export class BusyError extends Error {
   readonly retryAfterSeconds = BUSY_RETRY_AFTER_SECONDS;
   constructor() {
@@ -43,16 +43,30 @@ export class PasswordFileError extends Error {
   }
 }
 
-/** Runs one task at a time; at most `MAX_WAITING_HASHES` more may wait, the next one gets a `BusyError`. */
+type Waiter = { resolve: () => void; priority: boolean };
+
+/**
+ * Runs one task at a time. `run` is for logins: at most `MAX_WAITING_HASHES` of them wait, the next one gets a
+ * `BusyError`. `runPriority` is for the owner changing the password (setup, change, reset): it never gets a
+ * `BusyError` and goes ahead of every waiting login, so a flood of logins cannot keep the owner out.
+ */
 export class SerialQueue {
   private running = false;
-  private readonly waiting: Array<() => void> = [];
+  private readonly waiting: Waiter[] = [];
 
-  async run<T>(task: () => Promise<T>): Promise<T> {
+  run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.running && this.waiting.filter((waiter) => !waiter.priority).length >= MAX_WAITING_HASHES) return Promise.reject(new BusyError());
+    return this.execute(task, false);
+  }
+
+  runPriority<T>(task: () => Promise<T>): Promise<T> {
+    return this.execute(task, true);
+  }
+
+  private async execute<T>(task: () => Promise<T>, priority: boolean): Promise<T> {
     if (this.running) {
-      if (this.waiting.length >= MAX_WAITING_HASHES) throw new BusyError();
       // The task that finishes hands its slot over, so `running` stays true.
-      await new Promise<void>((resolve) => this.waiting.push(resolve));
+      await new Promise<void>((resolve) => this.enqueue({ resolve, priority }));
     } else {
       this.running = true;
     }
@@ -60,9 +74,19 @@ export class SerialQueue {
       return await task();
     } finally {
       const next = this.waiting.shift();
-      if (next) next();
+      if (next) next.resolve();
       else this.running = false;
     }
+  }
+
+  /** Priority waiters keep their own order and stand before every login. */
+  private enqueue(waiter: Waiter): void {
+    if (!waiter.priority) {
+      this.waiting.push(waiter);
+      return;
+    }
+    const firstLogin = this.waiting.findIndex((other) => !other.priority);
+    this.waiting.splice(firstLogin < 0 ? this.waiting.length : firstLogin, 0, waiter);
   }
 }
 
@@ -116,10 +140,10 @@ function paramsProblem({ N, r, p }: ScryptParams): string | null {
   return null;
 }
 
-function parsePasswordFile(path: string): PasswordFile {
+function parsePasswordFile(path: string, text: string): PasswordFile {
   let file: Partial<PasswordFile>;
   try {
-    file = JSON.parse(readFileSync(path, "utf8"));
+    file = JSON.parse(text);
   } catch {
     throw new PasswordFileError(path, "keine gültige JSON-Datei");
   }
@@ -149,20 +173,24 @@ export class AdminPassword {
     private readonly params: ScryptParams,
   ) {}
 
-  /** Throws `PasswordFileError` when the file exists but is broken: the server does not start with half a password. */
+  /**
+   * Throws `PasswordFileError` when the file exists but is broken, and `StateFileReadError` when it cannot be read:
+   * the server does not start with half a password, and does not mistake an unreadable file for none.
+   */
   static open(path: string, params: ScryptParams = SCRYPT_PARAMS): AdminPassword {
-    return new AdminPassword(path, existsSync(path) ? parsePasswordFile(path) : null, params);
+    const text = readStateFile(path);
+    return new AdminPassword(path, text === null ? null : parsePasswordFile(path, text), params);
   }
 
   get isSet(): boolean {
     return this.file !== null;
   }
 
-  /** Stores `password` as the new one. Throws `PasswordPolicyError` or `BusyError`. */
+  /** Stores `password` as the new one, ahead of waiting logins and without a wait limit. Throws `PasswordPolicyError`. */
   async set(password: string, serverName: string, now: number): Promise<void> {
     const problem = checkPasswordPolicy(password, serverName);
     if (problem) throw new PasswordPolicyError(problem);
-    await this.queue.run(() => this.store(normalized(password), now));
+    await this.queue.runPriority(() => this.store(normalized(password), now));
   }
 
   /**

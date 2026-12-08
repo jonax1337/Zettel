@@ -1,5 +1,5 @@
 import { scryptSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,6 +18,7 @@ import {
   SerialQueue,
   type ScryptParams,
 } from "./password";
+import { StateFileReadError } from "./state-file";
 
 const T0 = Date.UTC(2026, 11, 8, 12);
 /** Tests hash with these; the production parameters have a test of their own. */
@@ -170,10 +171,12 @@ describe("AdminPassword", () => {
       JSON.stringify({ version: 1, algorithm: "scrypt", ...OTHER_FAST, salt: salt.toString("base64"), hash: hash.toString("base64"), changedAt: new Date(T0).toISOString() }),
     );
 
-    const password = AdminPassword.open(file, OTHER_FAST);
+    // The current parameters differ from the stored ones: a hash made with them could not match.
+    const password = AdminPassword.open(file, FAST);
 
-    expect(await password.verify(GOOD, T0)).toBe(true);
     expect(await password.verify("wrong password!", T0)).toBe(false);
+    expect(stored()).toMatchObject({ N: 32, r: 1, p: 2 });
+    expect(await password.verify(GOOD, T0)).toBe(true);
   });
 
   describe("rehash", () => {
@@ -207,6 +210,19 @@ describe("AdminPassword", () => {
       expect(await AdminPassword.open(file, FAST).verify(GOOD, T0 + 1000)).toBe(true);
 
       expect(stored()).toEqual(before);
+    });
+  });
+
+  describe("a file that cannot be read", () => {
+    it("is not a broken one: the error names the code and does not say to delete the file", () => {
+      mkdirSync(file);
+
+      const open = () => AdminPassword.open(file, FAST);
+
+      expect(open).toThrow(StateFileReadError);
+      expect(open).toThrow("EISDIR");
+      expect(open).not.toThrow(PasswordFileError);
+      expect(open).not.toThrow(/löschen/);
     });
   });
 
@@ -255,16 +271,40 @@ describe("AdminPassword", () => {
     expect(await AdminPassword.open(file).verify("another password", T0)).toBe(false);
   });
 
-  it("makes setting a password wait in the same queue as verifying", async () => {
+  it("sets a password even when a flood of logins fills the queue, and ahead of the waiting ones", async () => {
     const password = AdminPassword.open(file, FAST);
     await password.set(GOOD, SERVER, T0);
+    const finished: string[] = [];
+    const track = <T>(name: string, promise: Promise<T>) => promise.finally(() => finished.push(name));
 
-    const verifies = Array.from({ length: 5 }, () => password.verify(GOOD, T0));
-    const set = password.set("another good password", SERVER, T0);
+    // One login runs, four wait; a fifth would be BUSY.
+    const logins = Array.from({ length: 5 }, (_, i) => track(`login ${i}`, password.verify(GOOD, T0)));
+    const set = track("set", password.set("another good password", SERVER, T0));
+    const results = await Promise.allSettled(logins);
 
-    await expect(set).rejects.toThrow(BusyError);
-    await Promise.all(verifies);
-    expect(await password.verify(GOOD, T0)).toBe(true);
+    await set;
+    expect(finished.indexOf("set")).toBe(1);
+    expect(results.map((result) => (result.status === "fulfilled" ? result.value : "rejected"))).toEqual([true, ...Array(4).fill(false)]);
+    expect(await password.verify("another good password", T0)).toBe(true);
+  });
+
+  it("lets many password changes in a row through, one at a time", async () => {
+    const password = AdminPassword.open(file, FAST);
+
+    await Promise.all(Array.from({ length: 8 }, (_, i) => password.set(`password number ${i}`, SERVER, T0)));
+
+    expect(await password.verify("password number 7", T0)).toBe(true);
+  });
+
+  it("still turns a login away when the queue is full of logins, set or not", async () => {
+    const password = AdminPassword.open(file, FAST);
+    await password.set(GOOD, SERVER, T0);
+    const logins = Array.from({ length: 5 }, () => password.verify(GOOD, T0));
+    const changes = Array.from({ length: 3 }, (_, i) => password.set(`password number ${i}`, SERVER, T0));
+
+    await expect(password.verify(GOOD, T0)).rejects.toThrow(BusyError);
+
+    await Promise.all([...logins, ...changes]);
   });
 
   it("answers BUSY when five hashes wait for the one that runs", async () => {
@@ -281,6 +321,37 @@ describe("AdminPassword", () => {
 });
 
 describe("SerialQueue", () => {
+  it("lets priority work wait without limit and go ahead of every waiting login", async () => {
+    const queue = new SerialQueue();
+    const gate = deferred();
+    const finished: string[] = [];
+    const named = (name: string) => queue.run(async () => void finished.push(name));
+    const running = queue.run(() => gate.promise);
+    const logins = ["login 1", "login 2", "login 3", "login 4"].map(named);
+
+    const urgent = ["urgent 1", "urgent 2", "urgent 3", "urgent 4", "urgent 5", "urgent 6"].map((name) =>
+      queue.runPriority(async () => void finished.push(name)),
+    );
+    await expect(queue.run(async () => 0)).rejects.toThrow(BusyError);
+
+    gate.resolve();
+    await Promise.all([running, ...logins, ...urgent]);
+    expect(finished).toEqual(["urgent 1", "urgent 2", "urgent 3", "urgent 4", "urgent 5", "urgent 6", "login 1", "login 2", "login 3", "login 4"]);
+  });
+
+  it("does not count priority work against the logins that may wait", async () => {
+    const queue = new SerialQueue();
+    const gate = deferred();
+    const running = queue.run(() => gate.promise);
+    const urgent = Array.from({ length: 6 }, () => queue.runPriority(async () => 1));
+
+    const logins = Array.from({ length: 4 }, () => queue.run(async () => 2));
+    await expect(queue.run(async () => 3)).rejects.toThrow(BusyError);
+
+    gate.resolve();
+    await Promise.all([running, ...urgent, ...logins]);
+  });
+
   it("lets one run and four wait, and turns the sixth away with retry-after 2", async () => {
     const queue = new SerialQueue();
     const gates = Array.from({ length: 5 }, deferred);

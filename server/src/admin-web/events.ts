@@ -1,13 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { writeJsonAtomic } from "../atomic-file";
 import { cleanText } from "../devices";
-import { writeJsonAtomic } from "./atomic-file";
+import { readStateFile } from "./state-file";
 
 export const MAX_EVENTS = 200;
 const FILE_VERSION = 1;
 const ADDRESS_MAX_LENGTH = 64;
 const DETAIL_MAX_LENGTH = 200;
-/** A key of a detail that names a secret; the guard refuses it, so a secret cannot get into the file by accident. */
-const SECRET_KEY = /password|passwort|token|cookie|csrf|secret|session/i;
 
 export const ADMIN_ACTIONS = [
   "login",
@@ -31,17 +29,44 @@ export const ADMIN_ACTIONS = [
 ] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 export type AdminVia = "web" | "cli" | "setup";
-/** Flat on purpose: nothing nested can hide a field from the guard. */
+/** Flat on purpose: nothing nested can hide a field from the check against `DETAIL_FIELDS`. */
 export type EventDetail = Readonly<Record<string, string | number | boolean | null>>;
 
 export type AdminEvent = { at: string; action: AdminAction; detail: EventDetail; address: string; via: AdminVia };
 export type NewAdminEvent = { action: AdminAction; detail?: EventDetail; address: string; via: AdminVia };
 
+/**
+ * The fields each action may record. The actions are a closed set, so this is an allow list: a code, a link, a key
+ * or a password cannot get into the file under any name, however a caller calls it.
+ */
+const DETAIL_FIELDS: Record<AdminAction, readonly string[]> = {
+  login: [],
+  "login-failed": [],
+  logout: [],
+  "sessions-revoked": ["count"],
+  "password-set": [],
+  "password-changed": [],
+  "password-reset": [],
+  "device-renamed": ["id", "name"],
+  "device-locked": ["id", "name"],
+  "device-unlocked": ["id", "name"],
+  "device-removed": ["id", "name"],
+  "code-issued": ["role"],
+  "setup-changed": ["fields"],
+  "setup-done": [],
+  "backup-created": ["name"],
+  "backup-downloaded": ["name"],
+  "backup-uploaded": ["name"],
+  restore: ["result", "name"],
+};
+
 /** The line of the server log for an event, in German. Built from the stored fields only, which never hold a secret. */
 type LineBuilder = (event: AdminEvent) => string;
 
 const origin = ({ via, address }: AdminEvent) => (via === "cli" ? "über die Kommandozeile" : `von ${address}`);
-const subject = ({ detail }: AdminEvent) => (typeof detail.name === "string" && detail.name !== "" ? ` "${detail.name}"` : "");
+/** In quotes, with quotes and backslashes in the text escaped, so a name cannot end the quotation early. */
+const quoted = (text: string) => `"${text.replace(/[\\"]/g, "\\$&")}"`;
+const subject = ({ detail }: AdminEvent) => (typeof detail.name === "string" && detail.name !== "" ? ` ${quoted(detail.name)}` : "");
 const simple =
   (text: string): LineBuilder =>
   (event) =>
@@ -74,13 +99,13 @@ const LINES: Record<AdminAction, LineBuilder> = {
 
 export const eventLogLine = (event: AdminEvent) => LINES[event.action](event);
 
-/** Text without control characters (no forged log lines), cut to `max`. */
-const clean = (value: string, max: number) => cleanText(value, max) ?? "";
+/** Text without control characters or line separators (no forged log lines), cut to `max`. */
+const clean = (value: string, max: number) => cleanText(value.replace(/[\u2028\u2029]/g, ""), max) ?? "";
 
-function cleanDetail(detail: EventDetail): EventDetail {
+function cleanDetail(action: AdminAction, detail: EventDetail): EventDetail {
   const result: Record<string, string | number | boolean | null> = {};
   for (const [key, value] of Object.entries(detail)) {
-    if (SECRET_KEY.test(key)) throw new Error(`Das Verwaltungsprotokoll nimmt kein Feld "${key}" auf.`);
+    if (!DETAIL_FIELDS[action].includes(key)) throw new Error(`Das Verwaltungsprotokoll nimmt für "${action}" kein Feld "${key}" auf.`);
     result[key] = typeof value === "string" ? clean(value, DETAIL_MAX_LENGTH) : value;
   }
   return result;
@@ -93,15 +118,19 @@ function cleanDetail(detail: EventDetail): EventDetail {
 export class AdminEventLog {
   private constructor(
     private readonly path: string,
-    private readonly events: AdminEvent[],
+    private events: AdminEvent[],
   ) {}
 
-  /** A file that cannot be read is an error, not an empty log: the history is not dropped silently. */
+  /**
+   * A file that is broken or cannot be read is an error, not an empty log: the history is not dropped silently.
+   * Only a broken one is worth deleting; an unreadable one raises `StateFileReadError` with the system's code.
+   */
   static open(path: string): AdminEventLog {
-    if (!existsSync(path)) return new AdminEventLog(path, []);
+    const text = readStateFile(path);
+    if (text === null) return new AdminEventLog(path, []);
     let file: { version?: number; events?: AdminEvent[] };
     try {
-      file = JSON.parse(readFileSync(path, "utf8"));
+      file = JSON.parse(text);
     } catch {
       throw new Error(`${path} ist keine gültige JSON-Datei. Zum Zurücksetzen des Protokolls die Datei löschen.`);
     }
@@ -115,18 +144,20 @@ export class AdminEventLog {
     const event: AdminEvent = {
       at: new Date(now).toISOString(),
       action: entry.action,
-      detail: cleanDetail(entry.detail ?? {}),
+      detail: cleanDetail(entry.action, entry.detail ?? {}),
       address: clean(entry.address, ADDRESS_MAX_LENGTH),
       via: entry.via,
     };
-    this.events.push(event);
-    if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
-    writeJsonAtomic(this.path, { version: FILE_VERSION, events: this.events });
+    const events = [...this.events, event].slice(-MAX_EVENTS);
+    // The file first: when it cannot be written, the memory does not claim an event the file lacks.
+    writeJsonAtomic(this.path, { version: FILE_VERSION, events });
+    this.events = events;
     return event;
   }
 
-  /** Newest first. */
+  /** Newest first; nothing for a limit below 1 or one that is not a number. */
   list(limit = MAX_EVENTS): AdminEvent[] {
-    return this.events.slice(Math.max(0, this.events.length - limit)).reverse();
+    if (!(limit >= 1)) return [];
+    return this.events.slice(-Math.floor(limit)).reverse();
   }
 }

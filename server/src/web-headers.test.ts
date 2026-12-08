@@ -47,7 +47,7 @@ describe("header sets", () => {
   });
 
   it("keeps admin answers out of every cache and out of every frame", () => {
-    expect(ADMIN_API_HEADERS).toEqual({ "cache-control": "no-store", "x-frame-options": "DENY" });
+    expect(ADMIN_API_HEADERS).toEqual({ "cache-control": "no-store", "x-frame-options": "DENY", "cross-origin-resource-policy": "same-origin" });
   });
 
   it("sets no HSTS: a self-signed certificate would make its warning unbypassable", () => {

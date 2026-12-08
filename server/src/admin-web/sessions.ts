@@ -32,18 +32,22 @@ export class SessionStore {
   }
 
   /**
-   * Login: a session under a new id, and the id the request carried (if any) is gone, so a planted id never
-   * becomes a signed-in one. The oldest session goes when the store is full.
+   * Login: a session under a new id, bound to `address`, and the id the request carried (if any) is gone, so a planted
+   * id never becomes a signed-in one. The session used longest ago goes when the store is full.
    */
   signIn(address: string, now: number, carriedId: string | null): NewSession {
     if (carriedId !== null) this.revoke(carriedId);
     this.prune(now);
-    if (this.sessions.size >= MAX_SESSIONS) this.evictOldest();
+    if (this.sessions.size >= MAX_SESSIONS) this.evictLeastRecentlyUsed();
     return this.add({ csrf: newSecret(), createdAt: now, lastSeen: now, address });
   }
 
-  /** The session of `id` when it is valid at `now`; every use counts as activity. An id the server did not issue is nothing. */
-  lookup(id: string | null, now: number): SessionInfo | null {
+  /**
+   * The session of `id` when it is valid at `now` and `address` is the one it was created from; every use counts as
+   * activity. An id the server did not issue is nothing. A request from another address gets nothing and does not
+   * keep the session alive, but does not end it either: a stolen id must not be a way to sign the owner out.
+   */
+  lookup(id: string | null, now: number, address: string): SessionInfo | null {
     if (id === null) return null;
     const session = this.sessions.get(keyOf(id));
     if (!session) return null;
@@ -51,14 +55,15 @@ export class SessionStore {
       this.revoke(id);
       return null;
     }
+    if (session.address !== address) return null;
     session.lastSeen = now;
     return { csrf: session.csrf, address: session.address };
   }
 
   /** A new id and token for the same session (after a password change); its absolute lifetime does not restart. */
-  rotate(id: string, now: number): NewSession | null {
+  rotate(id: string, now: number, address: string): NewSession | null {
     const session = this.sessions.get(keyOf(id));
-    if (!session || this.expired(session, now)) return null;
+    if (!session || this.expired(session, now) || session.address !== address) return null;
     this.sessions.delete(keyOf(id));
     return this.add({ ...session, csrf: newSecret(), lastSeen: now });
   }
@@ -100,10 +105,10 @@ export class SessionStore {
     for (const [key, session] of this.sessions) if (this.expired(session, now)) this.sessions.delete(key);
   }
 
-  private evictOldest(): void {
-    let oldest: { key: string; createdAt: number } | undefined;
-    for (const [key, { createdAt }] of this.sessions) if (!oldest || createdAt < oldest.createdAt) oldest = { key, createdAt };
-    if (oldest) this.sessions.delete(oldest.key);
+  private evictLeastRecentlyUsed(): void {
+    let idle: { key: string; lastSeen: number } | undefined;
+    for (const [key, { lastSeen }] of this.sessions) if (!idle || lastSeen < idle.lastSeen) idle = { key, lastSeen };
+    if (idle) this.sessions.delete(idle.key);
   }
 }
 

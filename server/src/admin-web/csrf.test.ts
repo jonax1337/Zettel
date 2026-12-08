@@ -55,10 +55,16 @@ describe("checkCsrfHeader", () => {
     expect(checkCsrfHeader({ [CSRF_HEADER]: TOKEN.toUpperCase() }, { kind: "session", token: TOKEN })).toBe("csrf-wrong");
   });
 
-  it("refuses a missing, empty or repeated header", () => {
+  it("refuses a missing or empty header", () => {
     expect(checkCsrfHeader({}, { kind: "login" })).toBe("csrf-missing");
     expect(checkCsrfHeader({ [CSRF_HEADER]: "" }, { kind: "login" })).toBe("csrf-missing");
-    expect(checkCsrfHeader({ [CSRF_HEADER]: ["1", "1"] }, { kind: "login" })).toBe("csrf-missing");
+  });
+
+  it("refuses a header sent twice, which Node delivers as one value joined with a comma", () => {
+    expect(checkCsrfHeader({ [CSRF_HEADER]: "1, 1" }, { kind: "login" })).toBe("csrf-wrong");
+    expect(checkCsrfHeader({ [CSRF_HEADER]: "1,1" }, { kind: "login" })).toBe("csrf-wrong");
+    expect(checkCsrfHeader({ [CSRF_HEADER]: `${TOKEN}, ${TOKEN}` }, { kind: "session", token: TOKEN })).toBe("csrf-wrong");
+    expect(checkCsrfHeader({ [CSRF_HEADER]: `1, ${TOKEN}` }, { kind: "session", token: TOKEN })).toBe("csrf-wrong");
   });
 });
 
@@ -92,7 +98,7 @@ describe("checkOrigin", () => {
 
 describe("checkFetchSite", () => {
   it.each(["same-origin", "none"])("accepts %s", (site) => expect(checkFetchSite({ "sec-fetch-site": site })).toBeNull());
-  it.each(["cross-site", "same-site", "", "Same-Origin", "same-origin, cross-site"])("refuses '%s'", (site) =>
+  it.each(["cross-site", "same-site", "", "Same-Origin", "same-origin, cross-site", "same-origin, same-origin"])("refuses '%s'", (site) =>
     expect(checkFetchSite({ "sec-fetch-site": site })).toBe("fetch-site"),
   );
   it("accepts a request without the header, as an older browser or a command line sends it", () => expect(checkFetchSite({})).toBeNull());
@@ -141,8 +147,21 @@ describe("checkAdminRequest", () => {
     expect(check(own({ [CSRF_HEADER]: undefined }), { method })).toBe("csrf-missing");
   });
 
-  it.each(["GET", "HEAD", "OPTIONS"])("does not check a %s", (method) => {
+  it.each(["GET", "HEAD", "OPTIONS"])("asks nothing but the fetch site of a %s", (method) => {
     expect(check({}, { method })).toBeNull();
+    expect(check({ "sec-fetch-site": "same-origin", origin: "https://evil.example" }, { method })).toBeNull();
+    expect(check({ "sec-fetch-site": "none" }, { method })).toBeNull();
+  });
+
+  it.each(["GET", "HEAD", "OPTIONS", "POST"])("refuses a %s from another site, same-site included", (method) => {
+    expect(check(own({ "sec-fetch-site": "cross-site" }), { method })).toBe("fetch-site");
+    expect(check(own({ "sec-fetch-site": "same-site" }), { method })).toBe("fetch-site");
+    expect(check(own({ "sec-fetch-site": "cross-site, same-origin" }), { method })).toBe("fetch-site");
+  });
+
+  it("refuses a header sent twice on a request", () => {
+    expect(check(own({ [CSRF_HEADER]: `${TOKEN}, ${TOKEN}` }))).toBe("csrf-wrong");
+    expect(check(own({ origin: `https://${HOST}, https://${HOST}` }))).toBe("origin");
   });
 
   it("refuses a missing CSRF header", () => expect(check(own({ [CSRF_HEADER]: undefined }))).toBe("csrf-missing"));

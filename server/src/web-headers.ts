@@ -28,4 +28,5 @@ export const ASSET_HEADERS = {
 export const ADMIN_API_HEADERS = {
   "cache-control": "no-store",
   "x-frame-options": "DENY",
+  "cross-origin-resource-policy": "same-origin",
 };

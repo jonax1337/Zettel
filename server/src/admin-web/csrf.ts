@@ -58,13 +58,15 @@ export function checkContentType(headers: IncomingHttpHeaders, body: BodyKind): 
 }
 
 /**
- * All checks of plan 3.4 for one request to `/api/admin/`; null when it may go on. Safe methods pass: they change
+ * All checks of plan 3.4 for one request to `/api/admin/`; null when it may go on. A request that a browser marks as
+ * from another site is refused whatever its method. The other checks are for unsafe methods: safe ones change
  * nothing, and the strict cookie is not sent cross-site anyway.
  */
 export function checkAdminRequest(
   req: CsrfRequest,
   { origin, csrf, body }: { origin: OriginPolicy; csrf: CsrfExpectation; body: BodyKind },
 ): CsrfFailure | null {
-  if (!isUnsafeMethod(req.method)) return null;
-  return checkCsrfHeader(req.headers, csrf) ?? checkOrigin(req.headers, origin) ?? checkFetchSite(req.headers) ?? checkContentType(req.headers, body);
+  const crossSite = checkFetchSite(req.headers);
+  if (crossSite || !isUnsafeMethod(req.method)) return crossSite;
+  return checkCsrfHeader(req.headers, csrf) ?? checkOrigin(req.headers, origin) ?? checkContentType(req.headers, body);
 }
