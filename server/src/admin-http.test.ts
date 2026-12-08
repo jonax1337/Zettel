@@ -885,6 +885,7 @@ describe("the failed logins in the event log", () => {
     expect(after).toHaveLength(MAX_EVENTS - 1);
     expect(after.slice(0, before.length)).toEqual(before);
     expect(after.at(-1)).toMatchObject({ action: "login-failed", address: guesser, detail: { count: MAX_FAILURES - 1 } });
+    expect(typeof after.at(-1)!.detail.since).toBe("string");
   });
 
   it("start a new entry when the window of the first is over, and another address has its own", async () => {

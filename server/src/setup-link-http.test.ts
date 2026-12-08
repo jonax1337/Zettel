@@ -312,6 +312,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
         effectiveAddress: mode.publicUrl ?? `https://${LOOPBACK}:${server.port}`,
         addressOverridden: false,
         adminPasswordSet: true,
+        pairedDevices: 0,
         state: "open",
         setupLink: { import: true, address: true },
         publicUrl: mode.publicUrl ?? null,
@@ -373,7 +374,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
 
       expect(code.status).toBe(201);
       expect(both).toMatchObject({ status: 409, body: { error: { code: "SETUP_LOCKED" } } });
-      expect(name).toMatchObject({ status: 200, body: { name: "Neu", address: STORED_ADDRESS, state: "open", setupLink: { import: false, address: false } } });
+      expect(name).toMatchObject({ status: 200, body: { name: "Neu", address: STORED_ADDRESS, state: "open", pairedDevices: 1, setupLink: { import: false, address: false } } });
     });
   });
 

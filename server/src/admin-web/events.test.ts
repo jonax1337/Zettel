@@ -111,12 +111,14 @@ describe("AdminEventLog", () => {
   describe("the failed logins", () => {
     const fail = (log: AdminEventLog, address: string, at = T0) => log.recordLoginFailure({ address, via: "web" }, at);
 
-    it("are one entry per address, counting the further failures: 50 failures leave one entry with the count 50", () => {
+    it("are one entry per address, counting the further failures: 50 failures leave one entry with the count 50, the time of the last and the first as `since`", () => {
       const log = AdminEventLog.open(file);
 
       for (let i = 0; i < 50; i++) fail(log, "192.168.1.20", T0 + i);
 
-      expect(log.list()).toEqual([{ at: new Date(T0).toISOString(), action: "login-failed", detail: { count: 50 }, address: "192.168.1.20", via: "web" }]);
+      expect(log.list()).toEqual([
+        { at: new Date(T0 + 49).toISOString(), action: "login-failed", detail: { count: 50, since: new Date(T0).toISOString() }, address: "192.168.1.20", via: "web" },
+      ]);
       expect(AdminEventLog.open(file).list()).toEqual(log.list());
     });
 
@@ -139,6 +141,29 @@ describe("AdminEventLog", () => {
       fail(log, "192.168.1.21");
 
       expect(log.list().map((event) => [event.address, event.detail.count])).toEqual([["192.168.1.21", 1], ["fd00:1:2:4::1", 1], ["fd00:1:2:3::1", 2]]);
+    });
+
+    it("move to the top with the time of the latest failure, ahead of the events that came between", () => {
+      const log = AdminEventLog.open(file);
+      fail(log, "192.168.1.20", T0);
+      log.record({ action: "login", address: "192.168.1.30", via: "web" }, T0 + 1000);
+
+      fail(log, "192.168.1.20", T0 + 2000);
+
+      expect(log.list().map((event) => [event.action, event.at])).toEqual([
+        ["login-failed", new Date(T0 + 2000).toISOString()],
+        ["login", new Date(T0 + 1000).toISOString()],
+      ]);
+      expect(log.list()[0].detail).toEqual({ count: 2, since: new Date(T0).toISOString() });
+    });
+
+    it("run the window from the first failure, not from the latest", () => {
+      const log = AdminEventLog.open(file);
+      for (let i = 0; i < 4; i++) fail(log, "192.168.1.20", T0 + i * (FAILURE_WINDOW_MS / 4));
+
+      fail(log, "192.168.1.20", T0 + FAILURE_WINDOW_MS);
+
+      expect(log.list().map((event) => event.detail.count)).toEqual([1, 4]);
     });
 
     it("start a new entry when the window of the first is over", () => {
@@ -187,7 +212,7 @@ describe("AdminEventLog", () => {
       ["backup-uploaded", { name: "zettel-2026.zip" }],
       ["restore", { result: "ok", name: "zettel-2026.zip" }],
       ["login", {}],
-      ["login-failed", { count: 3 }],
+      ["login-failed", { count: 3, since: new Date(T0).toISOString() }],
       ["logout", {}],
       ["password-set", {}],
       ["password-changed", {}],

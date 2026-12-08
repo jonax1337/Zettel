@@ -90,6 +90,10 @@ describe("eventDetailText", () => {
     expect(eventDetailText({ action: "login-failed", detail: { count: 50 } })).toBe("50 Versuche");
     expect(eventDetailText({ action: "login-failed", detail: { count: 1 } })).toBe("");
   });
+  it("names the time of the first failure of an entry with several", () => {
+    expect(eventDetailText({ action: "login-failed", detail: { count: 3, since: "2026-12-08T09:05:00.000Z" } })).toBe("3 Versuche seit 10:05");
+    expect(eventDetailText({ action: "login-failed", detail: { count: 1, since: "2026-12-08T09:05:00.000Z" } })).toBe("");
+  });
   it("counts one session in the singular", () => expect(eventDetailText({ action: "sessions-revoked", detail: { count: 1 } })).toBe("1 Sitzung"));
   it("keeps a setting it has no word for", () => expect(eventDetailText({ action: "setup-changed", detail: { fields: "name, other" } })).toBe("Name, other"));
 });

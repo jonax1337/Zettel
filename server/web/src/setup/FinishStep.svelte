@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { Check, Loader2 } from "$lib/brand-icons";
   import Button from "$lib/ui/Button.svelte";
   import FormSection from "$lib/ui/FormSection.svelte";
@@ -21,7 +22,17 @@
 
   let busy = $state(false);
   let formError = $state<string | null>(null);
-  const rows = $derived(summarize(info, imported !== null, codes));
+  // A device pairs while the earlier steps are open, so the count is read again when the summary comes up.
+  let freshPairedDevices = $state<number | null>(null);
+  const rows = $derived(summarize(info, imported !== null, codes, freshPairedDevices ?? info.pairedDevices));
+
+  onMount(async () => {
+    try {
+      freshPairedDevices = (await api.info()).pairedDevices;
+    } catch {
+      // The summary keeps the count it has; "Fertig" shows the failure of a server that is gone.
+    }
+  });
 
   async function finish() {
     busy = true;

@@ -21,7 +21,7 @@ const DEVICE = keysOf<DeviceInfo>({ id: true, name: true, role: true, platform: 
 const BACKUP = keysOf<BackupInfo>({ name: true, kind: true, size: true, modified: true });
 const ISSUED = keysOf<IssuedCode>({ code: true, role: true, expiresAt: true, address: true, fingerprint: true, link: true, qrSvg: true });
 const DESCRIPTION = keysOf<SetupDescription>({ name: true, address: true, effectiveAddress: true, addressOverridden: true, state: true, setupLink: true });
-const SETUP_INFO = keysOf<SetupInfo>({ ...(Object.fromEntries(DESCRIPTION.map((key) => [key, true])) as Record<keyof SetupDescription, true>), publicUrl: true, fingerprint: true, backupMaxBytes: true, backupFitsBytes: true, backupFreeBytes: true, adminPasswordSet: true });
+const SETUP_INFO = keysOf<SetupInfo>({ ...(Object.fromEntries(DESCRIPTION.map((key) => [key, true])) as Record<keyof SetupDescription, true>), publicUrl: true, fingerprint: true, backupMaxBytes: true, backupFitsBytes: true, backupFreeBytes: true, adminPasswordSet: true, pairedDevices: true });
 const OVERVIEW = keysOf<Overview>({
   name: true, version: true, startedAt: true, effectiveAddress: true, address: true, addressOverridden: true, fingerprint: true, transport: true, companion: true,
   setupState: true, devices: true, storage: true, lastBackup: true, autoBackup: true,

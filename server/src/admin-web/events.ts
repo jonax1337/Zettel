@@ -43,7 +43,7 @@ export type NewAdminEvent = { action: AdminAction; detail?: EventDetail; address
  */
 const DETAIL_FIELDS: Record<AdminAction, readonly string[]> = {
   login: [],
-  "login-failed": ["count"],
+  "login-failed": ["count", "since"],
   logout: [],
   "sessions-revoked": ["count"],
   "password-set": [],
@@ -157,18 +157,21 @@ export class AdminEventLog {
   /**
    * A failed login: one entry for each address the limiter counts as one (`limiterKey`) and each window, which counts
    * the further failures in its `count` instead of adding entries. Whoever guesses passwords cannot push the other
-   * events, the traces of a hijacked session among them, out of the `MAX_EVENTS` the log keeps.
+   * events, the traces of a hijacked session among them, out of the `MAX_EVENTS` the log keeps. The entry carries the
+   * time of the latest failure in `at` and moves to the end of the log with it, so it is never hidden behind older
+   * events; `since` keeps the first failure, which the window runs from.
    */
   recordLoginFailure(entry: { address: string; via: AdminVia }, now: number): AdminEvent {
     const key = limiterKey(clean(entry.address, ADDRESS_MAX_LENGTH));
     const index = this.indexOfLastLoginFailure(key);
     const earlier = this.events[index];
-    if (earlier === undefined || now - Date.parse(earlier.at) >= FAILURE_WINDOW_MS) {
+    const since = earlier && (typeof earlier.detail.since === "string" ? earlier.detail.since : earlier.at);
+    if (earlier === undefined || now - Date.parse(since!) >= FAILURE_WINDOW_MS) {
       return this.record({ ...entry, action: "login-failed", detail: { count: 1 } }, now);
     }
     const count = typeof earlier.detail.count === "number" ? earlier.detail.count : 1;
-    const counted: AdminEvent = { ...earlier, detail: cleanDetail("login-failed", { count: count + 1 }) };
-    this.store(this.events.map((event, i) => (i === index ? counted : event)));
+    const counted: AdminEvent = { ...earlier, at: new Date(now).toISOString(), detail: cleanDetail("login-failed", { count: count + 1, since }) };
+    this.store([...this.events.filter((_, i) => i !== index), counted]);
     return counted;
   }
 
