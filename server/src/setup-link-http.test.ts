@@ -4,16 +4,17 @@ import { join } from "node:path";
 import { request as httpRequest, type IncomingHttpHeaders, type RequestOptions } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PAGE_HEADERS } from "./admin-page";
 import { MAX_FAILURES } from "./attempts";
 import { routeAccess } from "./http";
 import { LOOPBACK, startServer, type RunningServer, type ServerOptions } from "./server";
-import { MAX_BACKUP_UPLOAD_BYTES } from "./setup-import";
+import { MAX_BACKUP_UPLOAD_BYTES } from "./backup-upload";
 import { SETUP_LINK_VALIDITY_MS } from "./setup-link";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
-import { setupClient } from "./testing/setup-client";
-import { setupOnDisk } from "./testing/setup-on-disk";
+import { setupClient, SETUP_TEST_PASSWORD } from "./testing/setup-client";
+import { blockSetupFile, setupOnDisk } from "./testing/setup-on-disk";
+import { SETUP_HTML, TEST_PASSWORD_PARAMS, TEST_WEB } from "./testing/web-fixture";
+import { PAGE_HEADERS } from "./web-headers";
 
 /** The setup link (plan 6.2) over both ways the server is reached: behind a proxy and with its own certificate. */
 
@@ -21,7 +22,7 @@ const PUBLIC_URL = "https://zettel.example.test";
 const STORED_ADDRESS = "https://192.168.1.10:8420";
 const LINK_PREFIX = "Einrichtung im Browser: ";
 const T0 = Date.UTC(2026, 11, 7, 12);
-const SETUP_ROUTES = routeAccess().filter((r) => !Array.isArray(r.access) && r.access !== "public");
+const SETUP_ROUTES = routeAccess().filter((r) => r.access === "setup" || r.access === "setup-entry");
 
 type Mode = { transport: ServerOptions["transport"]; publicUrl: string | undefined };
 const MODES: [string, Mode][] = [
@@ -47,6 +48,8 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       zettelHost: fakeZettelHost(),
       log: (line) => logged.push(line),
       now: () => clock,
+      web: TEST_WEB,
+      passwordParams: TEST_PASSWORD_PARAMS,
       ...options,
     });
 
@@ -79,10 +82,13 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
   const linkLines = () => logged.filter((line) => line.startsWith(LINK_PREFIX));
   const currentToken = () => /#token=([\w-]+)$/.exec(linkLines().at(-1)!)![1];
   const exchange = (token: string, headers: Record<string, string> = {}) => web("POST", "/api/setup/session", { body: {}, headers: { "x-zettel-setup": token, ...headers } });
+  /** The link's token exchanged and the password set, so that the rest of the setup is open. */
   const openSession = async () => {
     const answer = await exchange(currentToken());
     expect(answer.status).toBe(201);
-    return answer.body.sessionKey as string;
+    const key = answer.body.sessionKey as string;
+    expect((await web("PUT", "/api/setup/password", { headers: asSession(key), body: { password: SETUP_TEST_PASSWORD } })).status).toBe(204);
+    return key;
   };
   const asSession = (key: string) => ({ "x-zettel-setup-session": key });
   const pair = async (role: "phone" | "desktop") => {
@@ -121,17 +127,18 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
   });
 
   describe("the page", () => {
-    it.each([
-      ["/setup", "text/html; charset=utf-8"],
-      ["/setup.js", "text/javascript; charset=utf-8"],
-      ["/setup.css", "text/css; charset=utf-8"],
-    ])("serves %s with the headers of the admin page", async (path, type) => {
-      const answer = await web("GET", path);
+    it("serves /setup as built, with the headers of the pages", async () => {
+      const answer = await web("GET", "/setup");
 
       expect(answer.status).toBe(200);
-      expect(answer.headers["content-type"]).toBe(type);
+      expect(answer.headers["content-type"]).toBe("text/html; charset=utf-8");
       for (const [name, value] of Object.entries(PAGE_HEADERS)) expect(answer.headers[name], name).toBe(value);
+      expect(answer.text).toBe(SETUP_HTML);
       expect(answer.text).not.toContain(currentToken());
+    });
+
+    it("has no /setup.js and no /setup.css any more: the built page loads its files from /assets", async () => {
+      for (const path of ["/setup.js", "/setup.css"]) expect((await web("GET", path)).status, path).toBe(404);
     });
 
     it("is not on the control channel of the CLI", async () => {
@@ -235,6 +242,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
     const SESSION_CALLS: Record<string, { method: string; path: string; body?: unknown }> = {
       "GET ^\\/api\\/setup$": { method: "GET", path: "/api/setup" },
       "PUT ^\\/api\\/setup$": { method: "PUT", path: "/api/setup", body: { name: "Büro" } },
+      "PUT ^\\/api\\/setup\\/password$": { method: "PUT", path: "/api/setup/password", body: { password: "ein sehr langes Passwort" } },
       "POST ^\\/api\\/setup\\/codes$": { method: "POST", path: "/api/setup/codes", body: { role: "phone" } },
       "POST ^\\/api\\/setup\\/done$": { method: "POST", path: "/api/setup/done", body: {} },
       "POST ^\\/api\\/setup\\/backup$": { method: "POST", path: "/api/setup/backup", body: {} },
@@ -242,8 +250,6 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
     };
     const ENTRY_CALLS = [
       { method: "GET", path: "/setup" },
-      { method: "GET", path: "/setup.js" },
-      { method: "GET", path: "/setup.css" },
       { method: "POST", path: "/api/setup/session", body: {} },
     ];
 
@@ -293,6 +299,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
         address: null,
         effectiveAddress: mode.publicUrl ?? `https://${LOOPBACK}:${server.port}`,
         addressOverridden: false,
+        adminPasswordSet: true,
         state: "open",
         setupLink: { import: true, address: true },
         publicUrl: mode.publicUrl ?? null,
@@ -334,9 +341,9 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       const key = await openSession();
       const codes = [await web("POST", "/api/setup/codes", { headers: asSession(key), body: { role: "phone" } }), await web("POST", "/api/setup/codes", { headers: asSession(key), body: { role: "desktop" } })];
 
-      expect(logged.filter((line) => line.startsWith("Kopplungscode über den Einrichtungslink"))).toEqual([
-        "Kopplungscode über den Einrichtungslink erzeugt (phone).",
-        "Kopplungscode über den Einrichtungslink erzeugt (desktop).",
+      expect(logged.filter((line) => line.startsWith("Verwaltung: Kopplungscode")).map((line) => line.replace(/ von .*\.$/, " von <Adresse>."))).toEqual([
+        "Verwaltung: Kopplungscode für phone erstellt von <Adresse>.",
+        "Verwaltung: Kopplungscode für desktop erstellt von <Adresse>.",
       ]);
       for (const { body } of codes) expect(logged.filter((line) => line.includes(body.code) || line.includes(body.code.replace("-", "")))).toEqual([]);
     });
@@ -415,12 +422,12 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
     });
 
     it("is over with the first desktop app also where that cannot be written down: the file is not the truth then", async () => {
-      // A directory where the temporary file goes: ending the setup fails.
-      mkdirSync(join(dataDir, "state", "setup.json.tmp"));
       const key = await openSession();
+      const unblock = blockSetupFile(dataDir);
 
       await pair("desktop");
 
+      unblock();
       expect(setupOnDisk(dataDir)).toMatchObject({ state: "open" });
       await expectClosed(key);
     });
