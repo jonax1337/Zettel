@@ -111,7 +111,7 @@
   <p class="mb-5 text-[13px] text-muted-foreground">
     {#if connected}
       Das unverschlüsselte Backup <code>pre-wipe-…zip</code> legt der Zettel Server in seinem Backup-Ordner an
-      (<code>documents/Backups/</code> in seinem Datenverzeichnis, aufgelistet von <code>zettel-server backups</code>).
+      (<code>documents/Backups/</code> in seinem Datenverzeichnis, einsehbar in der Verwaltung des Servers im Browser unter Backups oder mit <code>zettel-server backups</code>).
     {:else}
       Das unverschlüsselte Backup <code>pre-wipe-…zip</code> landet im Backup-Ordner der aktiven Datenbank
       (zum Beispiel <code>Dokumente/Zettel/Backups/</code>).

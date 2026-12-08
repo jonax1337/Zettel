@@ -26,14 +26,14 @@ async function bundle(config: InlineConfig): Promise<string> {
 
 describe("server bundle", () => {
   it("holds one host, the one that talks to zettel-host, and no Tauri code", async () => {
-    const code = await bundle(serverBuildConfig(outDir));
+    const code = await bundle(serverBuildConfig(outDir, { web: "empty" }));
 
     expect(code.split(CORE_HOST_TEXT).length - 1).toBe(1);
     expect(code).not.toMatch(TAURI_CODE);
   }, 60_000);
 
   it("would show the desktop host's Tauri code if the swap were missing (control)", async () => {
-    const code = await bundle({ ...serverBuildConfig(outDir), plugins: [] });
+    const code = await bundle({ ...serverBuildConfig(outDir, { web: "empty" }), plugins: [] });
 
     expect(code).toMatch(TAURI_CODE);
   }, 60_000);

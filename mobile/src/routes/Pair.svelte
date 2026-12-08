@@ -61,7 +61,7 @@
 <BackLink href="/mehr" label="Mehr" />
 <PageTitle
   title="Mit Server koppeln"
-  subtitle="Den Code zeigt der Zettel Server mit „zettel-server pair“ oder eine verbundene Desktop-App unter Einstellungen."
+  subtitle="Den Code zeigt der Zettel Server mit „zettel-server pair“ oder die Verwaltung des Servers im Browser (Seite „Koppeln“)."
 />
 
 <div class="flex flex-col gap-5">

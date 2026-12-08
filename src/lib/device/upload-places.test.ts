@@ -35,7 +35,6 @@ const STAYS_ON_THIS_COMPUTER: Record<string, string> = {
   "../../routes/parts/entity/file-drop.ts": "the listener itself; its callers pick",
   "../../routes/parts/reports/EricSendDialog.svelte": "the ELSTER certificate and its PIN never leave this computer (ERiC runs here)",
   "../../routes/settings/BackupSection.svelte": "restoring a backup file: moves to the server with 5.6",
-  "../../routes/settings/server-setup/FolderStep.svelte": "the data folder of the server on this PC, a folder and no file: Rust judges it (server_setup_check_folder) before anything is created there",
 };
 
 describe("how a place that picks a file is recognised", () => {

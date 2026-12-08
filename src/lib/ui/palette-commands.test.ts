@@ -38,7 +38,6 @@ describe("palette commands", () => {
       "/export": "DATEV-Export",
       "/validate": "E-Rechnung prüfen",
       "/settings": "Einstellungen",
-      "/settings/server/setup": "Diesen PC zum Server machen",
     });
   });
 
@@ -61,7 +60,6 @@ describe("palette commands", () => {
     expect(found("dokumente")).toContain("/settings/documents");
     expect(found("erweitert")).toContain("/settings/advanced");
     expect(found("koppeln")).toContain("/settings/server");
-    expect(found("server einrichten")).toEqual(expect.arrayContaining(["/settings/server", "/settings/server/setup"]));
     expect(found("verbunden")).toContain("/settings/server");
     expect(found("eür")).toContain("/settings/categories");
     expect(found("skr04")).toContain("/settings/categories");

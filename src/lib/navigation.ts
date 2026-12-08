@@ -13,7 +13,6 @@ import {
   FileWarning,
   Landmark,
   LayoutDashboard,
-  MonitorCog,
   Package,
   Repeat,
   Settings as SettingsIcon,
@@ -196,14 +195,6 @@ const TRANSACTION_SUBPAGES: NavItem[] = [
   },
 ];
 
-/** The assistant behind the settings page "Zettel Server": a page of its own, not an entry of the settings navigation. */
-export const SERVER_SETUP_PAGE: NavItem = {
-  href: "/settings/server/setup",
-  label: "Diesen PC zum Server machen",
-  icon: MonitorCog,
-  keywords: "zettel server einrichten assistent einstellungen firewall autostart handy koppeln",
-};
-
 /** Every page the command palette's "Gehe zu" reaches: the sidebar plus the pages behind its entries. */
 export const PALETTE_DESTINATIONS: NavItem[] = [
   ...NAV_GROUPS.flatMap((group) => group.items),
@@ -212,7 +203,6 @@ export const PALETTE_DESTINATIONS: NavItem[] = [
   ...TRANSACTION_SUBPAGES,
   ...REPORT_PAGES,
   SETTINGS_NAV_ITEM,
-  SERVER_SETUP_PAGE,
 ];
 
 function startsWithPath(location: string, prefix: string): boolean {
@@ -284,7 +274,7 @@ export const SETTINGS_PAGES = [
     href: "/settings/server",
     label: "Zettel Server",
     group: "app",
-    keywords: "server koppeln kopplung verbunden lokal betriebsart geräte handy desktop pair einrichten",
+    keywords: "server koppeln kopplung verbunden lokal betriebsart geräte handy desktop pair",
   },
   { href: "/settings/updates", label: "Updates", group: "app", keywords: "version aktualisierung beta vorabversion" },
   {
