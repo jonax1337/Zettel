@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ADMIN_PORT } from "./admin";
-import { DEFAULT_LISTEN, DEFAULT_PORT, logFileOf, parseCommand, USAGE } from "./args";
+import { DEFAULT_LISTEN, DEFAULT_PORT, parseCommand, USAGE } from "./args";
 
 describe("parseCommand", () => {
-  it("serves HTTPS on all interfaces, port 8420 and the admin page on 8421 by default", () => {
+  it("serves HTTPS on all interfaces, port 8420 and the control channel on 8421 by default", () => {
     expect(parseCommand(["serve", "--data", "/srv/zettel"])).toEqual({
       command: "serve",
       dataDir: "/srv/zettel",
@@ -33,20 +33,6 @@ describe("parseCommand", () => {
     });
   });
 
-  it("takes the folder of the bundled resources and a log file", () => {
-    expect(parseCommand(["serve", "--data", "d", "--resources", "/app", "--log-file", "/d/state/server.log"])).toMatchObject({
-      resources: "/app",
-      logFile: "/d/state/server.log",
-    });
-    expect(parseCommand(["serve", "--data", "d"])).toMatchObject({ resources: undefined, logFile: undefined });
-  });
-
-  it("starts the task of a server-setup.json", () => {
-    expect(parseCommand(["start", "--setup-file", "s.json"])).toEqual({ command: "start", setupFile: "s.json" });
-    expect(() => parseCommand(["start"])).toThrow("start braucht --setup-file");
-    expect(() => parseCommand(["start", "--data", "d"])).toThrow("start braucht --setup-file");
-  });
-
   it("takes the desktop app's database and documents together, for companion mode", () => {
     expect(parseCommand(["serve", "--data", "d", "--db", "/app/zettel.db", "--documents", "/docs/Zettel"])).toMatchObject({
       desktop: { database: "/app/zettel.db", documents: "/docs/Zettel" },
@@ -63,11 +49,10 @@ describe("parseCommand", () => {
     );
   });
 
-  it("pairs a phone unless told otherwise and opens the admin page", () => {
+  it("pairs a phone unless told otherwise", () => {
     expect(parseCommand(["pair", "--data", "d"])).toEqual({ command: "pair", dataDir: "d", role: "phone" });
     expect(parseCommand(["pair", "--data", "d", "--role", "desktop"])).toEqual({ command: "pair", dataDir: "d", role: "desktop" });
     expect(() => parseCommand(["pair", "--data", "d", "--role", "admin"])).toThrow("Unbekannte Rolle: admin");
-    expect(parseCommand(["admin", "--data", "d"])).toEqual({ command: "admin", dataDir: "d" });
   });
 
   it("lists devices, or locks or unlocks one first", () => {
@@ -89,13 +74,6 @@ describe("parseCommand", () => {
     expect(() => parseCommand(["restore", "--data", "d"])).toThrow("restore braucht --file");
   });
 
-  it("stops the server of a data directory or of a server-setup.json, not both", () => {
-    expect(parseCommand(["stop", "--data", "d"])).toEqual({ command: "stop", target: { dataDir: "d" } });
-    expect(parseCommand(["stop", "--setup-file", "s.json"])).toEqual({ command: "stop", target: { setupFile: "s.json" } });
-    expect(() => parseCommand(["stop", "--data", "d", "--setup-file", "s.json"])).toThrow("--data und --setup-file schließen sich aus.");
-    expect(() => parseCommand(["stop"])).toThrow("stop braucht --data");
-  });
-
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
     expect(() => parseCommand(["launch", "--data", "d"])).toThrow(USAGE);
@@ -103,17 +81,16 @@ describe("parseCommand", () => {
   });
 });
 
-describe("logFileOf", () => {
-  it("finds the log file of serve, also in a command line that parseCommand rejects", () => {
-    expect(logFileOf(["serve", "--data", "d", "--log-file", "/var/log/z.log"])).toBe("/var/log/z.log");
-    expect(logFileOf(["serve", "--log-file=/var/log/z.log", "--unbekannt", "--port", "x"])).toBe("/var/log/z.log");
-    expect(() => parseCommand(["serve", "--unbekannt", "--log-file", "/var/log/z.log"])).toThrow();
-  });
-
-  it("is none without the file, without its value and for any other command", () => {
-    expect(logFileOf(["serve", "--data", "d"])).toBeUndefined();
-    expect(logFileOf(["serve", "--data", "d", "--log-file"])).toBeUndefined();
-    expect(logFileOf(["stop", "--data", "d", "--log-file", "z.log"])).toBeUndefined();
-    expect(logFileOf([])).toBeUndefined();
+describe("what only the Windows path used", () => {
+  it("is gone from the commands and from the usage text", () => {
+    for (const command of ["stop", "start", "admin"]) {
+      expect(() => parseCommand([command, "--data", "d"])).toThrow(USAGE);
+      expect(USAGE).not.toMatch(new RegExp(`zettel-server ${command}\\b`));
+    }
+    const removedOptions = ["setup", "log"].map((kind) => `--${kind}-file`).concat("--resources");
+    for (const option of removedOptions) {
+      expect(() => parseCommand(["serve", "--data", "d", option, "x"])).toThrow(option);
+      expect(USAGE).not.toContain(option);
+    }
   });
 });

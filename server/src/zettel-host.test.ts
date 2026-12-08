@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeZettelHost } from "./testing/fake-host";
 import { HostProcess, migrateDatabase } from "./zettel-host";
 
@@ -23,31 +23,6 @@ describe("HostProcess", () => {
     running = HostProcess.start(fakeZettelHost(), dir);
 
     await expect(running.call("get_documents_root")).resolves.toBe(join(dir, "documents"));
-  });
-
-  it("hands the folder of the resources to zettel-host, and none when there is none", async () => {
-    running = HostProcess.start(fakeZettelHost(), dir, { resources: join(dir, "Programme", "Zettel") });
-    await expect(running.call("get_resource_dir")).resolves.toBe(join(dir, "Programme", "Zettel"));
-    await running.stop();
-
-    running = HostProcess.start(fakeZettelHost(), dir);
-    await expect(running.call("get_resource_dir")).resolves.toBeNull();
-  });
-
-  it("hands over the documents folder and the resources together", async () => {
-    running = HostProcess.start(fakeZettelHost(), dir, { documents: join(dir, "Dokumente"), resources: join(dir, "Programm") });
-
-    await expect(running.call("get_documents_root")).resolves.toBe(join(dir, "Dokumente"));
-    await expect(running.call("get_resource_dir")).resolves.toBe(join(dir, "Programm"));
-  });
-
-  it("hands the error output of zettel-host to the log, line by line, when it is given one", async () => {
-    const lines: string[] = [];
-    running = HostProcess.start(fakeZettelHost(), dir, { stderr: (line) => lines.push(line) });
-
-    await running.call("write_stderr", { text: "thread 'main' panicked" });
-
-    await vi.waitFor(() => expect(lines).toEqual(["zettel-host: thread 'main' panicked"]));
   });
 
   it("rejects a failed command with zettel-host's message", async () => {

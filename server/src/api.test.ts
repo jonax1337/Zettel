@@ -55,9 +55,6 @@ type ConcreteCall = { method: string; path: string; body?: unknown };
 
 /** A concrete request for every route of the desktop app only. */
 const DESKTOP_CALLS: Record<string, ConcreteCall> = {
-  "GET ^\\/api\\/v1\\/devices$": { method: "GET", path: "/api/v1/devices" },
-  "POST ^\\/api\\/v1\\/devices\\/([\\w-]+)\\/(lock|unlock)$": { method: "POST", path: "/api/v1/devices/some-id/lock" },
-  "POST ^\\/api\\/v1\\/pairing-codes$": { method: "POST", path: "/api/v1/pairing-codes", body: { role: "phone" } },
   "POST ^\\/api\\/desktop\\/uploads$": { method: "POST", path: "/api/desktop/uploads?purpose=document&name=a.pdf", body: "%PDF-1.7 Beleg" },
   "POST ^\\/api\\/core\\/calls$": {
     method: "POST",
@@ -93,8 +90,7 @@ describe("pairing", () => {
     const second = await call("POST", "/api/v1/pair", { body: { code, deviceName: "Noch eins", platform: "android" } });
 
     expect(first).toMatchObject({ status: 201, body: { token: expect.stringMatching(/^[\w-]{43}$/), deviceId: expect.any(String), role: "phone" } });
-    const desktop = await pairDevice("desktop");
-    expect((await call("GET", "/api/v1/devices", { token: desktop.token })).body.devices[0]).toEqual({
+    expect((await admin("GET", "/api/devices")).body.devices[0]).toEqual({
       id: first.body.deviceId,
       name: "Pixel 9",
       role: "phone",
@@ -148,14 +144,20 @@ describe("pairing", () => {
     expect(issued.qrSvg).toMatch(/^<svg/);
   });
 
-  it("lets a desktop device issue codes for further devices", async () => {
+  it("gives no device token a way to administer devices or issue codes", async () => {
     const desktop = await pairDevice("desktop");
+    const phone = await pairDevice("phone");
 
-    const issued = await call("POST", "/api/v1/pairing-codes", { token: desktop.token, body: { role: "phone" } });
-    const paired = await call("POST", "/api/v1/pair", { body: { code: issued.body.code, deviceName: "Zweites Handy" } });
-
-    expect(issued.status).toBe(201);
-    expect(paired.body.role).toBe("phone");
+    for (const { token } of [desktop, phone]) {
+      expect((await call("GET", "/api/v1/devices", { token })).status).toBe(404);
+      expect((await call("POST", "/api/v1/devices/x/lock", { token })).status).toBe(404);
+      expect((await call("POST", `/api/v1/devices/${phone.id}/lock`, { token })).status).toBe(404);
+      expect((await call("POST", "/api/v1/pairing-codes", { token, body: { role: "phone" } })).status).toBe(404);
+      // The same tokens still work where they belong, so the 404 is about the routes.
+      expect((await call("GET", "/api/v1/meta", { token })).status).toBe(200);
+    }
+    expect((await admin("GET", "/api/devices")).body.devices).toHaveLength(2);
+    expect((await admin("POST", "/api/codes", { role: "phone" })).status).toBe(201);
   });
 
   it("refuses a body over the limit that comes without Content-Length, and still answers", async () => {
@@ -198,29 +200,17 @@ describe("tokens", () => {
 
   it("answers 401 to an unknown token, on meta as well", async () => {
     expect((await call("GET", "/api/v1/meta", { token: "A".repeat(43) })).status).toBe(401);
-    expect((await call("GET", "/api/v1/devices", { token: "A".repeat(43) })).status).toBe(401);
   });
 
   it("answers 401 to a locked device until it is unlocked", async () => {
-    const desktop = await pairDevice("desktop");
     const phone = await pairDevice("phone");
     expect((await call("GET", "/api/v1/meta", { token: phone.token })).status).toBe(200);
 
-    expect((await call("POST", `/api/v1/devices/${phone.id}/lock`, { token: desktop.token })).status).toBe(200);
+    expect((await admin("POST", `/api/devices/${phone.id}/lock`, {})).status).toBe(200);
     expect(await call("GET", "/api/v1/meta", { token: phone.token })).toMatchObject({ status: 401, body: { error: { code: "DEVICE_LOCKED" } } });
 
     expect((await admin("POST", `/api/devices/${phone.id}/unlock`, {})).status).toBe(200);
     expect((await call("GET", "/api/v1/meta", { token: phone.token })).status).toBe(200);
-  });
-
-  it("does not let a device lock itself through the API", async () => {
-    const desktop = await pairDevice("desktop");
-
-    expect(await call("POST", `/api/v1/devices/${desktop.id}/lock`, { token: desktop.token })).toMatchObject({
-      status: 409,
-      body: { error: { code: "OWN_DEVICE" } },
-    });
-    expect((await call("GET", "/api/v1/devices", { token: desktop.token })).body.devices[0].locked).toBe(false);
   });
 });
 
@@ -251,7 +241,6 @@ describe("roles", () => {
     for (const { method, path, body } of concrete(MOBILE_CALLS)) {
       expect((await call(method, path, { token: phone.token, body })).status, `phone ${method} ${path}`).toBe(200);
     }
-    // Afterwards, since the desktop's calls include locking the phone.
     for (const { method, path, body } of concrete(PROTECTED_CALLS)) {
       expect((await call(method, path, { token: desktop.token, body })).status, `desktop ${method} ${path}`).toBeLessThan(300);
     }
@@ -284,7 +273,7 @@ describe("failed attempts", () => {
     const desktop = await pairDevice("desktop");
     for (let i = 0; i < MAX_FAILURES; i++) await failPairing();
 
-    expect((await call("GET", "/api/v1/devices", { token: desktop.token })).status).toBe(200);
+    expect((await call("GET", "/api/v1/meta", { token: desktop.token })).status).toBe(200);
     expect((await call("GET", "/api/v1/meta")).status).toBe(429);
     expect((await call("GET", "/api/v1/meta", { token: "C".repeat(43) })).status).toBe(429);
   });
@@ -335,17 +324,19 @@ describe("admin listener", () => {
     expect(await withHost(`localhost:${port}`, key)).toBe(200);
   });
 
-  it("serves the page to anyone on the machine, the API only with the key", async () => {
+  it("keeps only its port and key in the access file", () => {
+    expect(Object.keys(readAdminAccess(state())).sort()).toEqual(["key", "port"]);
+  });
+
+  it("answers the API only with the key, and has no page for anyone on the machine", async () => {
     const { port } = readAdminAccess(state());
 
     const page = await fetch(`http://${LOOPBACK}:${port}/`);
     const withoutKey = await fetch(`http://${LOOPBACK}:${port}/api/devices`);
     const wrongKey = await fetch(`http://${LOOPBACK}:${port}/api/devices`, { headers: { [ADMIN_HEADER]: "falsch" } });
 
-    expect(page.status).toBe(200);
-    expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
-    expect(await page.text()).toContain("Gerät koppeln");
-    expect([withoutKey.status, wrongKey.status]).toEqual([401, 401]);
+    expect([page.status, withoutKey.status, wrongKey.status]).toEqual([401, 401, 401]);
+    expect(await page.text()).not.toContain("Gerät koppeln");
   });
 
   it("is not reachable through the device port", async () => {

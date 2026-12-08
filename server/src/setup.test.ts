@@ -2,9 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HttpError } from "./reply";
 import { LOOPBACK, startServer, type RunningServer, type ServerOptions } from "./server";
+import { describeSetup, parseSetupChange, SetupStore } from "./setup";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
+import { setupClient } from "./testing/setup-client";
+import { setupOnDisk } from "./testing/setup-on-disk";
 
 const PUBLIC_URL = "https://zettel.example.test";
 const STORED_ADDRESS = "https://192.168.1.10:8420";
@@ -19,7 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await server.close();
+  await server?.close();
   rmSync(join(dataDir, ".."), { recursive: true, force: true });
 });
 
@@ -40,17 +44,128 @@ const start = (options: Partial<ServerOptions> = {}) =>
 const WITHOUT_PUBLIC_URL: Partial<ServerOptions> = { transport: { kind: "tls", listen: LOOPBACK }, publicUrl: undefined };
 
 const { call, admin, pairDevice } = apiClient(() => server, () => join(dataDir, "state"));
-const setupOf = async () => (await admin("GET", "/api/setup")).body;
+const setupLink = setupClient(() => server, () => logged);
+/** The setup as the setup link shows it. */
+const setupOverLink = async () => {
+  await setupLink.openSession();
+  return (await setupLink.call("GET", "/api/setup")).body;
+};
 const restart = async (options?: Partial<ServerOptions>) => {
   await server.close();
   server = await start(options);
 };
+/** Changes the stored setup of a data directory while no server runs on it. */
+const changeStoredSetup = (change: Parameters<SetupStore["update"]>[0]) => SetupStore.open(setupFile()).update(change);
+const newLink = async () => (await admin("POST", "/api/codes", { role: "phone" })).body;
+
+describe("the setup file", () => {
+  const path = () => join(dataDir, "setup.json");
+  beforeEach(() => mkdirSync(dataDir, { recursive: true }));
+
+  it("is made open, named after the machine and without an address, by the start of a new directory", () => {
+    const store = SetupStore.create(path());
+
+    expect([store.name, store.address, store.state]).toEqual([hostname(), null, "open"]);
+    expect(JSON.parse(readFileSync(path(), "utf8"))).toEqual({ version: 1, name: hostname(), address: null, state: "open", imported: false });
+  });
+
+  it("counts as done without the file, and writes it, as done, with the first change", () => {
+    const store = SetupStore.open(path());
+    expect([store.name, store.address, store.state]).toEqual([hostname(), null, "done"]);
+    expect(existsSync(path())).toBe(false);
+
+    store.update({ name: "Büro-Server" });
+
+    expect(JSON.parse(readFileSync(path(), "utf8"))).toEqual({ version: 1, name: "Büro-Server", address: null, state: "done", imported: false });
+  });
+
+  it("keeps name, address and state over a reopen; done stays done and ends once", () => {
+    const store = SetupStore.create(path());
+    store.update({ name: "Büro-Server", address: STORED_ADDRESS });
+    expect(SetupStore.open(path())).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS, state: "open" });
+
+    expect([store.finish(), store.finish()]).toEqual([true, false]);
+
+    expect(SetupStore.open(path())).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS, state: "done" });
+  });
+
+  it("leaves memory as it was when the file cannot be written", () => {
+    const store = SetupStore.create(path());
+    // A directory where the temporary file goes: the write fails.
+    mkdirSync(`${path()}.tmp`);
+
+    expect(() => store.update({ name: "Neu" })).toThrow();
+    expect(() => store.finish()).toThrow();
+
+    expect([store.name, store.state]).toEqual([hostname(), "open"]);
+  });
+
+  it("gives import and address to the setup link only while it is open and no device is paired", () => {
+    const store = SetupStore.create(path());
+    expect(store.linkRights(0)).toEqual({ import: true, address: true });
+    expect(store.linkRights(1)).toEqual({ import: false, address: false });
+
+    store.finish();
+
+    expect(store.linkRights(0)).toEqual({ import: false, address: false });
+  });
+});
+
+describe("describeSetup", () => {
+  const described = (address: string | null, link: { address: string; publicUrl: string | null }) => {
+    mkdirSync(dataDir, { recursive: true });
+    const store = SetupStore.create(join(dataDir, "setup.json"));
+    store.update({ address });
+    return describeSetup(store, 0, { address: () => link.address, publicUrl: link.publicUrl });
+  };
+
+  it("is not overridden by a --public-url that says the same, or by none", () => {
+    expect(described(PUBLIC_URL, { address: PUBLIC_URL, publicUrl: PUBLIC_URL })).toMatchObject({ address: PUBLIC_URL, effectiveAddress: PUBLIC_URL, addressOverridden: false });
+    expect(described(STORED_ADDRESS, { address: STORED_ADDRESS, publicUrl: null })).toMatchObject({ addressOverridden: false });
+    expect(described(null, { address: PUBLIC_URL, publicUrl: PUBLIC_URL })).toMatchObject({ address: null, addressOverridden: false });
+  });
+
+  it("says that --public-url wins against a stored address that differs", () => {
+    expect(described(STORED_ADDRESS, { address: PUBLIC_URL, publicUrl: PUBLIC_URL })).toMatchObject({
+      address: STORED_ADDRESS,
+      effectiveAddress: PUBLIC_URL,
+      addressOverridden: true,
+    });
+  });
+});
+
+describe("parseSetupChange", () => {
+  it("trims the name and takes an https address without a path, or null to remove it", () => {
+    expect(parseSetupChange({ name: "  Büro-Server " })).toEqual({ name: "Büro-Server" });
+    expect(parseSetupChange({ address: STORED_ADDRESS })).toEqual({ address: STORED_ADDRESS });
+    expect(parseSetupChange({ address: null })).toEqual({ address: null });
+  });
+
+  it.each([
+    [{ address: "http://192.168.1.10:8420" }, "Adresse muss mit https:// beginnen"],
+    [{ address: "https://192.168.1.10:8420/zettel" }, "Adresse ohne Pfad angeben"],
+    [{ address: "keine Adresse" }, "Ungültige Adresse"],
+    [{ address: 42 }, "address muss Text oder null sein."],
+    [{ name: "  " }, "name muss ein Text mit Zeichen sein."],
+    [{}, "name oder address fehlt."],
+  ])("refuses %j", (body, message) => {
+    let refused: unknown;
+    try {
+      parseSetupChange(body);
+    } catch (e) {
+      refused = e;
+    }
+
+    expect(refused).toBeInstanceOf(HttpError);
+    expect((refused as HttpError).reply).toMatchObject({ status: 400, body: { error: { message: expect.stringContaining(message) } } });
+  });
+});
 
 describe("the state of a new server", () => {
   it("is open in a directory this start creates, named after the machine and without an address", async () => {
     server = await start();
 
-    expect(await setupOf()).toEqual({
+    expect(await setupOverLink()).toMatchObject({
       name: hostname(),
       address: null,
       effectiveAddress: PUBLIC_URL,
@@ -67,7 +182,8 @@ describe("the state of a new server", () => {
 
     server = await start();
 
-    expect(await setupOf()).toMatchObject({ state: "done", setupLink: { import: false, address: false } });
+    expect(logged.filter((line) => line.startsWith("Einrichtung im Browser"))).toEqual([]);
+    expect((await call("GET", "/api/setup")).status).toBe(404);
     expect(existsSync(setupFile())).toBe(false);
   });
 
@@ -75,22 +191,27 @@ describe("the state of a new server", () => {
     server = await start();
     await server.close();
     rmSync(setupFile());
+    logged = [];
 
     server = await start();
 
-    expect(await setupOf()).toMatchObject({ state: "done" });
+    expect(logged.filter((line) => line.startsWith("Einrichtung im Browser"))).toEqual([]);
+    expect((await call("GET", "/api/setup")).status).toBe(404);
     expect(existsSync(setupFile())).toBe(false);
   });
 
   it("stays open, with its name and address, over a restart; done stays done", async () => {
     server = await start();
-    await admin("PUT", "/api/setup", { name: "Büro-Server", address: STORED_ADDRESS });
+    await setupOverLink();
+    expect((await setupLink.call("PUT", "/api/setup", { name: "Büro-Server", address: STORED_ADDRESS })).status).toBe(200);
     await restart();
-    expect(await setupOf()).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS, state: "open" });
+    expect(setupOnDisk(dataDir)).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS, state: "open" });
+    expect(await setupOverLink()).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS, state: "open" });
 
-    await admin("POST", "/api/setup/done", {});
+    await pairDevice("desktop");
     await restart();
-    expect(await setupOf()).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS, state: "done" });
+
+    expect(setupOnDisk(dataDir)).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS, state: "done" });
   });
 });
 
@@ -100,47 +221,41 @@ describe("what a paired device does to the setup", () => {
   });
 
   it("locks import and address for the setup link when a phone is paired, and leaves the setup open", async () => {
+    await setupLink.openSession();
+
     await pairDevice("phone");
 
-    expect(await setupOf()).toMatchObject({ state: "open", setupLink: { import: false, address: false } });
+    expect((await setupLink.call("GET", "/api/setup")).body).toMatchObject({ state: "open", setupLink: { import: false, address: false } });
   });
 
   it("is closed by the first paired desktop app", async () => {
     await pairDevice("desktop");
 
-    expect(await setupOf()).toMatchObject({ state: "done", setupLink: { import: false, address: false } });
+    expect(setupOnDisk(dataDir)).toMatchObject({ state: "done" });
     expect(logged).toContain("Einrichtung abgeschlossen: die erste Desktop-App ist gekoppelt.");
   });
 
-  it("pairs a desktop app also when the setup cannot be written, and stays open in memory and on disk", async () => {
+  it("pairs a desktop app also when the setup cannot be written, and stays open on disk", async () => {
     // A directory where the temporary file goes: the write fails.
     mkdirSync(join(dataDir, "state", "setup.json.tmp"));
 
-    await pairDevice("desktop");
+    const { token } = await pairDevice("desktop");
 
+    expect((await call("GET", "/api/v1/meta", { token })).status).toBe(200);
     expect(logged.some((line) => line.startsWith("Die Einrichtung ließ sich nicht abschließen:"))).toBe(true);
-    expect(await setupOf()).toMatchObject({ state: "open" });
-    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toMatchObject({ state: "open" });
-  });
-
-  it("is closed by \"Fertig\" in the admin API, once", async () => {
-    const first = await admin("POST", "/api/setup/done", {});
-    const second = await admin("POST", "/api/setup/done", {});
-
-    expect(first.body).toMatchObject({ state: "done", setupLink: { import: false, address: false } });
-    expect(second.status).toBe(200);
-    expect(logged.filter((line) => line.startsWith("Einrichtung abgeschlossen"))).toEqual(["Einrichtung abgeschlossen: über die Verwaltung."]);
+    expect(setupOnDisk(dataDir)).toMatchObject({ state: "open" });
   });
 });
 
 describe("the name", () => {
-  it("is what meta tells a paired device, and what the admin API changed", async () => {
+  it("is what meta tells a paired device, and what the setup link changed", async () => {
     server = await start();
     const { token } = await pairDevice("phone");
     const metaName = async () => (await call("GET", "/api/v1/meta", { token })).body.name;
     expect(await metaName()).toBe(hostname());
 
-    await admin("PUT", "/api/setup", { name: "  Büro-Server " });
+    await setupLink.openSession();
+    await setupLink.call("PUT", "/api/setup", { name: "  Büro-Server " });
 
     expect(await metaName()).toBe("Büro-Server");
     await restart();
@@ -149,125 +264,76 @@ describe("the name", () => {
 });
 
 describe("the address", () => {
-  const newLink = async () => (await admin("POST", "/api/codes", { role: "phone" })).body;
-
-  it("is changed by the admin API after the setup is done, and new links carry it", async () => {
+  it("is used by the links of the next start, and by the server's own address", async () => {
     server = await start(WITHOUT_PUBLIC_URL);
-    await admin("POST", "/api/setup/done", {});
+    await server.close();
+    changeStoredSetup({ address: STORED_ADDRESS });
 
-    const changed = await admin("PUT", "/api/setup", { address: STORED_ADDRESS });
+    server = await start(WITHOUT_PUBLIC_URL);
 
-    expect(changed).toMatchObject({ status: 200, body: { state: "done", address: STORED_ADDRESS, effectiveAddress: STORED_ADDRESS, addressOverridden: false } });
     const link = await newLink();
     expect(link.address).toBe(STORED_ADDRESS);
     expect(link.link).toContain(`u=${encodeURIComponent(STORED_ADDRESS)}&c=`);
     expect(server.address).toBe(STORED_ADDRESS);
   });
 
-  it("is used by the links of the next start", async () => {
-    server = await start(WITHOUT_PUBLIC_URL);
-    await admin("PUT", "/api/setup", { address: STORED_ADDRESS });
-
-    await restart(WITHOUT_PUBLIC_URL);
-
-    expect((await newLink()).address).toBe(STORED_ADDRESS);
-  });
-
-  it("is not overridden by a --public-url that says the same", async () => {
-    server = await start();
-
-    await admin("PUT", "/api/setup", { address: PUBLIC_URL });
-
-    expect(await setupOf()).toMatchObject({ address: PUBLIC_URL, effectiveAddress: PUBLIC_URL, addressOverridden: false });
-  });
-
   it("falls back to the one the server listens on when it is removed", async () => {
     server = await start(WITHOUT_PUBLIC_URL);
-    await admin("PUT", "/api/setup", { address: STORED_ADDRESS });
+    await server.close();
+    changeStoredSetup({ address: STORED_ADDRESS });
+    changeStoredSetup({ address: null });
 
-    await admin("PUT", "/api/setup", { address: null });
+    server = await start(WITHOUT_PUBLIC_URL);
 
     expect((await newLink()).address).toBe(`https://${LOOPBACK}:${server.port}`);
   });
 
-  it("loses against --public-url, at the start and when it is changed while the server runs", async () => {
-    server = await start();
-    await admin("PUT", "/api/setup", { address: STORED_ADDRESS });
-    expect(await setupOf()).toMatchObject({ address: STORED_ADDRESS, effectiveAddress: PUBLIC_URL, addressOverridden: true });
-    expect((await newLink()).address).toBe(PUBLIC_URL);
-
-    await restart();
-
-    expect(await setupOf()).toMatchObject({ address: STORED_ADDRESS, effectiveAddress: PUBLIC_URL, addressOverridden: true });
-    expect((await newLink()).address).toBe(PUBLIC_URL);
-  });
-
-  it.each([
-    [{ address: "http://192.168.1.10:8420" }, "Adresse muss mit https:// beginnen"],
-    [{ address: "https://192.168.1.10:8420/zettel" }, "Adresse ohne Pfad angeben"],
-    [{ address: "keine Adresse" }, "Ungültige Adresse"],
-    [{ address: 42 }, "address muss Text oder null sein."],
-    [{ name: "  " }, "name muss ein Text mit Zeichen sein."],
-    [{}, "name oder address fehlt."],
-  ])("refuses %j", async (body, message) => {
-    server = await start();
-
-    const reply = await admin("PUT", "/api/setup", body);
-
-    expect(reply.status).toBe(400);
-    expect(reply.body.error.message).toContain(message);
-    expect(await setupOf()).toMatchObject({ name: hostname(), address: null });
-  });
-});
-
-describe("a server without setup.json", () => {
-  it("writes it, as done, with its first change", async () => {
+  it("loses against --public-url, which the setup link says too", async () => {
     server = await start();
     await server.close();
-    rmSync(setupFile());
+    changeStoredSetup({ address: STORED_ADDRESS });
+
     server = await start();
 
-    await admin("PUT", "/api/setup", { name: "Büro-Server" });
+    expect(await setupOverLink()).toMatchObject({ address: STORED_ADDRESS, effectiveAddress: PUBLIC_URL, addressOverridden: true });
+    expect((await newLink()).address).toBe(PUBLIC_URL);
+  });
 
-    expect(JSON.parse(readFileSync(setupFile(), "utf8"))).toEqual({ version: 1, name: "Büro-Server", address: null, state: "done", imported: false });
+  it("is not overridden by a --public-url that says the same", async () => {
+    server = await start();
+    await setupLink.openSession();
+
+    await setupLink.call("PUT", "/api/setup", { address: PUBLIC_URL });
+
+    expect((await setupLink.call("GET", "/api/setup")).body).toMatchObject({ address: PUBLIC_URL, effectiveAddress: PUBLIC_URL, addressOverridden: false });
   });
 });
 
-/** "ended" when the promise settles within `ms`, else "running". */
-const outcome = (promise: Promise<unknown>, ms: number) =>
-  Promise.race([promise.then(() => "ended"), new Promise((resolve) => setTimeout(() => resolve("running"), ms))]);
+describe("the control channel of the CLI", () => {
+  it("has no setup, stop or page routes any more", async () => {
+    server = await start();
 
-describe("the admin API without its key", () => {
-  it.each([
-    ["POST", "/api/stop", {}],
-    ["PUT", "/api/setup", { name: "Fremd" }],
-    ["POST", "/api/setup/done", {}],
-  ])("answers %s %s with 401 and changes nothing", async (method, path, body) => {
+    for (const [method, path] of [
+      ["GET", "/api/setup"],
+      ["PUT", "/api/setup"],
+      ["POST", "/api/setup/done"],
+      ["POST", "/api/stop"],
+      ["GET", "/"],
+      ["GET", "/admin.js"],
+    ]) {
+      expect((await admin(method, path, method === "GET" ? undefined : {})).status, `${method} ${path}`).toBe(404);
+    }
+    expect(setupOnDisk(dataDir)).toMatchObject({ state: "open" });
+    // The same key still opens what the CLI uses.
+    expect((await admin("GET", "/api/devices")).status).toBe(200);
+  });
+
+  it("answers 401 without its key, whatever is asked", async () => {
     server = await start();
 
     for (const headers of [{}, { "x-zettel-admin": "falscher-schluessel" }]) {
-      const res = await fetch(`http://${LOOPBACK}:${server.adminPort}${path}`, {
-        method,
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
-      });
+      const res = await fetch(`http://${LOOPBACK}:${server.adminPort}/api/devices`, { headers });
       expect(res.status).toBe(401);
     }
-
-    expect(await setupOf()).toMatchObject({ name: hostname(), state: "open" });
-    expect(await outcome(server.stopRequested, 300)).toBe("running");
-  });
-});
-
-describe("POST /api/stop", () => {
-  it("answers, and then asks the process to end", async () => {
-    server = await start();
-    expect(await outcome(server.stopRequested, 300)).toBe("running");
-
-    const reply = await admin("POST", "/api/stop", {});
-
-    expect(reply).toEqual({ status: 200, body: { stopping: true } });
-    expect(await outcome(server.stopRequested, 2000)).toBe("ended");
-    expect(logged).toContain("Beenden über die Verwaltung angefordert.");
   });
 });

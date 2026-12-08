@@ -9,6 +9,7 @@ import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { LOOPBACK, startServer, type RunningServer } from "./server";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
+import { SetupStore } from "./setup";
 import { migrateDatabase } from "./zettel-host";
 
 /** Companion mode: the server on the database and documents folder of a desktop app (plan 3.6). */
@@ -106,12 +107,13 @@ describe("companion mode", () => {
     expect(unnamed).toMatchObject({ status: 200, body: { apiVersions: expect.any(Array) } });
   });
 
-  it("keeps no setup.json, and counts as set up even with a paired desktop app", async () => {
+  it("keeps no setup.json, and a restart reads the setup as done even with a paired desktop app", async () => {
     server = await start();
     await client.pairDevice("desktop");
 
-    expect(existsSync(join(dataDir, "state", "setup.json"))).toBe(false);
-    expect((await client.admin("GET", "/api/setup")).body).toMatchObject({ state: "done" });
+    const setupFile = join(dataDir, "state", "setup.json");
+    expect(existsSync(setupFile)).toBe(false);
+    expect(SetupStore.open(setupFile).state).toBe("done");
   });
 
   it("writes no setup.json when the desktop app's database is missing and the start fails", async () => {
