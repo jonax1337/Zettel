@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { checkContentType } from "./admin-web/csrf";
 import { error, HttpError } from "./reply";
 
 /**
@@ -38,7 +39,8 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
 
 /** Reads a JSON object of at most `limit` bytes. */
 export async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
-  if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
+  // The one check of the JSON content type, the same the administration's gate makes before a handler is reached.
+  if (checkContentType(req.headers, "json") !== null) {
     throw new HttpError(error(415, "UNSUPPORTED_MEDIA_TYPE", "Erwartet wird JSON."));
   }
   const body = await readBody(req, limit);
