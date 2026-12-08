@@ -77,20 +77,25 @@ const OWNER_SCAN_LIMIT = 50_000;
 /** The most foreign-owned entries a warning names. */
 const OWNER_NAMES_SHOWN = 5;
 
-/** Every file and folder below `root` (up to the limit), links not followed and not listed. */
-function entriesBelow(root: string): string[] {
-  const found: string[] = [];
+/** What lies below a folder: its files and folders (up to the limit), and the links among them, which are not followed. */
+type Below = { entries: string[]; links: string[] };
+
+function entriesBelow(root: string): Below {
+  const below: Below = { entries: [], links: [] };
   const pending = [root];
-  while (pending.length > 0 && found.length < OWNER_SCAN_LIMIT) {
+  while (pending.length > 0 && below.entries.length < OWNER_SCAN_LIMIT) {
     const folder = pending.pop() as string;
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
       const path = join(folder, entry.name);
-      found.push(path);
+      if (entry.isSymbolicLink()) {
+        below.links.push(path);
+        continue;
+      }
+      below.entries.push(path);
       if (entry.isDirectory()) pending.push(path);
     }
   }
-  return found;
+  return below;
 }
 
 /**
@@ -130,7 +135,8 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
  * Closes an old data directory that takes its rights from the folder above (the user, SYSTEM and the
  * Administrators, nothing inherited) and says in `warn` what it cannot: a start must not fail for rights that
  * cannot be changed (the user may not own the folder), but the log must say that the folder is open. What
- * the folder holds that another account owns is named too: that account can change its rights.
+ * the folder holds that another account owns is named too: that account can change its rights. So are the
+ * links below it (junctions and symbolic links): they are not followed, so what they lead to keeps its rights.
  */
 export function closeOldDataDir(root: string, warn: Log, trusted = [currentUserSid(), ADMINISTRATORS_SID, SYSTEM_SID]): void {
   try {
@@ -141,12 +147,20 @@ export function closeOldDataDir(root: string, warn: Log, trusted = [currentUserS
     );
   }
   try {
-    const foreign = foreignOwned(entriesBelow(root), trusted);
-    if (foreign.length === 0) return;
-    const names = foreign.slice(0, OWNER_NAMES_SHOWN).join(", ");
-    warn(
-      `Warnung: Im Datenordner ${root} gehören ${foreign.length} Dateien oder Ordner einem anderen Konto als dem Server-Benutzer, den Administratoren und dem System (zum Beispiel ${names}). Dieses Konto kann ihre Rechte ändern. Bitte prüfe, wem sie gehören.`,
-    );
+    const below = entriesBelow(root);
+    const foreign = foreignOwned(below.entries, trusted);
+    const findings: string[] = [];
+    if (foreign.length > 0) {
+      findings.push(
+        `gehören ${foreign.length} Dateien oder Ordner einem anderen Konto als dem Server-Benutzer, den Administratoren und dem System (zum Beispiel ${foreign.slice(0, OWNER_NAMES_SHOWN).join(", ")}). Dieses Konto kann ihre Rechte ändern. Bitte prüfe, wem sie gehören`,
+      );
+    }
+    if (below.links.length > 0) {
+      findings.push(
+        `liegen Verknüpfungen (${below.links.length}, zum Beispiel ${below.links.slice(0, OWNER_NAMES_SHOWN).join(", ")}). Der Server folgt ihnen nicht, die Rechte ihrer Ziele hat er nicht geändert. Bitte prüfe, wohin sie zeigen`,
+      );
+    }
+    if (findings.length > 0) warn(`Warnung: Im Datenordner ${root} ${findings.join(". Außerdem ")}.`);
   } catch (error) {
     warn(`Warnung: Wem die Dateien im Datenordner ${root} gehören, ließ sich nicht prüfen (${reasonOf(error)}).`);
   }

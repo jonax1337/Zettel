@@ -248,11 +248,11 @@ jobs:
       # change is covered by a unit test that takes the right away from the owner (Unit tests above).
       #
       # The server closes the data directory of an older setup, which took its rights from the folder above, when
-      # it starts: those five of its tests run here, on Windows, where the folder rights exist (the closing, the
+      # it starts: those six of its tests run here, on Windows, where the folder rights exist (the closing, the
       # one that is closed already, a data directory that is a link, the silence when it closes as it should, the
-      # warning about files of another owner). The others count the entries icacls lists or need an owner who may
+      # warning about files of another owner, the links below it). The others count the entries icacls lists or need an owner who may
       # not change the rights, which differ on an elevated runner (a folder made there gets entries of the token's
-      # default rights, and the administrator may change anything), so they run on a developer's PC only. 5 passed:
+      # default rights, and the administrator may change anything), so they run on a developer's PC only. 6 passed:
       # a filter that matches fewer tests, or none, also exits 0.
       - name: The server closes an old data directory
         shell: bash
@@ -260,7 +260,7 @@ jobs:
           set -euo pipefail
           pnpm exec vitest run server/src/data-dir.test.ts -t "an existing data directory|closed already" 2>&1 | tee "$RUNNER_TEMP/data-dir.log"
           # The colors of the report are in the log: strip them before the count is read.
-          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/data-dir.log" | grep -Eq 'Tests +5 passed'
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/data-dir.log" | grep -Eq 'Tests +6 passed'
 
       # A junction (or symbolic link) inside a data folder refuses the folder, and nothing is changed: the rights
       # of what it leads to stay as they were. The folders are made below C:\ and take the grant of the
