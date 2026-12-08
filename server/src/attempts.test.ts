@@ -62,4 +62,42 @@ describe("FailureLimiter", () => {
     expect(limiter.tracked).toBe(MAX_TRACKED_ADDRESSES);
     expect(limiter.retryAfter("first", T0 + 2)).toBe(0);
   });
+
+  describe("that refuses when its table is full", () => {
+    const fillWithActive = (limiter: FailureLimiter) => {
+      failTimes(limiter, "first", MAX_FAILURES, T0);
+      for (let i = 1; i < MAX_TRACKED_ADDRESSES; i++) limiter.fail(`10.0.${i >> 8}.${i & 255}`, T0 + i);
+    };
+
+    it("turns a new address away while every entry is inside its window, and keeps the old ones as they are", () => {
+      const limiter = new FailureLimiter({ onFull: "refuse" });
+      fillWithActive(limiter);
+      const now = T0 + MAX_TRACKED_ADDRESSES;
+
+      expect(limiter.retryAfter("one more", now)).toBe(Math.ceil((T0 + FAILURE_WINDOW_MS - now) / 1000));
+      limiter.fail("one more", now);
+
+      expect(limiter.retryAfter("one more", now)).toBeGreaterThan(0);
+      expect(limiter.tracked).toBe(MAX_TRACKED_ADDRESSES);
+      expect(limiter.retryAfter("first", now)).toBeGreaterThan(0);
+      expect(limiter.retryAfter("10.0.0.1", now)).toBe(0);
+      limiter.fail("10.0.0.1", now);
+      expect(limiter.tracked).toBe(MAX_TRACKED_ADDRESSES);
+    });
+
+    it("accepts new addresses again once the window of the oldest entries is over, dropping only the expired", () => {
+      const limiter = new FailureLimiter({ onFull: "refuse" });
+      fillWithActive(limiter);
+      const later = T0 + FAILURE_WINDOW_MS;
+
+      expect(limiter.retryAfter("one more", later)).toBe(0);
+      limiter.fail("one more", later);
+
+      // The expired entry made room for it and nothing else was dropped: the table is full again, of active entries.
+      expect(limiter.tracked).toBe(MAX_TRACKED_ADDRESSES);
+      expect(limiter.retryAfter("first", later)).toBeGreaterThan(0);
+      limiter.fail("10.0.0.1", later);
+      expect(limiter.tracked).toBe(MAX_TRACKED_ADDRESSES);
+    });
+  });
 });

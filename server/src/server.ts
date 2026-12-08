@@ -395,7 +395,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         password: adminPassword,
         sessions: new SessionStore(),
         events: adminEvents,
-        limiter: new FailureLimiter(),
+        limiter: new FailureLimiter({ onFull: "refuse" }),
         address: adminAddressFor(options.transport),
         fromAnywhere: options.adminFromAnywhere ?? false,
         origin: options.transport.kind === "proxy" ? { kind: "proxy", publicOrigin: publicUrl! } : { kind: "tls" },
