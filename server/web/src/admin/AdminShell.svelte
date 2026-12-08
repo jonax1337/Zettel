@@ -2,12 +2,12 @@
   import { onMount } from "svelte";
   import Router, { link, router } from "svelte-spa-router";
   import { Archive, History, LayoutDashboard, Power, QrCode, Settings, ShieldCheck, Users } from "$lib/brand-icons";
-  import Tabs from "$lib/ui/Tabs.svelte";
   import { cn } from "$lib/utils";
   import Brand from "../ui/Brand.svelte";
   import { BAR_BUTTON } from "../ui/bar";
   import ThemeMenu from "../ui/ThemeMenu.svelte";
   import { ADMIN_PAGES, type AdminPageHref } from "./admin-state";
+  import ScrollingTabs from "./ScrollingTabs.svelte";
   import Account from "./pages/Account.svelte";
   import Backups from "./pages/Backups.svelte";
   import Devices from "./pages/Devices.svelte";
@@ -93,8 +93,8 @@
 
   <main class="min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
     <div class="@container mx-auto max-w-[1360px] px-7 pt-7 pb-24 min-[1181px]:px-10">
-      <div class="-mx-7 mb-5 overflow-x-auto px-7 lg:hidden [&>nav]:mb-0 [&>nav]:min-w-max [&_a]:min-w-11 [&_a]:justify-center [&_a]:py-3">
-        <Tabs items={ADMIN_PAGES.map(({ href, label }) => ({ href, label }))} {active} ariaLabel="Verwaltung" />
+      <div class="lg:hidden">
+        <ScrollingTabs items={ADMIN_PAGES.map(({ href, label }) => ({ href, label }))} {active} ariaLabel="Verwaltung" />
       </div>
       {#key router.location}
         <div class="animate-route"><Router {routes} /></div>

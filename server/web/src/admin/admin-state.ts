@@ -2,7 +2,7 @@ import type { StatusTable } from "$lib/ui/status-meta";
 import { errorMessage } from "$lib/utils/error-message";
 import { ApiError, LOGIN_FAILED_CODE } from "../api";
 import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventAction, EventRow, EventVia, Overview, Role } from "../contract";
-import { durationText, formatBytes, formatDateTime, relativeTime, uptimeText } from "../format";
+import { durationText, formatBytes, formatDateTime, formatTime, relativeTime, uptimeText } from "../format";
 
 export const ADMIN_PAGES = [
   { href: "/", label: "Übersicht" },
@@ -103,9 +103,12 @@ export function eventDetailText({ action, detail }: Pick<EventRow, "action" | "d
   switch (action) {
     case "sessions-revoked":
       return typeof detail.count === "number" ? `${detail.count} ${detail.count === 1 ? "Sitzung" : "Sitzungen"}` : "";
-    // The server counts the failures of an address in one window into one entry; a single one needs no count.
-    case "login-failed":
-      return typeof detail.count === "number" && detail.count > 1 ? `${detail.count} Versuche` : "";
+    // The server counts the failures of an address in one window into one entry (`at` is the latest, `since` the first); a single one needs no count.
+    case "login-failed": {
+      if (typeof detail.count !== "number" || detail.count <= 1) return "";
+      const since = textOf(detail.since);
+      return since === null ? `${detail.count} Versuche` : `${detail.count} Versuche seit ${formatTime(since)}`;
+    }
     case "device-renamed":
     case "device-locked":
     case "device-unlocked":

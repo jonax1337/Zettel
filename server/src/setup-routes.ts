@@ -70,6 +70,7 @@ const setupInfo = async (ctx: ApiContext): Promise<Reply> => ({
   body: {
     ...describedSetup(ctx),
     adminPasswordSet: ctx.admin.password.isSet,
+    pairedDevices: ctx.devices.list().length,
     publicUrl: ctx.pairing.publicUrl,
     fingerprint: ctx.pairing.fingerprint,
     backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,

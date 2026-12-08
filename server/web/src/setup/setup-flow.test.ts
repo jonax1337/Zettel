@@ -126,17 +126,20 @@ describe("certificateHint", () => {
 describe("summarize", () => {
   const info = { name: "Büro", address: "https://a.example", publicUrl: null };
   it("lists what the steps settled, in order", () => {
-    expect(summarize(info, false, 0).map((r) => r.label)).toEqual(["Passwort für die Verwaltung", "Server", "Daten", "Geräte"]);
+    expect(summarize(info, false, 0, 0).map((r) => r.label)).toEqual(["Passwort für die Verwaltung", "Server", "Daten", "Geräte"]);
   });
-  it("words the import and the codes", () => {
-    const rows = summarize(info, true, 2);
-    expect(rows[2].value).toBe("Ein Backup ist eingespielt.");
-    expect(rows[3].value).toBe("2 Codes erzeugt.");
-    expect(summarize(info, false, 1)[3].value).toBe("Ein Code erzeugt.");
-    expect(summarize(info, false, 0)[3].value).toMatch(/Noch kein Code/);
+  it("words the import", () => expect(summarize(info, true, 0, 0)[2].value).toBe("Ein Backup ist eingespielt."));
+  it("says that codes were created but no device has used one yet", () => {
+    expect(summarize(info, false, 2, 0)[3].value).toBe("Noch kein Gerät gekoppelt: 2 Codes sind erzeugt, wurden aber noch nicht benutzt.");
+    expect(summarize(info, false, 1, 0)[3].value).toBe("Noch kein Gerät gekoppelt: Ein Code ist erzeugt, wurde aber noch nicht benutzt.");
   });
+  it("counts the paired devices, however many codes were created", () => {
+    expect(summarize(info, false, 2, 1)[3].value).toBe("Ein Gerät ist gekoppelt.");
+    expect(summarize(info, false, 3, 2)[3].value).toBe("2 Geräte sind gekoppelt.");
+  });
+  it("points to the administration when no code was created either", () => expect(summarize(info, false, 0, 0)[3].value).toMatch(/Noch kein Code/));
   it("prefers the public URL, falls back to the page", () => {
-    expect(summarize({ ...info, publicUrl: "https://p.example" }, false, 0)[1].value).toContain("https://p.example");
-    expect(summarize({ ...info, address: null }, false, 0)[1].value).toContain("der Adresse dieser Seite");
+    expect(summarize({ ...info, publicUrl: "https://p.example" }, false, 0, 0)[1].value).toContain("https://p.example");
+    expect(summarize({ ...info, address: null }, false, 0, 0)[1].value).toContain("der Adresse dieser Seite");
   });
 });

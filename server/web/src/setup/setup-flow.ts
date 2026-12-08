@@ -145,11 +145,18 @@ export function certificateHint(fingerprint: string | null): string {
 export type SummaryRow = { label: string; value: string };
 
 /** What the last step lists: what the earlier steps settled, in the order of the steps. */
-export function summarize(info: Pick<SetupInfo, "name" | "address" | "publicUrl">, imported: boolean, codes: number): SummaryRow[] {
+export function summarize(info: Pick<SetupInfo, "name" | "address" | "publicUrl">, imported: boolean, codes: number, pairedDevices: number): SummaryRow[] {
   return [
     { label: "Passwort für die Verwaltung", value: "Festgelegt. Du meldest dich damit unter /admin an." },
     { label: "Server", value: `${info.name}, erreichbar unter ${info.publicUrl ?? info.address ?? "der Adresse dieser Seite"}` },
     { label: "Daten", value: imported ? "Ein Backup ist eingespielt." : "Leerer Datenbestand: Du fängst von vorn an." },
-    { label: "Geräte", value: codes === 0 ? "Noch kein Code erzeugt: Geräte koppelst du in der Verwaltung." : `${codes === 1 ? "Ein Code" : `${codes} Codes`} erzeugt.` },
+    { label: "Geräte", value: devicesText(pairedDevices, codes) },
   ];
+}
+
+/** What is true of the devices: how many are paired, or that codes exist which no device has used yet. */
+function devicesText(pairedDevices: number, codes: number): string {
+  if (pairedDevices > 0) return pairedDevices === 1 ? "Ein Gerät ist gekoppelt." : `${pairedDevices} Geräte sind gekoppelt.`;
+  if (codes === 0) return "Noch kein Code erzeugt: Geräte koppelst du in der Verwaltung.";
+  return `Noch kein Gerät gekoppelt: ${codes === 1 ? "Ein Code ist erzeugt, wurde" : `${codes} Codes sind erzeugt, wurden`} aber noch nicht benutzt.`;
 }

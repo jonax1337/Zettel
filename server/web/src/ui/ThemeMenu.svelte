@@ -11,11 +11,20 @@
     { mode: "system", label: "System", icon: Monitor },
   ];
   const current = $derived(MODES.find((m) => m.mode === theme.mode)!);
+
+  // After a pointer pick, Chrome carries the keyboard focus ring over to the trigger when the menu was opened by keyboard; the ring is for keyboard use only.
+  let lastInputWasPointer = false;
+  const keepFocusOffAfterPointer = (event: Event) => {
+    if (lastInputWasPointer) event.preventDefault();
+  };
 </script>
+
+<svelte:window onpointerdowncapture={() => (lastInputWasPointer = true)} onkeydowncapture={() => (lastInputWasPointer = false)} />
 
 <DropdownMenu
   triggerLabel={`Darstellung: ${current.label}`}
   triggerClass={BAR_BUTTON}
+  onCloseAutoFocus={keepFocusOffAfterPointer}
 >
   {#snippet trigger()}
     <current.icon class="size-4" />

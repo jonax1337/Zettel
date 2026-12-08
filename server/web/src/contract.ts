@@ -61,6 +61,7 @@ export type SetupInfo = SetupDescription & {
   backupFitsBytes: number;
   backupFreeBytes: number;
   adminPasswordSet: boolean;
+  pairedDevices: number;
 };
 
 export type SetupSession = { sessionKey: string; expiresAt: string };

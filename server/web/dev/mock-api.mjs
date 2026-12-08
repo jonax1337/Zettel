@@ -47,7 +47,7 @@ function backups(now) {
 function events(now) {
   const rows = [
     ["login", {}, "192.168.1.20", "web", 20 * 60_000],
-    ["login-failed", {}, "192.168.1.77", "web", 55 * 60_000],
+    ["login-failed", { count: 4, since: iso(now - 3 * HOUR) }, "192.168.1.77", "web", 55 * 60_000],
     ["backup-created", { name: "manual-2026-12-05.zip" }, "192.168.1.20", "web", 3 * DAY],
     ["restore", { result: "ok", name: "auto-2026-12-01.zip" }, "192.168.1.20", "web", 4 * DAY],
     ["restore", { result: "failed", name: "alt.zip" }, "192.168.1.20", "web", 4 * DAY + 600_000],
@@ -120,7 +120,7 @@ function describeSetup(world) {
 
 const setupInfo = (world) => ({
   ...describeSetup(world), publicUrl: world.publicUrl, fingerprint: world.proxy ? null : FINGERPRINT,
-  backupMaxBytes: 8 * GB, backupFitsBytes: 40 * GB, backupFreeBytes: 96 * GB, adminPasswordSet: world.password !== null,
+  backupMaxBytes: 8 * GB, backupFitsBytes: 40 * GB, backupFreeBytes: 96 * GB, adminPasswordSet: world.password !== null, pairedDevices: world.devices.length,
 });
 
 async function setup(world, req, path, readBody) {
