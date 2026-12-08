@@ -116,7 +116,7 @@ describe("protocol", () => {
   // What the page reads of each action's detail, with a value the server records for it.
   const READ: Record<AdminAction, { detail: EventDetail; text: string }> = {
     login: { detail: {}, text: "" },
-    "login-failed": { detail: {}, text: "" },
+    "login-failed": { detail: { count: 5 }, text: "5 Versuche" },
     logout: { detail: {}, text: "" },
     "sessions-revoked": { detail: { count: 3 }, text: "3 Sitzungen" },
     "password-set": { detail: {}, text: "" },

@@ -84,6 +84,11 @@ describe("eventDetailText", () => {
     expect(eventDetailText({ action: "login", detail: {} })).toBe("");
     expect(eventDetailText({ action: "device-locked", detail: {} })).toBe("");
     expect(eventDetailText({ action: "sessions-revoked", detail: {} })).toBe("");
+    expect(eventDetailText({ action: "login-failed", detail: {} })).toBe("");
+  });
+  it("counts the failed logins of an entry, and says nothing for a single one", () => {
+    expect(eventDetailText({ action: "login-failed", detail: { count: 50 } })).toBe("50 Versuche");
+    expect(eventDetailText({ action: "login-failed", detail: { count: 1 } })).toBe("");
   });
   it("counts one session in the singular", () => expect(eventDetailText({ action: "sessions-revoked", detail: { count: 1 } })).toBe("1 Sitzung"));
   it("keeps a setting it has no word for", () => expect(eventDetailText({ action: "setup-changed", detail: { fields: "name, other" } })).toBe("Name, other"));

@@ -2,7 +2,7 @@ import { tooManyAttempts, type ApiContext, type Call, type Route } from "../api-
 import { error, type Reply } from "../reply";
 import { readJson } from "../request-body";
 import { limiterKey } from "./address";
-import { recordEvent } from "./audit";
+import { recordEvent, recordLoginFailure } from "./audit";
 import { BusyError, checkPasswordPolicy } from "./password";
 import { expiredSessionCookie, sessionCookie } from "./sessions";
 
@@ -40,7 +40,7 @@ export async function judgePassword(ctx: ApiContext, address: string, given: str
     limiter.forgive(key);
     return null;
   }
-  recordEvent(ctx, { action: "login-failed", address, via: "web" });
+  recordLoginFailure(ctx, address);
   return wrongPassword();
 }
 
