@@ -3,11 +3,16 @@
 // The log of the start arrives on stdin (`docker compose logs --no-log-prefix`); the link and the
 // certificate's fingerprint are read from it as a person reads them, and the certificate is pinned to that
 // fingerprint, which stands in for the browser's warning.
+// The administration password comes from the environment (ZETTEL_SMOKE_ADMIN_PASSWORD), never from an argument: the
+// workflow masks it, and an argument would show in the process list.
 //   node server/scripts/smoke-setup.mjs setup --port <port> --backup <backup.zip> --name <name> --device <out.json> < start.log
-//       wrong token 401, the right one 201, the same one again 409; name and address; the backup uploaded and
-//       restored; a phone paired with a code of the setup; `meta` names the name; "Fertig" and /setup is gone
+//       wrong token 401, the right one 201, the same one again 409; the steps before the password 409; the password set;
+//       name and address; the backup uploaded and restored; a phone paired with a code of the setup; `meta` names the
+//       name; "Fertig" and /setup is gone; then the administration: no way in without the password, the login with the
+//       CSRF header, the paired device in the list, a backup made and downloaded as a ZIP
 //   node server/scripts/smoke-setup.mjs restarted --port <port> --device <in.json> < restart.log
-//       the log of a restart has no link, and name and certificate are what they were
+//       the log of a restart has no link, and name and certificate are what they were; the password still opens
+//       the administration
 // The address is 127.0.0.1:<port> in both: the link in the log names the container's own address.
 import { readFileSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:https";
@@ -19,6 +24,12 @@ const HOST = "127.0.0.1";
 const REQUEST_TIMEOUT_MS = 120_000;
 const SETUP_TOKEN_HEADER = "x-zettel-setup";
 const SETUP_SESSION_HEADER = "x-zettel-setup-session";
+const ADMIN_PASSWORD_VARIABLE = "ZETTEL_SMOKE_ADMIN_PASSWORD";
+const ADMIN_CSRF_HEADER = "x-zettel-admin-csrf";
+/** The fixed CSRF value of the login request, which has no session token yet (plan 3.4). */
+const LOGIN_CSRF_VALUE = "1";
+const SESSION_COOKIE = "__Host-zettel-admin";
+const ZIP_SIGNATURE = Buffer.from("PK\x03\x04", "latin1");
 const LINK_LINE = /Einrichtung im Browser: https:\/\/\S+?\/setup#token=([\w-]+)/;
 const FINGERPRINT_LINE = /Zertifikat \(SHA-256\)[^\n:]*: ([0-9a-f]{64})/;
 
@@ -75,20 +86,43 @@ function call(agent, port, method, path, { headers = {}, body } = {}) {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
+        const bytes = Buffer.concat(chunks);
+        const text = bytes.toString("utf8");
         let json = null;
         try {
           json = JSON.parse(text);
         } catch {
           // A page or a bare 404: only the status counts.
         }
-        resolveReply({ status: res.statusCode, json, text });
+        resolveReply({ status: res.statusCode, headers: res.headers, json, text, bytes });
       });
     });
     req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error(`Keine Antwort auf ${method} ${path} nach ${REQUEST_TIMEOUT_MS / 1000} s.`)));
     req.on("error", reject);
     req.end(payload);
   });
+}
+
+/** The password the workflow made for this run; the log and the messages of a failure never show it. */
+function adminPassword() {
+  const password = process.env[ADMIN_PASSWORD_VARIABLE];
+  expect(password, `${ADMIN_PASSWORD_VARIABLE} ist nicht gesetzt: das Passwort der Verwaltung für diesen Lauf.`);
+  return password;
+}
+
+/** Logs in to the administration as the page does and returns the calls that carry cookie and CSRF token. */
+async function administration(send) {
+  const password = adminPassword();
+  const login = (body, headers = {}) => send("POST", "/api/admin/login", { headers: { [ADMIN_CSRF_HEADER]: LOGIN_CSRF_VALUE, ...headers }, body });
+  expectReply("Anmeldung ohne Passwort", await send("GET", "/api/admin/devices"), 401, "SESSION_REQUIRED");
+  expectReply("Anmeldung ohne Schutzkopf", await send("POST", "/api/admin/login", { body: { password } }), 403, "CSRF_REJECTED");
+  expectReply("Anmeldung mit falschem Passwort", await login({ password: `${password}x` }), 401, "LOGIN_FAILED");
+  const signedIn = expectReply("Anmeldung", await login({ password }), 204);
+  const cookie = [signedIn.headers["set-cookie"] ?? []].flat().find((line) => line.startsWith(`${SESSION_COOKIE}=`))?.split(";")[0];
+  expect(cookie, "Die Anmeldung setzt kein Cookie der Verwaltung.");
+  const state = expectReply("Zustand der Verwaltung", await send("GET", "/api/admin/state", { headers: { cookie } }), 200).json;
+  expect(state.signedIn === true && typeof state.csrf === "string", `Der Zustand nach der Anmeldung: ${JSON.stringify({ ...state, csrf: "***" })}`);
+  return (method, path, body) => send(method, path, { headers: { cookie, [ADMIN_CSRF_HEADER]: state.csrf }, body });
 }
 
 const describe = (what, reply) => `${what}: ${reply.status} ${reply.text.slice(0, 300)}`;
@@ -108,6 +142,10 @@ async function setup({ port, backup, name, device }) {
   expect(typeof sessionKey === "string" && sessionKey !== "", "Der Tausch des Tokens gibt keinen Sitzungsschlüssel.");
   expectReply("Zweiter Tausch desselben Tokens", await exchange(token), 409, "SETUP_LINK_USED");
   const api = (method, path, body) => send(method, path, { headers: { [SETUP_SESSION_HEADER]: sessionKey }, body });
+
+  const password = adminPassword();
+  expectReply("Name vor dem Passwort", await api("PUT", "/api/setup", { name }), 409, "ADMIN_PASSWORD_MISSING");
+  expectReply("Passwort der Verwaltung", await api("PUT", "/api/setup/password", { password }), 204);
 
   const address = `https://${HOST}:${port}`;
   const named = expectReply("Name und Adresse", await api("PUT", "/api/setup", { name, address }), 200).json;
@@ -130,8 +168,16 @@ async function setup({ port, backup, name, device }) {
 
   expectReply("Fertig", await api("POST", "/api/setup/done", {}), 200);
   expectReply("/setup nach „Fertig“", await send("GET", "/setup"), 404);
+
+  const admin = await administration(send);
+  const devices = expectReply("Geräte", await admin("GET", "/api/admin/devices"), 200).json.devices;
+  expect(devices.some((d) => d.name === "Rauchtest-Handy" && d.role === "phone"), `Die Geräteliste der Verwaltung kennt das Handy nicht: ${JSON.stringify(devices.map((d) => d.name))}`);
+  const made = expectReply("Backup erstellen", await admin("POST", "/api/admin/backups", {}), 201).json.backup;
+  const download = expectReply("Backup laden", await admin("GET", `/api/admin/backups/${encodeURIComponent(made.name)}/download`), 200);
+  expect(download.bytes.subarray(0, 4).equals(ZIP_SIGNATURE) && download.bytes.length === made.size, `Der Download von ${made.name} ist kein ZIP der gemeldeten Größe (${download.bytes.length} Byte, gemeldet ${made.size}).`);
+  expectReply("Abmelden", await admin("POST", "/api/admin/logout", {}), 204);
   writeFileSync(device, JSON.stringify({ token: paired.token, name, fingerprint }));
-  console.log(`Einrichtung bestanden (Name ${name}, Adresse ${address}, Backup ${uploaded.name} mit ${file.length} Byte eingespielt, Handy gekoppelt).`);
+  console.log(`Einrichtung bestanden (Name ${name}, Adresse ${address}, Backup ${uploaded.name} mit ${file.length} Byte eingespielt, Handy gekoppelt, Verwaltung mit Passwort, Backup ${made.name} geladen).`);
 }
 
 async function restarted({ port, device }) {
@@ -144,7 +190,9 @@ async function restarted({ port, device }) {
   const meta = expectReply("meta mit dem Gerät", await send("GET", "/api/v1/meta", { headers: { authorization: `Bearer ${known.token}` } }), 200).json;
   expect(meta.name === known.name, `Nach dem Neustart nennt meta ${JSON.stringify(meta.name)}, erwartet ${known.name}.`);
   expectReply("/setup nach dem Neustart", await send("GET", "/setup"), 404);
-  console.log(`Neustart bestanden (kein Link im Protokoll, Zertifikat und Name ${known.name} wie vorher, /setup 404).`);
+  const admin = await administration(send);
+  expectReply("Geräte nach dem Neustart", await admin("GET", "/api/admin/devices"), 200);
+  console.log(`Neustart bestanden (kein Link im Protokoll, Zertifikat und Name ${known.name} wie vorher, /setup 404, das Passwort öffnet die Verwaltung).`);
 }
 
 const modes = { setup, restarted };
