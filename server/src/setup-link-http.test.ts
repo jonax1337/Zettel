@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest, type IncomingHttpHeaders, type RequestOptions } from "node:http";
@@ -117,6 +117,18 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
 
       expect(linkLines()).toHaveLength(1);
       expect(linkLines()[0]).toMatch(new RegExp(`^${LINK_PREFIX}${address}/setup#token=[\\w-]{43}$`));
+    });
+
+    it("has the line the container smoke test waits for after a restart right before the link lines", () => {
+      // The workflow's started() ends the wait on this text; a link would follow it at once, so it must be a line of the start.
+      const workflow = readFileSync(join(import.meta.dirname, "../../.github/workflows/server.yml"), "utf8");
+      const marker = /started\(\) \{.*grep -qF '([^']+)'/.exec(workflow)?.[1];
+      expect(marker).toBeDefined();
+
+      const at = logged.findIndex((line) => line.includes(marker!));
+
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(logged[at + 1]).toMatch(new RegExp(`^${LINK_PREFIX}`));
     });
 
     it("comes with the fingerprint to compare where the server has a certificate of its own, and says nothing of one behind a proxy", () => {
