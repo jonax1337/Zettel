@@ -161,15 +161,23 @@ export class AdminEventLog {
    */
   recordLoginFailure(entry: { address: string; via: AdminVia }, now: number): AdminEvent {
     const key = limiterKey(clean(entry.address, ADDRESS_MAX_LENGTH));
-    const index = this.events.findLastIndex((event) => event.action === "login-failed" && limiterKey(event.address) === key);
+    const index = this.indexOfLastLoginFailure(key);
     const earlier = this.events[index];
     if (earlier === undefined || now - Date.parse(earlier.at) >= FAILURE_WINDOW_MS) {
       return this.record({ ...entry, action: "login-failed", detail: { count: 1 } }, now);
     }
     const count = typeof earlier.detail.count === "number" ? earlier.detail.count : 1;
     const counted: AdminEvent = { ...earlier, detail: cleanDetail("login-failed", { count: count + 1 }) };
-    this.store(this.events.with(index, counted));
+    this.store(this.events.map((event, i) => (i === index ? counted : event)));
     return counted;
+  }
+
+  /** The newest entry of failed logins of the address `key`, or -1. (`findLastIndex` is not in the library the web check reads this file with.) */
+  private indexOfLastLoginFailure(key: string): number {
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      if (this.events[i].action === "login-failed" && limiterKey(this.events[i].address) === key) return i;
+    }
+    return -1;
   }
 
   private store(events: AdminEvent[]): void {
