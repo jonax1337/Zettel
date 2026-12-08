@@ -148,10 +148,13 @@ impl Opened {
     /// Opens `path` for its rights and, where the system allows it, for reading its data (or listing it): a
     /// handle with a right to the data counts for the sharing rules, so what is held cannot be moved,
     /// renamed or deleted by anybody else. An object that does not allow the second right is held without it
-    /// (the rights are still changed through this handle, which is what keeps them off other objects).
-    fn hold(path: &Path) -> windows::core::Result<Self> {
-        Self::open(path, RIGHTS_ACCESS | FILE_LIST_DIRECTORY.0)
-            .or_else(|_| Self::open(path, RIGHTS_ACCESS))
+    /// (the rights are still changed through this handle, which is what keeps them off other objects); the
+    /// flag says whether the data right was had, that is whether the object cannot be replaced meanwhile.
+    fn hold(path: &Path) -> windows::core::Result<(Self, bool)> {
+        match Self::open(path, RIGHTS_ACCESS | FILE_LIST_DIRECTORY.0) {
+            Ok(opened) => Ok((opened, true)),
+            Err(_) => Self::open(path, RIGHTS_ACCESS).map(|opened| (opened, false)),
+        }
     }
 
     /// [Opened::hold] for an object whose rights are not changed, only whose place is kept.
@@ -387,6 +390,8 @@ struct Held {
     path: PathBuf,
     is_folder: bool,
     rights: Rights,
+    /// Whether nobody can move, rename or delete the object while it is held (see [Opened::hold]).
+    cannot_be_replaced: bool,
 }
 
 fn moved(wanted: &Path, found: &Path) -> String {
@@ -408,7 +413,8 @@ fn hard_linked(path: &Path) -> String {
 /// user, the system or the administrators own it; with its rights. Everything is read from the one handle
 /// that the caller changes the rights through.
 fn inspect(path: &Path, user: &Sid) -> Result<Held, String> {
-    let opened = Opened::hold(path).map_err(|e| not_yours(path, &e.to_string()))?;
+    let (opened, cannot_be_replaced) =
+        Opened::hold(path).map_err(|e| not_yours(path, &e.to_string()))?;
     let information = opened
         .information()
         .map_err(|e| not_yours(path, &e.to_string()))?;
@@ -431,7 +437,27 @@ fn inspect(path: &Path, user: &Sid) -> Result<Held, String> {
         path: found,
         is_folder: information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
         rights,
+        cannot_be_replaced,
     })
+}
+
+fn unholdable(path: &Path) -> String {
+    format!(
+        "{} lässt sich nicht so festhalten, dass es niemand austauschen kann, während Zettel die Rechte ändert (ein anderes Programm hat es gesperrt, oder du darfst es nicht lesen). Zettel ändert nichts daran. Bitte beende den Server und alle Programme, die den Ordner geöffnet haben, und versuche es noch einmal.",
+        path.display()
+    )
+}
+
+impl Held {
+    /// The object, when it can be held for the whole change: a folder, or a file whose rights are reset, that
+    /// the system lets nobody replace meanwhile. What is only looked at and let go needs no such hold.
+    fn kept(self, user: &Sid) -> Result<Self, String> {
+        if self.cannot_be_replaced || !(self.is_folder || needs_reset(&self.rights, user)) {
+            Ok(self)
+        } else {
+            Err(unholdable(&self.path))
+        }
+    }
 }
 
 /// [inspect], and the object must be where `expected` says: what was read in a folder is in that folder.
@@ -505,7 +531,8 @@ fn audit(dir: &Held, user: &Sid, held: &mut Vec<Held>) -> Result<(), String> {
         )
     };
     for entry in fs::read_dir(&dir.path).map_err(unreadable)? {
-        let item = inspect_at(&dir.path.join(entry.map_err(unreadable)?.file_name()), user)?;
+        let item =
+            inspect_at(&dir.path.join(entry.map_err(unreadable)?.file_name()), user)?.kept(user)?;
         if item.is_folder {
             audit(&item, user, held)?;
         }
@@ -592,7 +619,7 @@ fn restrict_with(
     after_change: &dyn Fn(),
 ) -> Result<(), String> {
     let (_ancestors, above) = hold_ancestors(folder)?;
-    let root = inspect(folder, user)?;
+    let root = inspect(folder, user)?.kept(user)?;
     if !root.is_folder {
         return Err(not_yours(folder, "es ist kein Ordner"));
     }
@@ -1086,6 +1113,60 @@ mod tests {
         );
         let reset = rights_of(&swap.sub.join("f.txt"));
         assert_eq!(principals(&reset), the_three(&user));
+    }
+
+    /// A file of the user's that the user may not read (a deny for the data), with the grant of its own that puts
+    /// it on the reset list when `shared`: its rights can be read and changed, but it cannot be held so that
+    /// nobody replaces it.
+    fn unreadable_file(data: &Path, user: &Sid, shared: bool) -> PathBuf {
+        let file = data.join("zettel.db");
+        fs::write(&file, b"x").unwrap();
+        let mine = format!("(D;;0x1;;;{0})(A;;FA;;;{0})", user.as_str());
+        let (sddl, protection) = if shared {
+            (
+                format!("D:{mine}(A;;FA;;;{EVERYONE})"),
+                UNPROTECTED_DACL_SECURITY_INFORMATION,
+            )
+        } else {
+            (format!("D:P{mine}"), PROTECTED_DACL_SECURITY_INFORMATION)
+        };
+        grant(&file, &sddl, protection, user);
+        file
+    }
+
+    #[test]
+    fn a_file_on_the_reset_list_that_cannot_be_held_is_refused_and_nothing_is_changed() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-unholdable");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).unwrap();
+        let file = unreadable_file(&data, &user, true);
+        assert!(
+            Opened::hold(&file).is_ok_and(|(_, data_right)| !data_right),
+            "control: the file can only be held without the data right"
+        );
+        let paths = [data.as_path(), file.as_path()];
+        let before = snapshot(&paths);
+
+        let error = restrict_folder(&data, &user).unwrap_err();
+
+        assert!(error.contains("festhalten"), "{error}");
+        assert!(error.contains("zettel.db"), "{error}");
+        assert_eq!(snapshot(&paths), before);
+    }
+
+    #[test]
+    fn a_file_that_is_only_looked_at_needs_no_hold() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-unholdable-closed");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).unwrap();
+        // Closed to others already: nothing is reset, the file is looked at and let go.
+        let file = unreadable_file(&data, &user, false);
+
+        restrict_folder(&data, &user).unwrap();
+
+        assert!(file.exists());
     }
 
     #[test]
