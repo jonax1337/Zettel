@@ -1,6 +1,6 @@
 [package]
 name = "zettel-host"
-version = "0.30.0-rc.1"
+version = "0.31.0-rc.1"
 description = "zettel-core's host commands for the Zettel server, as JSON lines on stdin/stdout, and its migrations"
 authors = ["Jonas Laux"]
 edition = "2021"
