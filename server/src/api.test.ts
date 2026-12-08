@@ -324,6 +324,10 @@ describe("admin listener", () => {
     expect(await withHost(`localhost:${port}`, key)).toBe(200);
   });
 
+  it("keeps only its port and key in the access file", () => {
+    expect(Object.keys(readAdminAccess(state())).sort()).toEqual(["key", "port"]);
+  });
+
   it("answers the API only with the key, and has no page for anyone on the machine", async () => {
     const { port } = readAdminAccess(state());
 

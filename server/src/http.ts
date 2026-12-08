@@ -93,7 +93,7 @@ function refuseWhileImporting(ctx: ApiContext, after: string): void {
   if (ctx.setupImport?.busy) throw new HttpError(error(409, "IMPORT_BUSY", `Ein Backup wird gerade hochgeladen oder eingespielt. ${after}`));
 }
 
-/** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
+/** A new pairing code with everything the terminal, the setup page and a desktop app show for it. */
 export function issueCode(ctx: ApiContext, role: Role) {
   refuseWhileImporting(ctx, "Danach lässt sich ein Code erzeugen.");
   const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
@@ -103,7 +103,7 @@ export function issueCode(ctx: ApiContext, role: Role) {
   return { code: displayCode(code), role, expiresAt: new Date(expiresAt).toISOString(), address, fingerprint, link };
 }
 
-/** `issueCode` with the QR code of its link as SVG, for the pages that show it (admin and setup). */
+/** `issueCode` with the QR code of its link as SVG, for the setup page, which shows it. */
 export function issueCodeWithQr(ctx: ApiContext, role: Role) {
   const issued = issueCode(ctx, role);
   return { ...issued, qrSvg: renderSVG(issued.link, { ecc: "M", border: 2 }) };
@@ -338,7 +338,7 @@ async function finishSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   return setupInfo(ctx);
 }
 
-/** A file of the setup page, with the headers of the admin page. */
+/** A file of the setup page, with the headers of `PAGE_HEADERS`. */
 const setupAsset = (path: RegExp, type: string, text: string): Route => ({
   method: "GET",
   path,

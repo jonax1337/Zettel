@@ -3,7 +3,7 @@ import { DEFAULT_ADMIN_PORT } from "./admin";
 import { DEFAULT_LISTEN, DEFAULT_PORT, parseCommand, USAGE } from "./args";
 
 describe("parseCommand", () => {
-  it("serves HTTPS on all interfaces, port 8420 and the admin page on 8421 by default", () => {
+  it("serves HTTPS on all interfaces, port 8420 and the control channel on 8421 by default", () => {
     expect(parseCommand(["serve", "--data", "/srv/zettel"])).toEqual({
       command: "serve",
       dataDir: "/srv/zettel",
