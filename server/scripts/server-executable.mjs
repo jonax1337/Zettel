@@ -1,12 +1,11 @@
 // The Zettel Server as one executable: a Node single executable application with the bundle inside, a copy of the
-// Node that is shipped (server/.node-version). Used by package.mjs for the archive and for the Windows installer.
+// Node that is shipped (server/.node-version). Used by package.mjs for the container image.
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { inject } from "postject";
 import { build } from "vite";
 import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
-import { changeSubsystem, SUBSYSTEM_WINDOWS_CUI, SUBSYSTEM_WINDOWS_GUI } from "./pe-subsystem.ts";
 
 const serverDir = resolve(import.meta.dirname, "..");
 
@@ -28,14 +27,8 @@ function signtool() {
   return [...versions.reverse(), ""].map((v) => join(kits, v, "x64", "signtool.exe")).find(existsSync) ?? null;
 }
 
-/**
- * Builds the bundle and writes the executable to `target`, using `work` for what it needs on the way. `windowed`
- * (Windows only) gives it the subsystem of a Windows application, so that no console window opens when the Task
- * Scheduler or an installer hook starts it. It prints nothing to a console then, which is why `--log-file` exists; a
- * terminal user wants the console one (the archive), which is the default.
- */
-export async function buildServerExecutable({ work, target, windowed = false }) {
-  if (windowed && process.platform !== "win32") throw new Error("Ein Programm ohne Konsolenfenster gibt es nur unter Windows.");
+/** Builds the bundle and writes the executable to `target`, using `work` for what it needs on the way. */
+export async function buildServerExecutable({ work, target }) {
   requireShippedNode();
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
@@ -63,7 +56,6 @@ export async function buildServerExecutable({ work, target, windowed = false }) 
     machoSegmentName: process.platform === "darwin" ? "NODE_SEA" : undefined,
     overwrite: true,
   });
-  if (windowed) changeSubsystem(target, SUBSYSTEM_WINDOWS_CUI, SUBSYSTEM_WINDOWS_GUI);
   // Apple silicon runs no unsigned code; an ad hoc signature until there is a Developer ID.
   if (process.platform === "darwin") run("codesign", ["--sign", "-", target]);
   rmSync(work, { recursive: true, force: true });

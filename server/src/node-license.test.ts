@@ -60,10 +60,9 @@ describe("the licence of Node in the server's folder", () => {
     expect(() => readFileSync(join(dir, NODE_LICENSE_FILE))).toThrow();
   });
 
-  it("is written by package.mjs next to the executable, for the archive and for the installer", () => {
+  it("is written by package.mjs next to the executable, into the folder the image is built from", () => {
     const script = readFileSync(join(import.meta.dirname, "..", "scripts", "package.mjs"), "utf8");
-    expect(script).toContain("await writeLicenseOfNode(folder);"); // the installer's server/ folder
-    expect(script).toContain("await writeLicenseOfNode(stage);"); // the archive
+    expect(script).toContain("await writeNodeLicense(stage, process.version.slice(1));");
   });
 
   it("names the repository file of the tag", () => {
