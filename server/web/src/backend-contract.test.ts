@@ -6,10 +6,10 @@ import { afterAll, describe, expect, it } from "vitest";
 import { checkCsrfHeader, CSRF_HEADER as SERVER_CSRF_HEADER, LOGIN_CSRF_VALUE as SERVER_LOGIN_CSRF_VALUE } from "../../src/admin-web/csrf";
 import { ADMIN_ACTIONS, AdminEventLog, type AdminAction, type AdminEvent } from "../../src/admin-web/events";
 import { checkPasswordPolicy, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "../../src/admin-web/password";
-import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "../../src/setup-import";
+import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "../../src/backup-upload";
 import { ADMIN_API_HEADERS, ASSET_HEADERS, PAGE_HEADERS, CONTENT_SECURITY_POLICY } from "../../src/web-headers";
 import * as dev from "../dev/headers.mjs";
-import { CSRF_HEADER, createAdminApi, LOGIN_CSRF_VALUE } from "./api";
+import { CSRF_HEADER, createAdminApi, LOGIN_CSRF_VALUE, LOGIN_FAILED_CODE, NOT_FOUND_CODE, PASSWORD_MISSING_CODE } from "./api";
 import { EVENT_ACTION_LABEL, eventActionLabel, eventDetailText } from "./admin/admin-state";
 import type { EventAction, EventDetail, EventRow } from "./contract";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
@@ -45,6 +45,13 @@ describe("CSRF header", () => {
     const headers = await sentHeaders((api) => api.revokeSessions());
     expect(checkCsrfHeader(headers, { kind: "session", token: "session-token" })).toBeNull();
     expect(checkCsrfHeader(headers, { kind: "login" })).toBe("csrf-wrong");
+  });
+});
+
+describe("error codes", () => {
+  // The answers carrying them are checked against the real routes in server/src/admin-contract.test.ts, which names the same three.
+  it("are the ones the server answers with", () => {
+    expect([NOT_FOUND_CODE, PASSWORD_MISSING_CODE, LOGIN_FAILED_CODE]).toEqual(["NOT_FOUND", "ADMIN_PASSWORD_MISSING", "LOGIN_FAILED"]);
   });
 });
 
