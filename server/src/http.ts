@@ -1,80 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { renderSVG } from "uqr";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
-import type { CallQueue } from "$lib/db/driver-node";
-import { PAGE_HEADERS } from "./admin-page";
-import type { FailureLimiter } from "./attempts";
-import type { ChangeFeed } from "./changes";
+import { arrivalLimits, BACKUP_UPLOAD, continuations, finishSetupOrLog, isSetupAccess, refuseWhileImporting, tooManyAttempts, type ApiContext, type Call, type Route } from "./api-kit";
 import { coreCalls } from "./core-calls";
 import { coreFile } from "./core-files";
-import { uploadDesktopFile, type DesktopUploads } from "./desktop-upload";
-import { isRole, type Device, type DeviceStore, type Role } from "./devices";
+import { uploadDesktopFile } from "./desktop-upload";
+import type { Device, Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
-import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile-write";
-import { displayCode, type PairingCodes } from "./pairing";
+import { applyOp, isApplied, uploadReceipt } from "./mobile-write";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
-import { describeSetup, parseSetupChange, type SetupStore } from "./setup";
-import { lockedImport, MAX_BACKUP_UPLOAD_BYTES, refuseUnread, type SetupImport } from "./setup-import";
-import { SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER, type SetupLink } from "./setup-link";
-import { SETUP_CSS, SETUP_JS, SETUP_PAGE } from "./setup-page";
+import { MAX_BODY_BYTES, readJson } from "./request-body";
+import { setupOpen, setupSessionRefused, SETUP_ROUTES } from "./setup-routes";
+
+export { MAX_BODY_BYTES };
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
-/**
- * Largest JSON body the server reads; uploads get their own limit (3.5). An operation with a
- * description of 2000 characters takes up to 12 000 bytes as JSON (\u escapes take six).
- */
-export const MAX_BODY_BYTES = 16 * 1024;
-
-export type ApiContext = {
-  /** The core's database calls, one transaction each. */
-  core: CallQueue;
-  uploads: ReceiptUploads;
-  /** Files of a connected desktop app (plan 5.7). */
-  desktopUploads: DesktopUploads;
-  devices: DeviceStore;
-  /** Name, address and state of the setup (plan 6.1). */
-  setup: SetupStore;
-  /** The link of this start while the setup is open (plan 6.2); null for a server that was set up before, and in companion mode. */
-  setupLink: SetupLink | null;
-  /** The backup upload of the setup page (plan 6.3); null in companion mode, where there is no setup link either. */
-  setupImport: SetupImport | null;
-  codes: PairingCodes;
-  limiter: FailureLimiter;
-  now: () => number;
-  log: Log;
-  /** How long a request may take to arrive as a whole, except the backup upload. */
-  requestTimeoutMs: number;
-  /** What meta tells a paired device besides the name of the setup; the core computes day boundaries in this time zone. */
-  server: { version: string; timeZone: string };
-  /**
-   * What goes into a pairing link: the address devices use (it can change while the server runs), the `--public-url`
-   * that wins over a stored address (null without one) and the certificate's fingerprint (null behind a proxy).
-   */
-  pairing: { address: () => string; publicUrl: string | null; fingerprint: string | null };
-  /** The address failed attempts are counted against. */
-  clientAddress: (req: IncomingMessage) => string;
-  /** Companion mode (plan 3.6): the desktop app on this machine works on the database itself, so none connects. */
-  companion: boolean;
-  /** What changed, for the connected desktop apps (plan 5.10). */
-  changes: ChangeFeed;
-  /** How long a poll for changes waits when nothing changed. */
-  changeHoldMs: number;
-};
-
-/**
- * "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. The two
- * setup kinds (plan 6.2) need no device and exist only while the setup is open: "setup-entry" is the page and the
- * exchange of the link's token, "setup" the rest, with the session key that exchange gave.
- */
-type Access = "public" | "setup-entry" | "setup" | readonly Role[];
-type SetupAccess = "setup-entry" | "setup";
-const isSetupAccess = (access: Access): access is SetupAccess => access === "setup-entry" || access === "setup";
-type Call = { req: IncomingMessage; params: string[]; query: URLSearchParams; device: Device | null; ctx: ApiContext };
-type Route = { method: string; path: RegExp; access: Access; handle: (call: Call) => Reply | Promise<Reply> };
-
 const DESKTOP: readonly Role[] = ["desktop"];
 /** The Mobile API: for the phone, and a desktop app may read the same. */
 const MOBILE: readonly Role[] = ["phone", "desktop"];
@@ -82,127 +24,11 @@ const MOBILE: readonly Role[] = ["phone", "desktop"];
 const companionMode = () =>
   error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.");
 
-const tooManyAttempts = (wait: number) =>
-  error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
-
-/**
- * No device is paired while a backup arrives or is restored, and no code made: an import is only allowed without a
- * paired device (see `importOpen`), and a pairing inside that window would break the rule.
- */
-function refuseWhileImporting(ctx: ApiContext, after: string): void {
-  if (ctx.setupImport?.busy) throw new HttpError(error(409, "IMPORT_BUSY", `Ein Backup wird gerade hochgeladen oder eingespielt. ${after}`));
-}
-
-/** A new pairing code with everything the terminal, the setup page and a desktop app show for it. */
-export function issueCode(ctx: ApiContext, role: Role) {
-  refuseWhileImporting(ctx, "Danach lässt sich ein Code erzeugen.");
-  const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
-  const address = ctx.pairing.address();
-  const { fingerprint } = ctx.pairing;
-  const link = `zettel://pair?u=${encodeURIComponent(address)}&c=${code}${fingerprint ? `&f=${fingerprint}` : ""}`;
-  return { code: displayCode(code), role, expiresAt: new Date(expiresAt).toISOString(), address, fingerprint, link };
-}
-
-/** `issueCode` with the QR code of its link as SVG, for the setup page, which shows it. */
-export function issueCodeWithQr(ctx: ApiContext, role: Role) {
-  const issued = issueCode(ctx, role);
-  return { ...issued, qrSvg: renderSVG(issued.link, { ecc: "M", border: 2 }) };
-}
-
-/** The role of a pairing code asked for, or the 400 that says which there are. */
-export function requireRole(role: unknown): Role {
-  if (!isRole(role)) throw new HttpError(error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.'));
-  return role;
-}
-
 /**
  * How long a request may take to arrive as a whole: Node's own default, which the server's `requestTimeout` no longer
  * applies (see `NODE_REQUEST_TIMEOUT_OFF` in `server.ts`). An accepted backup upload has no such limit.
  */
 export const REQUEST_TIMEOUT_MS = 300_000;
-
-/** The route of the backup upload, whose accepted requests are bounded by their idle time (`UPLOAD_IDLE_TIMEOUT_MS`) instead of `REQUEST_TIMEOUT_MS`. */
-const BACKUP_UPLOAD = /^\/api\/setup\/backup$/;
-
-/** Ends the setup, once; `reason` goes into the log. */
-function finishSetup(ctx: ApiContext, reason: string): void {
-  if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
-}
-
-/**
- * Ends the setup where a failed write must not undo what happened (a pairing, a restore, the start): the device is
- * added and its code used, the data is replaced, and an app that gets a 500 would retry in vain. The failure is logged.
- */
-export function finishSetupOrLog(ctx: Pick<ApiContext, "setup" | "log">, reason: string): void {
-  try {
-    if (ctx.setup.finish()) ctx.log(`Einrichtung abgeschlossen: ${reason}.`);
-  } catch (e) {
-    ctx.log(`Die Einrichtung ließ sich nicht abschließen: ${e instanceof Error ? e.message : String(e)}`);
-  }
-}
-
-/** What the setup page shows of the setup: see `describeSetup`. */
-const describedSetup = (ctx: ApiContext) => describeSetup(ctx.setup, ctx.devices.list().length, ctx.pairing);
-
-/** Applies the name and address a PUT asks for. */
-function changeSetup(ctx: ApiContext, body: Record<string, unknown>): void {
-  ctx.setup.update(parseSetupChange(body));
-  ctx.log("Name oder Adresse des Servers geändert.");
-}
-
-export function setDeviceLocked(ctx: ApiContext, id: string, locked: boolean): Reply {
-  const device = ctx.devices.setLocked(id, locked);
-  if (!device) return error(404, "DEVICE_NOT_FOUND", "Dieses Gerät gibt es nicht.");
-  ctx.log(`Gerät ${locked ? "gesperrt" : "entsperrt"}: ${device.name} (${device.id})`);
-  return { status: 200, body: { device } };
-}
-
-/**
- * The body, at most `limit` bytes. Past the limit it stops reading (pauses, so that the 413 still
- * goes out; `connection: close` then ends the connection) instead of destroying the request.
- */
-function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
-  const tooLarge = () => new HttpError(error(413, "PAYLOAD_TOO_LARGE", "Die Anfrage ist zu groß.", { connection: "close" }));
-  if (Number(req.headers["content-length"] ?? 0) > limit) {
-    req.pause();
-    return Promise.reject(tooLarge());
-  }
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    const onData = (chunk: Buffer) => {
-      size += chunk.length;
-      if (size <= limit) {
-        chunks.push(chunk);
-        return;
-      }
-      req.off("data", onData);
-      req.pause();
-      reject(tooLarge());
-    };
-    req.on("data", onData);
-    req.once("end", () => resolve(Buffer.concat(chunks)));
-    req.once("error", reject);
-  });
-}
-
-/** Reads a JSON object of at most `limit` bytes. */
-export async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
-  if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
-    throw new HttpError(error(415, "UNSUPPORTED_MEDIA_TYPE", "Erwartet wird JSON."));
-  }
-  const body = await readBody(req, limit);
-  let value: unknown;
-  try {
-    value = JSON.parse(body.toString("utf8"));
-  } catch {
-    value = null;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError(error(400, "BAD_REQUEST", "Erwartet wird ein JSON-Objekt."));
-  }
-  return value as Record<string, unknown>;
-}
 
 async function pair({ req, ctx }: Call): Promise<Reply> {
   // Before the code is redeemed: the refusal must not use it up.
@@ -222,129 +48,6 @@ async function pair({ req, ctx }: Call): Promise<Reply> {
   if (role === "desktop") finishSetupOrLog(ctx, "die erste Desktop-App ist gekoppelt");
   return { status: 201, body: { token, deviceId: device.id, role } };
 }
-
-/** A desktop app that is paired ends the setup, also where writing that down failed: the file is not the truth then. */
-const setupOpen = (ctx: ApiContext) => ctx.setupLink !== null && ctx.setup.state === "open" && !ctx.devices.hasRole("desktop");
-
-/** A header's value as the string it came in (a repeated header arrives joined, which no token or key matches); none when it is missing. */
-const singleHeader = (req: IncomingMessage, name: string): string | undefined => {
-  const value = req.headers[name];
-  return typeof value === "string" ? value : undefined;
-};
-
-/**
- * Turns away a request whose setup credential is missing, wrong or out of date. A wrong one counts as a failed
- * attempt and an address with too many gets 429 (a right credential never reaches this, like a device token).
- */
-function setupCredentialRefused(ctx: ApiContext, req: IncomingMessage, wrong: boolean, refusal: Reply): Reply {
-  const address = ctx.clientAddress(req);
-  const wait = ctx.limiter.retryAfter(address, ctx.now());
-  if (wait > 0) return tooManyAttempts(wait);
-  if (wrong) ctx.limiter.fail(address, ctx.now());
-  return refusal;
-}
-
-const setupExpired = () =>
-  error(401, "SETUP_EXPIRED", "Der Einrichtungslink ist abgelaufen. Den Server neu starten, dann steht ein neuer Link im Protokoll.");
-
-/** The reply that turns a request without a valid session of the setup away, or null for one that has it. */
-function setupSessionRefused(ctx: ApiContext, req: IncomingMessage): Reply | null {
-  const given = singleHeader(req, SETUP_SESSION_HEADER);
-  const check = given === undefined ? "missing" : ctx.setupLink!.checkSession(given, ctx.now());
-  if (check === "ok") return null;
-  if (check === "expired") return setupExpired();
-  // Not counted: a key of 256 bits is not guessed, and a stale tab that keeps asking must not lock its address out of pairing a phone.
-  return error(401, "SETUP_SESSION_INVALID", "Die Sitzung der Einrichtung fehlt oder ist ungültig. Den Link aus dem Protokoll des Servers öffnen.");
-}
-
-/** The first use of the link's token gives the page its session key; the token is not good for anything else. */
-async function exchangeSetupToken({ req, ctx }: Call): Promise<Reply> {
-  await readJson(req);
-  const given = singleHeader(req, SETUP_TOKEN_HEADER);
-  const exchange = given === undefined ? ({ result: "wrong" } as const) : ctx.setupLink!.exchange(given, ctx.now());
-  switch (exchange.result) {
-    case "ok":
-      ctx.log(`Einrichtungslink eingelöst von ${ctx.clientAddress(req)}.`);
-      return { status: 201, body: { sessionKey: exchange.sessionKey, expiresAt: new Date(exchange.expiresAt).toISOString() } };
-    case "used":
-      return error(409, "SETUP_LINK_USED", "Der Einrichtungslink ist schon verwendet worden, ein zweiter Browser kommt damit nicht hinein. Den Server neu starten für einen neuen Link.");
-    case "expired":
-      return setupExpired();
-    case "wrong":
-      return setupCredentialRefused(ctx, req, given !== undefined, error(401, "SETUP_TOKEN_INVALID", "Der Einrichtungslink ist ungültig. Den Link aus dem Protokoll des Servers öffnen."));
-  }
-}
-
-/** What the setup page shows: what the admin API shows, the certificate's fingerprint, the fixed address and what a backup upload may be. */
-const setupInfo = async (ctx: ApiContext): Promise<Reply> => ({
-  status: 200,
-  body: {
-    ...describedSetup(ctx),
-    publicUrl: ctx.pairing.publicUrl,
-    fingerprint: ctx.pairing.fingerprint,
-    backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,
-    ...(await ctx.setupImport!.room()),
-  },
-});
-
-async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
-  const body = await readJson(req);
-  if (body.address !== undefined && !ctx.setup.linkRights(ctx.devices.list().length).address) {
-    return error(409, "SETUP_LOCKED", "Ein Gerät ist schon gekoppelt: Die Adresse lässt sich hier nicht mehr ändern, nur in der Verwaltung des Servers.");
-  }
-  changeSetup(ctx, body);
-  return setupInfo(ctx);
-}
-
-/** Whether the setup link may still import: no device is paired and the setup is open. */
-export const importOpen = (ctx: ApiContext) => ctx.setup.linkRights(ctx.devices.list().length).import;
-
-/** The backup as body; see `SetupImport.upload`. The refusal of a locked import comes before anything of the body is read. */
-async function uploadBackupOverLink({ req, ctx }: Call): Promise<Reply> {
-  if (!importOpen(ctx)) refuseUnread(req, lockedImport());
-  // Only here, past route, method, session and the refusals from the headers, the upload leaves the short time for its idle time.
-  return ctx.setupImport!.upload(req, () => {
-    arrivalLimits.get(req)?.();
-    continuations.get(req)?.();
-  });
-}
-
-/** The 100 that a client waits for with `Expect: 100-continue`, held back for the upload until it is accepted (see `createApi`). */
-const continuations = new WeakMap<IncomingMessage, () => void>();
-
-/**
- * Unlike a restore through the admin API this leaves the running setup open: the server has no device after it (they
- * are not part of a backup), and the page's last step is the codes that pair the first ones. A restart then gives no
- * link any more (`SetupStore.imported`). The lock is checked inside `SetupImport.restore`, under its busy flag.
- */
-async function restoreBackupOverLink({ req, ctx }: Call): Promise<Reply> {
-  const { name, password } = await readJson(req);
-  if (typeof name !== "string" || name === "") return error(400, "BAD_REQUEST", "name fehlt: der Name, unter dem der Server das Backup abgelegt hat.");
-  if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
-  return ctx.setupImport!.restore(name, password ?? null);
-}
-
-/** One log line per code, with its role and never the code: the log is the trail of who got into the setup. */
-async function issueCodeOverLink({ req, ctx }: Call): Promise<Reply> {
-  const role = requireRole((await readJson(req)).role);
-  const issued = issueCodeWithQr(ctx, role);
-  ctx.log(`Kopplungscode über den Einrichtungslink erzeugt (${role}).`);
-  return { status: 201, body: issued };
-}
-
-async function finishSetupOverLink({ req, ctx }: Call): Promise<Reply> {
-  await readJson(req);
-  finishSetup(ctx, "über den Einrichtungslink");
-  return setupInfo(ctx);
-}
-
-/** A file of the setup page, with the headers of `PAGE_HEADERS`. */
-const setupAsset = (path: RegExp, type: string, text: string): Route => ({
-  method: "GET",
-  path,
-  access: "setup-entry",
-  handle: () => ({ status: 200, body: null, text, headers: { ...PAGE_HEADERS, "content-type": type } }),
-});
 
 const ROUTES: Route[] = [
   {
@@ -412,16 +115,7 @@ const ROUTES: Route[] = [
       return reply;
     },
   },
-  setupAsset(/^\/setup$/, "text/html; charset=utf-8", SETUP_PAGE),
-  setupAsset(/^\/setup\.js$/, "text/javascript; charset=utf-8", SETUP_JS),
-  setupAsset(/^\/setup\.css$/, "text/css; charset=utf-8", SETUP_CSS),
-  { method: "POST", path: /^\/api\/setup\/session$/, access: "setup-entry", handle: exchangeSetupToken },
-  { method: "GET", path: /^\/api\/setup$/, access: "setup", handle: async ({ ctx }) => setupInfo(ctx) },
-  { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
-  { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
-  { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
-  { method: "POST", path: BACKUP_UPLOAD, access: "setup", handle: uploadBackupOverLink },
-  { method: "POST", path: /^\/api\/setup\/restore$/, access: "setup", handle: restoreBackupOverLink },
+  ...SETUP_ROUTES,
 ];
 
 /**
@@ -566,9 +260,6 @@ export function replyForError(e: unknown, log: Log, what: string): Reply {
   log(`Fehler bei ${what}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
   return error(500, "INTERNAL", "Interner Fehler des Servers.");
 }
-
-/** The way out of `limitArrival` for a request: used once an upload is accepted, which is bounded by its idle time instead. */
-const arrivalLimits = new WeakMap<IncomingMessage, () => void>();
 
 /**
  * Cuts a request whose body has not arrived whole after `ms`, as Node's `requestTimeout` would, which is off for the

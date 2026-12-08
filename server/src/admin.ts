@@ -5,7 +5,9 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { BackupService } from "./backups";
 import { digestOf, matchesDigest } from "./constant-time";
-import { finishSetupOrLog, issueCodeWithQr, readJson, replyForError, requestPath, requireRole, send, setDeviceLocked, type ApiContext } from "./http";
+import { finishSetupOrLog, issueCodeWithQr, requireRole, setDeviceLocked, type ApiContext } from "./api-kit";
+import { replyForError, requestPath, send } from "./http";
+import { readJson } from "./request-body";
 import { error, type Reply } from "./reply";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */

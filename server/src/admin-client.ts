@@ -9,7 +9,7 @@ import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
 import type { BackupInfo, RestoreReport } from "./backups";
 import type { DeviceInfo, Role } from "./devices";
-import type { issueCode } from "./http";
+import type { issueCode } from "./api-kit";
 
 export type IssuedCode = ReturnType<typeof issueCode>;
 
