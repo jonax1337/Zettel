@@ -708,15 +708,33 @@ fn deletable_message(path: &Path) -> String {
     )
 }
 
+/// What `sid` is granted on the folder `rights` belong to itself (not what it only passes on).
+fn granted_to(rights: &Rights, sid: &str) -> u32 {
+    rights
+        .entries
+        .iter()
+        .filter(|entry| entry.allow && !entry.inherit_only && entry.sid == sid)
+        .fold(0, |granted, entry| granted | entry.mask)
+}
+
 /// Whether `rights` give somebody but the three one of the rights in `mask` on the folder itself. What an
 /// entry gives only to what is below does not count, nor does "creator owner", which applies to nobody on
 /// the folder itself.
-fn gives_others(rights: &Rights, user: &Sid, mask: u32) -> bool {
+///
+/// Inside the profile (`program` is the rights of the folder of the server program) two kinds of entry do
+/// not count either: one that is inherited (it comes from a folder above, which is judged itself) and one
+/// whose account holds the same rights on the folder of the program: it can replace the program already.
+fn gives_others(rights: &Rights, user: &Sid, mask: u32, program: Option<&Rights>) -> bool {
     rights.entries.iter().any(|entry| {
+        let concerned = entry.mask & mask;
+        let excused = program.is_some_and(|program| {
+            entry.inherited || concerned & !granted_to(program, &entry.sid) == 0
+        });
         entry.is_foreign(user)
             && !entry.inherit_only
             && entry.sid != CREATOR_OWNER_SID
-            && entry.mask & mask != 0
+            && concerned != 0
+            && !excused
     })
 }
 
@@ -733,11 +751,15 @@ fn read_rights(path: &Path) -> Result<Rights, String> {
 /// there. Whoever may replace one of them decides which folder the server starts in. The data folder
 /// itself is not judged by its own rights: they are replaced.
 ///
-/// The profile folder of the user and everything below it is not judged either: Zettel itself lives in it
-/// (`%LOCALAPPDATA%\Zettel`), so an account that may replace a folder there may replace the program of the
-/// server too, and refusing the data folder would add nothing. The data folder is no safer than the profile.
-pub fn check_parents(folder: &Path, user: &Sid) -> Result<(), String> {
-    check_parents_below(folder, user, None, &profile_folder()?)
+/// Inside the profile folder of the user only what the reasoning behind the exemption covers is let through:
+/// Zettel itself lives there (`%LOCALAPPDATA%\Zettel`), so an account that may replace a folder there may
+/// replace the program of the server too, and refusing the data folder would add nothing. That holds for an
+/// entry that is inherited (its source is judged itself) and for an account that has the same rights on the
+/// folder of the server program (`executable_dir`). A folder in the profile that gives another account
+/// rights of its own that the program's folder does not (say `C:\Users\me\Austausch`) is refused like any
+/// other. The data folder is no safer than the profile, but no less safe than the program either.
+pub fn check_parents(folder: &Path, user: &Sid, executable_dir: &Path) -> Result<(), String> {
+    check_parents_below(folder, user, None, &profile_folder()?, executable_dir)
 }
 
 /// The profile folder of the user (`FOLDERID_Profile`), not read from an environment variable that the
@@ -767,13 +789,20 @@ fn is_in_profile(place: &Path, profile: &Path) -> bool {
 }
 
 /// [check_parents] for the folders below `floor`, which is not judged itself (for the tests: the folders
-/// of a PC above a temp folder are not theirs to set), and outside `profile`.
+/// of a PC above a temp folder are not theirs to set), with `profile` as the profile folder.
 fn check_parents_below(
     folder: &Path,
     user: &Sid,
     floor: Option<&Path>,
     profile: &Path,
+    executable_dir: &Path,
 ) -> Result<(), String> {
+    // A program folder that cannot be read excuses nobody.
+    let program = read_rights(executable_dir).unwrap_or(Rights {
+        owner: String::new(),
+        protected: false,
+        entries: Vec::new(),
+    });
     let mut deepest = true;
     for place in folder.ancestors() {
         let Some(above) = place.parent() else {
@@ -786,13 +815,14 @@ fn check_parents_below(
             continue;
         }
         let first = std::mem::take(&mut deepest);
-        if is_in_profile(place, profile) {
-            continue;
-        }
+        let excusing = |folder: &Path| is_in_profile(folder, profile).then_some(&program);
         let own = read_rights(place)?;
-        let replaceable = (place != folder && gives_others(&own, user, DELETING))
-            || gives_others(&read_rights(above)?, user, DELETING_CHILDREN)
-            || (first && place != folder && gives_others(&own, user, DELETING_CHILDREN));
+        let (own_program, above_program) = (excusing(place), excusing(above));
+        let replaceable = (place != folder && gives_others(&own, user, DELETING, own_program))
+            || gives_others(&read_rights(above)?, user, DELETING_CHILDREN, above_program)
+            || (first
+                && place != folder
+                && gives_others(&own, user, DELETING_CHILDREN, own_program));
         if replaceable {
             return Err(deletable_message(place));
         }
@@ -1210,7 +1240,13 @@ mod tests {
     const NO_PROFILE: &str = r"Z:\no-profile";
 
     fn parents_of(data: &Path, floor: &Path, user: &Sid) -> Result<(), String> {
-        check_parents_below(data, user, Some(floor), Path::new(NO_PROFILE))
+        check_parents_below(
+            data,
+            user,
+            Some(floor),
+            Path::new(NO_PROFILE),
+            Path::new(NO_PROFILE),
+        )
     }
 
     #[test]
@@ -1283,36 +1319,76 @@ mod tests {
         }
     }
 
+    /// \`profile\` with \`AppData\Local\` in it that gives the account \`BU\` "Modify" (what a sandbox account has
+    /// there), and \`Zettel\server\` below that, which inherits it: the folder of the server program.
+    fn profile_with_sandbox(dir: &TempDir, user: &Sid) -> (PathBuf, PathBuf, PathBuf) {
+        let profile = parent_with(dir, "profile", "", user);
+        let local = closed_folder_with(
+            &profile.join("AppData").join("Local"),
+            "(A;OICI;0x1301bf;;;BU)",
+            user,
+        );
+        let program = local.join("Zettel").join("server");
+        fs::create_dir_all(&program).unwrap();
+        assert!(
+            granted_to(&rights_of(&program), "S-1-5-32-545") & DELETE.0 != 0,
+            "control: the program folder inherits the grant"
+        );
+        (profile, local, program)
+    }
+
     #[test]
-    fn folders_in_the_profile_are_not_judged_and_the_same_folders_outside_it_are() {
+    fn in_the_profile_a_grant_that_the_program_folder_has_too_is_let_through_and_another_is_not() {
         let user = me();
         let dir = super::super::closed_temp_dir("acl-parents-profile");
         let floor = dir.path().to_owned();
-        let profile = parent_with(&dir, "profile", "", &user);
-        // Others may rename and delete these (what a sandbox account has on AppData\Local).
-        let open = "(A;OICI;0x1301bf;;;BU)(A;OICI;0x40;;;AU)";
-        let inside = closed_folder_with(&profile.join("AppData").join("Local"), open, &user);
-        let outside = parent_with(&dir, "elsewhere", open, &user);
-        let in_profile = |data: &Path| check_parents_below(data, &user, Some(&floor), &profile);
+        let (profile, local, program) = profile_with_sandbox(&dir, &user);
+        let check = |data: &Path, program: &Path| {
+            check_parents_below(data, &user, Some(&floor), &profile, program)
+        };
+        // Another account with rights of its own on a folder the program does not live in.
+        let exchange =
+            closed_folder_with(&profile.join("Austausch"), "(A;OICI;0x1301bf;;;WD)", &user);
+        let deleting = closed_folder_with(&profile.join("Loeschen"), "(A;OICI;0x40;;;WD)", &user);
 
-        assert!(in_profile(&inside.join("Zettel Server")).is_ok());
-        let refused = in_profile(&outside.join("Zettel Server")).unwrap_err();
+        assert!(check(&local.join("Zettel Server"), &program).is_ok());
+        for refused in [&exchange, &deleting] {
+            let error = check(&refused.join("Zettel Server"), &program).unwrap_err();
+            assert!(error.contains(&refused.display().to_string()), "{error}");
+        }
+        // Control: without the folder of the program the sandbox grant is refused too.
+        let missing = profile.join("nothing");
+        let error = check(&local.join("Zettel Server"), &missing).unwrap_err();
+        assert!(error.contains(&local.display().to_string()), "{error}");
+    }
+
+    #[test]
+    fn in_the_profile_an_inherited_grant_is_let_through_whatever_the_program_folder_has() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-inherited");
+        let floor = dir.path().to_owned();
+        // Above the profile: a folder that only passes a grant on (as the root of a drive does).
+        let above = parent_with(&dir, "above", "(A;OICIIO;0x1301bf;;;BU)", &user);
+        let profile = above.join("profile");
+        fs::create_dir(&profile).unwrap();
+        let data = profile.join("Zettel Server");
         assert!(
-            refused.contains(&outside.display().to_string()),
-            "{refused}"
+            granted_to(&rights_of(&profile), "S-1-5-32-545") & DELETE.0 != 0,
+            "control: the profile inherits the grant"
         );
-        // Control: without the profile the same folder inside is refused.
-        assert!(parents_of(&inside.join("Zettel Server"), &floor, &user).is_err());
-        // The profile folder itself counts as inside, and a folder that is there already is judged the same way.
-        let open_profile = parent_with(&dir, "profile-open", open, &user);
-        fs::create_dir(open_profile.join("data")).unwrap();
-        let in_open_profile = check_parents_below(
-            &open_profile.join("data"),
+
+        let inside =
+            check_parents_below(&data, &user, Some(&floor), &profile, Path::new(NO_PROFILE));
+        let outside = check_parents_below(
+            &data,
             &user,
             Some(&floor),
-            &open_profile,
+            Path::new(NO_PROFILE),
+            Path::new(NO_PROFILE),
         );
-        assert!(in_open_profile.is_ok(), "{in_open_profile:?}");
+
+        assert!(inside.is_ok(), "{inside:?}");
+        assert!(outside.is_err(), "control: outside the profile it counts");
     }
 
     #[test]
@@ -1328,7 +1404,6 @@ mod tests {
             "{local:?} {profile:?}"
         );
         assert!(!is_in_profile(Path::new(r"C:\Windows"), &profile));
-        assert!(check_parents(&Path::new(&local).join("Zettel Server"), &me()).is_ok());
     }
 
     #[test]
@@ -1783,7 +1858,9 @@ mod tests {
         let local = std::env::var_os("LOCALAPPDATA").unwrap();
         let data = Path::new(&local).join("Zettel Server");
 
-        let result = check_parents(&data, &me());
+        let program = Path::new(&local).join("Zettel").join("server");
+
+        let result = check_parents(&data, &me(), &program);
 
         assert!(result.is_ok(), "{result:?}");
     }
