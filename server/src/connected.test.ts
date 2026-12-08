@@ -95,7 +95,7 @@ const requests: WireCall[][] = [];
 
 /** Builds `testing/connected-server.ts` like the server bundle and starts it; resolves its port and a desktop token. */
 async function startServerProcess(): Promise<{ port: number; token: string }> {
-  const config = serverBuildConfig(join(tempDir, "bundle"));
+  const config = serverBuildConfig(join(tempDir, "bundle"), { web: "empty" });
   await build({ ...config, build: { ...config.build, ssr: resolve(here, "testing/connected-server.ts") } });
   server = spawn(process.execPath, [join(tempDir, "bundle", BUNDLE_NAME), join(tempDir, "daten"), resolve(here, "testing/fake-zettel-host.mjs")], {
     stdio: ["pipe", "pipe", "inherit"],
