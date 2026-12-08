@@ -5,6 +5,7 @@
   import PairingForm from "$lib/components/PairingForm.svelte";
   import SettingsShell from "./SettingsShell.svelte";
   import ServerDevices from "./ServerDevices.svelte";
+  import LocalServerSection from "./LocalServerSection.svelte";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { isConnected } from "$lib/core/transport";
@@ -194,6 +195,10 @@
       {/if}
     </div>
   </FormSection>
+
+  {#if pairingKnown}
+    <LocalServerSection pairedAddress={address} runningMode={section.runningMode} />
+  {/if}
 
   {#if section.paired && info}
     <ServerDevices ownId={info.deviceId} />

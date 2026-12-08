@@ -175,7 +175,7 @@ zettel-server serve --data <Datenverzeichnis>
 zettel-server pair --data <Datenverzeichnis>     # QR-Code für das Handy
 ```
 
-Start, Autostart, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md).
+Unter Windows richtet die Desktop-App den Server auf dem eigenen PC selbst ein (Einstellungen → Zettel Server → „Diesen PC zum Server machen“: Datenordner, Adresse, Firewall und Autostart, Daten, Koppeln; Windows fragt dafür einmal nach der Benutzerkontensteuerung). Einrichten, Start, Autostart, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md).
 
 Die Handy-App für Android liegt jedem Release als APK bei (`Zettel_<version>_android.apk`), die für iOS kommt über Apple. Gekoppelt wird sie per QR-Code mit deinem Server; „Ohne Server ausprobieren“ zeigt sie mit Beispieldaten, ohne etwas zu senden. Die Desktop-App arbeitet in einer von zwei Betriebsarten. **Lokal** (Standard) hält sie Datenbank und Belege auf dem Rechner, wie bisher. **Verbunden** arbeitet sie auf den Daten deines Servers: unter Einstellungen → Zettel Server den Kopplungslink aus `zettel-server pair --role desktop` einfügen, die Betriebsart „Verbunden“ wählen und neu starten; dieselbe Seite wechselt zurück. Verbunden gibt es keine Mandanten und keine Sandbox, der Server sichert selbst, und die Kommandozeile `zettel-cli` arbeitet weiter nur mit der Datenbank dieses Rechners. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Umzug in [`docs/server-betrieb.md`](./docs/server-betrieb.md)). Plan und Stand: [`docs/server-und-mobile.md`](./docs/server-und-mobile.md).
 
