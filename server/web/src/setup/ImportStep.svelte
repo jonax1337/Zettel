@@ -118,7 +118,7 @@
           error={fileError}
           hint="Backups erzeugt die Desktop-App unter Einstellungen → Daten und Backup, ein Server mit „zettel-server backup“. Erlaubt sind bis zu {info.backupMaxBytes / GIGABYTE} GB; der Server braucht freien Platz für das Doppelte der Größe plus 1 GB, er hat {formatBytes(info.backupFreeBytes)} frei."
         >
-          <Input type="file" accept=".zip,application/zip" disabled={busy} onchange={choose} />
+          <Input type="file" accept=".zip,application/zip" autocomplete="off" disabled={busy} onchange={choose} />
         </Field>
         {#if encrypted}
           <Field label="Passwort des Backups" required error={passwordError} hint="Das Backup ist verschlüsselt (ZETTEL-ENC-1).">

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import type { BackupInfo, DeviceInfo, Overview } from "../contract";
-import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, lastBackupText, loginProblem, overviewStats, serverDetails, storageDetails, transportText } from "./admin-state";
+import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, lastBackupText, loginProblem, overviewStats, serverDetails, storageDetails, transportText } from "./admin-state";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const GB = 1024 ** 3;
@@ -73,6 +73,11 @@ describe("overview", () => {
     expect(storageDetails(overview()).map((r) => r.value)).toEqual(["256 MB", "1 GB", "2 GB", "90 GB"]);
     expect(storageDetails(overview({ storage: { database: 1024, documents: null, backups: 0, free: 0 } }))[1].value).toBe("Wird berechnet…");
   });
+});
+
+describe("eventActionLabel", () => {
+  it("words the known action codes", () => expect([eventActionLabel("login"), eventActionLabel("device-lock")]).toEqual(["Anmeldung", "Gerät gesperrt"]));
+  it("shows an unknown code as it is", () => expect(eventActionLabel("something-new")).toBe("something-new"));
 });
 
 describe("loginProblem", () => {

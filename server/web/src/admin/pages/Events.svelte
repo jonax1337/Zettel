@@ -8,7 +8,7 @@
   import { formatDateTime } from "../../format";
   import ListSummary from "../../ui/ListSummary.svelte";
   import LoadBoundary from "../../ui/LoadBoundary.svelte";
-  import { EVENT_VIA_LABEL } from "../admin-state";
+  import { EVENT_VIA_LABEL, eventActionLabel } from "../admin-state";
   import { adminApi } from "../session.svelte";
 
   const EVENT_LIMIT = 200;
@@ -33,7 +33,7 @@
           {#each rows as row (row.at + row.action + row.details)}
             <tr>
               <td class="whitespace-nowrap tabular-nums">{formatDateTime(row.at)}</td>
-              <td class="font-semibold whitespace-nowrap">{row.action}</td>
+              <td class="font-semibold whitespace-nowrap">{eventActionLabel(row.action)}</td>
               <td class="max-w-[28rem] [overflow-wrap:anywhere]">{row.details}</td>
               <td class="whitespace-nowrap tabular-nums">{row.address ?? "–"}</td>
               <td class="whitespace-nowrap">{EVENT_VIA_LABEL[row.via]}</td>
@@ -44,7 +44,7 @@
       <ul class="divide-y border-y md:hidden">
         {#each rows as row (row.at + row.action + row.details)}
           <li class="py-3 text-sm">
-            <p class="flex flex-wrap items-baseline gap-x-2"><b>{row.action}</b><span class="text-[13px] text-muted-foreground tabular-nums">{formatDateTime(row.at)}</span></p>
+            <p class="flex flex-wrap items-baseline gap-x-2"><b>{eventActionLabel(row.action)}</b><span class="text-[13px] text-muted-foreground tabular-nums">{formatDateTime(row.at)}</span></p>
             <p class="mt-0.5 [overflow-wrap:anywhere]">{row.details}</p>
             <p class="mt-0.5 text-[13px] text-muted-foreground">{EVENT_VIA_LABEL[row.via]}{row.address ? ` · ${row.address}` : ""}</p>
           </li>

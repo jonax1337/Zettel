@@ -4,7 +4,7 @@
 //
 // Open http://127.0.0.1:8430/admin (password zettel-mock-pass) or /setup#token=mock-token, after choosing a scenario
 // with /__mock/scenario?name=<name> (see mock-api.mjs). Not shipped: a tool to look at every screen and state
-// without the server, and for the CSP check.
+// without the server, and for the CSP check. ZETTEL_MOCK_FRESH_PAGES=1 resets the scenario on every page load.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
@@ -23,7 +23,10 @@ const TYPES = {
 
 const portFlag = process.argv.indexOf("--port");
 const port = portFlag > 0 ? Number(process.argv[portFlag + 1]) : 8430;
-let world = createWorld("setup");
+let scenario = "setup";
+let world = createWorld(scenario);
+// For the UX audit, which loads each page once per viewport: every page load starts from the scenario again.
+const freshPages = process.env.ZETTEL_MOCK_FRESH_PAGES === "1";
 
 async function serveFile(res, file, headers) {
   try {
@@ -46,6 +49,7 @@ async function control(req, res, url) {
   if (url.pathname === "/__mock/scenario") {
     const name = url.searchParams.get("name") ?? "";
     if (!SCENARIOS.includes(name)) return res.writeHead(400).end(`Szenarien: ${SCENARIOS.join(", ")}`);
+    scenario = name;
     world = createWorld(name);
   } else if (url.pathname === "/__mock/fail") {
     const { route, ...failure } = JSON.parse((await readAll(req)).toString());
@@ -70,6 +74,7 @@ createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith("/__mock/")) return await control(req, res, url);
     if (url.pathname.startsWith("/api/")) return await api(req, res, url);
+    if (PAGES[url.pathname] && freshPages) world = createWorld(scenario);
     if (PAGES[url.pathname]) return await serveFile(res, join(DIST, PAGES[url.pathname]), PAGE_HEADERS);
     if (url.pathname.startsWith("/assets/") && !url.pathname.includes("..")) return await serveFile(res, join(DIST, url.pathname), ASSET_HEADERS);
     res.writeHead(404, { "content-type": "text/plain" }).end("not found");

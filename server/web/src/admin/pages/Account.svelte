@@ -81,9 +81,11 @@
     </FormSection>
   </form>
 
-  <FormSection title="Sitzungen" description="Meldet jeden Browser ab, der gerade bei der Verwaltung angemeldet ist, auch diesen. Danach meldest du dich neu an.">
-    <Button type="button" variant="destructive" onclick={() => (confirming = true)}>Alle Sitzungen abmelden</Button>
-  </FormSection>
+  <div class="mt-10">
+    <FormSection title="Sitzungen" description="Meldet jeden Browser ab, der gerade bei der Verwaltung angemeldet ist, auch diesen. Danach meldest du dich neu an.">
+      <Button type="button" variant="destructive" onclick={() => (confirming = true)}>Alle Sitzungen abmelden</Button>
+    </FormSection>
+  </div>
 </div>
 
 <ConfirmDialog

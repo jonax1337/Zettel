@@ -116,6 +116,10 @@
   {/snippet}
 </PageHeader>
 
+{#snippet download(backup: BackupInfo)}
+  <a href={adminApi.downloadHref(backup.name)} download={backup.name} class={buttonVariants({ variant: "outline", size: "sm", class: "max-md:min-h-11" })}><Download class="size-4" />Herunterladen</a>
+{/snippet}
+
 <LoadBoundary loader={backups} what="Die Backups">
   {#snippet children(list)}
     {#if list.length === 0}
@@ -132,7 +136,7 @@
               <td class="text-right whitespace-nowrap tabular-nums">{formatBytes(backup.size)}</td>
               <td class="whitespace-nowrap tabular-nums">{formatDateTime(backup.modified)}</td>
               <td class="text-right">
-                <a href={adminApi.downloadHref(backup.name)} download={backup.name} class={buttonVariants({ variant: "outline", size: "sm" })}><Download class="size-4" />Herunterladen</a>
+                {@render download(backup)}
               </td>
             </tr>
           {/each}
@@ -146,7 +150,7 @@
               <StatusBadge status={backup.kind} table={BACKUP_KIND_STATUS} />
             </div>
             <p class="text-[13px] text-muted-foreground tabular-nums">{formatBytes(backup.size)} · {formatDateTime(backup.modified)}</p>
-            <a href={adminApi.downloadHref(backup.name)} download={backup.name} class={buttonVariants({ variant: "outline", size: "sm" })}><Download class="size-4" />Herunterladen</a>
+            {@render download(backup)}
           </li>
         {/each}
       </ul>
@@ -168,7 +172,7 @@
         </Field>
       {:else}
         <Field label="Backup (ZIP-Datei)" required error={problems.source} hint="Die Datei wird zum Server hochgeladen und dort wie ein Backup der Liste eingespielt.">
-          <Input type="file" accept=".zip,application/zip" onchange={pickFile} />
+          <Input type="file" accept=".zip,application/zip" autocomplete="off" onchange={pickFile} />
         </Field>
         {#if encrypted}
           <Field label="Passwort des Backups" required error={problems.backupPassword} hint="Das Backup ist verschlüsselt (ZETTEL-ENC-1).">

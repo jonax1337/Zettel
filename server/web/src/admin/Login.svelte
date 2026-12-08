@@ -50,7 +50,7 @@
   </form>
 
   <details class="mt-8 border-t pt-4 text-sm">
-    <summary class="cursor-pointer py-1 font-bold">Passwort vergessen?</summary>
+    <summary class="cursor-pointer py-1 font-bold max-md:flex max-md:min-h-11 max-md:items-center">Passwort vergessen?</summary>
     <div class="mt-3 space-y-3">
       <p class="text-muted-foreground">
         Auf dem Rechner, auf dem der Server läuft, erzeugt dieser Befehl ein neues Passwort und zeigt es einmal an. Alle angemeldeten Sitzungen enden damit.

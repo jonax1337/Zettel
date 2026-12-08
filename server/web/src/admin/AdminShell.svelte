@@ -93,7 +93,7 @@
 
   <main class="min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
     <div class="@container mx-auto max-w-[1360px] px-7 pt-7 pb-24 min-[1181px]:px-10">
-      <div class="-mx-7 mb-5 overflow-x-auto px-7 lg:hidden [&>nav]:mb-0 [&>nav]:min-w-max [&_a]:py-3">
+      <div class="-mx-7 mb-5 overflow-x-auto px-7 lg:hidden [&>nav]:mb-0 [&>nav]:min-w-max [&_a]:min-w-11 [&_a]:justify-center [&_a]:py-3">
         <Tabs items={ADMIN_PAGES.map(({ href, label }) => ({ href, label }))} {active} ariaLabel="Verwaltung" />
       </div>
       {#key router.location}

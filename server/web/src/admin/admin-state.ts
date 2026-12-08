@@ -67,6 +67,27 @@ export const BACKUP_KIND_STATUS: StatusTable<BackupKind> = {
   other: { label: BACKUP_KIND_LABEL.other, variant: "draft" },
 };
 
+/** The protocol's action codes in words. Assumed: the codes the server writes; one it does not know shows as it is. */
+const EVENT_ACTION_LABEL: Record<string, string> = {
+  login: "Anmeldung",
+  "login-failed": "Fehlgeschlagene Anmeldung",
+  logout: "Abmeldung",
+  "password-change": "Passwort geändert",
+  "password-reset": "Passwort zurückgesetzt",
+  "sessions-revoke": "Sitzungen abgemeldet",
+  pair: "Kopplungscode erzeugt",
+  "device-pair": "Gerät gekoppelt",
+  "device-rename": "Gerät umbenannt",
+  "device-lock": "Gerät gesperrt",
+  "device-unlock": "Gerät entsperrt",
+  "device-remove": "Gerät entfernt",
+  backup: "Backup erstellt",
+  restore: "Backup eingespielt",
+  "setup-change": "Einstellungen geändert",
+  "setup-done": "Einrichtung abgeschlossen",
+};
+export const eventActionLabel = (action: string): string => EVENT_ACTION_LABEL[action] ?? action;
+
 export const EVENT_VIA_LABEL: Record<EventVia, string> = { web: "Web", cli: "Kommandozeile", setup: "Einrichtung" };
 
 export const autoBackupText = ({ enabled, intervalDays }: AutoBackup): string =>

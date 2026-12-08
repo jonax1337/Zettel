@@ -19,13 +19,21 @@
  * the 44 px touch target. Unlayered, so that it wins over the utility classes of the kit's components.
  */
 @media (max-width: 767px) {
-  :where(button, [role="combobox"], [role="menuitem"], input:not([type="checkbox"]):not([type="radio"]):not([type="file"])) {
+  :where(button, [role="combobox"], [role="menuitem"], input:not([type="checkbox"]):not([type="radio"])) {
     min-height: 44px;
   }
   :where(button[data-variant="default"], button[data-variant="outline"], button[data-variant="destructive"], button[data-variant="ghost"], a[data-variant]) {
     min-height: 44px;
     min-width: 44px;
   }
+  :where(button[aria-haspopup]) {
+    min-width: 44px;
+  }
+}
+
+/* The kit's inactive Segmented item is muted text on a muted ground, 4.35:1: a shade darker reaches 4.5:1. */
+[role="group"][data-field-describes] > button[aria-pressed="false"] {
+  color: color-mix(in oklab, var(--muted-foreground) 78%, var(--foreground));
 }
 
 /* The kit's dialog close button is the icon alone: its padding makes the hit area, not the 16 px icon. */

@@ -37,7 +37,7 @@
 
 <div class="mb-6 sm:hidden">
   <p class="mb-2 text-[13px] font-bold">
-    Schritt {index + 1} von {steps.length}<span class="font-normal text-muted-foreground"> · {steps[index]?.label}</span>
+    Schritt {index + 1} von {steps.length}<span class="font-normal text-muted-foreground">{" "}· {steps[index]?.label}</span>
   </p>
   <div class="flex gap-1.5" role="progressbar" aria-label="Fortschritt" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={index + 1}>
     {#each steps as step, i (step.id)}
