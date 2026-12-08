@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { MAX_EVENTS } from "./admin-web/events";
 import { MAX_SESSIONS, SESSION_ABSOLUTE_MS, SESSION_COOKIE, SESSION_IDLE_MS } from "./admin-web/sessions";
-import { FAILURE_WINDOW_MS, MAX_FAILURES, MAX_TRACKED_ADDRESSES } from "./attempts";
+import { FAILURE_WINDOW_MS, MAX_FAILURES } from "./attempts";
 import { MAX_BACKUP_UPLOAD_BYTES } from "./backup-upload";
 import { routeAccess } from "./http";
 import { startServer } from "./server";
@@ -905,23 +905,26 @@ describe("the failed logins in the event log", () => {
 });
 
 describe("the limit of the administration's password", () => {
-  const s = useServer();
+  const CAPACITY = 40;
+  const s = useServer({ adminLimiterCapacity: CAPACITY });
+  const wrong = (from: string, password = "falsch") => s.call("POST", "/api/admin/login", { from, body: { password } });
+  const address = (i: number) => `10.200.0.${i}`;
 
   it("turns a new address away when its table is full of addresses inside their window, and takes it again after the window", async () => {
-    const wrong = (from: string, password = "falsch") => s.call("POST", "/api/admin/login", { from, body: { password } });
-    const address = (i: number) => `10.${200 + (i >> 16)}.${(i >> 8) & 255}.${i & 255}`;
     const guesser = address(0);
     for (let i = 0; i < MAX_FAILURES; i++) await wrong(guesser);
-    for (let i = 1; i < MAX_TRACKED_ADDRESSES; i++) expect((await wrong(address(i))).status, address(i)).toBe(401);
+    for (let i = 1; i < CAPACITY; i++) expect((await wrong(address(i))).status, address(i)).toBe(401);
 
-    const refused = await wrong(address(MAX_TRACKED_ADDRESSES), s.h.password);
+    const refused = await wrong(address(CAPACITY), s.h.password);
 
     expect([refused.status, refused.body.error.code]).toEqual([429, "TOO_MANY_ATTEMPTS"]);
     expect(Number(refused.headers["retry-after"])).toBeGreaterThan(0);
     expect((await wrong(guesser, s.h.password)).status).toBe(429);
+    // An address the table holds keeps its count and may go on, a right password included.
+    expect((await wrong(address(1), s.h.password)).status).toBe(204);
     s.h.clock += FAILURE_WINDOW_MS;
-    expect((await wrong(address(MAX_TRACKED_ADDRESSES), s.h.password)).status).toBe(204);
-  }, 180_000);
+    expect((await wrong(address(CAPACITY), s.h.password)).status).toBe(204);
+  });
 });
 
 describe("an upload for which the volume has no room", () => {

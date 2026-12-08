@@ -20,9 +20,11 @@ export class FailureLimiter {
   private readonly entries = new Map<string, Entry>();
 
   private readonly refuseWhenFull: boolean;
+  private readonly capacity: number;
 
-  constructor({ onFull = "evict-oldest" }: { onFull?: "evict-oldest" | "refuse" } = {}) {
+  constructor({ onFull = "evict-oldest", capacity = MAX_TRACKED_ADDRESSES }: { onFull?: "evict-oldest" | "refuse"; capacity?: number } = {}) {
     this.refuseWhenFull = onFull === "refuse";
+    this.capacity = capacity;
   }
 
   /** Seconds until `address` may try again; 0 when it may now. */
@@ -81,6 +83,6 @@ export class FailureLimiter {
       if (now - entry.since < FAILURE_WINDOW_MS) break;
       this.entries.delete(address);
     }
-    return this.entries.size < MAX_TRACKED_ADDRESSES;
+    return this.entries.size < this.capacity;
   }
 }

@@ -100,6 +100,8 @@ export type ServerOptions = {
   web?: WebAssets;
   /** The cost of hashing the administration's password: only the tests lower it, the server takes `SCRYPT_PARAMS`. */
   passwordParams?: ScryptParams;
+  /** How many addresses the limiter of the administration tracks (`MAX_TRACKED_ADDRESSES`); the tests make it small. */
+  adminLimiterCapacity?: number;
 };
 
 export type RunningServer = {
@@ -395,7 +397,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         password: adminPassword,
         sessions: new SessionStore(),
         events: adminEvents,
-        limiter: new FailureLimiter({ onFull: "refuse" }),
+        limiter: new FailureLimiter({ onFull: "refuse", capacity: options.adminLimiterCapacity }),
         address: adminAddressFor(options.transport),
         fromAnywhere: options.adminFromAnywhere ?? false,
         origin: options.transport.kind === "proxy" ? { kind: "proxy", publicOrigin: publicUrl! } : { kind: "tls" },
