@@ -55,7 +55,6 @@ const PHOSPHOR_BY_EXPORT = {
   Loader2: "circle-notch",
   Minus: "minus",
   Monitor: "monitor",
-  MonitorCog: "desktop",
   Moon: "moon",
   MoreHorizontal: "dots-three",
   Package: "package",

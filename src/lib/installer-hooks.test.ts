@@ -21,6 +21,13 @@ describe("the NSIS pre-install hook", () => {
     },
   );
 
+  it("leaves the server folder, the remove-server step and the post-install and uninstall hooks out, because the desktop no longer installs a server", () => {
+    expect(hooksSource).not.toMatch(/RMDir[^\n]*\bserver\b/i);
+    expect(hooksSource).not.toContain("remove-server");
+    expect(hooksSource).not.toContain("NSIS_HOOK_POSTINSTALL");
+    expect(hooksSource).not.toContain("NSIS_HOOK_PREUNINSTALL");
+  });
+
   it.each(["zettel-sidecar.exe", "zettel-cli.exe"])("ends a running %s first, because Windows cannot delete it", (exe) => {
     const kill = preInstall.indexOf(`taskkill /F /IM ${exe}`);
     expect(kill).toBeGreaterThanOrEqual(0);

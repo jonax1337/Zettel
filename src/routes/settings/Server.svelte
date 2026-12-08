@@ -193,7 +193,6 @@
       {/if}
     </div>
   </FormSection>
-
 </SettingsShell>
 
 <ConfirmDialog
