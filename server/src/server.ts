@@ -63,10 +63,6 @@ export type ServerOptions = {
   /** The https address devices use: required behind a proxy, otherwise taken from the listen address. */
   publicUrl?: string;
   zettelHost: HostLauncher;
-  /** The folder with the sidecar, the validator and the JRE for `zettel-host serve`; left out, `zettel-host` takes its own folder. */
-  resources?: string;
-  /** Takes the error output of `zettel-host` (a server without a console puts it in its log); left out, it is the server's own. */
-  hostStderr?: Log;
   /**
    * Companion mode (preview, plan 3.6): the database and documents of a desktop app on this machine.
    * The server does not migrate them, and it leaves the file free between its calls.
@@ -102,8 +98,6 @@ export type RunningServer = {
   fingerprint: string | null;
   /** The backups of the data set; null in companion mode, where the desktop app makes them. */
   backups: BackupService | null;
-  /** Settles when the admin API asked the server to end (`POST /api/stop`); the caller then ends it like on SIGTERM. */
-  stopRequested: Promise<void>;
   close(): Promise<void>;
 };
 
@@ -304,7 +298,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // Checked before anything is created: in companion mode the folders would land in the app's documents.
   const overlap = layoutProblem({ ...dataDirAt(options.dataDir), ...desktop });
   if (overlap) throw new Error(overlap);
-  const dir = prepareDataDir(options.dataDir, desktop, log);
+  const dir = prepareDataDir(options.dataDir, desktop);
   const publicUrl = checkedPublicUrl(options);
   const devicesFile = join(dir.state, "devices.json");
   // The start that creates the database sets the server up (plan 6.1); a folder the user made empty counts.
@@ -356,8 +350,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   try {
     let listeningUrl = "";
     const pairing = { address: () => publicUrl ?? setup.address ?? listeningUrl, publicUrl, fingerprint: null as string | null };
-    let requestStop!: () => void;
-    const stopRequested = new Promise<void>((resolve) => (requestStop = resolve));
     const ctx: ApiContext = {
       core: database.core,
       uploads: { dir: dir.uploads, inFlight: new Set() },
@@ -383,13 +375,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       companion: desktop !== undefined,
       changes,
       changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
-      stop: requestStop,
     };
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
     pairing.fingerprint = listener.fingerprint;
 
-    hostProcess = HostProcess.start(options.zettelHost, dir.root, { documents: desktop?.documents, resources: options.resources, stderr: options.hostStderr });
+    hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
     if (stagedRestore === "discard") await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}, "server"));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
@@ -437,7 +428,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       fingerprint: listener.fingerprint,
       backups,
-      stopRequested,
       async close() {
         await schedule?.stop();
         // A waiting poll would hold server.close() until its time is up.

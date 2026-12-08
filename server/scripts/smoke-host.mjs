@@ -14,14 +14,13 @@
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const testPayload = (name) => JSON.parse(readFileSync(resolve(import.meta.dirname, "../../sidecar/test-payloads", name), "utf8")).payload;
 const payload = testPayload("01-standard-19.json");
 const xrechnungPayload = testPayload("08-xrechnung-standard-19.json");
 
-export const INVOICE_NUMBER = payload.invoice.number;
-export const INVOICE_TOTAL_CENT = payload.invoice.total;
+const INVOICE_NUMBER = payload.invoice.number;
+const INVOICE_TOTAL_CENT = payload.invoice.total;
 /** The Jahresarchiv holds the text, the invoice and its XRechnung. */
 const ARCHIVED_FILES = 3;
 const STORED_INVOICE = "Rechnungen/RE-SMOKE.pdf";
@@ -29,7 +28,7 @@ const STORED_INVOICE = "Rechnungen/RE-SMOKE.pdf";
 const XRECHNUNG_SCENARIO = "EN16931 XRechnung (CII)";
 
 /** The request lines, in the order of `smokeProblems`'s answers. */
-export function smokeRequests(pdfPath) {
+function smokeRequests(pdfPath) {
   const xmlPath = pdfPath.replace(/\.pdf$/, ".xml");
   const target = pdfPath.replace(/documents([\\/])Rechnungen[\\/]RE-SMOKE\.pdf$/, "cache$1archives$1Jahresarchiv-SMOKE.zip");
   return [
@@ -43,12 +42,12 @@ export function smokeRequests(pdfPath) {
   ].map((request) => JSON.stringify(request));
 }
 
-export const SMOKE_REQUEST_COUNT = smokeRequests("Rechnungen/RE-SMOKE.pdf").length;
+const SMOKE_REQUEST_COUNT = smokeRequests("Rechnungen/RE-SMOKE.pdf").length;
 
 const failure = (command, answer) => `${command}: ${JSON.stringify(answer)}`;
 
 /** What is wrong with the answer lines; empty when each is what it should be. */
-export function smokeProblems(answerLines) {
+function smokeProblems(answerLines) {
   const [generated, extracted, xrechnung, status, validated, exported, archived] = answerLines.map((line) => JSON.parse(line));
   const problems = [];
 
@@ -79,22 +78,19 @@ export function smokeProblems(answerLines) {
   return problems;
 }
 
-// Run as a command, not imported (the Node of the image job is the runner's, which has no import.meta.main).
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [mode, pdfPath] = process.argv.slice(2);
-  if (mode === "request" && pdfPath) {
-    console.log(smokeRequests(pdfPath).join("\n"));
-  } else if (mode === "verify") {
-    const lines = [];
-    for await (const line of createInterface({ input: process.stdin })) if (line.trim()) lines.push(line);
-    const problems = lines.length === SMOKE_REQUEST_COUNT ? smokeProblems(lines) : [`${lines.length} Antworten statt ${SMOKE_REQUEST_COUNT}.`];
-    if (problems.length) {
-      console.error(problems.join("\n"));
-      process.exit(1);
-    }
-    console.log(`Rechnung ${INVOICE_NUMBER} erzeugt und mit ihrer E-Rechnung wieder gelesen, XRechnung geprüft, Jahresarchiv gepackt.`);
-  } else {
-    console.error("Aufruf: smoke-host.mjs request <PDF-Pfad> | verify");
-    process.exit(2);
+const [mode, pdfPath] = process.argv.slice(2);
+if (mode === "request" && pdfPath) {
+  console.log(smokeRequests(pdfPath).join("\n"));
+} else if (mode === "verify") {
+  const lines = [];
+  for await (const line of createInterface({ input: process.stdin })) if (line.trim()) lines.push(line);
+  const problems = lines.length === SMOKE_REQUEST_COUNT ? smokeProblems(lines) : [`${lines.length} Antworten statt ${SMOKE_REQUEST_COUNT}.`];
+  if (problems.length) {
+    console.error(problems.join("\n"));
+    process.exit(1);
   }
+  console.log(`Rechnung ${INVOICE_NUMBER} erzeugt und mit ihrer E-Rechnung wieder gelesen, XRechnung geprüft, Jahresarchiv gepackt.`);
+} else {
+  console.error("Aufruf: smoke-host.mjs request <PDF-Pfad> | verify");
+  process.exit(2);
 }

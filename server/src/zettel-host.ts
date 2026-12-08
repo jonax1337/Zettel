@@ -2,7 +2,6 @@ import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import type { Log } from "./log";
 
 /** How to start `zettel-host`: its executable and any arguments before the subcommand. */
 export type HostLauncher = { command: string; args?: string[] };
@@ -27,7 +26,7 @@ function ensureExists(launcher: HostLauncher): void {
 function runOnce(launcher: HostLauncher, args: string[], failure: string): Promise<string> {
   ensureExists(launcher);
   return new Promise((resolve, reject) => {
-    execFile(launcher.command, [...(launcher.args ?? []), ...args], { windowsHide: true }, (error, stdout, stderr) => {
+    execFile(launcher.command, [...(launcher.args ?? []), ...args], (error, stdout, stderr) => {
       if (error) reject(new Error(`${failure}: ${stderr.trim() || error.message}`));
       else resolve(stdout);
     });
@@ -77,16 +76,6 @@ export async function createCertificate(launcher: HostLauncher, dir: string): Pr
  */
 export type HostCaller = "device" | "server";
 
-/** What `zettel-host serve` is started with besides the data directory. */
-export type HostStartOptions = {
-  /** Documents lie in the data directory unless this names another folder. */
-  documents?: string;
-  /** The folder with the sidecar, validator and JRE; `zettel-host` searches where it lies unless this names it. */
-  resources?: string;
-  /** Takes what `zettel-host` writes to stderr, line by line; left out, it goes to the server's own stderr. */
-  stderr?: Log;
-};
-
 /** A running `zettel-host serve`: one JSON line per request on stdin, one per response on stdout. */
 export class HostProcess {
   private readonly pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -94,7 +83,7 @@ export class HostProcess {
   private exitError: Error | null = null;
   private readonly exited: Promise<void>;
 
-  private constructor(private readonly child: ChildProcessByStdio<Writable, Readable, Readable>) {
+  private constructor(private readonly child: ChildProcessByStdio<Writable, Readable, null>) {
     createInterface({ input: child.stdout }).on("line", (line) => this.answer(line));
     this.exited = new Promise((resolve) => {
       child.on("exit", (code, signal) => {
@@ -105,21 +94,13 @@ export class HostProcess {
     child.on("error", (error) => this.failPending(new Error(`zettel-host lässt sich nicht starten: ${error.message}`)));
   }
 
-  /**
-   * Starts `zettel-host serve` for the data directory. No window opens for it where the server has no console of its
-   * own (Windows).
-   */
-  static start(launcher: HostLauncher, dataDir: string, options: HostStartOptions = {}): HostProcess {
+  /** Starts `zettel-host serve` for the data directory; documents lie inside it unless `documents` names another folder. */
+  static start(launcher: HostLauncher, dataDir: string, documents?: string): HostProcess {
     ensureExists(launcher);
-    const documentsArgs = options.documents === undefined ? [] : ["--documents", options.documents];
-    const resourcesArgs = options.resources === undefined ? [] : ["--resources", options.resources];
-    const child = spawn(launcher.command, [...(launcher.args ?? []), "serve", "--data", dataDir, ...documentsArgs, ...resourcesArgs], {
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
+    const documentsArgs = documents === undefined ? [] : ["--documents", documents];
+    const child = spawn(launcher.command, [...(launcher.args ?? []), "serve", "--data", dataDir, ...documentsArgs], {
+      stdio: ["pipe", "pipe", "inherit"],
     });
-    const log = options.stderr;
-    if (log) createInterface({ input: child.stderr }).on("line", (line) => log(`zettel-host: ${line}`));
-    else child.stderr.pipe(process.stderr, { end: false });
     return new HostProcess(child);
   }
 

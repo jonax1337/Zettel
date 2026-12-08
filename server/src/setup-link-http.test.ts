@@ -12,6 +12,8 @@ import { MAX_BACKUP_UPLOAD_BYTES } from "./setup-import";
 import { SETUP_LINK_VALIDITY_MS } from "./setup-link";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
+import { setupClient } from "./testing/setup-client";
+import { setupOnDisk } from "./testing/setup-on-disk";
 
 /** The setup link (plan 6.2) over both ways the server is reached: behind a proxy and with its own certificate. */
 
@@ -132,7 +134,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       expect(answer.text).not.toContain(currentToken());
     });
 
-    it("is not on the admin listener, which has its own page", async () => {
+    it("is not on the control channel of the CLI", async () => {
       for (const path of ["/setup", "/setup.js", "/setup.css"]) expect((await admin("GET", path)).status, path).toBe(404);
     });
   });
@@ -308,7 +310,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       const code = await web("POST", "/api/setup/codes", { headers: asSession(key), body: { role: "phone" } });
 
       expect(changed).toMatchObject({ status: 200, body: { name: "Büro-Server", address: STORED_ADDRESS } });
-      expect((await admin("GET", "/api/setup")).body).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS });
+      expect(setupOnDisk(dataDir)).toMatchObject({ name: "Büro-Server", address: STORED_ADDRESS });
       const carried = mode.publicUrl ?? STORED_ADDRESS;
       expect(code).toMatchObject({ status: 201, body: { role: "phone", address: carried, qrSvg: expect.stringMatching(/^<svg/), code: expect.any(String) } });
       expect(code.body.link).toBe(`zettel://pair?u=${encodeURIComponent(carried)}&c=${code.body.code.replace("-", "")}${server.fingerprint ? `&f=${server.fingerprint}` : ""}`);
@@ -367,7 +369,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
 
       expect(linkLines()).toHaveLength(1);
       expect((await web("GET", "/setup")).status).toBe(404);
-      expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "open" });
+      expect(setupOnDisk(dataDir)).toMatchObject({ state: "open" });
     });
   });
 
@@ -419,7 +421,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
 
       await pair("desktop");
 
-      expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "open" });
+      expect(setupOnDisk(dataDir)).toMatchObject({ state: "open" });
       await expectClosed(key);
     });
 
@@ -600,12 +602,11 @@ describe("a server that has no setup open", () => {
     seedPaired("desktop");
 
     server = await start();
-    const { admin } = apiClient(() => server, () => join(dataDir, "state"));
 
     noLink();
     expect((await get("/setup")).status).toBe(404);
     expect((await get("/api/setup")).status).toBe(404);
-    expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "done" });
+    expect(setupOnDisk(dataDir)).toMatchObject({ state: "done" });
     expect(logged).toContain("Einrichtung abgeschlossen: eine Desktop-App ist schon gekoppelt.");
   });
 
@@ -613,17 +614,17 @@ describe("a server that has no setup open", () => {
     seedPaired("phone");
 
     server = await start();
-    const { admin } = apiClient(() => server, () => join(dataDir, "state"));
 
     noLink();
     expect((await get("/setup")).status).toBe(404);
-    expect((await admin("GET", "/api/setup")).body).toMatchObject({ state: "open" });
+    expect(setupOnDisk(dataDir)).toMatchObject({ state: "open" });
   });
 
   it("gives none after it was set up with \"Fertig\", also after a restart", async () => {
     server = await start();
-    const { admin } = apiClient(() => server, () => join(dataDir, "state"));
-    await admin("POST", "/api/setup/done", {});
+    const setup = setupClient(() => server, () => logged);
+    await setup.openSession();
+    expect((await setup.call("POST", "/api/setup/done", {})).status).toBe(200);
     await server.close();
     logged = [];
 

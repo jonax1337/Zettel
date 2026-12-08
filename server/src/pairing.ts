@@ -11,7 +11,7 @@ const hashCode = (code: string) => createHash("sha256").update(code).digest("hex
 /** As typed: case, spaces and the dash of the display form do not matter. */
 const normalize = (input: string) => input.toUpperCase().replace(/[\s-]/g, "");
 
-/** `ABCD-EFGH`, as the terminal and the admin page show a code. */
+/** `ABCD-EFGH`, as the terminal and the setup page show a code. */
 export const displayCode = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
 
 /**

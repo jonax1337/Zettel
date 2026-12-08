@@ -3,10 +3,9 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE, PAGE_HEADERS } from "./admin-page";
 import type { BackupService } from "./backups";
 import { digestOf, matchesDigest } from "./constant-time";
-import { changeSetup, describedSetup, finishSetup, finishSetupOrLog, issueCodeWithQr, readJson, replyForError, requestPath, requireRole, send, setDeviceLocked, type ApiContext } from "./http";
+import { finishSetupOrLog, issueCodeWithQr, readJson, replyForError, requestPath, requireRole, send, setDeviceLocked, type ApiContext } from "./http";
 import { error, type Reply } from "./reply";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
@@ -15,11 +14,8 @@ export const DEFAULT_ADMIN_PORT = 8421;
 /** Header that carries the admin key; a custom header also makes every cross-site request a preflight, which is never granted. */
 export const ADMIN_HEADER = "x-zettel-admin";
 
-/**
- * `state/admin.json`: where the running server's admin listener is, its key and its process id (`stop` waits for
- * the process to be gone), readable by the server's user only.
- */
-export type AdminAccess = { port: number; key: string; pid: number };
+/** `state/admin.json`: where the running server's admin listener is and its key, readable by the server's user only. */
+export type AdminAccess = { port: number; key: string };
 export const adminAccessFile = (stateDir: string) => join(stateDir, "admin.json");
 
 export function readAdminAccess(stateDir: string): AdminAccess {
@@ -29,12 +25,6 @@ export function readAdminAccess(stateDir: string): AdminAccess {
     throw new Error(`Der Server läuft nicht auf diesem Datenverzeichnis (${adminAccessFile(stateDir)} fehlt).`);
   }
 }
-
-const STATIC: Record<string, { type: string; body: string }> = {
-  "/": { type: "text/html; charset=utf-8", body: ADMIN_PAGE },
-  "/admin.js": { type: "text/javascript; charset=utf-8", body: ADMIN_JS },
-  "/admin.css": { type: "text/css; charset=utf-8", body: ADMIN_CSS },
-};
 
 const COMPANION_BACKUPS = "Im Begleitbetrieb gehören Datenbank und Dokumente der Desktop-App; Backups macht und stellt die App wieder her.";
 
@@ -56,34 +46,9 @@ async function backupCall(ctx: ApiContext, backups: BackupService | null, req: I
   return null;
 }
 
-/** Name, address and state of the setup (plan 6.1); the admin may change the address also after the setup is done. */
-async function setupCall(ctx: ApiContext, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
-  const described = (): Reply => ({ status: 200, body: describedSetup(ctx) });
-  if (path === "/api/setup" && method === "GET") return described();
-  if (path === "/api/setup" && method === "PUT") {
-    changeSetup(ctx, await readJson(req));
-    return described();
-  }
-  if (path === "/api/setup/done" && method === "POST") {
-    await readJson(req);
-    finishSetup(ctx, "über die Verwaltung");
-    return described();
-  }
-  return null;
-}
-
 async function adminCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply> {
   const backupReply = await backupCall(ctx, backups, req, method, path);
   if (backupReply) return backupReply;
-  const setupReply = await setupCall(ctx, req, method, path);
-  if (setupReply) return setupReply;
-  if (method === "POST" && path === "/api/stop") {
-    await readJson(req);
-    ctx.log("Beenden über die Verwaltung angefordert.");
-    // Not before the reply is out: closing the admin listener waits for this connection.
-    setImmediate(ctx.stop);
-    return { status: 200, body: { stopping: true } };
-  }
   if (method === "GET" && path === "/api/devices") return { status: 200, body: { devices: ctx.devices.list() } };
   const lock = /^\/api\/devices\/([\w-]+)\/(lock|unlock)$/.exec(path);
   if (method === "POST" && lock) {
@@ -99,11 +64,10 @@ async function adminCall(ctx: ApiContext, backups: BackupService | null, req: In
 export type RunningAdmin = { port: number; close(): Promise<void> };
 
 /**
- * The admin page and its API on `127.0.0.1`: devices, locking and pairing codes, the same as
- * `zettel-server pair`, the backups of the data set (`zettel-server backups`, `backup`, `restore`), the setup
- * (name, address, done) and stopping the server (`zettel-server stop`). Loopback alone is no login (another local user, a web page doing DNS
- * rebinding): the Host header must name this listener and the API wants the key from
- * `state/admin.json`, new on every start, in its own header.
+ * The control channel of the exec CLI on `127.0.0.1`, API only: devices, locking and pairing codes, the same as
+ * `zettel-server pair`, and the backups of the data set (`zettel-server backups`, `backup`, `restore`). Loopback
+ * alone is no login (another local user, a web page doing DNS rebinding): the Host header must name this listener
+ * and the API wants the key from `state/admin.json`, new on every start, in its own header.
  */
 export async function startAdmin(ctx: ApiContext, backups: BackupService | null, port: number, stateDir: string): Promise<RunningAdmin> {
   const key = randomBytes(32).toString("base64url");
@@ -115,12 +79,6 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
     const path = requestPath(req.url);
     if (!hosts.includes(req.headers.host ?? "")) {
       send(res, error(403, "WRONG_HOST", "Die Verwaltung ist nur über 127.0.0.1 erreichbar."));
-      return;
-    }
-    const page = path !== null && method === "GET" ? STATIC[path] : undefined;
-    if (page) {
-      res.writeHead(200, { "content-type": page.type, ...PAGE_HEADERS });
-      res.end(page.body);
       return;
     }
     const given = req.headers[ADMIN_HEADER];
@@ -144,7 +102,7 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
   const actual = (server.address() as AddressInfo).port;
   hosts = [`${ADMIN_ADDRESS}:${actual}`, `localhost:${actual}`];
   const file = adminAccessFile(stateDir);
-  writeFileSync(file, JSON.stringify({ port: actual, key, pid: process.pid } satisfies AdminAccess), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ port: actual, key } satisfies AdminAccess), { mode: 0o600 });
   return {
     port: actual,
     async close() {
@@ -153,6 +111,3 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
     },
   };
 }
-
-/** The admin page's address with the key in the fragment, which the browser never sends. */
-export const adminPageUrl = (access: AdminAccess) => `http://${ADMIN_ADDRESS}:${access.port}/#key=${access.key}`;
