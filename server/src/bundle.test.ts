@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { build, type InlineConfig } from "vite";
-import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
+import { BUNDLE_NAME, serverBuildConfig, webAssets } from "../vite.config.ts";
 
 /** Text that only `core-host.ts` contains: once in the bundle means one host, the server's. */
 const CORE_HOST_TEXT = "zettel-host läuft nicht.";
@@ -33,7 +33,8 @@ describe("server bundle", () => {
   }, 60_000);
 
   it("would show the desktop host's Tauri code if the swap were missing (control)", async () => {
-    const code = await bundle({ ...serverBuildConfig(outDir, { web: "empty" }), plugins: [] });
+    // Without the host swap only; the web module is still resolved.
+    const code = await bundle({ ...serverBuildConfig(outDir, { web: "empty" }), plugins: [webAssets("empty")] });
 
     expect(code).toMatch(TAURI_CODE);
   }, 60_000);
