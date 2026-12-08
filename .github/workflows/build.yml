@@ -470,7 +470,7 @@ jobs:
           test -n "$ipa"
           xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
 
-  # The server's archives and container image (server.yml); no secrets, so it also runs where the
+  # The server's container image and compose file (server.yml); no secrets, so it also runs where the
   # desktop build cannot.
   server:
     needs: prepare
