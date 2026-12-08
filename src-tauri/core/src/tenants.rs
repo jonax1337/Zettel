@@ -22,7 +22,7 @@ pub const DEFAULT_DB_URL: &str = "sqlite:zettel.db";
 pub const SANDBOX_DB_URL: &str = "sqlite:zettel-sandbox.db";
 pub const DEFAULT_ID: &str = "default";
 /// Same folder as `cli/zettel.py` uses for sandbox PDFs.
-pub const SANDBOX_DOCUMENTS_SUBDIR: &str = "Zettel-Sandbox";
+const SANDBOX_DOCUMENTS_SUBDIR: &str = "Zettel-Sandbox";
 /// The folder below the default documents root that holds the documents of the other tenants.
 pub const TENANT_DOCUMENTS_SUBDIR: &str = "Mandanten";
 

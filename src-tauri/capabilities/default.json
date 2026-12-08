@@ -20,10 +20,6 @@
     "core:event:allow-listen",
     "opener:default",
     {
-      "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "ms-settings:network-status" }]
-    },
-    {
       "identifier": "opener:allow-open-path",
       "allow": [
         { "path": "$HOME/Documents/Zettel/**" },

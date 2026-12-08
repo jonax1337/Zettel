@@ -4,8 +4,6 @@
   import { Button, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
   import PairingForm from "$lib/components/PairingForm.svelte";
   import SettingsShell from "./SettingsShell.svelte";
-  import ServerDevices from "./ServerDevices.svelte";
-  import LocalServerSection from "./LocalServerSection.svelte";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { isConnected } from "$lib/core/transport";
@@ -123,7 +121,7 @@
       address = null;
       info = null;
       section = unpaired(section);
-      toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Geräteverwaltung sperren.");
+      toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Verwaltung des Servers im Browser sperren.");
     } catch (e) {
       toast.error("Kopplung konnte nicht entfernt werden", errorMessage(e));
       // Rust makes the next start local before it removes the pairing: that may have happened.
@@ -196,19 +194,12 @@
     </div>
   </FormSection>
 
-  {#if pairingKnown}
-    <LocalServerSection pairedAddress={address} runningMode={section.runningMode} />
-  {/if}
-
-  {#if section.paired && info}
-    <ServerDevices ownId={info.deviceId} />
-  {/if}
 </SettingsShell>
 
 <ConfirmDialog
   bind:open={section.unpairOpen}
   title="Kopplung entfernen?"
-  description={`Dieser Rechner vergisst die Kopplung mit ${address ?? "dem Zettel Server"}. Um wieder zu koppeln, brauchst du einen neuen Kopplungscode vom Server. Dort bleibt das Gerät eingetragen, bis du es in der Geräteverwaltung sperrst.${connected ? " Danach fragt Zettel nach dem Neustart, ab dem es wieder mit den Daten auf diesem Rechner arbeitet." : ""}`}
+  description={`Dieser Rechner vergisst die Kopplung mit ${address ?? "dem Zettel Server"}. Um wieder zu koppeln, brauchst du einen neuen Kopplungscode vom Server. Dort bleibt das Gerät eingetragen, bis du es in der Verwaltung des Servers im Browser sperrst.${connected ? " Danach fragt Zettel nach dem Neustart, ab dem es wieder mit den Daten auf diesem Rechner arbeitet." : ""}`}
   confirmLabel="Kopplung entfernen"
   cancelLabel="Abbrechen"
   destructive

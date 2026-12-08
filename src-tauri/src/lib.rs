@@ -25,7 +25,6 @@ mod paths;
 mod picked_files;
 mod process;
 mod sandbox;
-mod server_setup;
 mod sidecar;
 mod tenants;
 #[cfg(test)]
@@ -90,10 +89,6 @@ pub(crate) fn clear_cache_files(app: &tauri::AppHandle) {
 pub fn run() {
     let context = tauri::generate_context!();
     let identifier = &context.config().identifier;
-    // The uninstaller's hook takes the server away (plan 6.6) before anything of the app is built or shown.
-    if server_setup::removal_requested(std::env::args_os()) {
-        std::process::exit(server_setup::run_removal(identifier));
-    }
     // Apply any pending restore BEFORE the SQL plugin opens the DB and the data set of the run is read.
     backup::apply_pending_restore_blocking(identifier);
     let mode = connection_mode::at_start(identifier);
@@ -206,25 +201,11 @@ pub fn run() {
             core_server::core_server_address,
             core_server::core_server_info,
             core_server::core_server_state,
-            core_server::core_server_devices,
-            core_server::core_server_set_device_locked,
             core_server::unpair_core_server,
             core_upload::upload_to_server,
             picked_files::pick_files,
             picked_files::choose_save_target,
             core_events::watch_core_server,
-            server_setup::server_setup_adapters,
-            server_setup::server_setup_default_folder,
-            server_setup::server_setup_check_folder,
-            server_setup::server_setup_state,
-            server_setup::server_setup_install,
-            server_setup::server_setup_remove,
-            server_setup::admin::server_admin_setup,
-            server_setup::admin::server_admin_change_setup,
-            server_setup::admin::server_admin_finish_setup,
-            server_setup::admin::server_admin_restore,
-            server_setup::admin::server_admin_phone_code,
-            server_setup::admin::server_admin_pair_this_app,
         ])
         .build(context)
         .expect("error while building tauri application")
