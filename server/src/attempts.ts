@@ -27,6 +27,19 @@ export class FailureLimiter {
     this.entries.set(address, { failures: 1, since: now });
   }
 
+  /** Takes back one failure, for a reservation that turned out to be none (a right password, a login that was never judged). */
+  forgive(address: string): void {
+    const entry = this.entries.get(address);
+    if (!entry) return;
+    if (entry.failures <= 1) this.entries.delete(address);
+    else entry.failures--;
+  }
+
+  /** Forgets every failure of every address: the reset of the administration's password is the way out of a lock. */
+  clear(): void {
+    this.entries.clear();
+  }
+
   get tracked(): number {
     return this.entries.size;
   }

@@ -29,6 +29,28 @@ describe("FailureLimiter", () => {
     expect(limiter.retryAfter("203.0.113.7", T0 + FAILURE_WINDOW_MS)).toBe(0);
   });
 
+  it("gives a reserved attempt back: the right password after a reservation leaves no failure", () => {
+    const limiter = new FailureLimiter();
+    failTimes(limiter, "203.0.113.7", MAX_FAILURES);
+
+    limiter.forgive("203.0.113.7");
+
+    expect(limiter.retryAfter("203.0.113.7", T0)).toBe(0);
+    limiter.forgive("unknown");
+    limiter.fail("203.0.113.7", T0);
+    expect(limiter.retryAfter("203.0.113.7", T0)).toBeGreaterThan(0);
+  });
+
+  it("forgets every address at once, as after a reset of the password", () => {
+    const limiter = new FailureLimiter();
+    failTimes(limiter, "a", MAX_FAILURES);
+    failTimes(limiter, "b", MAX_FAILURES);
+
+    limiter.clear();
+
+    expect([limiter.retryAfter("a", T0), limiter.retryAfter("b", T0), limiter.tracked]).toEqual([0, 0, 0]);
+  });
+
   it("keeps its table bounded, dropping the oldest address first", () => {
     const limiter = new FailureLimiter();
     failTimes(limiter, "first", MAX_FAILURES);
