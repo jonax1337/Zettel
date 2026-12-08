@@ -7,7 +7,7 @@
   import { focusFirstInvalid } from "$lib/ui/field-a11y";
   import FormSection from "$lib/ui/FormSection.svelte";
   import Input from "$lib/ui/Input.svelte";
-  import PageHeader from "$lib/ui/PageHeader.svelte";
+  import AdminPageHeader from "../../ui/AdminPageHeader.svelte";
   import { toast } from "$lib/ui/toast.svelte";
   import { errorMessage } from "$lib/utils/error-message";
   import { ApiError } from "../../api";
@@ -59,7 +59,7 @@
   }
 </script>
 
-<PageHeader title="Konto" subtitle="Das Passwort der Verwaltung und die Sitzungen, die damit angemeldet sind." />
+<AdminPageHeader title="Konto" subtitle="Das Passwort der Verwaltung und die Sitzungen, die damit angemeldet sind." />
 
 <div class="max-w-[640px]">
   <form bind:this={form} onsubmit={change} novalidate>

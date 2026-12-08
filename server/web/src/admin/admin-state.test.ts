@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import type { BackupInfo, DeviceInfo, Overview } from "../contract";
-import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, lastBackupText, loginProblem, overviewStats, serverDetails, storageDetails, transportText } from "./admin-state";
+import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, loginProblem, overviewStats, serverDetails, storageDetails, transportText } from "./admin-state";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const GB = 1024 ** 3;
@@ -76,8 +76,17 @@ describe("overview", () => {
 });
 
 describe("eventActionLabel", () => {
-  it("words the known action codes", () => expect([eventActionLabel("login"), eventActionLabel("device-lock")]).toEqual(["Anmeldung", "Gerät gesperrt"]));
-  it("shows an unknown code as it is", () => expect(eventActionLabel("something-new")).toBe("something-new"));
+  it("words the action codes", () => expect([eventActionLabel("login"), eventActionLabel("device-locked")]).toEqual(["Anmeldung", "Gerät gesperrt"]));
+});
+
+describe("eventDetailText", () => {
+  it("is empty for an action that records nothing, and when a field is missing", () => {
+    expect(eventDetailText({ action: "login", detail: {} })).toBe("");
+    expect(eventDetailText({ action: "device-locked", detail: {} })).toBe("");
+    expect(eventDetailText({ action: "sessions-revoked", detail: {} })).toBe("");
+  });
+  it("counts one session in the singular", () => expect(eventDetailText({ action: "sessions-revoked", detail: { count: 1 } })).toBe("1 Sitzung"));
+  it("keeps a setting it has no word for", () => expect(eventDetailText({ action: "setup-changed", detail: { fields: "name, other" } })).toBe("Name, other"));
 });
 
 describe("loginProblem", () => {

@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Button from "$lib/ui/Button.svelte";
   import FormSection from "$lib/ui/FormSection.svelte";
-  import PageHeader from "$lib/ui/PageHeader.svelte";
+  import AdminPageHeader from "../../ui/AdminPageHeader.svelte";
   import Stat from "$lib/ui/Stat.svelte";
   import StatRow from "$lib/ui/StatRow.svelte";
   import { createLoader } from "../../loader.svelte";
@@ -18,11 +18,11 @@
   const now = new Date();
 </script>
 
-<PageHeader title="Übersicht" subtitle={overview.data ? `${overview.data.name}, Version ${overview.data.version}` : "Dein Zettel Server auf einen Blick."}>
+<AdminPageHeader title="Übersicht" subtitle={overview.data ? `${overview.data.name}, Version ${overview.data.version}` : "Dein Zettel Server auf einen Blick."}>
   {#snippet actions()}
     <Button variant="outline" href="/pair">Gerät koppeln</Button>
   {/snippet}
-</PageHeader>
+</AdminPageHeader>
 
 <LoadBoundary loader={overview} what="Die Übersicht">
   {#snippet children(data)}

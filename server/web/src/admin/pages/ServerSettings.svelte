@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import PageHeader from "$lib/ui/PageHeader.svelte";
+  import AdminPageHeader from "../../ui/AdminPageHeader.svelte";
   import { createLoader } from "../../loader.svelte";
   import LoadBoundary from "../../ui/LoadBoundary.svelte";
   import { adminApi } from "../session.svelte";
@@ -10,7 +10,7 @@
   onMount(setup.load);
 </script>
 
-<PageHeader title="Einstellungen" subtitle="Name und Adresse, unter denen deine Geräte den Server finden." />
+<AdminPageHeader title="Einstellungen" subtitle="Name und Adresse, unter denen deine Geräte den Server finden." />
 
 <LoadBoundary loader={setup} what="Die Einstellungen">
   {#snippet children(current)}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, CSRF_HEADER, createAdminApi, createRequester, createSetupApi, NETWORK_ERROR_CODE, SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER } from "./api";
+import { ApiError, CSRF_HEADER, createAdminApi, createRequester, createSetupApi, LOGIN_CSRF_VALUE, NETWORK_ERROR_CODE, SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER } from "./api";
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -64,7 +64,7 @@ describe("createSetupApi", () => {
 describe("createAdminApi", () => {
   const withRequest = (answer: () => Response, onSignedOut = vi.fn()) => {
     const { calls, fetchFn } = recorder(answer);
-    const api = createAdminApi(() => "csrf-1", onSignedOut, createRequester(() => ({ [CSRF_HEADER]: "csrf-1" }), fetchFn));
+    const api = createAdminApi(() => "csrf-1", onSignedOut, fetchFn);
     return { api, calls, onSignedOut };
   };
 
@@ -72,6 +72,19 @@ describe("createAdminApi", () => {
     expect((await withRequest(() => json(200, { devices: [{ id: "d1" }] })).api.devices())).toEqual([{ id: "d1" }]);
     expect((await withRequest(() => json(200, { backups: [{ name: "b.zip" }] })).api.backups())).toEqual([{ name: "b.zip" }]);
     expect((await withRequest(() => json(200, { events: [{ action: "login" }] })).api.events(50))).toEqual([{ action: "login" }]);
+  });
+
+  it("logs in with the fixed CSRF value, whatever token it holds", async () => {
+    const { api, calls } = withRequest(() => new Response(null, { status: 204 }));
+    await api.login("secret");
+    expect(calls[0].init.headers).toMatchObject({ [CSRF_HEADER]: LOGIN_CSRF_VALUE });
+  });
+
+  it("sends the session's token with every other call", async () => {
+    const { api, calls } = withRequest(() => json(200, {}));
+    await api.overview();
+    await api.revokeSessions();
+    expect(calls.map((c) => (c.init.headers as Record<string, string>)[CSRF_HEADER])).toEqual(["csrf-1", "csrf-1"]);
   });
 
   it("asks for the number of events it shows", async () => {

@@ -4,19 +4,19 @@
   import ThemeMenu from "./ThemeMenu.svelte";
 
   type Props = {
-    /** After "Server" in the bar: "Einrichtung", "Verwaltung". */
-    suffix: string;
+    /** The page's name next to the mark: "Servereinrichtung", "Serververwaltung". */
+    label: string;
     /** Right of the theme menu: "Abmelden". */
     actions?: Snippet;
     children: Snippet;
   };
-  let { suffix, actions, children }: Props = $props();
+  let { label, actions, children }: Props = $props();
 </script>
 
 <div class="flex min-h-full flex-col bg-background text-foreground">
   <header class="bg-sidebar text-sidebar-foreground">
     <div class="mx-auto flex h-14 max-w-[880px] items-center gap-3 px-5 sm:px-7">
-      <Brand {suffix} />
+      <Brand {label} />
       <div class="ml-auto flex items-center gap-1">
         <ThemeMenu />
         {@render actions?.()}

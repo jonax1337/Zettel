@@ -8,7 +8,7 @@
   import { focusFirstInvalid } from "$lib/ui/field-a11y";
   import FormSection from "$lib/ui/FormSection.svelte";
   import Input from "$lib/ui/Input.svelte";
-  import PageHeader from "$lib/ui/PageHeader.svelte";
+  import AdminPageHeader from "../../ui/AdminPageHeader.svelte";
   import Segmented from "$lib/ui/Segmented.svelte";
   import Select from "$lib/ui/Select.svelte";
   import StatusBadge from "$lib/ui/StatusBadge.svelte";
@@ -108,13 +108,13 @@
   }
 </script>
 
-<PageHeader title="Backups" subtitle="Sicherungen des ganzen Datenbestands. Die Backups, die der Server selbst erstellt, sind nicht verschlüsselt: Bewahre sie so auf wie die Daten.">
+<AdminPageHeader title="Backups" subtitle="Sicherungen des ganzen Datenbestands. Die Backups, die der Server selbst erstellt, sind nicht verschlüsselt: Bewahre sie so auf wie die Daten.">
   {#snippet actions()}
     <Button disabled={creating} onclick={create}>
       {#if creating}<Loader2 class="size-4 animate-spin" />Erstelle…{:else}Backup jetzt erstellen{/if}
     </Button>
   {/snippet}
-</PageHeader>
+</AdminPageHeader>
 
 {#snippet download(backup: BackupInfo)}
   <a href={adminApi.downloadHref(backup.name)} download={backup.name} class={buttonVariants({ variant: "outline", size: "sm", class: "max-md:min-h-11" })}><Download class="size-4" />Herunterladen</a>

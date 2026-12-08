@@ -92,7 +92,7 @@
   });
 </script>
 
-<BarFrame suffix="Einrichtung">
+<BarFrame label="Servereinrichtung">
     {#if phase === "loading"}
       <p role="status" class="flex items-center gap-2 pt-10 text-sm text-muted-foreground"><Loader2 class="size-4 animate-spin" />Die Einrichtung wird geöffnet…</p>
     {:else if phase === "stopped"}

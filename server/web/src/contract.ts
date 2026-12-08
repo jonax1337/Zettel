@@ -88,9 +88,17 @@ export type Overview = {
   autoBackup: AutoBackup;
 };
 
-/** Where an event came from (plan 4.4, "Über"). Assumed: the field names. */
+/** The closed list of actions in the protocol (plan 3.3); a test pins it to `ADMIN_ACTIONS` of the server. */
+export type EventAction =
+  | "login" | "login-failed" | "logout" | "sessions-revoked"
+  | "password-set" | "password-changed" | "password-reset"
+  | "device-renamed" | "device-locked" | "device-unlocked" | "device-removed"
+  | "code-issued" | "setup-changed" | "setup-done"
+  | "backup-created" | "backup-downloaded" | "backup-uploaded" | "restore";
 export type EventVia = "web" | "cli" | "setup";
-export type EventRow = { at: string; action: string; details: string; address: string | null; via: EventVia };
+/** Flat, with the few fields each action may record (`DETAIL_FIELDS` of the server). */
+export type EventDetail = Readonly<Record<string, string | number | boolean | null>>;
+export type EventRow = { at: string; action: EventAction; detail: EventDetail; address: string; via: EventVia };
 
 /** Assumed: the list answers wrap their rows like `GET /api/v1/devices` and `GET /api/backups` do. */
 export type DevicesAnswer = { devices: DeviceInfo[] };

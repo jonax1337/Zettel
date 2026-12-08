@@ -1,6 +1,6 @@
 import type { StatusTable } from "$lib/ui/status-meta";
 import { ApiError } from "../api";
-import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventVia, Overview, Role } from "../contract";
+import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventAction, EventRow, EventVia, Overview, Role } from "../contract";
 import { durationText, formatBytes, formatDateTime, relativeTime, uptimeText } from "../format";
 
 export const ADMIN_PAGES = [
@@ -67,26 +67,63 @@ export const BACKUP_KIND_STATUS: StatusTable<BackupKind> = {
   other: { label: BACKUP_KIND_LABEL.other, variant: "draft" },
 };
 
-/** The protocol's action codes in words. Assumed: the codes the server writes; one it does not know shows as it is. */
-const EVENT_ACTION_LABEL: Record<string, string> = {
+/** Every action of the protocol in words: complete by type, and a test holds the keys to the server's `ADMIN_ACTIONS`. */
+export const EVENT_ACTION_LABEL: Record<EventAction, string> = {
   login: "Anmeldung",
-  "login-failed": "Fehlgeschlagene Anmeldung",
+  "login-failed": "Anmeldung fehlgeschlagen",
   logout: "Abmeldung",
-  "password-change": "Passwort geändert",
+  "sessions-revoked": "Alle Sitzungen abgemeldet",
+  "password-set": "Passwort festgelegt",
+  "password-changed": "Passwort geändert",
   "password-reset": "Passwort zurückgesetzt",
-  "sessions-revoke": "Sitzungen abgemeldet",
-  pair: "Kopplungscode erzeugt",
-  "device-pair": "Gerät gekoppelt",
-  "device-rename": "Gerät umbenannt",
-  "device-lock": "Gerät gesperrt",
-  "device-unlock": "Gerät entsperrt",
-  "device-remove": "Gerät entfernt",
-  backup: "Backup erstellt",
-  restore: "Backup eingespielt",
-  "setup-change": "Einstellungen geändert",
+  "device-renamed": "Gerät umbenannt",
+  "device-locked": "Gerät gesperrt",
+  "device-unlocked": "Gerät entsperrt",
+  "device-removed": "Gerät entfernt",
+  "code-issued": "Kopplungscode erzeugt",
+  "setup-changed": "Einstellungen geändert",
   "setup-done": "Einrichtung abgeschlossen",
+  "backup-created": "Backup erstellt",
+  "backup-downloaded": "Backup heruntergeladen",
+  "backup-uploaded": "Backup hochgeladen",
+  restore: "Backup eingespielt",
 };
-export const eventActionLabel = (action: string): string => EVENT_ACTION_LABEL[action] ?? action;
+export const eventActionLabel = (action: EventAction): string => EVENT_ACTION_LABEL[action];
+
+/** What the server may record of the settings in `fields`; assumed: the names of the changed settings, comma separated. */
+const SETUP_FIELD_LABEL: Record<string, string> = { name: "Name", address: "Adresse" };
+
+const textOf = (value: EventRow["detail"][string] | undefined): string | null => (typeof value === "string" && value !== "" ? value : null);
+
+/** The fields an action records (`DETAIL_FIELDS` of the server) as a line; "" when it records none. */
+export function eventDetailText({ action, detail }: Pick<EventRow, "action" | "detail">): string {
+  const name = textOf(detail.name);
+  const quoted = name === null ? null : `„${name}“`;
+  switch (action) {
+    case "sessions-revoked":
+      return typeof detail.count === "number" ? `${detail.count} ${detail.count === 1 ? "Sitzung" : "Sitzungen"}` : "";
+    case "device-renamed":
+    case "device-locked":
+    case "device-unlocked":
+    case "device-removed":
+    case "backup-created":
+    case "backup-downloaded":
+    case "backup-uploaded":
+      return quoted ?? "";
+    case "code-issued": {
+      const role = textOf(detail.role);
+      return role === null ? "" : (ROLE_LABEL[role as Role] ?? role);
+    }
+    case "setup-changed": {
+      const fields = textOf(detail.fields);
+      return fields === null ? "" : fields.split(",").map((f) => SETUP_FIELD_LABEL[f.trim()] ?? f.trim()).join(", ");
+    }
+    case "restore":
+      return [detail.result === "ok" ? "Erfolgreich" : "Fehlgeschlagen", quoted].filter(Boolean).join(" · ");
+    default:
+      return "";
+  }
+}
 
 export const EVENT_VIA_LABEL: Record<EventVia, string> = { web: "Web", cli: "Kommandozeile", setup: "Einrichtung" };
 

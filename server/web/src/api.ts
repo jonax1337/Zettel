@@ -5,11 +5,13 @@ import type {
 
 export const SETUP_TOKEN_HEADER = "x-zettel-setup";
 export const SETUP_SESSION_HEADER = "x-zettel-setup-session";
-/** Assumed: plan 3.4 asks for a CSRF token on unsafe methods but does not name the header. */
-export const CSRF_HEADER = "x-zettel-csrf";
+/** Every unsafe request to /api/admin/ carries it (plan 3.4); a test pins both constants to server/src/admin-web/csrf.ts. */
+export const CSRF_HEADER = "x-zettel-admin-csrf";
+/** What the header holds at login, when there is no session token yet. */
+export const LOGIN_CSRF_VALUE = "1";
 
 export const NETWORK_ERROR_CODE = "NETWORK";
-/** The 401 of a wrong password, at the login and (assumed) wherever a call asks for the password again: not a lost session. */
+/** The 401 of a wrong password at the login (plan 3.2) and, assumed, wherever a call asks for the password again: not a lost session. */
 export const LOGIN_FAILED_CODE = "LOGIN_FAILED";
 const NETWORK_MESSAGE = "Der Server antwortet nicht. Läuft er noch, und ist die Adresse im Browser richtig?";
 
@@ -117,10 +119,13 @@ export function createSetupApi(session: () => string | null, request: Requester 
 export type SetupApi = ReturnType<typeof createSetupApi>;
 
 /**
- * The administration's calls (plan 3.2). The cookie goes along by itself; unsafe methods carry the CSRF token the
- * last `state` gave. A 401 that is no wrong password means the session is gone: `onSignedOut` takes the page there.
+ * The administration's calls (plan 3.2). The cookie goes along by itself; every call carries the CSRF token the last
+ * `state` gave, the login the fixed value. A 401 that is no wrong password means the session is gone: `onSignedOut`
+ * takes the page there.
  */
-export function createAdminApi(csrf: () => string | null, onSignedOut: () => void, request: Requester = createRequester((): HeaderMap => (csrf() ? { [CSRF_HEADER]: csrf()! } : {}))) {
+export function createAdminApi(csrf: () => string | null, onSignedOut: () => void, fetchFn?: Fetch) {
+  const csrfHeaders = (): HeaderMap => (csrf() ? { [CSRF_HEADER]: csrf()! } : {});
+  const request = createRequester(csrfHeaders, fetchFn);
   const guarded: Requester = async (method, path, body, headers) => {
     try {
       return await request(method, path, body, headers);
@@ -131,7 +136,7 @@ export function createAdminApi(csrf: () => string | null, onSignedOut: () => voi
   };
   return {
     state: () => request<AdminState>("GET", "/api/admin/state"),
-    login: (password: string) => request<void>("POST", "/api/admin/login", { password }),
+    login: (password: string) => request<void>("POST", "/api/admin/login", { password }, { [CSRF_HEADER]: LOGIN_CSRF_VALUE }),
     logout: () => guarded<void>("POST", "/api/admin/logout", {}),
     revokeSessions: () => guarded<void>("POST", "/api/admin/sessions/revoke", {}),
     changePassword: (current: string, next: string) => guarded<void>("PUT", "/api/admin/password", { current, next }),
@@ -148,7 +153,7 @@ export function createAdminApi(csrf: () => string | null, onSignedOut: () => voi
     createBackup: async (): Promise<BackupInfo> => (await guarded<{ backup: BackupInfo }>("POST", "/api/admin/backups", {})).backup,
     /** A plain link: the browser downloads it with the session cookie, no script holds the file. */
     downloadHref: (name: string) => `/api/admin/backups/${encode(name)}/download`,
-    uploadBackup: (file: Blob, onProgress: UploadProgress) => uploadZip("/api/admin/backups/upload", file, csrf() ? { [CSRF_HEADER]: csrf()! } : {}, onProgress),
+    uploadBackup: (file: Blob, onProgress: UploadProgress) => uploadZip("/api/admin/backups/upload", file, csrfHeaders(), onProgress),
     restore: (restore: { name: string; password: string | null; adminPassword: string }) => guarded<RestoreReport>("POST", "/api/admin/restore", restore),
     events: async (limit: number): Promise<EventRow[]> => (await guarded<EventsAnswer>("GET", `/api/admin/events?limit=${limit}`)).events,
   };

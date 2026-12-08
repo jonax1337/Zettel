@@ -7,7 +7,7 @@
   import Field from "$lib/ui/Field.svelte";
   import { focusFirstInvalid } from "$lib/ui/field-a11y";
   import Input from "$lib/ui/Input.svelte";
-  import PageHeader from "$lib/ui/PageHeader.svelte";
+  import AdminPageHeader from "../../ui/AdminPageHeader.svelte";
   import StatusBadge from "$lib/ui/StatusBadge.svelte";
   import { toast } from "$lib/ui/toast.svelte";
   import { push } from "svelte-spa-router";
@@ -87,11 +87,11 @@
   }
 </script>
 
-<PageHeader title="Geräte" subtitle="Gekoppelte Handys und Desktop-Apps. Ein gesperrtes Gerät kommt nicht mehr an die Daten.">
+<AdminPageHeader title="Geräte" subtitle="Gekoppelte Handys und Desktop-Apps. Ein gesperrtes Gerät kommt nicht mehr an die Daten.">
   {#snippet actions()}
     {#if devices.data && devices.data.length > 0}<Button href="/pair">Gerät koppeln</Button>{/if}
   {/snippet}
-</PageHeader>
+</AdminPageHeader>
 
 <LoadBoundary loader={devices} what="Die Geräte">
   {#snippet children(list)}

@@ -44,14 +44,20 @@ function backups(now) {
 
 function events(now) {
   const rows = [
-    ["login", "Anmeldung an der Verwaltung", "192.168.1.20", "web", 20 * 60_000],
-    ["backup", "Backup erstellt: manual-2026-12-05.zip", "192.168.1.20", "web", 3 * DAY],
-    ["device-lock", "Gerät gesperrt: iPhone von Sabine", "192.168.1.20", "web", 9 * DAY],
-    ["pair", "Kopplungscode erzeugt (phone)", "192.168.1.20", "web", 12 * DAY],
-    ["password-reset", "Passwort der Verwaltung zurückgesetzt", null, "cli", 30 * DAY],
-    ["setup-done", "Einrichtung abgeschlossen: über den Einrichtungslink", "192.168.1.20", "setup", 61 * DAY],
+    ["login", {}, "192.168.1.20", "web", 20 * 60_000],
+    ["login-failed", {}, "192.168.1.77", "web", 55 * 60_000],
+    ["backup-created", { name: "manual-2026-12-05.zip" }, "192.168.1.20", "web", 3 * DAY],
+    ["restore", { result: "ok", name: "auto-2026-12-01.zip" }, "192.168.1.20", "web", 4 * DAY],
+    ["restore", { result: "failed", name: "alt.zip" }, "192.168.1.20", "web", 4 * DAY + 600_000],
+    ["device-locked", { id: "d3", name: "iPhone von Sabine" }, "192.168.1.20", "web", 9 * DAY],
+    ["device-renamed", { id: "d2", name: "Büro-PC" }, "192.168.1.20", "web", 10 * DAY],
+    ["code-issued", { role: "phone" }, "192.168.1.20", "web", 12 * DAY],
+    ["setup-changed", { fields: "name,address" }, "192.168.1.20", "web", 14 * DAY],
+    ["sessions-revoked", { count: 3 }, "192.168.1.20", "web", 20 * DAY],
+    ["password-reset", {}, "", "cli", 30 * DAY],
+    ["setup-done", {}, "192.168.1.20", "setup", 61 * DAY],
   ];
-  return rows.map(([action, details, address, via, ago]) => ({ at: iso(now - ago), action, details, address, via }));
+  return rows.map(([action, detail, address, via, ago]) => ({ at: iso(now - ago), action, detail, address, via }));
 }
 
 export function createWorld(scenario) {
@@ -195,6 +201,7 @@ async function adminApi(world, req, url, readBody) {
     return json(200, { passwordSet: world.password !== null, signedIn: current !== null, ...(current ? { csrf: current.csrf } : {}) });
   }
   if (route === "POST /api/admin/login") {
+    if (req.headers["x-zettel-admin-csrf"] !== "1") return err(403, "CSRF", "Die Anfrage kommt nicht von der Verwaltung.");
     if (world.password === null) return err(409, "ADMIN_PASSWORD_MISSING", "Für diesen Server ist kein Passwort gesetzt.");
     if (world.scenario === "admin-rate-limited") return err(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": "540" });
     const { password } = await readBody();
@@ -205,7 +212,7 @@ async function adminApi(world, req, url, readBody) {
   }
   const current = session(world, req);
   if (!current) return err(401, "UNAUTHORIZED", "Melde dich an.");
-  if (UNSAFE.has(req.method) && req.headers["x-zettel-csrf"] !== current.csrf) return err(403, "CSRF", "Die Anfrage kommt nicht von der Verwaltung.");
+  if (UNSAFE.has(req.method) && req.headers["x-zettel-admin-csrf"] !== current.csrf) return err(403, "CSRF", "Die Anfrage kommt nicht von der Verwaltung.");
   if (world.scenario === "admin-error" && route === "GET /api/admin/overview") return err(500, "INTERNAL", "Interner Fehler: Die Datenbank ließ sich nicht lesen.");
   return signedIn(world, req, url, route, readBody, current);
 }
