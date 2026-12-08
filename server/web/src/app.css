@@ -1,0 +1,5 @@
+@import "../../../src/app.css";
+
+/* The kit and the icons live outside this app's root. */
+@source "../../../src/lib/ui";
+@source "../../../src/lib/brand-icons";
