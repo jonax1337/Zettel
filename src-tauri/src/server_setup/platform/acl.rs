@@ -756,12 +756,14 @@ fn profile_folder() -> Result<PathBuf, String> {
 /// Whether `place` (an existing folder) is `profile` or lies below it, as the system names it (so that a
 /// short 8.3 spelling or a different case does not matter).
 fn is_in_profile(place: &Path, profile: &Path) -> bool {
-    let named = Opened::keep(place)
-        .ok()
-        .and_then(|opened| opened.final_path().ok())
-        .unwrap_or_else(|| place.to_owned());
-    let lowered = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
-    lowered(&named).starts_with(lowered(profile))
+    let named = |path: &Path| {
+        Opened::keep(path)
+            .ok()
+            .and_then(|opened| opened.final_path().ok())
+            .unwrap_or_else(|| path.to_owned())
+    };
+    let lowered = |path: PathBuf| PathBuf::from(path.to_string_lossy().to_lowercase());
+    lowered(named(place)).starts_with(lowered(named(profile)))
 }
 
 /// [check_parents] for the folders below `floor`, which is not judged itself (for the tests: the folders
