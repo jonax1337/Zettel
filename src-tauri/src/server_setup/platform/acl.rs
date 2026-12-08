@@ -61,10 +61,11 @@ const INHERITED_ONLY: &str = "D:";
 const CREATOR_OWNER_SID: &str = "S-1-3-0";
 /// `FILE_PERSISTENT_ACLS`: the volume stores access rights (NTFS does, FAT and exFAT do not).
 const PERSISTENT_ACLS: u32 = 0x8;
-/// What lets somebody rename or delete a folder: the right to delete it, or everything.
-const DELETING: u32 = DELETE.0 | GENERIC_ALL.0;
-/// What lets somebody rename or delete a folder from the folder above it.
-const DELETING_CHILDREN: u32 = FILE_DELETE_CHILD.0 | GENERIC_ALL.0;
+/// What lets somebody rename or delete a folder: the right to delete it, or to give themselves that right
+/// (to change the rights or the owner), or everything.
+const DELETING: u32 = DELETE.0 | WRITE_DAC.0 | WRITE_OWNER.0 | GENERIC_ALL.0;
+/// What lets somebody rename or delete a folder from the folder above it, or give themselves that right.
+const DELETING_CHILDREN: u32 = FILE_DELETE_CHILD.0 | WRITE_DAC.0 | WRITE_OWNER.0 | GENERIC_ALL.0;
 /// What is needed to read the rights of an object and to replace its DACL.
 const RIGHTS_ACCESS: u32 = READ_CONTROL.0 | WRITE_DAC.0 | FILE_READ_ATTRIBUTES.0;
 /// What lets somebody change a file or what it says about itself: writing, deleting, and the rights to
@@ -717,6 +718,13 @@ fn granted_to(rights: &Rights, sid: &str) -> u32 {
         .fold(0, |granted, entry| granted | entry.mask)
 }
 
+fn owned_by_others_message(path: &Path, owner: &str) -> String {
+    format!(
+        "Zettel richtet den Datenordner nicht unter {} ein: Der Ordner gehört dem Benutzer {owner}, nicht dir, den Administratoren oder dem System. Wer einen Ordner besitzt, darf seine Rechte ändern und ihn ersetzen und könnte dem Server damit einen fremden Ordner unterschieben. Bitte wähle einen Ordner, den nur du, das System und die Administratoren verändern dürfen, etwa unter deinem Benutzerordner.",
+        path.display()
+    )
+}
+
 /// Whether `rights` give somebody but the three one of the rights in `mask` on the folder itself. What an
 /// entry gives only to what is below does not count, nor does "creator owner", which applies to nobody on
 /// the folder itself.
@@ -748,8 +756,10 @@ fn read_rights(path: &Path) -> Result<Rights, String> {
 /// the way (below the root of the drive, which is not judged) that others may rename or delete, because
 /// they have the right to delete it or the right to delete children on the folder above it; and the
 /// deepest existing folder, when the data folder is yet to be made in it, if others may delete children
-/// there. Whoever may replace one of them decides which folder the server starts in. The data folder
-/// itself is not judged by its own rights: they are replaced.
+/// there; the right to change the rights or the owner of such a folder counts like the right to delete it.
+/// An existing folder on the way outside the profile that one of the three does not own is refused too.
+/// Whoever may replace one of them decides which folder the server starts in. The data folder itself is not
+/// judged by its own rights: they are replaced.
 ///
 /// Inside the profile folder of the user only what the reasoning behind the exemption covers is let through:
 /// Zettel itself lives there (`%LOCALAPPDATA%\Zettel`), so an account that may replace a folder there may
@@ -818,6 +828,10 @@ fn check_parents_below(
         let excusing = |folder: &Path| is_in_profile(folder, profile).then_some(&program);
         let own = read_rights(place)?;
         let (own_program, above_program) = (excusing(place), excusing(above));
+        // Outside the profile the owner of a folder on the way is one of the three: else he decides what is there.
+        if own_program.is_none() && place != folder && !is_trusted(&own.owner, user) {
+            return Err(owned_by_others_message(place, &own.owner));
+        }
         let replaceable = (place != folder && gives_others(&own, user, DELETING, own_program))
             || gives_others(&read_rights(above)?, user, DELETING_CHILDREN, above_program)
             || (first
@@ -1260,6 +1274,8 @@ mod tests {
             ("delete", "(A;OICI;SD;;;BU)".to_owned()),
             ("full", format!("(A;OICI;FA;;;{EVERYONE})")),
             ("delete-child", "(A;OICI;0x40;;;AU)".to_owned()),
+            ("write-dac", "(A;OICI;WD;;;BU)".to_owned()),
+            ("write-owner", "(A;OICI;WO;;;BU)".to_owned()),
         ] {
             let parent = parent_with(&dir, name, &extra, &user);
             let data = parent.join("data");
@@ -1272,6 +1288,50 @@ mod tests {
             );
             assert!(error.contains("umbenennen oder löschen"), "{name}: {error}");
         }
+    }
+
+    #[test]
+    fn the_right_to_change_the_rights_or_the_owner_of_the_folder_above_counts_too() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-dac");
+        let floor = dir.path().to_owned();
+
+        for (name, grant) in [("dac", "(A;;WD;;;BU)"), ("owner", "(A;;WO;;;BU)")] {
+            let grand = parent_with(&dir, name, grant, &user);
+            let parent = grand.join("parent");
+            fs::create_dir(&parent).unwrap();
+            self::grant(
+                &parent,
+                &format!("D:P(A;OICI;FA;;;{})", user.as_str()),
+                PROTECTED_DACL_SECURITY_INFORMATION,
+                &user,
+            );
+
+            let error = parents_of(&parent.join("data"), &floor, &user).unwrap_err();
+
+            assert!(
+                error.contains(&parent.display().to_string()),
+                "{name}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_on_the_way_that_none_of_the_three_owns_is_refused_outside_the_profile() {
+        let user = me();
+        // The folder of Windows belongs to TrustedInstaller, and its rights give others nothing to delete.
+        let windows = Path::new(r"C:\Windows");
+        let data = windows.join("Zettel Server");
+        let program = Path::new(NO_PROFILE);
+        let outside = check_parents_below(&data, &user, None, Path::new(NO_PROFILE), program);
+        let inside = check_parents_below(&data, &user, None, windows, program);
+
+        let error = outside.unwrap_err();
+        assert!(error.contains("gehört dem Benutzer"), "{error}");
+        assert!(error.contains(r"C:\Windows"), "{error}");
+        // Inside the profile the owner does not count (TrustedInstaller's own rights are refused for what they are).
+        let inside = inside.unwrap_err();
+        assert!(!inside.contains("gehört dem Benutzer"), "{inside}");
     }
 
     #[test]
