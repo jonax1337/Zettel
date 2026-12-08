@@ -1910,10 +1910,11 @@ mod tests {
     }
 
     /// The folders above the default data folder of the server (`%LOCALAPPDATA%\Zettel Server`) are the
-    /// user's own on a PC as Windows sets it up. Not run on a developer's PC: a sandbox account there may hold
-    /// "Modify" on `AppData\Local`, and the check rightly refuses that.
+    /// user's own on a PC as Windows sets it up. Not run on a developer's PC: an account there (a sandbox, say)
+    /// may hold "Modify" of its own on `AppData\Local`, which the check lets through only when the folder of the
+    /// installed server program has it too; with Zettel not installed it rightly refuses.
     #[test]
-    #[ignore = "reads the rights of the folders above the profile of the runner's user; run by windows-setup.yml"]
+    #[ignore = "depends on the explicit grants on the profile of the machine and on an installed Zettel, which a developer's PC may not match; run by windows-setup.yml on a runner"]
     fn the_default_place_of_the_server_data_passes_on_a_runner() {
         let local = std::env::var_os("LOCALAPPDATA").unwrap();
         let data = Path::new(&local).join("Zettel Server");
