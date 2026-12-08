@@ -127,7 +127,6 @@ export class AdminEventLog {
 
   /** Newest first. */
   list(limit = MAX_EVENTS): AdminEvent[] {
-    const count = Math.min(this.events.length, Math.max(0, Math.floor(limit)));
-    return this.events.slice(this.events.length - count).reverse();
+    return this.events.slice(Math.max(0, this.events.length - limit)).reverse();
   }
 }

@@ -221,16 +221,19 @@ describe("SessionStore", () => {
       expect(store.lookup(issued[1].id, T0 + 26 * SECOND)).not.toBeNull();
     });
 
-    it("drops expired sessions first, so a live one is not sent away", () => {
+    it("drops expired sessions first, so the oldest live one is not sent away", () => {
       const store = new SessionStore();
-      const stale = store.signIn(ADDRESS, T0, null);
-      const live = Array.from({ length: 19 }, (_, i) => store.signIn(ADDRESS, T0 + 20 * MINUTE + i * SECOND, null));
+      const oldestLive = store.signIn(ADDRESS, T0, null);
+      const stale = store.signIn(ADDRESS, T0 + SECOND, null);
+      const others = Array.from({ length: 18 }, (_, i) => store.signIn(ADDRESS, T0 + 2 * SECOND + i * SECOND, null));
+      for (const session of [oldestLive, ...others]) store.lookup(session.id, T0 + 25 * MINUTE);
+      expect(store.size).toBe(20);
 
-      store.signIn(ADDRESS, T0 + 40 * MINUTE, null);
+      const newest = store.signIn(ADDRESS, T0 + 40 * MINUTE, null);
 
       expect(store.lookup(stale.id, T0 + 40 * MINUTE)).toBeNull();
-      expect(store.size).toBe(20);
-      for (const session of live) expect(store.lookup(session.id, T0 + 40 * MINUTE)).not.toBeNull();
+      expect(store.size).toBe(19 + 1);
+      for (const session of [oldestLive, ...others, newest]) expect(store.lookup(session.id, T0 + 40 * MINUTE)).not.toBeNull();
     });
   });
 });

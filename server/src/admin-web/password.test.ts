@@ -255,6 +255,18 @@ describe("AdminPassword", () => {
     expect(await AdminPassword.open(file).verify("another password", T0)).toBe(false);
   });
 
+  it("makes setting a password wait in the same queue as verifying", async () => {
+    const password = AdminPassword.open(file, FAST);
+    await password.set(GOOD, SERVER, T0);
+
+    const verifies = Array.from({ length: 5 }, () => password.verify(GOOD, T0));
+    const set = password.set("another good password", SERVER, T0);
+
+    await expect(set).rejects.toThrow(BusyError);
+    await Promise.all(verifies);
+    expect(await password.verify(GOOD, T0)).toBe(true);
+  });
+
   it("answers BUSY when five hashes wait for the one that runs", async () => {
     const password = AdminPassword.open(file, FAST);
     await password.set(GOOD, SERVER, T0);
