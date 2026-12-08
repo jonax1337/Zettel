@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mayAdministerFrom } from "./address";
+import { limiterKey, mayAdministerFrom } from "./address";
 
 const allowed = (address: string) => mayAdministerFrom(address, false);
 
@@ -72,6 +72,28 @@ describe("mayAdministerFrom", () => {
     "refuses '%s', which is not an IP address",
     (address) => expect(allowed(address)).toBe(false),
   );
+
+  describe("limiterKey", () => {
+    it("keeps an IPv4 address as it is and takes an IPv4-mapped one for its IPv4 address", () => {
+      expect(limiterKey("192.168.1.20")).toBe("192.168.1.20");
+      expect(limiterKey("::ffff:192.168.1.20")).toBe("192.168.1.20");
+      expect(limiterKey("::ffff:c0a8:0114")).toBe("192.168.1.20");
+    });
+
+    it("counts a whole /64 as one address, so that a host cannot start over with every address of its prefix", () => {
+      const key = limiterKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd");
+
+      expect(key).toBe("2001:db8:1:2::/64");
+      expect(limiterKey("2001:db8:1:2::1")).toBe(key);
+      expect(limiterKey("2001:0db8:0001:0002:ffff:ffff:ffff:ffff")).toBe(key);
+      expect(limiterKey("2001:db8:1:3::1")).not.toBe(key);
+    });
+
+    it("drops the zone of a link-local address, and leaves what is no address alone", () => {
+      expect(limiterKey("fe80::1%eth0")).toBe(limiterKey("fe80::2"));
+      expect(limiterKey("unbekannt")).toBe("unbekannt");
+    });
+  });
 
   describe("with --admin-from-anywhere", () => {
     it("allows a public address", () => {

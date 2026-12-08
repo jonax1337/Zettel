@@ -10,7 +10,13 @@ import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
 import { guessNetworkAddress, httpsOrigin } from "./addresses";
 import { startAdmin } from "./admin";
+import { AdminEventLog } from "./admin-web/events";
+import { AdminPassword, type ScryptParams } from "./admin-web/password";
+import { SessionStore } from "./admin-web/sessions";
+import { storageProbe } from "./admin-web/storage";
+import { webPages } from "./admin-web/web-pages";
 import { FailureLimiter } from "./attempts";
+import { BackupUpload, freeBytesOf, removeLeftoverUploads, UPLOAD_IDLE_TIMEOUT_MS, type FreeBytes } from "./backup-upload";
 import {
   BackupService,
   backupFolder,
@@ -28,14 +34,15 @@ import { ServerDatabase } from "./database";
 import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
 import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
 import { DeviceStore } from "./devices";
-import { createApi, finishSetupOrLog, importOpen, REQUEST_TIMEOUT_MS, type Api, type ApiContext } from "./http";
+import { finishSetupOrLog, type ApiContext } from "./api-kit";
+import { createApi, REQUEST_TIMEOUT_MS, type Api } from "./http";
 import type { Log } from "./log";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
-import { freeBytesOf, removeLeftoverUploads, SetupImport, UPLOAD_IDLE_TIMEOUT_MS, type FreeBytes } from "./setup-import";
 import { SetupLink, setupLinkLines } from "./setup-link";
 import { loadCertificate } from "./tls";
+import { EMPTY_WEB_ASSETS, type WebAssets } from "./web-assets";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
 /** Where the server listens behind a reverse proxy: plain HTTP never reaches the network (plan, "TLS immer"). */
@@ -87,6 +94,14 @@ export type ServerOptions = {
   requestTimeoutMs?: number;
   /** How long a backup upload may move no byte (`UPLOAD_IDLE_TIMEOUT_MS`); the tests shorten it. */
   uploadIdleMs?: number;
+  /** `--admin-from-anywhere`: the administration answers clients of any address, not only of the own network (plan 3.7). */
+  adminFromAnywhere?: boolean;
+  /** The setup and administration pages and assets the build embeds (plan 4.3); left out, the server serves none. */
+  web?: WebAssets;
+  /** The cost of hashing the administration's password: only the tests lower it, the server takes `SCRYPT_PARAMS`. */
+  passwordParams?: ScryptParams;
+  /** How many addresses the limiter of the administration tracks (`MAX_TRACKED_ADDRESSES`); the tests make it small. */
+  adminLimiterCapacity?: number;
 };
 
 export type RunningServer = {
@@ -245,20 +260,27 @@ function listenAddressUrl(listen: string, port: number): { url: string; candidat
   return { url: `https://${guessNetworkAddress(candidates) ?? LOOPBACK}:${port}`, candidates };
 }
 
+/** The last X-Forwarded-For entry: the one the proxy added. */
+function forwardedClient(req: IncomingMessage): string | undefined {
+  const forwarded = req.headers["x-forwarded-for"];
+  return (Array.isArray(forwarded) ? forwarded.join(",") : forwarded)?.split(",").at(-1)?.trim() || undefined;
+}
+
 /**
  * The address failed attempts count against. Behind a proxy every connection comes from 127.0.0.1,
  * so there it is the last X-Forwarded-For entry, the one the proxy added; with TLS that header is
  * the client's own word and ignored.
  */
 function clientAddressFor(transport: Transport): (req: IncomingMessage) => string {
-  return (req) => {
-    if (transport.kind === "proxy") {
-      const forwarded = req.headers["x-forwarded-for"];
-      const last = (Array.isArray(forwarded) ? forwarded.join(",") : forwarded)?.split(",").at(-1)?.trim();
-      if (last) return last;
-    }
-    return req.socket.remoteAddress ?? "unbekannt";
-  };
+  return (req) => (transport.kind === "proxy" ? forwardedClient(req) : undefined) ?? req.socket.remoteAddress ?? "unbekannt";
+}
+
+/**
+ * The address of a client of the administration (plan 3.7). Behind a proxy that names no client there is none, not the
+ * proxy's own loopback address, which every client would pass as a local one (wiring note 2).
+ */
+function adminAddressFor(transport: Transport): (req: IncomingMessage) => string | null {
+  return (req) => (transport.kind === "proxy" ? (forwardedClient(req) ?? null) : (req.socket.remoteAddress ?? null));
 }
 
 type Listener = { server: Server; address: string; url: (port: number) => string; fingerprint: string | null };
@@ -308,6 +330,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const setupFile = join(dir.state, SETUP_FILE);
   const setup = isNew ? SetupStore.create(setupFile) : SetupStore.open(setupFile);
   const devices = DeviceStore.open(devicesFile);
+  // Both files are read before anything starts: a password file or event log that cannot be used stops the start with its message,
+  // not a server that lets everybody in or forgets what happened (wiring note 10).
+  const adminPassword = AdminPassword.open(join(dir.state, "admin-password.json"), options.passwordParams);
+  const adminEvents = AdminEventLog.open(join(dir.state, "admin-events.json"));
   // A desktop app that is paired ended the setup, also when writing that down failed back then.
   if (desktop === undefined && devices.hasRole("desktop")) finishSetupOrLog({ setup, log }, "eine Desktop-App ist schon gekoppelt");
   // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode, and never
@@ -349,6 +375,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   let hostProcess: HostProcess | null = null;
   try {
     let listeningUrl = "";
+    const places = { documents: desktop?.documents ?? dir.documents };
+    const freeBytes = options.freeBytes ?? freeBytesOf;
     const pairing = { address: () => publicUrl ?? setup.address ?? listeningUrl, publicUrl, fingerprint: null as string | null };
     const ctx: ApiContext = {
       core: database.core,
@@ -363,7 +391,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       devices,
       setup,
       setupLink,
-      setupImport: null,
+      backups: null,
+      backupUpload: null,
+      admin: {
+        password: adminPassword,
+        sessions: new SessionStore(),
+        events: adminEvents,
+        limiter: new FailureLimiter({ onFull: "refuse", capacity: options.adminLimiterCapacity }),
+        address: adminAddressFor(options.transport),
+        fromAnywhere: options.adminFromAnywhere ?? false,
+        origin: options.transport.kind === "proxy" ? { kind: "proxy", publicOrigin: publicUrl! } : { kind: "tls" },
+        transport: options.transport.kind,
+        startedAt: now(),
+        autoBackup: desktop === undefined && options.autoBackupEveryMs !== undefined,
+        storage: storageProbe({
+          database: desktop?.database ?? dir.database,
+          documents: () => places.documents,
+          backupFolder: () => backupFolder(places.documents),
+          backupBytes: () => ctx.backups?.list().reduce((sum, backup) => sum + backup.size, 0) ?? 0,
+          freeBytes: () => freeBytes(dir.root),
+          now,
+        }),
+      },
+      web: webPages(options.web ?? EMPTY_WEB_ASSETS),
       codes: new PairingCodes(),
       limiter: new FailureLimiter(),
       now,
@@ -384,15 +434,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (stagedRestore === "discard") await discardStagedRestore(hostProcess, log);
     const documents = String(await hostProcess.call("get_documents_root", {}, "server"));
     useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
+    places.documents = documents;
     log(`Dokumente: ${documents}`);
     const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
     if (backups) {
       // Before the first request: an upload that was half received when the last run ended is no backup.
       const leftovers = removeLeftoverUploads(backupFolder(documents));
       if (leftovers.length > 0) log(`Nicht eingespielte hochgeladene Backups gelöscht: ${leftovers.join(", ")}`);
-      if (setupLink) {
-        ctx.setupImport = new SetupImport({ backups, setup, folder: backupFolder(documents), now, log, freeBytes: options.freeBytes ?? freeBytesOf, importOpen: () => importOpen(ctx), idleMs: options.uploadIdleMs ?? UPLOAD_IDLE_TIMEOUT_MS });
-      }
+      ctx.backups = backups;
+      ctx.backupUpload = new BackupUpload({ backups, folder: backupFolder(documents), now, log, freeBytes, idleMs: options.uploadIdleMs ?? UPLOAD_IDLE_TIMEOUT_MS });
     }
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
@@ -409,7 +459,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
           ? `Adresse für Geräte: ${listeningUrl} (geraten aus ${listening.candidates.join(", ") || "keiner Netzwerkadresse"}; festlegen mit --public-url)`
           : `Adresse für Geräte: ${listeningUrl}`,
     );
-    log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
+    log(`Verwaltung im Browser: ${listeningUrl}/admin (nur aus dem eigenen Netz${options.adminFromAnywhere ? ", --admin-from-anywhere hebt das auf" : ""}); Steuerkanal der Kommandozeile auf http://127.0.0.1:${admin.port}`);
+    if (!adminPassword.isSet && !setupLink) log(`Kein Passwort der Verwaltung gesetzt: zettel-server admin-password --data ${options.dataDir}`);
     if (awaitsFirstDevice && setup.imported) {
       log(`Backup eingespielt, kein Einrichtungslink mehr; erstes Gerät mit „zettel-server pair --data ${options.dataDir} --role desktop“ koppeln.`);
     }

@@ -9,6 +9,9 @@ const PAGES = ["setup.html", "admin.html"];
 /** Raw size of all scripts together; the build is ~0.4 MB, so a jump past this is a library that came along. */
 export const MAX_SCRIPT_BYTES = 600 * 1024;
 
+/** What the server serves from assets/ (`web-pages.ts`): scripts, styles, fonts. Never an SVG or an HTML file: a document of its own, which could carry script. */
+const SERVED_EXTENSIONS = [".js", ".css", ".ttf", ".woff2"];
+
 const TAURI_MARKERS = ["__TAURI", "@tauri-apps", "plugin:sql", "plugin:fs", "plugin:dialog", "plugin:shell"];
 // The CSP has neither 'unsafe-eval' nor 'unsafe-inline'. A regression net for the ways code gets there, not a proof of completeness.
 const FORBIDDEN_IN_SCRIPTS = [
@@ -40,6 +43,8 @@ function pageOffences(name, html, assets) {
   for (const [, double, single, bare] of html.matchAll(/\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
     const url = double ?? single ?? bare;
     if (/^(?:[a-z]+:)?\/\//i.test(url)) out.push(`${name}: external reference ${url}`);
+    // The icon: an image in the page itself (img-src has data:), no file for the server to serve.
+    else if (/^data:image\//i.test(url)) continue;
     else if (!url.startsWith("/assets/") || !assets.has(url.slice("/assets/".length))) out.push(`${name}: reference to ${url}, which is not in assets`);
   }
   return out;
@@ -57,6 +62,7 @@ export function checkBundle(dir) {
   let scriptBytes = 0;
   for (const file of assets) {
     const path = join(assetsDir, file);
+    if (!SERVED_EXTENSIONS.some((extension) => file.endsWith(extension))) out.push(`assets/${file}: a file the server does not serve (only ${SERVED_EXTENSIONS.join(", ")})`);
     if (file.endsWith(".js")) {
       const text = read(path);
       scriptBytes += statSync(path).size;

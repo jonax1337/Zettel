@@ -1,6 +1,6 @@
 /**
  * The commands that ask the server running on a data directory, over its control channel on 127.0.0.1
- * with the key from `state/admin.json`: `pair`, `devices`, `backups`, `backup` and `restore`. They work wherever the
+ * with the key from `state/admin.json`: `pair`, `devices`, `backups`, `backup`, `restore` and `admin-password`. They work wherever the
  * server's own machine is, also through `docker exec` into its container, whose loopback port the host cannot reach.
  */
 import { request } from "node:http";
@@ -9,7 +9,7 @@ import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
 import type { BackupInfo, RestoreReport } from "./backups";
 import type { DeviceInfo, Role } from "./devices";
-import type { issueCode } from "./http";
+import type { issueCode } from "./api-kit";
 
 export type IssuedCode = ReturnType<typeof issueCode>;
 
@@ -59,6 +59,11 @@ export function requestPairingCode(stateDir: string, role: Role): Promise<Issued
   return adminRequest<IssuedCode>(stateDir, "POST", "/api/codes", { role });
 }
 
+/** A new password for the web administration, as the running server made it: shown once, never stored in plain text. */
+export async function resetAdminPassword(stateDir: string): Promise<string> {
+  return (await adminRequest<{ password: string }>(stateDir, "POST", "/api/admin-password/reset", {})).password;
+}
+
 export async function listDevices(stateDir: string): Promise<DeviceInfo[]> {
   return (await adminRequest<{ devices: DeviceInfo[] }>(stateDir, "GET", "/api/devices")).devices;
 }
@@ -84,6 +89,10 @@ export const backupFile = (file: string) => (/[\\/]/.test(file) && !isAbsolute(f
 export function restoreBackup(stateDir: string, file: string, password: string | null): Promise<RestoreReport> {
   return adminRequest<RestoreReport>(stateDir, "POST", "/api/restore", { file, password });
 }
+
+/** What `zettel-server admin-password` prints: the password in the groups it is shown in, and where to change it. */
+export const formatResetPassword = (password: string) =>
+  [`Neues Passwort der Verwaltung (wird nur jetzt angezeigt):`, "", `  ${password}`, "", "Alle Sitzungen sind beendet. Nach der Anmeldung unter Konto ändern."].join("\n");
 
 /** What `zettel-server pair` prints: the QR code to scan and the same as text to type. */
 export function formatPairing(issued: IssuedCode): string {

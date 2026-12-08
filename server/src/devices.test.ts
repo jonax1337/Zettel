@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -63,6 +63,41 @@ describe("DeviceStore", () => {
 
     store.seen(device, T0 + 1000 + LAST_SEEN_INTERVAL_MS);
     expect(onDisk()).toBe(new Date(T0 + 1000 + LAST_SEEN_INTERVAL_MS).toISOString());
+  });
+
+  it("renames a device with a cleaned name and keeps that across a reload; an empty or unknown one changes nothing", () => {
+    const store = DeviceStore.open(file);
+    const { device } = store.add({ name: "Pixel", role: "phone", platform: "android" }, T0);
+
+    expect(store.rename(device.id, "  Büro-Handy \n")?.name).toBe("Büro-Handy");
+    expect(DeviceStore.open(file).list()[0].name).toBe("Büro-Handy");
+    for (const name of ["", "   ", 7, null, undefined]) expect(store.rename(device.id, name), String(name)).toBeUndefined();
+    expect(store.rename("unknown", "Name")).toBeUndefined();
+    expect(store.list()[0].name).toBe("Büro-Handy");
+  });
+
+  it("removes a device for good: its token is gone, in memory and on disk, and the others stay", () => {
+    const store = DeviceStore.open(file);
+    const first = store.add({ name: "Pixel", role: "phone", platform: "android" }, T0);
+    const second = store.add({ name: "Laptop", role: "desktop", platform: "windows" }, T0);
+
+    expect(store.remove(first.device.id)).toMatchObject({ id: first.device.id, name: "Pixel" });
+
+    expect(store.byToken(first.token)).toBeUndefined();
+    expect(DeviceStore.open(file).byToken(first.token)).toBeUndefined();
+    expect(DeviceStore.open(file).byToken(second.token)).toMatchObject({ name: "Laptop" });
+    expect(store.remove(first.device.id)).toBeUndefined();
+  });
+
+  it("keeps the device when the file cannot be written: the answer was an error, so the device is still there", () => {
+    const store = DeviceStore.open(file);
+    const { device, token } = store.add({ name: "Pixel", role: "phone", platform: "android" }, T0);
+    rmSync(file);
+    mkdirSync(file);
+
+    expect(() => store.remove(device.id)).toThrow();
+
+    expect(store.byToken(token)).toMatchObject({ name: "Pixel" });
   });
 
   it("refuses a file of another version", () => {

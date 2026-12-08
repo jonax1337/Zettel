@@ -104,11 +104,8 @@ jobs:
           ZETTEL_REQUIRE_VALIDATOR: '1'
         run: cargo test -p zettel-host --locked -- sidecar_tests validator_tests
 
-      # The setup and admin pages the executable embeds (package.mjs builds the executable with them required).
-      - name: Build the web interface
-        run: pnpm --filter zettel-server build:web
-
-      # The folder the image is built from, and the compose file of the release, both in $RUNNER_TEMP/server.
+      # The folder the image is built from, and the compose file of the release, both in $RUNNER_TEMP/server. It builds the
+      # web interface first (the executable embeds the setup and admin pages) and ships the licences of its fonts.
       - name: Package
         run: node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host --sidecar sidecar/dist/zettel-sidecar --validator tools/kosit-validator --jre tools/jre --out "$RUNNER_TEMP/server"
 
@@ -186,13 +183,18 @@ jobs:
           token="$(sed -n 's/.*#token=\([A-Za-z0-9_-]*\).*/\1/p' "$RUNNER_TEMP/start.log" | tail -n 1)"
           test -n "$token"
           echo "::add-mask::$token"
+          # The password of the administration this run sets in the first step of the setup (the page makes the user
+          # choose one; the smoke test plays that). Masked before it is used anywhere, and only ever in the environment.
+          admin_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$admin_password"
+          export ZETTEL_SMOKE_ADMIN_PASSWORD="$admin_password"
           sed 's/#token=.*/#token=***/' "$RUNNER_TEMP/start.log"
           node "$scripts/smoke-setup.mjs" setup --port "$PORT" --backup "$RUNNER_TEMP/backup.zip" --name Rauchtest-Server --device "$RUNNER_TEMP/device.json" < "$RUNNER_TEMP/start.log"
           test "$(docker compose exec -T zettel sha256sum "$INVOICE" | cut -d' ' -f1)" = "$invoice_sum"
 
           # After the restart: no link, and the name, the certificate and the data of the backup are there.
-          # The start is over with "Verwaltung auf"; a link would come right behind it, so a short settle follows.
-          started() { ready sh -c "docker compose logs --no-log-prefix | tail -n +$(($1 + 1)) | grep -qF 'Verwaltung auf'"; sleep 2; }
+          # The start is over with "Verwaltung im Browser"; the lines of a setup link are logged right behind it, so a short settle follows.
+          started() { ready sh -c "docker compose logs --no-log-prefix | tail -n +$(($1 + 1)) | grep -qF 'Verwaltung im Browser'"; sleep 2; }
           before="$(docker compose logs --no-log-prefix | wc -l)"
           docker compose restart
           started "$before"

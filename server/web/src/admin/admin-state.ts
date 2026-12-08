@@ -103,6 +103,9 @@ export function eventDetailText({ action, detail }: Pick<EventRow, "action" | "d
   switch (action) {
     case "sessions-revoked":
       return typeof detail.count === "number" ? `${detail.count} ${detail.count === 1 ? "Sitzung" : "Sitzungen"}` : "";
+    // The server counts the failures of an address in one window into one entry; a single one needs no count.
+    case "login-failed":
+      return typeof detail.count === "number" && detail.count > 1 ? `${detail.count} Versuche` : "";
     case "device-renamed":
     case "device-locked":
     case "device-unlocked":

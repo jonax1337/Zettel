@@ -33,11 +33,11 @@ function embedded(mode: "required" | "empty"): Embedded {
 
 describe("webAssets", () => {
   it("maps the pages to their routes and the hashed files to /assets, as base64 with their type", () => {
-    writeDist({ "setup.html": "<s>", "admin.html": "<a>", "assets/app-1a2b.js": "let x", "assets/app-1a2b.css": "a{}", "assets/Font-3c.ttf": "ttf", "assets/mark-4d.svg": "<svg/>" });
+    writeDist({ "setup.html": "<s>", "admin.html": "<a>", "assets/app-1a2b.js": "let x", "assets/app-1a2b.css": "a{}", "assets/Font-3c.ttf": "ttf", "assets/Font-5e.woff2": "woff2" });
 
     const map = embedded("required");
 
-    expect(Object.keys(map)).toEqual(["/setup", "/admin", "/assets/Font-3c.ttf", "/assets/app-1a2b.css", "/assets/app-1a2b.js", "/assets/mark-4d.svg"]);
+    expect(Object.keys(map)).toEqual(["/setup", "/admin", "/assets/Font-3c.ttf", "/assets/Font-5e.woff2", "/assets/app-1a2b.css", "/assets/app-1a2b.js"]);
     expect(map["/admin"]).toEqual({ type: "text/html; charset=utf-8", body: Buffer.from("<a>").toString("base64"), immutable: false });
     expect(map["/assets/app-1a2b.js"]).toEqual({ type: "text/javascript; charset=utf-8", body: Buffer.from("let x").toString("base64"), immutable: true });
     expect(map["/assets/Font-3c.ttf"].type).toBe("font/ttf");
@@ -51,6 +51,12 @@ describe("webAssets", () => {
     writeDist({ "setup.html": "<s>", "admin.html": "<a>", "assets/x.exe": "MZ" });
 
     expect(() => embedded("required")).toThrow("Unbekannter Dateityp in web/dist/assets: x.exe");
+  });
+
+  it("refuses an SVG: the server serves none, so the build inlines the images and an asset file of that kind is a build setting that slipped", () => {
+    writeDist({ "setup.html": "<s>", "admin.html": "<a>", "assets/mark-4d.svg": "<svg/>" });
+
+    expect(() => embedded("required")).toThrow("Unbekannter Dateityp in web/dist/assets: mark-4d.svg");
   });
 
   it("embeds an empty map without a web build in empty mode", () => {

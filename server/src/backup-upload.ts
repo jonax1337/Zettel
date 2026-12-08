@@ -1,6 +1,7 @@
 /**
- * The backup a new server is filled from over the setup link (plan 6.3), in two calls: `upload` stores the file in the
- * Backup folder, `restore` hands it to `BackupService.restore`. A restore replaces the whole data set and an upload
+ * The backup a server is filled from over the browser, in two calls: `upload` stores the file in the Backup folder,
+ * `restoreUploaded` hands it to `BackupService.restore`. The setup link (plan 6.3) and the administration (plan 3.2) use
+ * the same upload; only the setup adds a `SetupLock`. A restore replaces the whole data set and an upload
  * may be gigabytes, so both are strict: every refusal that can be decided from the headers is answered before a byte of
  * the body is read, the file grows under a `.part` name and is renamed only when the whole body has arrived, and the
  * server removes what did not become a restore.
@@ -15,6 +16,13 @@ import type { Log } from "./log";
 import { receiveFile, sizeText, tooLarge, type HeadCheck } from "./mobile-write";
 import { error, HttpError, type Reply } from "./reply";
 import { SETUP_FILE, type SetupStore } from "./setup";
+
+/**
+ * What only the setup link adds to an upload and a restore: no import once a device is paired (`open` is asked again
+ * after the body arrived and when the restore starts, since a device can be paired meanwhile), and the note in
+ * `setup.json` that the data came by import.
+ */
+export type SetupLock = { open: () => boolean; setup: SetupStore };
 
 const GIGABYTE = 1024 ** 3;
 /** Database and all documents of a data set; a larger file is refused before it is read. */
@@ -94,26 +102,23 @@ function saying(reply: Reply, { removed }: { removed: boolean }): Reply {
 /** The refusal once a device is paired: what the owner would set up was set up by then. */
 export const lockedImport = (): Reply => error(409, "SETUP_LOCKED", "Ein Gerät ist schon gekoppelt: Ein Backup lässt sich hier nicht mehr einspielen, nur mit `zettel-server restore`.");
 
-export type SetupImportDeps = {
+export type BackupUploadDeps = {
   backups: BackupService;
-  setup: SetupStore;
   folder: string;
   now: () => number;
   log: Log;
   freeBytes: FreeBytes;
   /** How long the body of an upload may stand still. */
   idleMs: number;
-  /** Whether the setup link may still import: asked again after the body arrived and when the restore starts, since a device can be paired meanwhile. */
-  importOpen: () => boolean;
 };
 
-export class SetupImport {
+export class BackupUpload {
   /** The name of the uploaded backup that waits for `restore`; the next upload replaces it. */
   private stored: string | null = null;
   /** An upload or a restore is running: there is one at a time. */
   private inProgress = false;
 
-  constructor(private readonly deps: SetupImportDeps) {}
+  constructor(private readonly deps: BackupUploadDeps) {}
 
   private path(name: string) {
     return join(this.deps.folder, name);
@@ -141,11 +146,17 @@ export class SetupImport {
     return { backupFreeBytes: free, backupFitsBytes: fittingUploadBytes(free) };
   }
 
+  /** Whether `name` is the upload that waits for `restoreUploaded`. */
+  isWaiting(name: string): boolean {
+    return this.stored === name;
+  }
+
   /**
-   * `POST /api/setup/backup`: the file as body, stored as `import-<time>.zip.upload` and called `import-<time>.zip`.
-   * `accepted` runs when every refusal that the headers allow is behind: the client may send the body now.
+   * `POST /api/setup/backup` and `POST /api/admin/backups/upload`: the file as body, stored as `import-<time>.zip.upload`
+   * and called `import-<time>.zip`. `accepted` runs when every refusal that the headers allow is behind: the client may
+   * send the body now.
    */
-  async upload(req: IncomingMessage, accepted: () => void): Promise<Reply> {
+  async upload(req: IncomingMessage, accepted: () => void, lock?: SetupLock): Promise<Reply> {
     const size = announcedSize(req);
     if (this.inProgress) refuseUnread(req, error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen."));
     this.inProgress = true;
@@ -166,13 +177,13 @@ export class SetupImport {
         );
       }
       accepted();
-      return await this.receive(req);
+      return await this.receive(req, lock);
     } finally {
       this.inProgress = false;
     }
   }
 
-  private async receive(req: IncomingMessage): Promise<Reply> {
+  private async receive(req: IncomingMessage, lock?: SetupLock): Promise<Reply> {
     const name = freeName(this.deps.folder, `${IMPORT_PREFIX}-${backupTimestamp(new Date(this.deps.now()))}`);
     const part = this.path(`${name}${PART_SUFFIX}`);
     // A cut connection ends the receive like a client that broke off: the part is deleted and the upload freed.
@@ -180,10 +191,10 @@ export class SetupImport {
     try {
       const { size } = await receiveFile(req, part, MAX_BACKUP_UPLOAD_BYTES, BACKUP_SIGNATURE_CHECK);
       // A device may have been paired while the body arrived (a code issued before is good for ten minutes).
-      if (!this.deps.importOpen()) return lockedImport();
+      if (lock && !lock.open()) return lockedImport();
       renameSync(part, this.waiting(name));
       this.stored = name;
-      this.deps.log(`Backup über den Einrichtungslink hochgeladen: ${name} (${sizeText(size)}).`);
+      this.deps.log(`Backup ${lock ? "über den Einrichtungslink " : ""}hochgeladen: ${name} (${sizeText(size)}).`);
       return { status: 201, body: { name, size } };
     } finally {
       req.setTimeout(0);
@@ -196,16 +207,16 @@ export class SetupImport {
    * any file of the Backup folder or any path). A backup that is refused or whose restore fails is removed, with the password
    * wrong too: nothing stays of it. The upload gets its `.zip` name only now, when the restore starts.
    */
-  async restore(name: string, password: string | null): Promise<Reply> {
+  async restoreUploaded(name: string, password: string | null, lock?: SetupLock): Promise<Reply> {
     if (this.inProgress) return error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen.");
-    if (!this.deps.importOpen()) return this.refuseLocked();
+    if (lock && !lock.open()) return this.refuseLocked();
     if (name !== this.stored) return error(409, "NOT_UPLOADED", "Dieses Backup ist nicht hochgeladen worden. Zuerst die Datei hochladen.");
     this.inProgress = true;
-    const importedBefore = this.deps.setup.imported;
+    const importedBefore = lock?.setup.imported ?? false;
     let replaced = false;
     let file = name;
     try {
-      this.markImported();
+      if (lock) this.markImported(lock.setup);
       file = this.becomeBackup(name);
       const report = await this.deps.backups.restore(file, password, {
         ownsFile: true,
@@ -218,10 +229,26 @@ export class SetupImport {
       return { status: 200, body: { ...report, text: formatRestore(report) } };
     } catch (e) {
       if (!replaced) {
-        this.setImported(importedBefore);
+        if (lock) this.setImported(lock.setup, importedBefore);
         this.waitAgainOrForget(name, file);
       }
       throw e instanceof HttpError ? new HttpError(saying(e.reply, { removed: this.isGone(name, file) })) : e;
+    } finally {
+      this.inProgress = false;
+    }
+  }
+
+  /**
+   * Restores a backup that lies in the Backup folder under `name` (one the listing shows, never a path), while no upload
+   * or other restore runs. The file stays whatever happens.
+   */
+  async restoreListed(name: string, password: string | null): Promise<Reply> {
+    if (this.inProgress) return error(409, "IMPORT_BUSY", "Es läuft schon ein Upload oder Einspielen.");
+    if (!this.deps.backups.list().some((backup) => backup.name === name)) return error(404, "NOT_FOUND", `Das Backup ${name} gibt es nicht.`);
+    this.inProgress = true;
+    try {
+      const report = await this.deps.backups.restore(name, password);
+      return { status: 200, body: { ...report, text: formatRestore(report) } };
     } finally {
       this.inProgress = false;
     }
@@ -257,9 +284,9 @@ export class SetupImport {
    * Before anything is replaced, so that a crash in between leaves a server that gives no link either: an import is
    * not the setup of an empty server, and a link in the log would let whoever reads it replace the data again.
    */
-  private markImported(): void {
+  private markImported(setup: SetupStore): void {
     try {
-      this.deps.setup.setImported(true);
+      setup.setImported(true);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       this.deps.log(`Das Backup wurde nicht eingespielt: ${SETUP_FILE} ließ sich nicht schreiben (${why}).`);
@@ -268,9 +295,9 @@ export class SetupImport {
   }
 
   /** The restore did not replace the data: the flag goes back to what it was. A failed write is logged, the restore's own error stays. */
-  private setImported(value: boolean): void {
+  private setImported(setup: SetupStore, value: boolean): void {
     try {
-      this.deps.setup.setImported(value);
+      setup.setImported(value);
     } catch (e) {
       this.deps.log(`${SETUP_FILE} ließ sich nicht zurücksetzen: ${e instanceof Error ? e.message : String(e)}`);
     }
