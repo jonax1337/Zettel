@@ -45,6 +45,8 @@ use windows::Win32::Storage::FileSystem::{
     WRITE_OWNER,
 };
 
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{FOLDERID_Profile, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 use zettel_core::paths::simplify;
 
 use super::windows::{current_user_sid, wide};
@@ -730,13 +732,46 @@ fn read_rights(path: &Path) -> Result<Rights, String> {
 /// deepest existing folder, when the data folder is yet to be made in it, if others may delete children
 /// there. Whoever may replace one of them decides which folder the server starts in. The data folder
 /// itself is not judged by its own rights: they are replaced.
+///
+/// The profile folder of the user and everything below it is not judged either: Zettel itself lives in it
+/// (`%LOCALAPPDATA%\Zettel`), so an account that may replace a folder there may replace the program of the
+/// server too, and refusing the data folder would add nothing. The data folder is no safer than the profile.
 pub fn check_parents(folder: &Path, user: &Sid) -> Result<(), String> {
-    check_parents_below(folder, user, None)
+    check_parents_below(folder, user, None, &profile_folder()?)
+}
+
+/// The profile folder of the user (`FOLDERID_Profile`), not read from an environment variable that the
+/// process or its parent may have changed.
+fn profile_folder() -> Result<PathBuf, String> {
+    let unreadable = |e: windows::core::Error| format!("Der Benutzerordner ist nicht lesbar: {e}");
+    let text = unsafe { SHGetKnownFolderPath(&FOLDERID_Profile, KF_FLAG_DEFAULT, None) }
+        .map_err(unreadable)?;
+    let path = unsafe { text.to_string() }
+        .map(PathBuf::from)
+        .map_err(|e| format!("Der Benutzerordner ist nicht lesbar: {e}"));
+    unsafe { CoTaskMemFree(Some(text.0.cast_const().cast())) };
+    path
+}
+
+/// Whether `place` (an existing folder) is `profile` or lies below it, as the system names it (so that a
+/// short 8.3 spelling or a different case does not matter).
+fn is_in_profile(place: &Path, profile: &Path) -> bool {
+    let named = Opened::keep(place)
+        .ok()
+        .and_then(|opened| opened.final_path().ok())
+        .unwrap_or_else(|| place.to_owned());
+    let lowered = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    lowered(&named).starts_with(lowered(profile))
 }
 
 /// [check_parents] for the folders below `floor`, which is not judged itself (for the tests: the folders
-/// of a PC above a temp folder are not theirs to set).
-fn check_parents_below(folder: &Path, user: &Sid, floor: Option<&Path>) -> Result<(), String> {
+/// of a PC above a temp folder are not theirs to set), and outside `profile`.
+fn check_parents_below(
+    folder: &Path,
+    user: &Sid,
+    floor: Option<&Path>,
+    profile: &Path,
+) -> Result<(), String> {
     let mut deepest = true;
     for place in folder.ancestors() {
         let Some(above) = place.parent() else {
@@ -748,14 +783,17 @@ fn check_parents_below(folder: &Path, user: &Sid, floor: Option<&Path>) -> Resul
         if !place.exists() {
             continue;
         }
+        let first = std::mem::take(&mut deepest);
+        if is_in_profile(place, profile) {
+            continue;
+        }
         let own = read_rights(place)?;
         let replaceable = (place != folder && gives_others(&own, user, DELETING))
             || gives_others(&read_rights(above)?, user, DELETING_CHILDREN)
-            || (deepest && place != folder && gives_others(&own, user, DELETING_CHILDREN));
+            || (first && place != folder && gives_others(&own, user, DELETING_CHILDREN));
         if replaceable {
             return Err(deletable_message(place));
         }
-        deepest = false;
     }
     Ok(())
 }
@@ -1151,7 +1189,11 @@ mod tests {
     /// A folder below a closed temp folder with the entries `extra` on top of the user's own full control
     /// (inheritable, protected): a stand-in for the folders above a data folder.
     fn parent_with(dir: &TempDir, name: &str, extra: &str, user: &Sid) -> PathBuf {
-        let folder = dir.path().join(name);
+        closed_folder_with(&dir.path().join(name), extra, user)
+    }
+
+    fn closed_folder_with(folder: &Path, extra: &str, user: &Sid) -> PathBuf {
+        let folder = folder.to_owned();
         fs::create_dir_all(&folder).unwrap();
         grant(
             &folder,
@@ -1162,8 +1204,11 @@ mod tests {
         folder
     }
 
+    /// The profile of a PC that no temp folder lies in: nothing is judged to be inside it.
+    const NO_PROFILE: &str = r"Z:\no-profile";
+
     fn parents_of(data: &Path, floor: &Path, user: &Sid) -> Result<(), String> {
-        check_parents_below(data, user, Some(floor))
+        check_parents_below(data, user, Some(floor), Path::new(NO_PROFILE))
     }
 
     #[test]
@@ -1234,6 +1279,54 @@ mod tests {
             assert!(existing.is_ok(), "{name}: {existing:?}");
             assert!(present.is_ok(), "{name}: {present:?}");
         }
+    }
+
+    #[test]
+    fn folders_in_the_profile_are_not_judged_and_the_same_folders_outside_it_are() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-profile");
+        let floor = dir.path().to_owned();
+        let profile = parent_with(&dir, "profile", "", &user);
+        // Others may rename and delete these (what a sandbox account has on AppData\Local).
+        let open = "(A;OICI;0x1301bf;;;BU)(A;OICI;0x40;;;AU)";
+        let inside = closed_folder_with(&profile.join("AppData").join("Local"), open, &user);
+        let outside = parent_with(&dir, "elsewhere", open, &user);
+        let in_profile = |data: &Path| check_parents_below(data, &user, Some(&floor), &profile);
+
+        assert!(in_profile(&inside.join("Zettel Server")).is_ok());
+        let refused = in_profile(&outside.join("Zettel Server")).unwrap_err();
+        assert!(
+            refused.contains(&outside.display().to_string()),
+            "{refused}"
+        );
+        // Control: without the profile the same folder inside is refused.
+        assert!(parents_of(&inside.join("Zettel Server"), &floor, &user).is_err());
+        // The profile folder itself counts as inside, and a folder that is there already is judged the same way.
+        let open_profile = parent_with(&dir, "profile-open", open, &user);
+        fs::create_dir(open_profile.join("data")).unwrap();
+        let in_open_profile = check_parents_below(
+            &open_profile.join("data"),
+            &user,
+            Some(&floor),
+            &open_profile,
+        );
+        assert!(in_open_profile.is_ok(), "{in_open_profile:?}");
+    }
+
+    #[test]
+    fn the_profile_is_read_from_the_system_and_holds_the_default_place_of_the_server() {
+        let profile = profile_folder().unwrap();
+        let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+            return;
+        };
+
+        assert!(profile.is_dir(), "{profile:?}");
+        assert!(
+            is_in_profile(Path::new(&local), &profile),
+            "{local:?} {profile:?}"
+        );
+        assert!(!is_in_profile(Path::new(r"C:\Windows"), &profile));
+        assert!(check_parents(&Path::new(&local).join("Zettel Server"), &me()).is_ok());
     }
 
     #[test]
