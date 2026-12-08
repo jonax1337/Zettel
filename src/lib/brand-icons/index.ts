@@ -49,6 +49,7 @@ export { default as LayoutDashboard } from "./LayoutDashboard.svelte";
 export { default as Loader2 } from "./Loader2.svelte";
 export { default as Minus } from "./Minus.svelte";
 export { default as Monitor } from "./Monitor.svelte";
+export { default as MonitorCog } from "./MonitorCog.svelte";
 export { default as Moon } from "./Moon.svelte";
 export { default as MoreHorizontal } from "./MoreHorizontal.svelte";
 export { default as Package } from "./Package.svelte";
