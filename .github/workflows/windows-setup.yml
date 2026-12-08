@@ -293,7 +293,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --lib --locked -- --ignored of_another_owner --nocapture 2>&1 | tee "$RUNNER_TEMP/owner.log"
-          grep -q 'test result: ok. 4 passed; 0 failed' "$RUNNER_TEMP/owner.log"
+          grep -q 'test result: ok. 5 passed; 0 failed' "$RUNNER_TEMP/owner.log"
 
       # What the app must never touch: a task of the old name in its own folder, one in another folder and one
       # at the root, a rule of the old name, a rule that has the new name's prefix. They stay through the

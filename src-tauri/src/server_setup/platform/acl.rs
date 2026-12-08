@@ -736,7 +736,9 @@ fn deletable_message(path: &Path) -> String {
     )
 }
 
-/// What `sid` is granted on the folder `rights` belong to itself (not what it only passes on).
+/// What `sid` is granted on the folder `rights` belong to itself (not what it only passes on). Only allow
+/// entries count; a deny entry is not taken off again, so an account that the folder both grants and denies
+/// a right is counted as holding it.
 fn granted_to(rights: &Rights, sid: &str) -> u32 {
     rights
         .entries
@@ -756,21 +758,27 @@ fn owned_by_others_message(path: &Path, owner: &str) -> String {
 /// entry gives only to what is below does not count, nor does "creator owner", which applies to nobody on
 /// the folder itself.
 ///
-/// Inside the profile (`program` is the rights of the folder of the server program) two kinds of entry do
-/// not count either: one that is inherited (it comes from a folder above, which is judged itself) and one
-/// whose account holds the same rights on the folder of the program: it can replace the program already.
+/// Inside the profile (`program` is the rights of the folder of the server program) one kind of entry does
+/// not count either: one whose account holds the same rights on the folder of the program, so that it can
+/// replace the program already. Where an entry comes from does not matter: the source of an inherited entry
+/// may pass it on only (inherit-only), which is not judged above, so it is judged here like any other.
 fn gives_others(rights: &Rights, user: &Sid, mask: u32, program: Option<&Rights>) -> bool {
     rights.entries.iter().any(|entry| {
         let concerned = entry.mask & mask;
-        let excused = program.is_some_and(|program| {
-            entry.inherited || concerned & !granted_to(program, &entry.sid) == 0
-        });
+        let excused =
+            program.is_some_and(|program| concerned & !granted_to(program, &entry.sid) == 0);
         entry.is_foreign(user)
             && !entry.inherit_only
             && entry.sid != CREATOR_OWNER_SID
             && concerned != 0
             && !excused
     })
+}
+
+/// Whether the account `sid` may replace the folder of the server program (`program` are its rights):
+/// delete it, or change its rights or owner.
+fn may_replace(program: &Rights, sid: &str) -> bool {
+    granted_to(program, sid) & DELETING != 0
 }
 
 fn read_rights(path: &Path) -> Result<Rights, String> {
@@ -784,17 +792,20 @@ fn read_rights(path: &Path) -> Result<Rights, String> {
 /// they have the right to delete it or the right to delete children on the folder above it; and the
 /// deepest existing folder, when the data folder is yet to be made in it, if others may delete children
 /// there; the right to change the rights or the owner of such a folder counts like the right to delete it.
-/// An existing folder on the way outside the profile that one of the three does not own is refused too.
+/// An existing folder on the way that none of the three owns is refused too (inside the profile unless its
+/// owner may replace the folder of the server program).
 /// Whoever may replace one of them decides which folder the server starts in. The data folder itself is not
 /// judged by its own rights: they are replaced.
 ///
 /// Inside the profile folder of the user only what the reasoning behind the exemption covers is let through:
 /// Zettel itself lives there (`%LOCALAPPDATA%\Zettel`), so an account that may replace a folder there may
 /// replace the program of the server too, and refusing the data folder would add nothing. That holds for an
-/// entry that is inherited (its source is judged itself) and for an account that has the same rights on the
-/// folder of the server program (`executable_dir`). A folder in the profile that gives another account
-/// rights of its own that the program's folder does not (say `C:\Users\me\Austausch`) is refused like any
-/// other. The data folder is no safer than the profile, but no less safe than the program either.
+/// entry of an account that has the same rights on the folder of the server program (`executable_dir`), and
+/// for an owner that may delete that folder or change its rights. Inherited entries are no exception: what a
+/// folder above passes on to this one only, the program's folder does not get. A folder in the profile that
+/// gives another account rights of its own that the program's folder does not (say `C:\Users\me\Austausch`)
+/// is refused like any other, and so is one that another account owns. The data folder is no safer than the
+/// profile, but no less safe than the program either.
 pub fn check_parents(folder: &Path, user: &Sid, executable_dir: &Path) -> Result<(), String> {
     check_parents_below(folder, user, None, &profile_folder()?, executable_dir)
 }
@@ -855,8 +866,10 @@ fn check_parents_below(
         let excusing = |folder: &Path| is_in_profile(folder, profile).then_some(&program);
         let own = read_rights(place)?;
         let (own_program, above_program) = (excusing(place), excusing(above));
-        // Outside the profile the owner of a folder on the way is one of the three: else he decides what is there.
-        if own_program.is_none() && place != folder && !is_trusted(&own.owner, user) {
+        // The owner of a folder on the way is one of the three: else he decides what is there. Inside the profile
+        // an owner who could replace the program of the server anyway is let through.
+        let owner_excused = own_program.is_some_and(|program| may_replace(program, &own.owner));
+        if place != folder && !is_trusted(&own.owner, user) && !owner_excused {
             return Err(owned_by_others_message(place, &own.owner));
         }
         let replaceable = (place != folder && gives_others(&own, user, DELETING, own_program))
@@ -1410,9 +1423,50 @@ mod tests {
         let error = outside.unwrap_err();
         assert!(error.contains("gehört dem Benutzer"), "{error}");
         assert!(error.contains(r"C:\Windows"), "{error}");
-        // Inside the profile the owner does not count (TrustedInstaller's own rights are refused for what they are).
+        // Inside the profile it is refused as well, as the program folder does not give TrustedInstaller the
+        // right to replace it (here it cannot even be read).
         let inside = inside.unwrap_err();
-        assert!(!inside.contains("gehört dem Benutzer"), "{inside}");
+        assert!(inside.contains("gehört dem Benutzer"), "{inside}");
+    }
+
+    #[test]
+    fn an_account_may_replace_the_program_folder_with_delete_or_the_rights_and_not_without() {
+        let rights = |entries| Rights {
+            owner: String::new(),
+            protected: false,
+            entries,
+        };
+        let granting =
+            |mask, allow, inherit_only| rights(vec![entry("S-1-5-11", allow, mask, inherit_only)]);
+
+        for mask in [
+            DELETE.0,
+            WRITE_DAC.0,
+            WRITE_OWNER.0,
+            GENERIC_ALL.0,
+            0x1301bf,
+        ] {
+            assert!(
+                may_replace(&granting(mask, true, false), "S-1-5-11"),
+                "{mask:#x}"
+            );
+        }
+        assert!(!may_replace(
+            &granting(READ_AND_RUN, true, false),
+            "S-1-5-11"
+        ));
+        assert!(
+            !may_replace(&granting(0x1301bf, false, false), "S-1-5-11"),
+            "a deny grants nothing"
+        );
+        assert!(
+            !may_replace(&granting(0x1301bf, true, true), "S-1-5-11"),
+            "passed on only"
+        );
+        assert!(
+            !may_replace(&granting(0x1301bf, true, false), "S-1-5-32-545"),
+            "another account"
+        );
     }
 
     #[test]
@@ -1503,33 +1557,85 @@ mod tests {
         assert!(error.contains(&local.display().to_string()), "{error}");
     }
 
+    /// A folder in the profile that passes "Modify" on to what is below it only and has no right of its own
+    /// worth a look (add subfolders): nothing on it itself gives the account `BU` a way to replace it, but
+    /// what is made below it (`sub`) inherits "Modify", and the account may rename or delete that.
     #[test]
-    fn in_the_profile_an_inherited_grant_is_let_through_whatever_the_program_folder_has() {
+    fn in_the_profile_an_inherited_grant_is_refused_unless_the_program_folder_has_it_too() {
         let user = me();
         let dir = super::super::closed_temp_dir("acl-parents-inherited");
         let floor = dir.path().to_owned();
-        // Above the profile: a folder that only passes a grant on (as the root of a drive does).
-        let above = parent_with(&dir, "above", "(A;OICIIO;0x1301bf;;;BU)", &user);
-        let profile = above.join("profile");
-        fs::create_dir(&profile).unwrap();
-        let data = profile.join("Zettel Server");
-        assert!(
-            granted_to(&rights_of(&profile), "S-1-5-32-545") & DELETE.0 != 0,
-            "control: the profile inherits the grant"
-        );
-
-        let inside =
-            check_parents_below(&data, &user, Some(&floor), &profile, Path::new(NO_PROFILE));
-        let outside = check_parents_below(
-            &data,
+        let (profile, _local, sandbox_program) = profile_with_sandbox(&dir, &user);
+        let closed_program = closed_folder_with(&profile.join("Zettel"), "", &user);
+        let exchange = closed_folder_with(
+            &profile.join("Austausch"),
+            "(A;OICIIO;0x1301bf;;;BU)(A;;0x4;;;BU)",
             &user,
-            Some(&floor),
-            Path::new(NO_PROFILE),
-            Path::new(NO_PROFILE),
+        );
+        let sub = exchange.join("sub");
+        fs::create_dir(&sub).unwrap();
+        let data = sub.join("Zettel Server");
+        let check =
+            |program: &Path| check_parents_below(&data, &user, Some(&floor), &profile, program);
+        assert!(
+            granted_to(&rights_of(&sub), "S-1-5-32-545") & DELETE.0 != 0
+                && rights_of(&sub)
+                    .entries
+                    .iter()
+                    .all(|entry| entry.inherited || entry.sid != "S-1-5-32-545"),
+            "control: `sub` has the grant only by inheritance"
+        );
+        assert_eq!(
+            granted_to(&rights_of(&exchange), "S-1-5-32-545") & DELETING,
+            0,
+            "control: the folder it comes from gives nothing to delete itself"
         );
 
-        assert!(inside.is_ok(), "{inside:?}");
-        assert!(outside.is_err(), "control: outside the profile it counts");
+        let refused = check(&closed_program).unwrap_err();
+
+        assert!(refused.contains(&sub.display().to_string()), "{refused}");
+        assert!(
+            check(&sandbox_program).is_ok(),
+            "control: a program folder that gives the account the same rights excuses it"
+        );
+        assert!(
+            check_parents_below(
+                &data,
+                &user,
+                Some(&floor),
+                Path::new(NO_PROFILE),
+                &closed_program
+            )
+            .is_err(),
+            "control: outside the profile it is refused too"
+        );
+    }
+
+    /// Gives the folder in the profile to another account, which only an elevated process can do: run by
+    /// windows-setup.yml.
+    #[test]
+    #[ignore = "gives a folder to another owner, which needs an elevated process; run by windows-setup.yml"]
+    fn a_parent_of_another_owner_in_the_profile_is_refused_unless_it_may_replace_the_program() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-owner");
+        let floor = dir.path().to_owned();
+        let profile = parent_with(&dir, "profile", "", &user);
+        let foreign = closed_folder_with(&profile.join("Fremd"), "", &user);
+        let data = foreign.join("Zettel Server");
+        set_owner(&foreign, EVERYONE).unwrap();
+        let closed = closed_folder_with(&profile.join("closed"), "", &user);
+        let deleting = closed_folder_with(&profile.join("deleting"), "(A;;SD;;;WD)", &user);
+        let rights_changing = closed_folder_with(&profile.join("rights"), "(A;;WD;;;WD)", &user);
+        let check =
+            |program: &Path| check_parents_below(&data, &user, Some(&floor), &profile, program);
+
+        let error = check(&closed).unwrap_err();
+
+        assert!(error.contains("gehört dem Benutzer"), "{error}");
+        assert!(error.contains(&foreign.display().to_string()), "{error}");
+        for program in [&deleting, &rights_changing] {
+            assert!(check(program).is_ok(), "{program:?}: {:?}", check(program));
+        }
     }
 
     #[test]
