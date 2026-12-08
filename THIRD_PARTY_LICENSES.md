@@ -32,7 +32,31 @@ Sollte eine Lizenz hier fehlerhaft oder veraltet sein: bitte ein Issue öffnen o
 
 | Paket | Version | Lizenz | Verwendung |
 |---|---|---|---|
-| `uqr` | 0.1.3 | MIT | QR-Code zum Koppeln (Terminal und Verwaltungsseite) |
+| `uqr` | 0.1.3 | MIT | QR-Code zum Koppeln (Terminal und Weboberfläche) |
+
+Die Weboberfläche des Servers (`server/web/`: Einrichtung und Verwaltung im Browser) bettet ihren gebauten Code in die Server-Datei ein. Sie nutzt dieselben Bausteine wie die Desktop-App (`src/lib/ui`, `src/app.css`); in ihrem Bundle stecken deshalb `svelte`, `bits-ui`, `clsx`, `tailwind-merge`, `tailwind-variants` und deren Laufzeit-Abhängigkeiten, nicht aber Tauri-Pakete. Aus den Importen der beiden Einstiege (`setup`, `admin`) und den `package.json`- und Lizenzdateien in `node_modules` ergibt sich (installierte Versionen, ohne Build geprüft):
+
+| Paket | Version | Lizenz |
+|---|---|---|
+| `svelte` | 5.59.2 | MIT |
+| `bits-ui` | 2.22.0 | MIT |
+| `svelte-spa-router` (mit `regexparam` 2.0.2) | 5.1.1 | MIT |
+| `clsx` | 2.1.1 | MIT |
+| `tailwind-merge` | 3.7.1 | MIT |
+| `tailwind-variants` | 4.0.2 | MIT |
+| `@floating-ui/core`, `@floating-ui/dom` | 1.8.0 | MIT |
+| `@floating-ui/utils` | 0.2.12 | MIT |
+| `esm-env` | 1.2.2 | MIT |
+| `runed` | 0.35.1 | MIT |
+| `dequal` | 2.0.3 | MIT |
+| `lz-string` | 1.5.0 | MIT |
+| `tabbable` | 6.5.2 | MIT |
+| `style-to-object` / `inline-style-parser` | 1.0.14 / 0.2.7 | MIT |
+| `svelte-toolbelt` | 0.10.7 | MIT (Lizenzdatei; `package.json` nennt keine Lizenz) |
+| `@internationalized/date` | 3.12.4 | Apache-2.0 |
+| `@swc/helpers` | 0.5.24 | Apache-2.0 |
+
+Die Versionen weichen teils von den Tabellen oben ab, weil hier die installierten gelten. Nicht geprüft: der gebaute Server-Bundle selbst.
 
 ### Build und Entwicklung
 
@@ -126,7 +150,7 @@ Die Prüfkonfiguration bringt Drittartefakte mit, die ihr README nennt: das Sche
 
 ## Fonts
 
-- **Nunito & Nunito Sans** — SIL Open Font License 1.1. Variable Schriftdateien liegen in der App unter `src/assets/fonts/` (lokal gebundelt, keine externe Anfrage zur Laufzeit) und für das Bürofreund-Design-Kit unter `branding/buerofreund/fonts/`; die vollständigen Lizenzen liegen dort als [Nunito-OFL.txt](src/assets/fonts/Nunito-OFL.txt) und [NunitoSans-OFL.txt](src/assets/fonts/NunitoSans-OFL.txt) (Kopien im Design Kit: [Nunito-OFL.txt](branding/buerofreund/fonts/Nunito-OFL.txt), [NunitoSans-OFL.txt](branding/buerofreund/fonts/NunitoSans-OFL.txt)).
+- **Nunito & Nunito Sans** — SIL Open Font License 1.1. Variable Schriftdateien liegen in der App und in der Weboberfläche des Servers (sie baut aus `src/app.css`, die Dateien stecken im Bundle des Servers und werden von ihm selbst ausgeliefert, nie von einem fremden Host) unter `src/assets/fonts/` (lokal gebundelt, keine externe Anfrage zur Laufzeit) und für das Bürofreund-Design-Kit unter `branding/buerofreund/fonts/`; die vollständigen Lizenzen liegen dort als [Nunito-OFL.txt](src/assets/fonts/Nunito-OFL.txt) und [NunitoSans-OFL.txt](src/assets/fonts/NunitoSans-OFL.txt) (Kopien im Design Kit: [Nunito-OFL.txt](branding/buerofreund/fonts/Nunito-OFL.txt), [NunitoSans-OFL.txt](branding/buerofreund/fonts/NunitoSans-OFL.txt)).
 
 ## Icons
 

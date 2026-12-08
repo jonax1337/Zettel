@@ -150,7 +150,7 @@ Vorgebaute Installer für Windows, macOS und Linux: [latest release](https://git
 
 | Plattform | Format | Hinweis |
 |---|---|---|
-| Windows 10/11 | `.exe` (NSIS), `.msi` | Der Zettel Server (Einstellungen → Zettel Server) kommt nur mit der `.exe`, nicht mit der `.msi`. Beim ersten Start: SmartScreen → *Weitere Informationen → Trotzdem ausführen* |
+| Windows 10/11 | `.exe` (NSIS), `.msi` | Beim ersten Start: SmartScreen → *Weitere Informationen → Trotzdem ausführen* |
 | macOS (Apple Silicon) | `.dmg` | Nicht notarisiert — Rechtsklick → *Öffnen*. Intel-Build pausiert (CI-Capacity) |
 | Linux (Ubuntu 22.04+) | `.deb` | System-Pango/Cairo nötig (siehe unten) |
 
@@ -168,16 +168,16 @@ Auto-Update ist ab v0.4.3 aktiv. Ältere Installationen einmal manuell auf die a
 
 ### Zettel Server
 
-Optional und ab 0.30: Der Zettel Server hält Datenbank und Belege auf einem Rechner, den du selbst betreibst (PC, NAS, Server zu Hause oder gemietet). Mit ihm spricht die Handy-App für Belege und Zeiterfassung, und die Desktop-App kann auf seinen Daten arbeiten. Jedes Release hat ihn als Archiv für Windows, macOS und Linux (`zettel-server-<version>-…`, ohne installiertes Node) und als Container-Image `ghcr.io/jonax1337/zettel-server`.
+Optional: Der Zettel Server hält Datenbank und Belege auf einem Rechner, den du selbst betreibst (NAS, Server zu Hause oder gemietet). Mit ihm spricht die Handy-App für Belege und Zeiterfassung, und die Desktop-App kann auf seinen Daten arbeiten. Er läuft als Docker-Container: Jedes Release hat das Image (`ghcr.io/jonax1337/zettel-server`) und eine Compose-Datei (`zettel-server-<version>-docker-compose.yml`), sonst nichts; Archive oder einen Server im Installer der Desktop-App gibt es nicht.
 
 ```
-zettel-server serve --data <Datenverzeichnis>
-zettel-server pair --data <Datenverzeichnis>     # QR-Code für das Handy
+docker compose up -d
+docker compose logs     # Link zur Einrichtung im Browser
 ```
 
-Unter Windows richtet die Desktop-App den Server auf dem eigenen PC selbst ein (Einstellungen → Zettel Server → „Diesen PC zum Server machen“: Datenordner, Adresse, Firewall und Autostart, Daten, Koppeln; Windows fragt dafür einmal nach der Benutzerkontensteuerung). Einrichten, Start, Autostart, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md).
+Einrichtung und Verwaltung laufen im Browser: Der Link aus dem Protokoll führt durch die Einrichtung, deren erster Schritt das Passwort für die Verwaltung ist (Name und Adresse, Backup einspielen, Geräte koppeln); danach meldest du dich unter `https://<Server>:8420/admin` an und koppelst und verwaltest Geräte, legst Backups an und spielst sie ein. Einen Assistenten in der Desktop-App gibt es dafür nicht. Einrichten, Verwaltung, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md).
 
-Die Handy-App für Android liegt jedem Release als APK bei (`Zettel_<version>_android.apk`), die für iOS kommt über Apple. Gekoppelt wird sie per QR-Code mit deinem Server; „Ohne Server ausprobieren“ zeigt sie mit Beispieldaten, ohne etwas zu senden. Die Desktop-App arbeitet in einer von zwei Betriebsarten. **Lokal** (Standard) hält sie Datenbank und Belege auf dem Rechner, wie bisher. **Verbunden** arbeitet sie auf den Daten deines Servers: unter Einstellungen → Zettel Server den Kopplungslink aus `zettel-server pair --role desktop` einfügen, die Betriebsart „Verbunden“ wählen und neu starten; dieselbe Seite wechselt zurück. Verbunden gibt es keine Mandanten und keine Sandbox, der Server sichert selbst, und die Kommandozeile `zettel-cli` arbeitet weiter nur mit der Datenbank dieses Rechners. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Umzug in [`docs/server-betrieb.md`](./docs/server-betrieb.md)). Plan und Stand: [`docs/server-und-mobile.md`](./docs/server-und-mobile.md).
+Die Handy-App für Android liegt jedem Release als APK bei (`Zettel_<version>_android.apk`), die für iOS kommt über Apple. Gekoppelt wird sie per QR-Code mit deinem Server; „Ohne Server ausprobieren“ zeigt sie mit Beispieldaten, ohne etwas zu senden. Die Desktop-App arbeitet in einer von zwei Betriebsarten. **Lokal** (Standard) hält sie Datenbank und Belege auf dem Rechner, wie bisher. **Verbunden** arbeitet sie auf den Daten deines Servers: unter Einstellungen → Zettel Server den Kopplungslink der Desktop-App (aus der Verwaltung des Servers im Browser oder `zettel-server pair --role desktop`) einfügen, die Betriebsart „Verbunden“ wählen und neu starten; dieselbe Seite wechselt zurück. Verbunden gibt es keine Mandanten und keine Sandbox, der Server sichert selbst, und die Kommandozeile `zettel-cli` arbeitet weiter nur mit der Datenbank dieses Rechners. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Umzug in [`docs/server-betrieb.md`](./docs/server-betrieb.md)). Plan und Stand: [`docs/server-und-mobile.md`](./docs/server-und-mobile.md).
 
 ## Quickstart
 
