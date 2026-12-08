@@ -38,8 +38,13 @@ impl MadeFolders {
     /// from the folder above: below the root of a drive that would be "Modify" for every authenticated user).
     /// A data folder that was there before gets the rights instead, and so does what is in it. A folder
     /// above that others may rename or delete refuses it first. A refusal takes back what was made so far.
-    fn create(system: &dyn System, user: &Sid, path: &Path) -> Result<Self, String> {
-        system.check_parents(path, user)?;
+    fn create(
+        system: &dyn System,
+        user: &Sid,
+        path: &Path,
+        executable_dir: &Path,
+    ) -> Result<Self, String> {
+        system.check_parents(path, user, executable_dir)?;
         let mut missing: Vec<PathBuf> = path
             .ancestors()
             .take_while(|ancestor| !ancestor.exists())
@@ -194,6 +199,10 @@ pub fn install(
     })
     .map_err(|problem| problem.message().to_owned())?;
     let executable = ServerExecutable::new(&place.server_executable)?;
+    let executable_dir = place
+        .server_executable
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_owned);
     let port = NonZeroU16::new(port).ok_or("Der Port muss eine Zahl von 1 bis 65535 sein.")?;
     let (user, facts) = read_own_facts(place)?;
     if facts.rule_is_ours() == Some(false) {
@@ -207,14 +216,16 @@ pub fn install(
             && folder.eq_ignore_ascii_case(&data.path().to_string_lossy());
         if this_setup && setup_file_if_readable(&place.app_data_dir).is_none() {
             // The folder may be one an older version of the setup left open.
-            place.system.check_parents(data.path(), &user)?;
+            place
+                .system
+                .check_parents(data.path(), &user, &executable_dir)?;
             place.system.restrict_folder(data.path(), &user)?;
             return finish(place, &user, facts, &folder, finished_port);
         }
     }
     let script = script::install_script(&executable, &data, port, &user)?;
     // As the user and before the prompt: the folder is the user's, and nobody else may have rights to it.
-    let made = MadeFolders::create(place.system.as_ref(), &user, data.path())?;
+    let made = MadeFolders::create(place.system.as_ref(), &user, data.path(), &executable_dir)?;
 
     match run_elevated(&script) {
         Ok(Elevated::Exited(0)) => {}

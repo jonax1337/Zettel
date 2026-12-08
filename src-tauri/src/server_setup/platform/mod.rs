@@ -117,7 +117,8 @@ pub trait System: Send + Sync {
     fn create_protected_folder(&self, folder: &Path, user: &Sid) -> Result<(), String>;
     /// Refuses a folder below one that other accounts may rename or delete: they could put another folder
     /// in its place, and the server would start in it.
-    fn check_parents(&self, folder: &Path, user: &Sid) -> Result<(), String>;
+    fn check_parents(&self, folder: &Path, user: &Sid, executable_dir: &Path)
+        -> Result<(), String>;
 }
 
 pub struct Real;
@@ -155,8 +156,13 @@ impl System for Real {
         restrict_folder(folder, user)
     }
 
-    fn check_parents(&self, folder: &Path, user: &Sid) -> Result<(), String> {
-        check_parents(folder, user)
+    fn check_parents(
+        &self,
+        folder: &Path,
+        user: &Sid,
+        executable_dir: &Path,
+    ) -> Result<(), String> {
+        check_parents(folder, user, executable_dir)
     }
 }
 
@@ -267,7 +273,7 @@ impl System for Fake {
         Ok(())
     }
 
-    fn check_parents(&self, _: &Path, _: &Sid) -> Result<(), String> {
+    fn check_parents(&self, _: &Path, _: &Sid, _: &Path) -> Result<(), String> {
         self.parents_error.clone().map_or(Ok(()), Err)
     }
 }

@@ -42,7 +42,7 @@ pub fn create_protected_folder(_: &Path, _: &Sid) -> Result<(), String> {
     Err(UNSUPPORTED.to_owned())
 }
 
-pub fn check_parents(_: &Path, _: &Sid) -> Result<(), String> {
+pub fn check_parents(_: &Path, _: &Sid, _: &Path) -> Result<(), String> {
     Err(UNSUPPORTED.to_owned())
 }
 

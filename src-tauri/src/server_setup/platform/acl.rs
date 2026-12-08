@@ -61,10 +61,11 @@ const INHERITED_ONLY: &str = "D:";
 const CREATOR_OWNER_SID: &str = "S-1-3-0";
 /// `FILE_PERSISTENT_ACLS`: the volume stores access rights (NTFS does, FAT and exFAT do not).
 const PERSISTENT_ACLS: u32 = 0x8;
-/// What lets somebody rename or delete a folder: the right to delete it, or everything.
-const DELETING: u32 = DELETE.0 | GENERIC_ALL.0;
-/// What lets somebody rename or delete a folder from the folder above it.
-const DELETING_CHILDREN: u32 = FILE_DELETE_CHILD.0 | GENERIC_ALL.0;
+/// What lets somebody rename or delete a folder: the right to delete it, or to give themselves that right
+/// (to change the rights or the owner), or everything.
+const DELETING: u32 = DELETE.0 | WRITE_DAC.0 | WRITE_OWNER.0 | GENERIC_ALL.0;
+/// What lets somebody rename or delete a folder from the folder above it, or give themselves that right.
+const DELETING_CHILDREN: u32 = FILE_DELETE_CHILD.0 | WRITE_DAC.0 | WRITE_OWNER.0 | GENERIC_ALL.0;
 /// What is needed to read the rights of an object and to replace its DACL.
 const RIGHTS_ACCESS: u32 = READ_CONTROL.0 | WRITE_DAC.0 | FILE_READ_ATTRIBUTES.0;
 /// What lets somebody change a file or what it says about itself: writing, deleting, and the rights to
@@ -147,10 +148,13 @@ impl Opened {
     /// Opens `path` for its rights and, where the system allows it, for reading its data (or listing it): a
     /// handle with a right to the data counts for the sharing rules, so what is held cannot be moved,
     /// renamed or deleted by anybody else. An object that does not allow the second right is held without it
-    /// (the rights are still changed through this handle, which is what keeps them off other objects).
-    fn hold(path: &Path) -> windows::core::Result<Self> {
-        Self::open(path, RIGHTS_ACCESS | FILE_LIST_DIRECTORY.0)
-            .or_else(|_| Self::open(path, RIGHTS_ACCESS))
+    /// (the rights are still changed through this handle, which is what keeps them off other objects); the
+    /// flag says whether the data right was had, that is whether the object cannot be replaced meanwhile.
+    fn hold(path: &Path) -> windows::core::Result<(Self, bool)> {
+        match Self::open(path, RIGHTS_ACCESS | FILE_LIST_DIRECTORY.0) {
+            Ok(opened) => Ok((opened, true)),
+            Err(_) => Self::open(path, RIGHTS_ACCESS).map(|opened| (opened, false)),
+        }
     }
 
     /// [Opened::hold] for an object whose rights are not changed, only whose place is kept.
@@ -386,6 +390,8 @@ struct Held {
     path: PathBuf,
     is_folder: bool,
     rights: Rights,
+    /// Whether nobody can move, rename or delete the object while it is held (see [Opened::hold]).
+    cannot_be_replaced: bool,
 }
 
 fn moved(wanted: &Path, found: &Path) -> String {
@@ -407,7 +413,8 @@ fn hard_linked(path: &Path) -> String {
 /// user, the system or the administrators own it; with its rights. Everything is read from the one handle
 /// that the caller changes the rights through.
 fn inspect(path: &Path, user: &Sid) -> Result<Held, String> {
-    let opened = Opened::hold(path).map_err(|e| not_yours(path, &e.to_string()))?;
+    let (opened, cannot_be_replaced) =
+        Opened::hold(path).map_err(|e| not_yours(path, &e.to_string()))?;
     let information = opened
         .information()
         .map_err(|e| not_yours(path, &e.to_string()))?;
@@ -430,7 +437,27 @@ fn inspect(path: &Path, user: &Sid) -> Result<Held, String> {
         path: found,
         is_folder: information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
         rights,
+        cannot_be_replaced,
     })
+}
+
+fn unholdable(path: &Path) -> String {
+    format!(
+        "{} lässt sich nicht so festhalten, dass es niemand austauschen kann, während Zettel die Rechte ändert (ein anderes Programm hat es gesperrt, oder du darfst es nicht lesen). Zettel ändert nichts daran. Bitte beende den Server und alle Programme, die den Ordner geöffnet haben, und versuche es noch einmal.",
+        path.display()
+    )
+}
+
+impl Held {
+    /// The object, when it can be held for the whole change: a folder, or a file whose rights are reset, that
+    /// the system lets nobody replace meanwhile. What is only looked at and let go needs no such hold.
+    fn kept(self, user: &Sid) -> Result<Self, String> {
+        if self.cannot_be_replaced || !(self.is_folder || needs_reset(&self.rights, user)) {
+            Ok(self)
+        } else {
+            Err(unholdable(&self.path))
+        }
+    }
 }
 
 /// [inspect], and the object must be where `expected` says: what was read in a folder is in that folder.
@@ -504,7 +531,8 @@ fn audit(dir: &Held, user: &Sid, held: &mut Vec<Held>) -> Result<(), String> {
         )
     };
     for entry in fs::read_dir(&dir.path).map_err(unreadable)? {
-        let item = inspect_at(&dir.path.join(entry.map_err(unreadable)?.file_name()), user)?;
+        let item =
+            inspect_at(&dir.path.join(entry.map_err(unreadable)?.file_name()), user)?.kept(user)?;
         if item.is_folder {
             audit(&item, user, held)?;
         }
@@ -591,7 +619,7 @@ fn restrict_with(
     after_change: &dyn Fn(),
 ) -> Result<(), String> {
     let (_ancestors, above) = hold_ancestors(folder)?;
-    let root = inspect(folder, user)?;
+    let root = inspect(folder, user)?.kept(user)?;
     if !root.is_folder {
         return Err(not_yours(folder, "es ist kein Ordner"));
     }
@@ -708,16 +736,49 @@ fn deletable_message(path: &Path) -> String {
     )
 }
 
+/// What `sid` is granted on the folder `rights` belong to itself (not what it only passes on). Only allow
+/// entries count; a deny entry is not taken off again, so an account that the folder both grants and denies
+/// a right is counted as holding it.
+fn granted_to(rights: &Rights, sid: &str) -> u32 {
+    rights
+        .entries
+        .iter()
+        .filter(|entry| entry.allow && !entry.inherit_only && entry.sid == sid)
+        .fold(0, |granted, entry| granted | entry.mask)
+}
+
+fn owned_by_others_message(path: &Path, owner: &str) -> String {
+    format!(
+        "Zettel richtet den Datenordner nicht unter {} ein: Der Ordner gehört dem Benutzer {owner}, nicht dir, den Administratoren oder dem System. Wer einen Ordner besitzt, darf seine Rechte ändern und ihn ersetzen und könnte dem Server damit einen fremden Ordner unterschieben. Bitte wähle einen Ordner, den nur du, das System und die Administratoren verändern dürfen, etwa unter deinem Benutzerordner.",
+        path.display()
+    )
+}
+
 /// Whether `rights` give somebody but the three one of the rights in `mask` on the folder itself. What an
 /// entry gives only to what is below does not count, nor does "creator owner", which applies to nobody on
 /// the folder itself.
-fn gives_others(rights: &Rights, user: &Sid, mask: u32) -> bool {
+///
+/// Inside the profile (`program` is the rights of the folder of the server program) one kind of entry does
+/// not count either: one whose account holds the same rights on the folder of the program, so that it can
+/// replace the program already. Where an entry comes from does not matter: the source of an inherited entry
+/// may pass it on only (inherit-only), which is not judged above, so it is judged here like any other.
+fn gives_others(rights: &Rights, user: &Sid, mask: u32, program: Option<&Rights>) -> bool {
     rights.entries.iter().any(|entry| {
+        let concerned = entry.mask & mask;
+        let excused =
+            program.is_some_and(|program| concerned & !granted_to(program, &entry.sid) == 0);
         entry.is_foreign(user)
             && !entry.inherit_only
             && entry.sid != CREATOR_OWNER_SID
-            && entry.mask & mask != 0
+            && concerned != 0
+            && !excused
     })
+}
+
+/// Whether the account `sid` may replace the folder of the server program (`program` are its rights):
+/// delete it, or change its rights or owner.
+fn may_replace(program: &Rights, sid: &str) -> bool {
+    granted_to(program, sid) & DELETING != 0
 }
 
 fn read_rights(path: &Path) -> Result<Rights, String> {
@@ -730,14 +791,23 @@ fn read_rights(path: &Path) -> Result<Rights, String> {
 /// the way (below the root of the drive, which is not judged) that others may rename or delete, because
 /// they have the right to delete it or the right to delete children on the folder above it; and the
 /// deepest existing folder, when the data folder is yet to be made in it, if others may delete children
-/// there. Whoever may replace one of them decides which folder the server starts in. The data folder
-/// itself is not judged by its own rights: they are replaced.
+/// there; the right to change the rights or the owner of such a folder counts like the right to delete it.
+/// An existing folder on the way that none of the three owns is refused too (inside the profile unless its
+/// owner may replace the folder of the server program).
+/// Whoever may replace one of them decides which folder the server starts in. The data folder itself is not
+/// judged by its own rights: they are replaced.
 ///
-/// The profile folder of the user and everything below it is not judged either: Zettel itself lives in it
-/// (`%LOCALAPPDATA%\Zettel`), so an account that may replace a folder there may replace the program of the
-/// server too, and refusing the data folder would add nothing. The data folder is no safer than the profile.
-pub fn check_parents(folder: &Path, user: &Sid) -> Result<(), String> {
-    check_parents_below(folder, user, None, &profile_folder()?)
+/// Inside the profile folder of the user only what the reasoning behind the exemption covers is let through:
+/// Zettel itself lives there (`%LOCALAPPDATA%\Zettel`), so an account that may replace a folder there may
+/// replace the program of the server too, and refusing the data folder would add nothing. That holds for an
+/// entry of an account that has the same rights on the folder of the server program (`executable_dir`), and
+/// for an owner that may delete that folder or change its rights. Inherited entries are no exception: what a
+/// folder above passes on to this one only, the program's folder does not get. A folder in the profile that
+/// gives another account rights of its own that the program's folder does not (say `C:\Users\me\Austausch`)
+/// is refused like any other, and so is one that another account owns. The data folder is no safer than the
+/// profile, but no less safe than the program either.
+pub fn check_parents(folder: &Path, user: &Sid, executable_dir: &Path) -> Result<(), String> {
+    check_parents_below(folder, user, None, &profile_folder()?, executable_dir)
 }
 
 /// The profile folder of the user (`FOLDERID_Profile`), not read from an environment variable that the
@@ -767,13 +837,20 @@ fn is_in_profile(place: &Path, profile: &Path) -> bool {
 }
 
 /// [check_parents] for the folders below `floor`, which is not judged itself (for the tests: the folders
-/// of a PC above a temp folder are not theirs to set), and outside `profile`.
+/// of a PC above a temp folder are not theirs to set), with `profile` as the profile folder.
 fn check_parents_below(
     folder: &Path,
     user: &Sid,
     floor: Option<&Path>,
     profile: &Path,
+    executable_dir: &Path,
 ) -> Result<(), String> {
+    // A program folder that cannot be read excuses nobody.
+    let program = read_rights(executable_dir).unwrap_or(Rights {
+        owner: String::new(),
+        protected: false,
+        entries: Vec::new(),
+    });
     let mut deepest = true;
     for place in folder.ancestors() {
         let Some(above) = place.parent() else {
@@ -786,13 +863,20 @@ fn check_parents_below(
             continue;
         }
         let first = std::mem::take(&mut deepest);
-        if is_in_profile(place, profile) {
-            continue;
-        }
+        let excusing = |folder: &Path| is_in_profile(folder, profile).then_some(&program);
         let own = read_rights(place)?;
-        let replaceable = (place != folder && gives_others(&own, user, DELETING))
-            || gives_others(&read_rights(above)?, user, DELETING_CHILDREN)
-            || (first && place != folder && gives_others(&own, user, DELETING_CHILDREN));
+        let (own_program, above_program) = (excusing(place), excusing(above));
+        // The owner of a folder on the way is one of the three: else he decides what is there. Inside the profile
+        // an owner who could replace the program of the server anyway is let through.
+        let owner_excused = own_program.is_some_and(|program| may_replace(program, &own.owner));
+        if place != folder && !is_trusted(&own.owner, user) && !owner_excused {
+            return Err(owned_by_others_message(place, &own.owner));
+        }
+        let replaceable = (place != folder && gives_others(&own, user, DELETING, own_program))
+            || gives_others(&read_rights(above)?, user, DELETING_CHILDREN, above_program)
+            || (first
+                && place != folder
+                && gives_others(&own, user, DELETING_CHILDREN, own_program));
         if replaceable {
             return Err(deletable_message(place));
         }
@@ -1044,6 +1128,60 @@ mod tests {
         assert_eq!(principals(&reset), the_three(&user));
     }
 
+    /// A file of the user's that the user may not read (a deny for the data), with the grant of its own that puts
+    /// it on the reset list when `shared`: its rights can be read and changed, but it cannot be held so that
+    /// nobody replaces it.
+    fn unreadable_file(data: &Path, user: &Sid, shared: bool) -> PathBuf {
+        let file = data.join("zettel.db");
+        fs::write(&file, b"x").unwrap();
+        let mine = format!("(D;;0x1;;;{0})(A;;FA;;;{0})", user.as_str());
+        let (sddl, protection) = if shared {
+            (
+                format!("D:{mine}(A;;FA;;;{EVERYONE})"),
+                UNPROTECTED_DACL_SECURITY_INFORMATION,
+            )
+        } else {
+            (format!("D:P{mine}"), PROTECTED_DACL_SECURITY_INFORMATION)
+        };
+        grant(&file, &sddl, protection, user);
+        file
+    }
+
+    #[test]
+    fn a_file_on_the_reset_list_that_cannot_be_held_is_refused_and_nothing_is_changed() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-unholdable");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).unwrap();
+        let file = unreadable_file(&data, &user, true);
+        assert!(
+            Opened::hold(&file).is_ok_and(|(_, data_right)| !data_right),
+            "control: the file can only be held without the data right"
+        );
+        let paths = [data.as_path(), file.as_path()];
+        let before = snapshot(&paths);
+
+        let error = restrict_folder(&data, &user).unwrap_err();
+
+        assert!(error.contains("festhalten"), "{error}");
+        assert!(error.contains("zettel.db"), "{error}");
+        assert_eq!(snapshot(&paths), before);
+    }
+
+    #[test]
+    fn a_file_that_is_only_looked_at_needs_no_hold() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-unholdable-closed");
+        let data = dir.path().join("data");
+        fs::create_dir(&data).unwrap();
+        // Closed to others already: nothing is reset, the file is looked at and let go.
+        let file = unreadable_file(&data, &user, false);
+
+        restrict_folder(&data, &user).unwrap();
+
+        assert!(file.exists());
+    }
+
     #[test]
     fn a_file_on_the_list_cannot_be_replaced_after_the_look_either() {
         use std::cell::Cell;
@@ -1210,7 +1348,13 @@ mod tests {
     const NO_PROFILE: &str = r"Z:\no-profile";
 
     fn parents_of(data: &Path, floor: &Path, user: &Sid) -> Result<(), String> {
-        check_parents_below(data, user, Some(floor), Path::new(NO_PROFILE))
+        check_parents_below(
+            data,
+            user,
+            Some(floor),
+            Path::new(NO_PROFILE),
+            Path::new(NO_PROFILE),
+        )
     }
 
     #[test]
@@ -1224,6 +1368,8 @@ mod tests {
             ("delete", "(A;OICI;SD;;;BU)".to_owned()),
             ("full", format!("(A;OICI;FA;;;{EVERYONE})")),
             ("delete-child", "(A;OICI;0x40;;;AU)".to_owned()),
+            ("write-dac", "(A;OICI;WD;;;BU)".to_owned()),
+            ("write-owner", "(A;OICI;WO;;;BU)".to_owned()),
         ] {
             let parent = parent_with(&dir, name, &extra, &user);
             let data = parent.join("data");
@@ -1236,6 +1382,91 @@ mod tests {
             );
             assert!(error.contains("umbenennen oder löschen"), "{name}: {error}");
         }
+    }
+
+    #[test]
+    fn the_right_to_change_the_rights_or_the_owner_of_the_folder_above_counts_too() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-dac");
+        let floor = dir.path().to_owned();
+
+        for (name, grant) in [("dac", "(A;;WD;;;BU)"), ("owner", "(A;;WO;;;BU)")] {
+            let grand = parent_with(&dir, name, grant, &user);
+            let parent = grand.join("parent");
+            fs::create_dir(&parent).unwrap();
+            self::grant(
+                &parent,
+                &format!("D:P(A;OICI;FA;;;{})", user.as_str()),
+                PROTECTED_DACL_SECURITY_INFORMATION,
+                &user,
+            );
+
+            let error = parents_of(&parent.join("data"), &floor, &user).unwrap_err();
+
+            assert!(
+                error.contains(&parent.display().to_string()),
+                "{name}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_on_the_way_that_none_of_the_three_owns_is_refused_outside_the_profile() {
+        let user = me();
+        // The folder of Windows belongs to TrustedInstaller, and its rights give others nothing to delete.
+        let windows = Path::new(r"C:\Windows");
+        let data = windows.join("Zettel Server");
+        let program = Path::new(NO_PROFILE);
+        let outside = check_parents_below(&data, &user, None, Path::new(NO_PROFILE), program);
+        let inside = check_parents_below(&data, &user, None, windows, program);
+
+        let error = outside.unwrap_err();
+        assert!(error.contains("gehört dem Benutzer"), "{error}");
+        assert!(error.contains(r"C:\Windows"), "{error}");
+        // Inside the profile it is refused as well, as the program folder does not give TrustedInstaller the
+        // right to replace it (here it cannot even be read).
+        let inside = inside.unwrap_err();
+        assert!(inside.contains("gehört dem Benutzer"), "{inside}");
+    }
+
+    #[test]
+    fn an_account_may_replace_the_program_folder_with_delete_or_the_rights_and_not_without() {
+        let rights = |entries| Rights {
+            owner: String::new(),
+            protected: false,
+            entries,
+        };
+        let granting =
+            |mask, allow, inherit_only| rights(vec![entry("S-1-5-11", allow, mask, inherit_only)]);
+
+        for mask in [
+            DELETE.0,
+            WRITE_DAC.0,
+            WRITE_OWNER.0,
+            GENERIC_ALL.0,
+            0x1301bf,
+        ] {
+            assert!(
+                may_replace(&granting(mask, true, false), "S-1-5-11"),
+                "{mask:#x}"
+            );
+        }
+        assert!(!may_replace(
+            &granting(READ_AND_RUN, true, false),
+            "S-1-5-11"
+        ));
+        assert!(
+            !may_replace(&granting(0x1301bf, false, false), "S-1-5-11"),
+            "a deny grants nothing"
+        );
+        assert!(
+            !may_replace(&granting(0x1301bf, true, true), "S-1-5-11"),
+            "passed on only"
+        );
+        assert!(
+            !may_replace(&granting(0x1301bf, true, false), "S-1-5-32-545"),
+            "another account"
+        );
     }
 
     #[test]
@@ -1283,36 +1514,128 @@ mod tests {
         }
     }
 
+    /// \`profile\` with \`AppData\Local\` in it that gives the account \`BU\` "Modify" (what a sandbox account has
+    /// there), and \`Zettel\server\` below that, which inherits it: the folder of the server program.
+    fn profile_with_sandbox(dir: &TempDir, user: &Sid) -> (PathBuf, PathBuf, PathBuf) {
+        let profile = parent_with(dir, "profile", "", user);
+        let local = closed_folder_with(
+            &profile.join("AppData").join("Local"),
+            "(A;OICI;0x1301bf;;;BU)",
+            user,
+        );
+        let program = local.join("Zettel").join("server");
+        fs::create_dir_all(&program).unwrap();
+        assert!(
+            granted_to(&rights_of(&program), "S-1-5-32-545") & DELETE.0 != 0,
+            "control: the program folder inherits the grant"
+        );
+        (profile, local, program)
+    }
+
     #[test]
-    fn folders_in_the_profile_are_not_judged_and_the_same_folders_outside_it_are() {
+    fn in_the_profile_a_grant_that_the_program_folder_has_too_is_let_through_and_another_is_not() {
         let user = me();
         let dir = super::super::closed_temp_dir("acl-parents-profile");
         let floor = dir.path().to_owned();
-        let profile = parent_with(&dir, "profile", "", &user);
-        // Others may rename and delete these (what a sandbox account has on AppData\Local).
-        let open = "(A;OICI;0x1301bf;;;BU)(A;OICI;0x40;;;AU)";
-        let inside = closed_folder_with(&profile.join("AppData").join("Local"), open, &user);
-        let outside = parent_with(&dir, "elsewhere", open, &user);
-        let in_profile = |data: &Path| check_parents_below(data, &user, Some(&floor), &profile);
+        let (profile, local, program) = profile_with_sandbox(&dir, &user);
+        let check = |data: &Path, program: &Path| {
+            check_parents_below(data, &user, Some(&floor), &profile, program)
+        };
+        // Another account with rights of its own on a folder the program does not live in.
+        let exchange =
+            closed_folder_with(&profile.join("Austausch"), "(A;OICI;0x1301bf;;;WD)", &user);
+        let deleting = closed_folder_with(&profile.join("Loeschen"), "(A;OICI;0x40;;;WD)", &user);
 
-        assert!(in_profile(&inside.join("Zettel Server")).is_ok());
-        let refused = in_profile(&outside.join("Zettel Server")).unwrap_err();
-        assert!(
-            refused.contains(&outside.display().to_string()),
-            "{refused}"
-        );
-        // Control: without the profile the same folder inside is refused.
-        assert!(parents_of(&inside.join("Zettel Server"), &floor, &user).is_err());
-        // The profile folder itself counts as inside, and a folder that is there already is judged the same way.
-        let open_profile = parent_with(&dir, "profile-open", open, &user);
-        fs::create_dir(open_profile.join("data")).unwrap();
-        let in_open_profile = check_parents_below(
-            &open_profile.join("data"),
+        assert!(check(&local.join("Zettel Server"), &program).is_ok());
+        for refused in [&exchange, &deleting] {
+            let error = check(&refused.join("Zettel Server"), &program).unwrap_err();
+            assert!(error.contains(&refused.display().to_string()), "{error}");
+        }
+        // Control: without the folder of the program the sandbox grant is refused too.
+        let missing = profile.join("nothing");
+        let error = check(&local.join("Zettel Server"), &missing).unwrap_err();
+        assert!(error.contains(&local.display().to_string()), "{error}");
+    }
+
+    /// A folder in the profile that passes "Modify" on to what is below it only and has no right of its own
+    /// worth a look (add subfolders): nothing on it itself gives the account `BU` a way to replace it, but
+    /// what is made below it (`sub`) inherits "Modify", and the account may rename or delete that.
+    #[test]
+    fn in_the_profile_an_inherited_grant_is_refused_unless_the_program_folder_has_it_too() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-inherited");
+        let floor = dir.path().to_owned();
+        let (profile, _local, sandbox_program) = profile_with_sandbox(&dir, &user);
+        let closed_program = closed_folder_with(&profile.join("Zettel"), "", &user);
+        let exchange = closed_folder_with(
+            &profile.join("Austausch"),
+            "(A;OICIIO;0x1301bf;;;BU)(A;;0x4;;;BU)",
             &user,
-            Some(&floor),
-            &open_profile,
         );
-        assert!(in_open_profile.is_ok(), "{in_open_profile:?}");
+        let sub = exchange.join("sub");
+        fs::create_dir(&sub).unwrap();
+        let data = sub.join("Zettel Server");
+        let check =
+            |program: &Path| check_parents_below(&data, &user, Some(&floor), &profile, program);
+        assert!(
+            granted_to(&rights_of(&sub), "S-1-5-32-545") & DELETE.0 != 0
+                && rights_of(&sub)
+                    .entries
+                    .iter()
+                    .all(|entry| entry.inherited || entry.sid != "S-1-5-32-545"),
+            "control: `sub` has the grant only by inheritance"
+        );
+        assert_eq!(
+            granted_to(&rights_of(&exchange), "S-1-5-32-545") & DELETING,
+            0,
+            "control: the folder it comes from gives nothing to delete itself"
+        );
+
+        let refused = check(&closed_program).unwrap_err();
+
+        assert!(refused.contains(&sub.display().to_string()), "{refused}");
+        assert!(
+            check(&sandbox_program).is_ok(),
+            "control: a program folder that gives the account the same rights excuses it"
+        );
+        assert!(
+            check_parents_below(
+                &data,
+                &user,
+                Some(&floor),
+                Path::new(NO_PROFILE),
+                &closed_program
+            )
+            .is_err(),
+            "control: outside the profile it is refused too"
+        );
+    }
+
+    /// Gives the folder in the profile to another account, which only an elevated process can do: run by
+    /// windows-setup.yml.
+    #[test]
+    #[ignore = "gives a folder to another owner, which needs an elevated process; run by windows-setup.yml"]
+    fn a_parent_of_another_owner_in_the_profile_is_refused_unless_it_may_replace_the_program() {
+        let user = me();
+        let dir = super::super::closed_temp_dir("acl-parents-owner");
+        let floor = dir.path().to_owned();
+        let profile = parent_with(&dir, "profile", "", &user);
+        let foreign = closed_folder_with(&profile.join("Fremd"), "", &user);
+        let data = foreign.join("Zettel Server");
+        set_owner(&foreign, EVERYONE).unwrap();
+        let closed = closed_folder_with(&profile.join("closed"), "", &user);
+        let deleting = closed_folder_with(&profile.join("deleting"), "(A;;SD;;;WD)", &user);
+        let rights_changing = closed_folder_with(&profile.join("rights"), "(A;;WD;;;WD)", &user);
+        let check =
+            |program: &Path| check_parents_below(&data, &user, Some(&floor), &profile, program);
+
+        let error = check(&closed).unwrap_err();
+
+        assert!(error.contains("gehört dem Benutzer"), "{error}");
+        assert!(error.contains(&foreign.display().to_string()), "{error}");
+        for program in [&deleting, &rights_changing] {
+            assert!(check(program).is_ok(), "{program:?}: {:?}", check(program));
+        }
     }
 
     #[test]
@@ -1328,7 +1651,6 @@ mod tests {
             "{local:?} {profile:?}"
         );
         assert!(!is_in_profile(Path::new(r"C:\Windows"), &profile));
-        assert!(check_parents(&Path::new(&local).join("Zettel Server"), &me()).is_ok());
     }
 
     #[test]
@@ -1775,15 +2097,18 @@ mod tests {
     }
 
     /// The folders above the default data folder of the server (`%LOCALAPPDATA%\Zettel Server`) are the
-    /// user's own on a PC as Windows sets it up. Not run on a developer's PC: a sandbox account there may hold
-    /// "Modify" on `AppData\Local`, and the check rightly refuses that.
+    /// user's own on a PC as Windows sets it up. Not run on a developer's PC: an account there (a sandbox, say)
+    /// may hold "Modify" of its own on `AppData\Local`, which the check lets through only when the folder of the
+    /// installed server program has it too; with Zettel not installed it rightly refuses.
     #[test]
-    #[ignore = "reads the rights of the folders above the profile of the runner's user; run by windows-setup.yml"]
+    #[ignore = "depends on the explicit grants on the profile of the machine and on an installed Zettel, which a developer's PC may not match; run by windows-setup.yml on a runner"]
     fn the_default_place_of_the_server_data_passes_on_a_runner() {
         let local = std::env::var_os("LOCALAPPDATA").unwrap();
         let data = Path::new(&local).join("Zettel Server");
 
-        let result = check_parents(&data, &me());
+        let program = Path::new(&local).join("Zettel").join("server");
+
+        let result = check_parents(&data, &me(), &program);
 
         assert!(result.is_ok(), "{result:?}");
     }

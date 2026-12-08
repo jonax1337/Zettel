@@ -156,6 +156,32 @@ describe("prepareDataDir", () => {
     expect(warnings).toEqual([]);
   });
 
+  it.skipIf(process.platform !== "win32")("names the links below an existing data directory without following them", () => {
+    const root = oldDataDir("mit-verknuepfung");
+    writeFileSync(join(root, "zettel.db"), "x");
+    const target = join(parent, "ziel");
+    mkdirSync(target);
+    writeFileSync(join(target, "geheim.txt"), "x");
+    const link = join(root, "verknuepfung");
+    execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"), ["/c", "mklink", "/J", link, target], { stdio: "ignore" });
+    const before = [accessEntries(target), accessEntries(join(target, "geheim.txt"))];
+    expect(before[0].some((e) => e.includes("(I)")), "control: the target takes the grant of the folder above").toBe(true);
+    const warnings: string[] = [];
+
+    closeOldDataDir(root, (line) => warnings.push(line));
+    const withOwners: string[] = [];
+    closeOldDataDir(root, (line) => withOwners.push(line), ["S-1-5-18"]);
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/^Warnung: Im Datenordner .* liegen Verknüpfungen \(1, zum Beispiel .*verknuepfung\)\. Der Server folgt ihnen nicht/);
+    expect(warnings[0]).not.toContain("gehören");
+    // The links and the owners are told in one warning.
+    expect(withOwners).toHaveLength(1);
+    expect(withOwners[0]).toMatch(/gehören .* Außerdem liegen Verknüpfungen/);
+    expect([accessEntries(target), accessEntries(join(target, "geheim.txt"))]).toEqual(before);
+    rmSync(link, { recursive: false, force: true });
+  });
+
   it.skipIf(process.platform !== "win32")("names what an existing data directory holds that another account owns", () => {
     const root = oldDataDir("fremde-dateien");
     mkdirSync(join(root, "documents"));
