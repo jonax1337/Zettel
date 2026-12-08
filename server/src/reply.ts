@@ -10,9 +10,9 @@ export type ReplyFile = { handle: FileHandle; size: number; afterSent?: () => Pr
 
 /**
  * What a handler answers: status, JSON body and extra headers; with `text` that text goes out instead of the body
- * (a page: its headers name the type), with `file` the file's bytes.
+ * (a page: its headers name the type), with `bytes` those bytes (an asset), with `file` the file's bytes.
  */
-export type Reply = { status: number; body: unknown; headers?: Record<string, string>; text?: string; file?: ReplyFile };
+export type Reply = { status: number; body: unknown; headers?: Record<string, string>; text?: string; bytes?: Buffer; file?: ReplyFile };
 
 export const error = (status: number, code: string, message: string, headers?: Record<string, string>): Reply => ({
   status,

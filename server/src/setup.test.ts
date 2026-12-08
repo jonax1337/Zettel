@@ -8,7 +8,7 @@ import { describeSetup, parseSetupChange, SetupStore } from "./setup";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
 import { setupClient } from "./testing/setup-client";
-import { setupOnDisk } from "./testing/setup-on-disk";
+import { blockSetupFile, setupOnDisk } from "./testing/setup-on-disk";
 
 const PUBLIC_URL = "https://zettel.example.test";
 const STORED_ADDRESS = "https://192.168.1.10:8420";
@@ -91,8 +91,9 @@ describe("the setup file", () => {
 
   it("leaves memory as it was when the file cannot be written", () => {
     const store = SetupStore.create(path());
-    // A directory where the temporary file goes: the write fails.
-    mkdirSync(`${path()}.tmp`);
+    // A directory in the place of the file: nothing can be renamed over it, the write fails.
+    rmSync(path());
+    mkdirSync(path());
 
     expect(() => store.update({ name: "Neu" })).toThrow();
     expect(() => store.finish()).toThrow();
@@ -236,13 +237,13 @@ describe("what a paired device does to the setup", () => {
   });
 
   it("pairs a desktop app also when the setup cannot be written, and stays open on disk", async () => {
-    // A directory where the temporary file goes: the write fails.
-    mkdirSync(join(dataDir, "state", "setup.json.tmp"));
+    const unblock = blockSetupFile(dataDir);
 
     const { token } = await pairDevice("desktop");
 
     expect((await call("GET", "/api/v1/meta", { token })).status).toBe(200);
     expect(logged.some((line) => line.startsWith("Die Einrichtung ließ sich nicht abschließen:"))).toBe(true);
+    unblock();
     expect(setupOnDisk(dataDir)).toMatchObject({ state: "open" });
   });
 });

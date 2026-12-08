@@ -5,11 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { error, HttpError } from "./reply";
 import { startServer, type RunningServer, type ServerOptions } from "./server";
-import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "./setup-import";
+import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "./backup-upload";
 import { LINK_PREFIX } from "./testing/setup-client";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
 import { setupClient } from "./testing/setup-client";
+import { blockSetupFile } from "./testing/setup-on-disk";
+import { TEST_PASSWORD_PARAMS } from "./testing/web-fixture";
 import { migrateDatabase } from "./zettel-host";
 
 /** The backup upload of the setup page (plan 6.3) with the stand-in for zettel-host; the real one is in setup-import-real-host.test.ts. */
@@ -44,6 +46,7 @@ const start = (options: Partial<ServerOptions> = {}) =>
     zettelHost: fakeZettelHost(),
     log: (line) => logged.push(line),
     now: () => T0,
+    passwordParams: TEST_PASSWORD_PARAMS,
     freeBytes: async () => freeBytes,
     ...options,
   });
@@ -636,16 +639,15 @@ describe("a server that took a backup over the link", () => {
 
   it("restores nothing when setup.json cannot be written: 500, the data and the upload unchanged, and a retry goes through", async () => {
     await client.upload(await backupWith("Acme GmbH"));
-    // The file is written through a temporary one beside it: a directory of that name fails the write.
-    mkdirSync(join(dataDir, "state", "setup.json.tmp"));
+    const unblock = blockSetupFile(dataDir);
 
     const failed = await client.call("POST", "/api/setup/restore", { name: FIRST_NAME });
 
+    unblock();
     expect(failed).toMatchObject({ status: 500, body: { error: { code: "SETUP_WRITE_FAILED" } } });
     expect(customerNames()).toEqual([]);
     expect(filesInFolder()).toEqual([waiting(FIRST_NAME)]);
     expect(importedFlag()).toBe(false);
-    rmSync(join(dataDir, "state", "setup.json.tmp"), { recursive: true });
     expect((await client.call("POST", "/api/setup/restore", { name: FIRST_NAME })).status).toBe(200);
     expect(customerNames()).toEqual(["Acme GmbH"]);
   });

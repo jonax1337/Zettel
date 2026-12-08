@@ -1,5 +1,7 @@
+import { FAILURE_WINDOW_MS } from "../attempts";
 import { writeJsonAtomic } from "../atomic-file";
 import { cleanText } from "../devices";
+import { limiterKey } from "./address";
 import { readStateFile } from "./state-file";
 
 export const MAX_EVENTS = 200;
@@ -41,7 +43,7 @@ export type NewAdminEvent = { action: AdminAction; detail?: EventDetail; address
  */
 const DETAIL_FIELDS: Record<AdminAction, readonly string[]> = {
   login: [],
-  "login-failed": [],
+  "login-failed": ["count"],
   logout: [],
   "sessions-revoked": ["count"],
   "password-set": [],
@@ -148,11 +150,40 @@ export class AdminEventLog {
       address: clean(entry.address, ADDRESS_MAX_LENGTH),
       via: entry.via,
     };
-    const events = [...this.events, event].slice(-MAX_EVENTS);
+    this.store([...this.events, event].slice(-MAX_EVENTS));
+    return event;
+  }
+
+  /**
+   * A failed login: one entry for each address the limiter counts as one (`limiterKey`) and each window, which counts
+   * the further failures in its `count` instead of adding entries. Whoever guesses passwords cannot push the other
+   * events, the traces of a hijacked session among them, out of the `MAX_EVENTS` the log keeps.
+   */
+  recordLoginFailure(entry: { address: string; via: AdminVia }, now: number): AdminEvent {
+    const key = limiterKey(clean(entry.address, ADDRESS_MAX_LENGTH));
+    const index = this.indexOfLastLoginFailure(key);
+    const earlier = this.events[index];
+    if (earlier === undefined || now - Date.parse(earlier.at) >= FAILURE_WINDOW_MS) {
+      return this.record({ ...entry, action: "login-failed", detail: { count: 1 } }, now);
+    }
+    const count = typeof earlier.detail.count === "number" ? earlier.detail.count : 1;
+    const counted: AdminEvent = { ...earlier, detail: cleanDetail("login-failed", { count: count + 1 }) };
+    this.store(this.events.map((event, i) => (i === index ? counted : event)));
+    return counted;
+  }
+
+  /** The newest entry of failed logins of the address `key`, or -1. (`findLastIndex` is not in the library the web check reads this file with.) */
+  private indexOfLastLoginFailure(key: string): number {
+    for (let i = this.events.length - 1; i >= 0; i--) {
+      if (this.events[i].action === "login-failed" && limiterKey(this.events[i].address) === key) return i;
+    }
+    return -1;
+  }
+
+  private store(events: AdminEvent[]): void {
     // The file first: when it cannot be written, the memory does not claim an event the file lacks.
     writeJsonAtomic(this.path, { version: FILE_VERSION, events });
     this.events = events;
-    return event;
   }
 
   /** Newest first; nothing for a limit below 1 or one that is not a number. */

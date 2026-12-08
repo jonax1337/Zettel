@@ -14,6 +14,7 @@ describe("parseCommand", () => {
       zettelHost: undefined,
       desktop: undefined,
       autoBackup: true,
+      adminFromAnywhere: false,
     });
     expect([DEFAULT_PORT, DEFAULT_ADMIN_PORT, DEFAULT_LISTEN]).toEqual([8420, 8421, "0.0.0.0"]);
   });
@@ -30,6 +31,7 @@ describe("parseCommand", () => {
       zettelHost: "/opt/zh",
       desktop: undefined,
       autoBackup: true,
+      adminFromAnywhere: false,
     });
   });
 
@@ -67,6 +69,17 @@ describe("parseCommand", () => {
     expect(parseCommand(["serve", "--data", "d", "--no-auto-backup"])).toMatchObject({ autoBackup: false });
   });
 
+  it("lifts the address restriction of the administration only when told to", () => {
+    expect(parseCommand(["serve", "--data", "d", "--admin-from-anywhere"])).toMatchObject({ adminFromAnywhere: true });
+    expect(USAGE).toContain("--admin-from-anywhere");
+  });
+
+  it("sets the password of the administration for a data directory, and needs one", () => {
+    expect(parseCommand(["admin-password", "--data", "d"])).toEqual({ command: "admin-password", dataDir: "d" });
+    expect(() => parseCommand(["admin-password"])).toThrow(USAGE);
+    expect(USAGE).toContain("zettel-server admin-password --data");
+  });
+
   it("lists, makes and restores backups; a restore names its backup", () => {
     expect(parseCommand(["backups", "--data", "d"])).toEqual({ command: "backups", dataDir: "d" });
     expect(parseCommand(["backup", "--data", "d"])).toEqual({ command: "backup", dataDir: "d" });
@@ -85,7 +98,7 @@ describe("what only the Windows path used", () => {
   it("is gone from the commands and from the usage text", () => {
     for (const command of ["stop", "start", "admin"]) {
       expect(() => parseCommand([command, "--data", "d"])).toThrow(USAGE);
-      expect(USAGE).not.toMatch(new RegExp(`zettel-server ${command}\\b`));
+      expect(USAGE).not.toMatch(new RegExp(`zettel-server ${command}(?![-\\w])`));
     }
     const removedOptions = ["setup", "log"].map((kind) => `--${kind}-file`).concat("--resources");
     for (const option of removedOptions) {

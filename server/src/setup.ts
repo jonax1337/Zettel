@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { httpsOrigin } from "./addresses";
+import { writeJsonAtomic } from "./atomic-file";
 import { cleanText } from "./devices";
 import { error, HttpError } from "./reply";
 
@@ -22,7 +23,7 @@ export type SetupLinkRights = { import: boolean; address: boolean };
  * `devices.json` outside the database. Only a start that creates the database writes it (`create`); a directory
  * without it, every server up to 0.30, counts as set up. Only the running server writes the file, each time as
  * a whole (temporary file, then rename). `imported` says that a backup was restored over the setup link: the data was
- * not made on this server, so a restart gives no new link (see `SetupImport.restore`).
+ * not made on this server, so a restart gives no new link (see `BackupUpload.restoreUploaded`).
  */
 export class SetupStore {
   private constructor(
@@ -91,9 +92,7 @@ export class SetupStore {
   }
 
   private save(data: SetupData): void {
-    const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ version: FILE_VERSION, ...data }, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, this.path);
+    writeJsonAtomic(this.path, { version: FILE_VERSION, ...data });
   }
 }
 

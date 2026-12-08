@@ -5,7 +5,11 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { BackupService } from "./backups";
 import { digestOf, matchesDigest } from "./constant-time";
-import { finishSetupOrLog, issueCodeWithQr, readJson, replyForError, requestPath, requireRole, send, setDeviceLocked, type ApiContext } from "./http";
+import { recordEvent } from "./admin-web/audit";
+import { resetAdminPassword } from "./admin-web/reset";
+import { COMPANION_BACKUPS, finishSetupOrLog, issueCodeWithQr, requireRole, setDeviceLocked, type ApiContext, type Doer } from "./api-kit";
+import { replyForError, requestPath, send } from "./http";
+import { readJson } from "./request-body";
 import { error, type Reply } from "./reply";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
@@ -26,19 +30,28 @@ export function readAdminAccess(stateDir: string): AdminAccess {
   }
 }
 
-const COMPANION_BACKUPS = "Im Begleitbetrieb gehören Datenbank und Dokumente der Desktop-App; Backups macht und stellt die App wieder her.";
+/** What the control channel records: the command line, at the machine of the server. */
+const CLI: Doer = { via: "cli", address: ADMIN_ADDRESS };
 
 /** Backups and restore (plan 5.6): the list, a backup now, and a full restore from one. */
 async function backupCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
   if (path !== "/api/backups" && path !== "/api/restore") return null;
   if (backups === null) return error(409, "COMPANION", COMPANION_BACKUPS);
   if (method === "GET" && path === "/api/backups") return { status: 200, body: { backups: backups.list() } };
-  if (method === "POST" && path === "/api/backups") return { status: 201, body: { backup: await backups.create() } };
+  if (method === "POST" && path === "/api/backups") {
+    const backup = await backups.create();
+    recordEvent(ctx, { action: "backup-created", detail: { name: backup.name }, ...CLI });
+    return { status: 201, body: { backup } };
+  }
   if (method === "POST" && path === "/api/restore") {
     const { file, password } = await readJson(req);
     if (typeof file !== "string" || file === "") return error(400, "BAD_REQUEST", "file fehlt: der Name eines Backups aus dem Backup-Ordner oder ein absoluter Pfad.");
     if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
-    const report = await backups.restore(file, password ?? null);
+    const report = await backups.restore(file, password ?? null).catch((e: unknown) => {
+      recordEvent(ctx, { action: "restore", detail: { result: "error", name: file }, ...CLI });
+      throw e;
+    });
+    recordEvent(ctx, { action: "restore", detail: { result: "ok", name: file }, ...CLI });
     // A server that was filled from a backup is set up: the link of its start must not stay a way to a second restore.
     finishSetupOrLog(ctx, "ein Backup wurde über die Verwaltung wiederhergestellt");
     return { status: 200, body: report };
@@ -53,10 +66,17 @@ async function adminCall(ctx: ApiContext, backups: BackupService | null, req: In
   const lock = /^\/api\/devices\/([\w-]+)\/(lock|unlock)$/.exec(path);
   if (method === "POST" && lock) {
     await readJson(req);
-    return setDeviceLocked(ctx, lock[1], lock[2] === "lock");
+    return setDeviceLocked(ctx, lock[1], lock[2] === "lock", CLI);
   }
   if (method === "POST" && path === "/api/codes") {
-    return { status: 201, body: issueCodeWithQr(ctx, requireRole((await readJson(req)).role)) };
+    const role = requireRole((await readJson(req)).role);
+    const issued = issueCodeWithQr(ctx, role);
+    recordEvent(ctx, { action: "code-issued", detail: { role }, ...CLI });
+    return { status: 201, body: issued };
+  }
+  if (method === "POST" && path === "/api/admin-password/reset") {
+    await readJson(req);
+    return { status: 200, body: { password: await resetAdminPassword(ctx, ADMIN_ADDRESS) } };
   }
   return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
 }
@@ -65,7 +85,8 @@ export type RunningAdmin = { port: number; close(): Promise<void> };
 
 /**
  * The control channel of the exec CLI on `127.0.0.1`, API only: devices, locking and pairing codes, the same as
- * `zettel-server pair`, and the backups of the data set (`zettel-server backups`, `backup`, `restore`). Loopback
+ * `zettel-server pair`, the backups of the data set (`zettel-server backups`, `backup`, `restore`) and the new
+ * password of the web administration (`zettel-server admin-password`). What it does the event log records as `cli`. Loopback
  * alone is no login (another local user, a web page doing DNS rebinding): the Host header must name this listener
  * and the API wants the key from `state/admin.json`, new on every start, in its own header.
  */

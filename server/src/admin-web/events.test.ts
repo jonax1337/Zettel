@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FAILURE_WINDOW_MS } from "../attempts";
 import { ADMIN_ACTIONS, type AdminAction, AdminEventLog, type AdminEvent, type EventDetail, eventLogLine, MAX_EVENTS } from "./events";
 import { StateFileReadError } from "./state-file";
 
@@ -107,6 +108,69 @@ describe("AdminEventLog", () => {
     expect(readdirSync(dir)).toEqual(["admin-events.json"]);
   });
 
+  describe("the failed logins", () => {
+    const fail = (log: AdminEventLog, address: string, at = T0) => log.recordLoginFailure({ address, via: "web" }, at);
+
+    it("are one entry per address, counting the further failures: 50 failures leave one entry with the count 50", () => {
+      const log = AdminEventLog.open(file);
+
+      for (let i = 0; i < 50; i++) fail(log, "192.168.1.20", T0 + i);
+
+      expect(log.list()).toEqual([{ at: new Date(T0).toISOString(), action: "login-failed", detail: { count: 50 }, address: "192.168.1.20", via: "web" }]);
+      expect(AdminEventLog.open(file).list()).toEqual(log.list());
+    });
+
+    it("push no other event out of the log, however many there are", () => {
+      const log = AdminEventLog.open(file);
+      for (let i = 0; i < MAX_EVENTS - 1; i++) log.record({ action: "sessions-revoked", detail: { count: i }, address: "a", via: "web" }, T0 + i);
+
+      for (let i = 0; i < 500; i++) fail(log, "192.168.1.20", T0 + 1000 + i);
+
+      expect(log.list()).toHaveLength(MAX_EVENTS);
+      expect(log.list().filter((event) => event.action === "sessions-revoked").map((event) => event.detail.count)).toEqual(Array.from({ length: MAX_EVENTS - 1 }, (_, i) => MAX_EVENTS - 2 - i));
+    });
+
+    it("count the addresses of one /64 together, and every other address on its own", () => {
+      const log = AdminEventLog.open(file);
+
+      fail(log, "fd00:1:2:3::1");
+      fail(log, "fd00:1:2:3:ffff::9");
+      fail(log, "fd00:1:2:4::1");
+      fail(log, "192.168.1.21");
+
+      expect(log.list().map((event) => [event.address, event.detail.count])).toEqual([["192.168.1.21", 1], ["fd00:1:2:4::1", 1], ["fd00:1:2:3::1", 2]]);
+    });
+
+    it("start a new entry when the window of the first is over", () => {
+      const log = AdminEventLog.open(file);
+      fail(log, "192.168.1.20");
+
+      fail(log, "192.168.1.20", T0 + FAILURE_WINDOW_MS - 1);
+      fail(log, "192.168.1.20", T0 + FAILURE_WINDOW_MS);
+
+      expect(log.list().map((event) => event.detail.count)).toEqual([1, 2]);
+    });
+
+    it("count one that an earlier version recorded without a count as one", () => {
+      writeFileSync(file, JSON.stringify({ version: 1, events: [{ at: new Date(T0).toISOString(), action: "login-failed", detail: {}, address: "192.168.1.20", via: "web" }] }));
+      const log = AdminEventLog.open(file);
+
+      fail(log, "192.168.1.20", T0 + 1);
+
+      expect(log.list().map((event) => event.detail.count)).toEqual([2]);
+    });
+
+    it("leave the memory as it was when the file cannot be written", () => {
+      const log = AdminEventLog.open(file);
+      fail(log, "192.168.1.20");
+      rmSync(file);
+      mkdirSync(file);
+
+      expect(() => fail(log, "192.168.1.20", T0 + 1)).toThrow();
+      expect(log.list().map((event) => event.detail.count)).toEqual([1]);
+    });
+  });
+
   describe("the fields an action may record", () => {
     const record = (log: AdminEventLog, action: AdminAction, detail: EventDetail) => log.record({ action, detail, address: "a", via: "web" }, T0);
 
@@ -123,7 +187,7 @@ describe("AdminEventLog", () => {
       ["backup-uploaded", { name: "zettel-2026.zip" }],
       ["restore", { result: "ok", name: "zettel-2026.zip" }],
       ["login", {}],
-      ["login-failed", {}],
+      ["login-failed", { count: 3 }],
       ["logout", {}],
       ["password-set", {}],
       ["password-changed", {}],

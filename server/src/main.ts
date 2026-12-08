@@ -2,17 +2,19 @@
  * `zettel-server serve --data <dir> …` runs the Zettel Server on a data directory (created if
  * missing): HTTPS with its own certificate, or plain HTTP on 127.0.0.1 behind a reverse proxy.
  * `zettel-server pair --data <dir>` prints a pairing code as QR code, `zettel-server devices --data <dir>`
- * the paired devices (and locks or unlocks one) and `zettel-server backups|backup|restore --data <dir>` the
- * backups of the data set; these ask the running server. `zettel-host` defaults to the file next to the
+ * the paired devices (and locks or unlocks one), `zettel-server backups|backup|restore --data <dir>` the
+ * backups of the data set and `zettel-server admin-password --data <dir>` a new password of the web
+ * administration; these ask the running server. `zettel-host` defaults to the file next to the
  * server's executable, where the release puts it.
  */
 import { dirname, join } from "node:path";
 import { parseCommand } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
-import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, listBackups, listDevices, requestPairingCode, restoreBackup } from "./admin-client";
+import { backupFile, changeDeviceLock, createBackup, formatBackups, formatDevices, formatPairing, formatResetPassword, listBackups, listDevices, requestPairingCode, resetAdminPassword, restoreBackup } from "./admin-client";
 import { formatRestore, restoreExitCode } from "./backups";
 import { serve } from "./serve";
+import web from "virtual:zettel-web";
 
 function defaultZettelHost(): string {
   return join(dirname(process.execPath), process.platform === "win32" ? "zettel-host.exe" : "zettel-host");
@@ -20,10 +22,11 @@ function defaultZettelHost(): string {
 
 async function main(): Promise<void> {
   const args = parseCommand(process.argv.slice(2));
-  if (args.command === "serve") return serve(args, { command: args.zettelHost ?? defaultZettelHost() });
+  if (args.command === "serve") return serve(args, { command: args.zettelHost ?? defaultZettelHost() }, web);
   // Only asks the running server, which prepared the directory; creates nothing (no documents/ in companion mode).
   const { state } = dataDirAt(args.dataDir);
   if (args.command === "pair") console.log(formatPairing(await requestPairingCode(state, args.role)));
+  else if (args.command === "admin-password") console.log(formatResetPassword(await resetAdminPassword(state)));
   else if (args.command === "devices") {
     if (args.lock) {
       const device = await changeDeviceLock(state, args.lock.id, args.lock.locked);

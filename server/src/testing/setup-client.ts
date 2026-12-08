@@ -3,6 +3,7 @@ import { expect } from "vitest";
 import { LOOPBACK, type RunningServer } from "../server";
 
 export const LINK_PREFIX = "Einrichtung im Browser: ";
+export const SETUP_TEST_PASSWORD = "ein langes Passwort für Tests";
 
 export type Answer = { status: number; headers: IncomingHttpHeaders; body: Record<string, any> };
 export type Pending = { req: ClientRequest; answer: Promise<Answer> };
@@ -57,7 +58,13 @@ export function setupClient(server: () => RunningServer, logged: () => string[])
     const reply = await answer;
     expect(reply.status).toBe(201);
     sessionKey = reply.body.sessionKey;
+    expect((await setPassword()).status).toBe(204);
   }
 
-  return { call, begin, beginUpload, upload, openSession, sessionKey: () => sessionKey };
+  /** The first step of the page: the password of the administration, with which the rest of the setup opens. */
+  async function setPassword(password = SETUP_TEST_PASSWORD): Promise<Answer> {
+    return call("PUT", "/api/setup/password", { password });
+  }
+
+  return { call, begin, beginUpload, upload, openSession, setPassword, sessionKey: () => sessionKey };
 }
