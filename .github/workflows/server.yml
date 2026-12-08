@@ -1,10 +1,9 @@
 name: Server
 
-# The Zettel Server as release artifacts (plan 3.7): per system one archive with the server as a single
-# executable, zettel-host, the frozen Python sidecar (plan 5.4) and the KoSIT validator with the JRE that
-# runs it (plan 5.5), and the container image as a docker-save archive with its docker-compose.yml (plan 6.4). build.yml calls this
-# for tags and puts the files into the draft release; server-image.yml pushes the image only once the
-# release is published. Pull requests that touch the server or zettel-host build them as a check.
+# The Zettel Server as a container image (plan 3.7, 6.4): the image as a docker-save archive and the
+# docker-compose.yml of the release, the only ways the server is shipped. build.yml calls this for tags and puts the two
+# files into the draft release; server-image.yml pushes the image only once the release is published. Pull requests that
+# touch the server or zettel-host build them as a check.
 on:
   workflow_call:
   workflow_dispatch:
@@ -18,6 +17,11 @@ on:
       - 'tools/download-validator.sh'
       - 'tools/build-jre.sh'
       - 'tools/licenses/**'
+      - 'src/lib/ui/**'
+      - 'src/lib/brand-icons/**'
+      - 'src/lib/theme.svelte.ts'
+      - 'src/app.css'
+      - 'src/assets/fonts/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/server.yml'
 
@@ -25,58 +29,19 @@ permissions:
   contents: read
 
 jobs:
-  package:
-    name: Archive ${{ matrix.platform }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: windows-x86_64
-            sidecar_binary: zettel-sidecar.exe
-          - os: macos-15
-            platform: macos-arm64
-            sidecar_binary: zettel-sidecar
-          - os: ubuntu-22.04
-            platform: linux-x86_64
-            sidecar_binary: zettel-sidecar
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  image:
+    name: Container image
+    runs-on: ubuntu-22.04
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v7
 
-      # What WeasyPrint loads at run time; the same packages as in build.yml. The bundle needs them
-      # on the machine that runs it (Windows ships its GTK libraries inside the sidecar folder).
+      # What WeasyPrint loads at run time; the same packages as in build.yml. The sidecar bundle needs them
+      # on the machine that builds and tests it.
       - name: Install Linux WeasyPrint deps
-        if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev libffi-dev pkg-config
-
-      - name: Install macOS WeasyPrint deps
-        if: startsWith(matrix.os, 'macos')
-        run: brew install pango gdk-pixbuf libffi cairo
-
-      - name: Install GTK3 runtime (Windows)
-        if: matrix.os == 'windows-latest'
-        timeout-minutes: 12
-        shell: pwsh
-        run: |
-          $url = "https://github.com/tschoonj/GTK-for-Windows-Runtime-Environment-Installer/releases/download/2022-01-04/gtk3-runtime-3.24.31-2022-01-04-ts-win64.exe"
-          $exe = "$env:RUNNER_TEMP\gtk-runtime.exe"
-          # A per-attempt timeout and retries: a bare Invoke-WebRequest can stall forever (see build.yml).
-          $ok = $false
-          for ($i = 1; $i -le 4; $i++) {
-            try {
-              Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
-              if ((Test-Path $exe) -and (Get-Item $exe).Length -gt 1MB) { $ok = $true; break }
-            } catch { Write-Host "GTK download attempt $i failed: $_" }
-            Start-Sleep -Seconds 10
-          }
-          if (-not $ok) { throw "GTK runtime download failed after 4 attempts" }
-          $p = Start-Process -FilePath $exe -ArgumentList "/S" -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "GTK installer timed out" }
-          echo "C:\Program Files\GTK3-Runtime Win64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - uses: actions/setup-python@v7
         with:
@@ -121,11 +86,9 @@ jobs:
       # The same scripts as the installer's (build.yml): the validator with its XRechnung scenarios, and
       # the jlink-minimized JRE that runs it.
       - name: Download KoSIT validator
-        shell: bash
         run: tools/download-validator.sh
 
       - name: Build jlink-minimized JRE
-        shell: bash
         run: tools/build-jre.sh
 
       # Real invoices through zettel-host, compared with the frozen sidecar that was just built, and the
@@ -135,70 +98,21 @@ jobs:
       - name: Test zettel-host against the frozen sidecar and the validator
         working-directory: src-tauri
         env:
-          ZETTEL_SIDECAR: ${{ github.workspace }}/sidecar/dist/zettel-sidecar/${{ matrix.sidecar_binary }}
+          ZETTEL_SIDECAR: ${{ github.workspace }}/sidecar/dist/zettel-sidecar/zettel-sidecar
           ZETTEL_REQUIRE_SIDECAR: '1'
           ZETTEL_REQUIRE_VALIDATOR: '1'
         run: cargo test -p zettel-host --locked -- sidecar_tests validator_tests
 
-      # The checks of a Win32 path (a share, a device, a stream, a trailing dot) run only where the
-      # platform is Windows; the other server tests run in ci.yml.
-      - name: Test the path checks of the server
-        if: matrix.os == 'windows-latest'
-        run: pnpm vitest run server/src/core-host.test.ts
-
+      # The folder the image is built from, and the compose file of the release, both in $RUNNER_TEMP/server.
       - name: Package
-        shell: bash
-        run: |
-          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
-          node server/scripts/package.mjs --zettel-host "src-tauri/target/release/zettel-host$ext" --sidecar sidecar/dist/zettel-sidecar --validator tools/kosit-validator --jre tools/jre --out "$RUNNER_TEMP/server"
-
-      # The unpacked archive, as a user gets it, with no Node on the PATH; it also creates an invoice
-      # with the sidecar in the archive, checks an XRechnung with the validator and JRE in it (no java on
-      # the PATH of zettel-host) and packs a Jahresarchiv (server/scripts/smoke-host.mjs).
-      - name: Smoke test
-        shell: bash
-        run: |
-          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
-          mkdir "$RUNNER_TEMP/unpacked"
-          archive="$(find "$RUNNER_TEMP/server" -maxdepth 1 -type f \( -name 'zettel-server-*.zip' -o -name 'zettel-server-*.tar.gz' \) | head -n1)"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            /c/Windows/System32/tar.exe -x -f "$archive" -C "$RUNNER_TEMP/unpacked"
-          else
-            tar -x -z -f "$archive" -C "$RUNNER_TEMP/unpacked"
-          fi
-          node_bin="$(command -v node)"
-          executable="$(ls -d "$RUNNER_TEMP"/unpacked/zettel-server-*)/zettel-server$ext"
-          PATH=/usr/bin:/bin:/c/Windows/System32 "$node_bin" server/scripts/smoke.mjs "$executable"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: zettel-server-${{ matrix.platform }}
-          path: |
-            ${{ runner.temp }}/server/zettel-server-*.zip
-            ${{ runner.temp }}/server/zettel-server-*.tar.gz
-            ${{ runner.temp }}/server/zettel-server-*-docker-compose.yml
-          if-no-files-found: error
-
-  image:
-    name: Container image
-    needs: package
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: zettel-server-linux-x86_64
-          path: archive
+        run: node server/scripts/package.mjs --zettel-host src-tauri/target/release/zettel-host --sidecar sidecar/dist/zettel-sidecar --validator tools/kosit-validator --jre tools/jre --out "$RUNNER_TEMP/server"
 
       - name: Build
         id: build
         run: |
           set -euo pipefail
           version="$(node -p 'require("./server/package.json").version')"
-          tar -x -z -f archive/zettel-server-*-linux-x86_64.tar.gz -C archive
-          docker build -f server/Dockerfile -t "zettel-server:$version" archive/zettel-server-*-linux-x86_64
+          docker build -f server/Dockerfile -t "zettel-server:$version" "$RUNNER_TEMP/server/zettel-server-$version-linux-x86_64"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # Starts, answers over TLS without a token, pairs through docker exec, creates an invoice with
@@ -238,7 +152,7 @@ jobs:
           # As the docs tell it: the release file in a folder of its own, named compose.yml.
           scripts="$GITHUB_WORKSPACE/server/scripts"
           mkdir "$RUNNER_TEMP/zettel"
-          cp "$GITHUB_WORKSPACE/archive/zettel-server-$VERSION-docker-compose.yml" "$RUNNER_TEMP/zettel/compose.yml"
+          cp "$RUNNER_TEMP/server/zettel-server-$VERSION-docker-compose.yml" "$RUNNER_TEMP/zettel/compose.yml"
           cd "$RUNNER_TEMP/zettel"
           image="$(docker compose config --images)"
           test "$image" = "ghcr.io/jonax1337/zettel-server:$VERSION"
@@ -314,10 +228,13 @@ jobs:
       - name: Save
         env:
           VERSION: ${{ steps.build.outputs.version }}
-        run: docker save "zettel-server:$VERSION" | gzip > "zettel-server-$VERSION-image-linux-x86_64.tar.gz"
+        run: docker save "zettel-server:$VERSION" | gzip > "$RUNNER_TEMP/server/zettel-server-$VERSION-image-linux-x86_64.tar.gz"
 
+      # Exactly these two files reach the release: build.yml uploads every artifact of the run.
       - uses: actions/upload-artifact@v7
         with:
           name: zettel-server-image
-          path: zettel-server-*-image-linux-x86_64.tar.gz
+          path: |
+            ${{ runner.temp }}/server/zettel-server-*-image-linux-x86_64.tar.gz
+            ${{ runner.temp }}/server/zettel-server-*-docker-compose.yml
           if-no-files-found: error

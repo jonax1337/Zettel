@@ -1,7 +1,8 @@
-# The Zettel Server as a container image, built from the Linux release archive (server/scripts/package.mjs),
-# whose sidecar/ folder holds the frozen Python sidecar that renders the PDFs and whose
-# kosit-validator/ and jre/ folders hold the e-invoice validator and the Java that runs it:
-#   docker build -f server/Dockerfile <unpacked zettel-server-<version>-linux-x86_64>
+# The Zettel Server as a container image, the one way it is shipped. Built from the staged Linux folder that
+# server/scripts/package.mjs writes (zettel-server-<version>-linux-x86_64), whose sidecar/ folder holds the frozen
+# Python sidecar that renders the PDFs and whose kosit-validator/ and jre/ folders hold the e-invoice validator and the
+# Java that runs it (server.yml builds it; the compose file of the release is how it is run):
+#   docker build -f server/Dockerfile <staged folder>
 # The data directory is the volume /data. Behind NAT or Docker's bridge the server cannot see the
 # address devices use, so pass it: … serve --data /data --public-url https://<host>:8420
 # Pair from the host: docker exec <container> zettel-server pair --data /data
