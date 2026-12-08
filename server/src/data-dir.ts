@@ -161,8 +161,8 @@ export function closeOldDataDir(root: string, warn: Log, trusted = [currentUserS
  * (below the root of a drive that is "Modify" for every authenticated user), as a setup of an older
  * version left it: it gets the user, SYSTEM and the Administrators, as the desktop app's setup gives it
  * (`closeOldDataDir`: what cannot be done is a warning in `warn`, not a failed start). A data directory
- * that is itself a link is refused on Windows: the rights would land on whatever the link leads to, and
- * whoever may change the link decides that.
+ * that is itself a link keeps its rights on Windows, with a warning in `warn`: they would land on whatever the
+ * link leads to, and whoever may change the link decides that (the setup of the desktop app refuses links).
  * In companion mode database and documents are the desktop app's, and the data directory holds only
  * `state/` and `cache/` (with `archives/`).
  */
@@ -174,11 +174,10 @@ export function prepareDataDir(root: string, desktop?: DesktopFiles, warn: Log =
     restrictToUser(dir.root);
   } else if (process.platform === "win32") {
     if (lstatSync(dir.root).isSymbolicLink()) {
-      throw new Error(
-        `Der Datenordner ${dir.root} ist eine Verknüpfung (Junction oder symbolischer Link). Der Server ändert dort keine Rechte, weil sie sonst den Ordner träfen, auf den sie zeigt, und wer die Verknüpfung ändern darf, bestimmt, wo der Server seine Daten ablegt. Bitte gib den Ordner selbst an, auf den sie zeigt.`,
+      warn(
+        `Warnung: Der Datenordner ${dir.root} ist eine Verknüpfung (Junction oder symbolischer Link). Der Server ändert seine Rechte nicht, weil sie sonst den Ordner träfen, auf den sie zeigt, und wer die Verknüpfung ändern darf, bestimmt, wo der Server seine Daten ablegt. Die Einrichtung in der App lehnt Verknüpfungen ab. Bitte prüfe, wer auf den Ordner zugreifen darf, auf den sie zeigt.`,
       );
-    }
-    if (inheritsRights(dir.root)) closeOldDataDir(dir.root, warn);
+    } else if (inheritsRights(dir.root)) closeOldDataDir(dir.root, warn);
   }
   // Inside a folder restricted above they inherit its permissions; inside an existing one they need their own.
   for (const path of desktop ? [dir.state, dir.cache, dir.archives] : [dir.documents, dir.state, dir.cache, dir.archives]) {

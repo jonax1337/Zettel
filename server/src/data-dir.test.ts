@@ -105,7 +105,7 @@ describe("prepareDataDir", () => {
     return root;
   };
 
-  it.skipIf(process.platform !== "win32")("refuses an existing data directory that is a link and leaves what it leads to alone", () => {
+  it.skipIf(process.platform !== "win32")("warns about an existing data directory that is a link and leaves what it leads to alone", () => {
     icacls(parent, "/grant", "*S-1-1-0:(OI)(CI)M");
     const target = join(parent, "ziel");
     mkdirSync(target);
@@ -113,10 +113,16 @@ describe("prepareDataDir", () => {
     execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"), ["/c", "mklink", "/J", link, target], { stdio: "ignore" });
     const before = accessEntries(target);
     expect(before.some((e) => e.includes("(I)")), "control: the target takes the grant of the folder above").toBe(true);
+    const warnings: string[] = [];
 
-    expect(() => prepareDataDir(link)).toThrow(/Verknüpfung/);
+    const dir = prepareDataDir(link, undefined, (line) => warnings.push(line));
 
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/^Warnung: .*Verknüpfung.*ändert seine Rechte nicht.*Einrichtung in der App lehnt Verknüpfungen ab/);
+    expect(warnings[0]).toContain(link);
     expect(accessEntries(target)).toEqual(before);
+    // The server starts: what it adds inside gets its own restriction, and state/ is made private as always.
+    expect(accessEntries(dir.state).some((e) => e.includes("(I)"))).toBe(false);
     rmSync(link, { recursive: false, force: true });
   });
 
