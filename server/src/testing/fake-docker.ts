@@ -36,11 +36,12 @@ export class FakeDocker {
 
   readonly exec: Exec = async (file, args) => {
     if (file !== "docker") throw new Error(`Der Updater ruft nur docker auf, nicht ${file}.`);
-    this.commands.push([...args]);
+    const argv = [...args];
+    this.commands.push(argv);
     const failure = [...this.failing].find(([prefix]) => this.lines.at(-1)!.startsWith(prefix));
     if (failure) throw new Error(failure[1]);
-    this.before([...args]);
-    return args[0] === "compose" ? this.compose(args) : this.docker(args);
+    this.before(argv);
+    return argv[0] === "compose" ? this.compose(argv) : this.docker(argv);
   };
 
   private docker(args: string[]): string {

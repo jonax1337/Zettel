@@ -24,6 +24,9 @@ const STATE_WRITING: Record<string, { path: string; body?: unknown }> = {
   "POST ^\\/api\\/admin\\/devices\\/([\\w-]+)\\/unlock$": { path: "/api/admin/devices/:id/unlock", body: {} },
   "PUT ^\\/api\\/admin\\/password$": { path: "/api/admin/password", body: { current: "irgendwas", next: "ein ganz neues Passwort 2026" } },
   "PUT ^\\/api\\/admin\\/setup$": { path: "/api/admin/setup", body: { name: "Anderer Name" } },
+  // A restore and an update both end in a rollback or a replaced state/: neither may start while a run waits for its confirmation.
+  "POST ^\\/api\\/admin\\/restore$": { path: "/api/admin/restore", body: {} },
+  "POST ^\\/api\\/admin\\/updates\\/install$": { path: "/api/admin/updates/install", body: { version: "0.99.0", adminPassword: "egal" } },
 };
 
 /** The routes that change something and stay open, and why: nothing of them reaches state/. */
@@ -34,11 +37,10 @@ const OPEN_WRITES: Record<string, string> = {
   "POST ^\\/api\\/admin\\/codes$": "pairing codes live in memory",
   "POST ^\\/api\\/admin\\/backups$": "the database refuses the call itself while it is held",
   "POST ^\\/api\\/admin\\/backups\\/upload$": "a file in the backup folder, no state/",
-  "POST ^\\/api\\/admin\\/restore$": "the database refuses the replacement itself while it is held",
 };
 
 /** Control-channel requests, one for each entry of STATE_WRITES. */
-const CHANNEL_WRITES = ["/api/devices/abc/lock", "/api/devices/abc/unlock", "/api/admin-password/reset"];
+const CHANNEL_WRITES = ["/api/devices/abc/lock", "/api/devices/abc/unlock", "/api/admin-password/reset", "/api/restore", "/api/update/install"];
 
 describe("the administration while the server is held for an update", () => {
   const s = useServer();

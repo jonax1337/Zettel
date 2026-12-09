@@ -9,6 +9,7 @@ import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
 import type { BackupInfo, RestoreReport } from "./backups";
 import type { UpdatePrepared } from "./update-prepare";
+import type { InstallAccepted, UpdateRunSummary } from "./update-channel";
 import type { DeviceInfo, Role } from "./devices";
 import type { issueCode } from "./api-kit";
 
@@ -87,6 +88,31 @@ export async function createBackup(stateDir: string): Promise<BackupInfo> {
 /** Puts the server into maintenance and makes the backup and the raw copy of the data an update to `to` needs; the server answers when it is done. */
 export function prepareUpdate(stateDir: string, to: string): Promise<UpdatePrepared> {
   return adminRequest<UpdatePrepared>(stateDir, "POST", "/api/update/prepare", { to });
+}
+
+/** Asks the updater for the update to `to`; the server checks everything it can before it writes the request. `feed`: the signed feed the command line read itself. */
+export function requestUpdate(stateDir: string, to: string, options: { feed?: { json: string; signature: string }; confirmFailed: boolean }): Promise<InstallAccepted> {
+  const { feed, confirmFailed } = options;
+  return adminRequest<InstallAccepted>(stateDir, "POST", "/api/update/install", { version: to, confirmFailed, ...(feed && { feedJson: feed.json, feedSignature: feed.signature }) });
+}
+
+export function updateRun(stateDir: string): Promise<UpdateRunSummary> {
+  return adminRequest<UpdateRunSummary>(stateDir, "GET", "/api/update/run");
+}
+
+/** What `zettel-server update` prints. */
+export const formatUpdateRequested = ({ from, to, runId }: InstallAccepted) =>
+  [`Update von ${from} auf ${to} angefordert (Lauf ${runId}).`, "Der Updater prüft die Anfrage noch einmal, sichert die Daten und tauscht den Server aus; der Stand steht mit zettel-server update-status."].join("\n");
+
+/** What `zettel-server update-status` prints. */
+export function formatUpdateRun({ agent, run, rejected, needsConfirmation }: UpdateRunSummary): string {
+  const lines = [
+    agent === null ? "Updater: noch nie gemeldet (das Compose-Profil selbst-update läuft nicht)" : `Updater: Version ${agent.version}, ${agent.alive ? "meldet sich" : "meldet sich nicht mehr"} (zuletzt ${agent.at})${agent.compatible ? "" : ", passt nicht zu diesem Server"}`,
+    run === null ? "Update: noch keins" : `Update ${run.from} auf ${run.to}: ${run.phase}${run.error ? ` (${run.error})` : ""}, Stand ${run.updatedAt}`,
+  ];
+  if (rejected) lines.push(`Zuletzt abgelehnt (${rejected.at}): ${rejected.reason}`);
+  if (needsConfirmation) lines.push("Das letzte Update ist fehlgeschlagen: Der Zustand des Servers ist zu prüfen; ein neues Update braucht --confirm-failed.");
+  return lines.join("\n");
 }
 
 /** How long `zettel-server health` waits: less than the 10 seconds the container's HEALTHCHECK gives it. */

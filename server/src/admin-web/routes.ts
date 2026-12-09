@@ -1,5 +1,7 @@
 import { DEFAULT_AUTO_BACKUP_DAYS, formatRestore } from "../backups";
 import { loadSettings } from "$lib/db/queries";
+import { isVersion } from "../update-prepare";
+import type { UpdateChannel } from "../update-channel";
 import { changeSetup, COMPANION_BACKUPS, describedSetup, finishSetupOrLog, issueCodeWithQr, requireRole, setDeviceLocked, uploadAccepted, type ApiContext, type Call, type Doer, type Route } from "../api-kit";
 import type { BackupService } from "../backups";
 import { error, HttpError, type Reply } from "../reply";
@@ -20,6 +22,9 @@ function backupsOf(ctx: ApiContext): BackupService {
   if (ctx.backups === null) throw new HttpError(error(409, "COMPANION", COMPANION_BACKUPS));
   return ctx.backups;
 }
+
+/** The self-update of this server; wired right after the context, so a request never meets none. */
+const updatesOf = (ctx: ApiContext): UpdateChannel => ctx.updates!;
 
 const decodeName = (raw: string): string | null => {
   try {
@@ -142,6 +147,18 @@ async function restoreBackup(call: Call): Promise<Reply> {
   return reply;
 }
 
+/** Asks the updater for the update to a version: it replaces the server, so the password of the administration is asked for again, as for a restore. */
+async function installUpdate(call: Call): Promise<Reply> {
+  const { ctx, req } = call;
+  const { version, adminPassword, confirmFailed } = await readJson(req);
+  if (!isVersion(version)) return badRequest("version fehlt: die Version, auf die aktualisiert wird, etwa 0.33.0.");
+  if (typeof adminPassword !== "string") return badRequest("adminPassword fehlt: das Passwort der Verwaltung.");
+  if (confirmFailed !== undefined && typeof confirmFailed !== "boolean") return badRequest("confirmFailed muss wahr oder falsch sein.");
+  const refused = await judgePassword(ctx, doer(call).address, adminPassword);
+  if (refused) return refused;
+  return { status: 202, body: await updatesOf(ctx).install({ version, doer: doer(call), confirmFailed }) };
+}
+
 function events({ ctx, query }: Call): Reply {
   const asked = query.get("limit");
   const limit = asked !== null && /^\d+$/.test(asked) ? Math.min(Math.max(Number(asked), 1), MAX_EVENTS) : MAX_EVENTS;
@@ -165,6 +182,8 @@ export const ADMIN_ROUTES: Route[] = [
   { method: "POST", path: /^\/api\/admin\/backups$/, access: "admin", handle: createBackup },
   { method: "GET", path: /^\/api\/admin\/backups\/([^/]+)\/download$/, access: "admin", handle: downloadBackup },
   { method: "POST", path: /^\/api\/admin\/backups\/upload$/, access: "admin", body: "zip", handle: uploadBackup },
-  { method: "POST", path: /^\/api\/admin\/restore$/, access: "admin", judgesPassword: true, handle: restoreBackup },
+  { method: "POST", path: /^\/api\/admin\/restore$/, access: "admin", judgesPassword: true, changesState: true, handle: restoreBackup },
+  { method: "POST", path: /^\/api\/admin\/updates\/install$/, access: "admin", judgesPassword: true, changesState: true, handle: installUpdate },
+  { method: "GET", path: /^\/api\/admin\/updates\/run$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: updatesOf(ctx).describe() }) },
   { method: "GET", path: /^\/api\/admin\/events$/, access: "admin", handle: events },
 ];

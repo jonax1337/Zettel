@@ -42,7 +42,11 @@ import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
 import { SetupLink, setupLinkLines } from "./setup-link";
+import { UpdateChannel } from "./update-channel";
+import { noFeedSource, type FeedSource } from "./update-feed-source";
 import { UpdatePreparer } from "./update-prepare";
+import { REQUEST_DIR, STATUS_DIR } from "./update-agent/protocol";
+import type { UpdateTrust } from "./update-agent/update-trust";
 import { retireSnapshot } from "./update-snapshot";
 import { loadCertificate } from "./tls";
 import { EMPTY_WEB_ASSETS, type WebAssets } from "./web-assets";
@@ -97,6 +101,12 @@ export type ServerOptions = {
   requestTimeoutMs?: number;
   /** How long an update waits for requests of devices that are still running (`DRAIN_TIMEOUT_MS`); the tests shorten it. */
   updateDrainMs?: number;
+  /**
+   * The self-update (`update-channel.ts`): the two volumes of the updater (`/update/request`, `/update/status`), where the signed feed
+   * comes from and what it is checked against (the key and repository built into the server), and how often the journal is looked
+   * at. The tests name their own folders, trust and source.
+   */
+  selfUpdate?: { requestDir?: string; statusDir?: string; feed?: FeedSource; trust?: UpdateTrust; pollMs?: number; openFlags?: number | null };
   /** How long a backup upload may move no byte (`UPLOAD_IDLE_TIMEOUT_MS`); the tests shorten it. */
   uploadIdleMs?: number;
   /** `--admin-from-anywhere`: the administration answers clients of any address, not only of the own network (plan 3.7). */
@@ -118,8 +128,10 @@ export type RunningServer = {
   fingerprint: string | null;
   /** The backups of the data set; null in companion mode, where the desktop app makes them. */
   backups: BackupService | null;
-  /** On while the server is prepared for an update (503 `UPDATING` for devices). */
+  /** On while the server is prepared for an update or waits for the updater to confirm it (503 `UPDATING` for devices). */
   maintenance: Maintenance;
+  /** The server's side of the self-update: the request, the answer to the updater, the lock of an unconfirmed version. */
+  updates: UpdateChannel;
   close(): Promise<void>;
 };
 
@@ -403,6 +415,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       setupLink,
       backups: null,
       backupUpload: null,
+      updates: null,
       admin: {
         password: adminPassword,
         sessions: new SessionStore(),
@@ -437,6 +450,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       maintenance: new Maintenance(),
       changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
     };
+    // Before the server listens: a start into an update the updater has not confirmed keeps devices out from the first request.
+    const selfUpdate = options.selfUpdate ?? {};
+    const updates = new UpdateChannel(
+      ctx,
+      {
+        requestDir: selfUpdate.requestDir ?? REQUEST_DIR,
+        statusDir: selfUpdate.statusDir ?? STATUS_DIR,
+        stateDir: dir.state,
+        feed: selfUpdate.feed ?? noFeedSource,
+        trust: selfUpdate.trust,
+        pollMs: selfUpdate.pollMs,
+        openFlags: selfUpdate.openFlags,
+      },
+      version,
+    );
+    ctx.updates = updates;
+    if (desktop === undefined) updates.lockUnconfirmedRun();
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
     pairing.fingerprint = listener.fingerprint;
@@ -474,7 +504,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     // zettel-host (it answers one request at a time, so a long render would hold it): a server busy is still a server alive.
     const health = () => {
       if (!server.listening) throw new Error("Der Server nimmt keine Verbindungen an.");
-      if (ctx.maintenance.active) throw new Error("Der Server wird gerade aktualisiert und nimmt keine Anfragen von Geräten an.");
+      // Not the lock of a new version that waits for the updater's word: it is healthy, and the updater waits for exactly that.
+      if (ctx.maintenance.preparing) throw new Error("Der Server wird gerade aktualisiert und nimmt keine Anfragen von Geräten an.");
       // A restore closes the database for a moment and opens it again: that is healthy.
       if (!database.isOpen && database.halt !== "RESTORING") throw new Error("Die Datenbank des Servers ist nicht geöffnet.");
     };
@@ -482,6 +513,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await new Promise<void>((resolve) => server.close(() => resolve()));
       throw e;
     });
+    if (desktop === undefined) updates.start(update);
     log(`Bereit auf ${listener.url(port)}`);
     log(
       publicUrl === null && setup.address !== null
@@ -510,7 +542,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       fingerprint: listener.fingerprint,
       backups,
       maintenance: ctx.maintenance,
+      updates,
       async close() {
+        updates.stop();
         await schedule?.stop();
         // A waiting poll would hold server.close() until its time is up.
         changes.release();

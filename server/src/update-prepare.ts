@@ -77,13 +77,16 @@ export class UpdatePreparer {
     private readonly deps: UpdatePreparerDeps,
   ) {}
 
-  /** Prepares the server for the update to `to`; see the file's comment for how it ends. */
-  async prepare(to: string, doer: Doer): Promise<UpdatePrepared> {
+  /**
+   * Prepares the server for the update to `to`; see the file's comment for how it ends. `announced`: the request of the update was
+   * recorded in the event log already (by whoever asked for it, with their name), so it is not recorded again here.
+   */
+  async prepare(to: string, doer: Doer, { announced = false }: { announced?: boolean } = {}): Promise<UpdatePrepared> {
     const backups = this.checkPreconditions();
     this.preparing = true;
     try {
       await this.checkRoom();
-      return await this.run(to, doer, backups);
+      return await this.run(to, doer, backups, announced);
     } finally {
       this.preparing = false;
     }
@@ -113,7 +116,8 @@ export class UpdatePreparer {
     }
   }
 
-  private async checkRoom(): Promise<void> {
+  /** Refuses with 409 `NO_ROOM` when the volume cannot hold the backup and the copy an update makes. */
+  async checkRoom(): Promise<void> {
     const { database, documents, free } = await this.deps.measure();
     const required = requiredUpdateBytes(database, documents);
     if (free < required) {
@@ -121,7 +125,7 @@ export class UpdatePreparer {
     }
   }
 
-  private async run(to: string, doer: Doer, backups: BackupService): Promise<UpdatePrepared> {
+  private async run(to: string, doer: Doer, backups: BackupService, announced: boolean): Promise<UpdatePrepared> {
     const { ctx } = this;
     const { database, dir } = this.deps;
     const from = ctx.server.version;
@@ -129,7 +133,7 @@ export class UpdatePreparer {
     // The room check above waited: a restore or an upload may have started meanwhile, and would be answered 503 RESTORING by `retire`.
     this.checkNoImport(backups);
     ctx.maintenance.enter();
-    recordEvent(ctx, { action: "update-requested", detail: { from, to }, ...doer });
+    if (!announced) recordEvent(ctx, { action: "update-requested", detail: { from, to }, ...doer });
     try {
       const retired = database.retire(async () => {
         if (!(await ctx.maintenance.drained(this.deps.drainTimeoutMs ?? DRAIN_TIMEOUT_MS))) {

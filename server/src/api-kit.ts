@@ -9,6 +9,7 @@ import type { FailureLimiter } from "./attempts";
 import type { ChangeFeed } from "./changes";
 import type { DesktopUploads } from "./desktop-upload";
 import type { Maintenance } from "./maintenance";
+import type { UpdateChannel } from "./update-channel";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import type { ReceiptUploads } from "./mobile-write";
@@ -60,8 +61,10 @@ export type ApiContext = {
   companion: boolean;
   /** What changed, for the connected desktop apps (plan 5.10). */
   changes: ChangeFeed;
-  /** On while the server is prepared for an update: the device API answers 503 `UPDATING`. */
+  /** On while the server is prepared for an update, or the new version waits for the updater's confirmation: the device API answers 503 `UPDATING`. */
   maintenance: Maintenance;
+  /** The self-update (`update-channel.ts`); null until the server has wired it, and its requests are refused in companion mode. */
+  updates: UpdateChannel | null;
   /** How long a poll for changes waits when nothing changed. */
   changeHoldMs: number;
 };
@@ -99,7 +102,11 @@ export type Route = {
   body?: BodyKind;
   /** A route of the device API that the maintenance mode of an update leaves up: the assets of the setup and administration pages, which a browser loads. */
   staysOpenInMaintenance?: true;
-  /** An administration route that writes `state/` (devices, password, setup): refused in the maintenance mode, because a rollback would take the change back unseen. */
+  /**
+   * An administration route that writes `state/` or the data set (devices, password, setup, a restore) or starts an update: refused in the
+   * maintenance mode, because a rollback would take the change back unseen. The data set is open while a new version waits for the
+   * updater's confirmation, so a restore is refused there by this flag and not by the database.
+   */
   changesState?: true;
   handle: (call: Call) => Reply | Promise<Reply>;
 };

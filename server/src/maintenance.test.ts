@@ -26,6 +26,27 @@ describe("Maintenance", () => {
     expect(maintenance.active).toBe(false);
   });
 
+  it("keeps devices out for the confirmation of a new version without calling the server unready", () => {
+    const maintenance = new Maintenance();
+
+    maintenance.holdUntilConfirmed();
+    expect(maintenance).toMatchObject({ active: true, preparing: false, awaitsConfirmation: true });
+
+    maintenance.confirm();
+    expect(maintenance).toMatchObject({ active: false, preparing: false, awaitsConfirmation: false });
+  });
+
+  it("stays on while either reason is left, and leave() does not lift the wait for the confirmation", () => {
+    const maintenance = new Maintenance();
+    maintenance.enter();
+    maintenance.holdUntilConfirmed();
+
+    maintenance.leave();
+    expect(maintenance).toMatchObject({ active: true, preparing: false });
+    maintenance.confirm();
+    expect(maintenance.active).toBe(false);
+  });
+
   describe("track", () => {
     it("returns what the request returns, for a value and for a promise", async () => {
       const maintenance = new Maintenance();

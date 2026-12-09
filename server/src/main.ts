@@ -5,6 +5,7 @@
  * the paired devices (and locks or unlocks one), `zettel-server backups|backup|restore --data <dir>` the
  * backups of the data set and `zettel-server admin-password --data <dir>` a new password of the web
  * administration, `update-prepare` the preparation for an update and `health` its readiness; these ask the running server.
+ * `update` asks the updater for a self-update and `update-status` shows where it is; `zettel-server update-agent` is the updater itself (the compose profile `selbst-update`).
  * `zettel-server update-rollback --data <dir>` puts the copy made before an update back and runs with no server. `zettel-host` defaults to the file next to the
  * server's executable, where the release puts it.
  */
@@ -12,9 +13,11 @@ import { dirname, join } from "node:path";
 import { parseCommand } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
-import { assertNoServerRunning, backupFile, changeDeviceLock, checkHealth, createBackup, formatBackups, formatDevices, formatPairing, formatResetPassword, formatUpdatePrepared, listBackups, listDevices, prepareUpdate, requestPairingCode, resetAdminPassword, restoreBackup } from "./admin-client";
+import { readFileSync } from "node:fs";
+import { assertNoServerRunning, backupFile, changeDeviceLock, checkHealth, createBackup, formatBackups, formatDevices, formatPairing, formatResetPassword, formatUpdatePrepared, formatUpdateRequested, formatUpdateRun, listBackups, listDevices, prepareUpdate, requestPairingCode, requestUpdate, resetAdminPassword, restoreBackup, updateRun } from "./admin-client";
 import { formatRestore, restoreExitCode } from "./backups";
 import { serve } from "./serve";
+import { runUpdateAgent } from "./update-agent/run";
 import { formatRollback, rollbackUpdate } from "./update-snapshot";
 import { version } from "../package.json";
 import web from "virtual:zettel-web";
@@ -26,6 +29,7 @@ function defaultZettelHost(): string {
 async function main(): Promise<void> {
   const args = parseCommand(process.argv.slice(2));
   if (args.command === "serve") return serve(args, { command: args.zettelHost ?? defaultZettelHost() }, web);
+  if (args.command === "update-agent") return runUpdateAgent({ project: args.project, handoff: args.handoff, version });
   const dirs = dataDirAt(args.dataDir);
   // Runs while the server is stopped (the old image, by `docker compose run`): it only checks that none runs.
   if (args.command === "update-rollback") {
@@ -45,6 +49,11 @@ async function main(): Promise<void> {
   } else if (args.command === "backups") console.log(formatBackups(await listBackups(state)));
   else if (args.command === "backup") console.log(`Backup gespeichert: ${(await createBackup(state)).name}`);
   else if (args.command === "update-prepare") console.log(formatUpdatePrepared(await prepareUpdate(state, args.to)));
+  else if (args.command === "update") {
+    // The signature of a feed file lies beside it: server.json.sig next to server.json.
+    const feed = args.feed ? { json: readFileSync(args.feed, "utf8"), signature: readFileSync(`${args.feed}.sig`, "utf8") } : undefined;
+    console.log(formatUpdateRequested(await requestUpdate(state, args.to, { feed, confirmFailed: args.confirmFailed })));
+  } else if (args.command === "update-status") console.log(formatUpdateRun(await updateRun(state)));
   else if (args.command === "health") {
     await checkHealth(state);
     console.log("Der Server ist bereit.");
