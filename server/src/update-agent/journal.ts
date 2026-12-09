@@ -4,7 +4,7 @@
  */
 import { join } from "node:path";
 import { writeJsonAtomic } from "../atomic-file";
-import { DAY_MS, isDigest, isRunId, JOURNAL_FILE, MAX_RUNS_PER_DAY, parseObject, type Result } from "./protocol";
+import { DAY_MS, isDigest, isRunId, JOURNAL_FILE, MAX_RUNS_PER_DAY, parseObject, plain, type Result } from "./protocol";
 import { readFixedFile } from "./safe-read";
 import type { ImageChoice } from "./env-file";
 import { isStrictVersion } from "./versions";
@@ -52,7 +52,6 @@ export const emptyJournal = (): Journal => ({ version: 1, run: null, runs: [], r
 const MAX_REFERENCE = 300;
 const REFERENCE = /^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$/;
 const isTime = (value: unknown): value is string => typeof value === "string" && value.length <= 40 && !Number.isNaN(Date.parse(value));
-const text = (value: unknown, max = 500): string | null => (typeof value === "string" ? value.slice(0, max) : null);
 
 function parseChoice(value: unknown): ImageChoice | null | undefined {
   if (value === null) return null;
@@ -71,7 +70,7 @@ function parseRun(value: unknown): Run | undefined {
   if (!isRunId(run.runId) || !phase || !isStrictVersion(run.from) || !isStrictVersion(run.to) || !isDigest(run.digest)) return undefined;
   if (typeof run.reference !== "string" || run.reference.length > MAX_REFERENCE || !REFERENCE.test(run.reference)) return undefined;
   if (previous === undefined || step === undefined || !handoff || !isTime(run.startedAt) || !isTime(run.updatedAt)) return undefined;
-  return { runId: run.runId, phase, from: run.from, to: run.to, digest: run.digest, reference: run.reference, previous, step, startedAt: run.startedAt, updatedAt: run.updatedAt, error: text(run.error), handoff };
+  return { runId: run.runId, phase, from: run.from, to: run.to, digest: run.digest, reference: run.reference, previous, step, startedAt: run.startedAt, updatedAt: run.updatedAt, error: plain(run.error), handoff };
 }
 
 /** The journal in a file's bytes; anything that is not one is refused whole, and the updater does not guess at half of it. */
@@ -93,7 +92,7 @@ export function parseJournal(bytes: Buffer): Result<Journal> {
   if (turnedAway !== null && (!isRunId(turnedAway?.runId) || typeof turnedAway.reason !== "string" || !isTime(turnedAway.at))) return bad("die abgewiesene Anfrage");
   return {
     ok: true,
-    value: { version: 1, run: parsedRun, runs: list, rejected: turnedAway === null ? null : { runId: turnedAway.runId as string, reason: text(turnedAway.reason)!, at: turnedAway.at as string } },
+    value: { version: 1, run: parsedRun, runs: list, rejected: turnedAway === null ? null : { runId: turnedAway.runId as string, reason: plain(turnedAway.reason)!, at: turnedAway.at as string } },
   };
 }
 

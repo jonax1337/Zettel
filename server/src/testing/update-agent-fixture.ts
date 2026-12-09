@@ -21,7 +21,7 @@ export const ENV_BEFORE = ["# Zettel", "COMPOSE_PROFILES=selbst-update", "ZETTEL
 
 export const imageOf = (version: string, digest = DIGEST) => `${RELEASE_REPOSITORY}:${version}@${digest}`;
 
-const FAST: AgentTiming = { pollMs: 1000, drainWaitMs: 60_000, verifyMs: 5_000, startWaitSeconds: 900 };
+const FAST: AgentTiming = { pollMs: 1000, drainWaitMs: 60_000, verifyMs: 5_000, startWaitSeconds: 900, rollbackBackoffMs: [1_000, 2_000] };
 
 export type FeedFields = { version: string; image: string; digest: string; composeRevision: number; minSelfUpdateFrom: string; notes: string; pubDate: string };
 

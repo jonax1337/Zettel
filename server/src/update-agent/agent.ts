@@ -8,18 +8,19 @@
  * Every one can be done a second time: a restarted updater reads the journal and carries on where the run stood.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomic, writeJsonAtomic } from "../atomic-file";
+import { writeFileAtomic, writeJsonAtomic, type AtomicWriteOptions, type FileOwner } from "../atomic-file";
 import type { Docker } from "./docker";
-import { readImageChoice, rewriteEnv, type ImageChoice } from "./env-file";
+import { rewriteEnv, type ImageChoice } from "./env-file";
 import { acceptFeed } from "./feed";
 import { emptyJournal, isActive, isHandled, mayStartRun, readJournal, writeJournal, type Journal, type Phase, type Run } from "./journal";
 import {
-  AGENT_FILE, ageMs, FEED_FILE, parseRequest, parseServerStatus, REQUEST_FILE, SERVER_STATUS_FILE, SERVER_STATUS_FRESH_MS, SIGNATURE_FILE, UPDATE_PROTOCOL,
+  AGENT_FILE, ageMs, FEED_FILE, parseRequest, parseServerStatus, plain, REQUEST_FILE, SERVER_STATUS_FILE, SERVER_STATUS_FRESH_MS, SIGNATURE_FILE, UPDATE_PROTOCOL,
 } from "./protocol";
 import { readFixedFile } from "./safe-read";
 import type { UpdateTrust } from "./update-trust";
+import { compareVersions } from "./versions";
 
 export type AgentTiming = {
   /** How often the updater looks for a request, and for the answer of the server while it waits. */
@@ -30,9 +31,11 @@ export type AgentTiming = {
   verifyMs: number;
   /** The `--wait-timeout` of Compose for the new server: the migration of a large database comes first. */
   startWaitSeconds: number;
+  /** The waits between the attempts of a step of the way back (a Docker that hiccups): one more attempt than there are waits, then the run is `failed`. */
+  rollbackBackoffMs: number[];
 };
 
-export const DEFAULT_TIMING: AgentTiming = { pollMs: 5_000, drainWaitMs: 30 * 60_000, verifyMs: 60_000, startWaitSeconds: 900 };
+export const DEFAULT_TIMING: AgentTiming = { pollMs: 5_000, drainWaitMs: 30 * 60_000, verifyMs: 60_000, startWaitSeconds: 900, rollbackBackoffMs: [5_000, 15_000] };
 
 export type AgentDeps = {
   requestDir: string;
@@ -50,13 +53,20 @@ export type AgentDeps = {
   timing?: AgentTiming;
   /** How files of the request volume are opened (`SAFE_OPEN_FLAGS` unless a test says otherwise). */
   openFlags?: number | null;
+  /** `fchownSync` unless a test says otherwise: `.env` keeps the owner it had. */
+  chown?: AtomicWriteOptions["chown"];
 };
+
+/** The files Compose adds to `compose.yml` on its own; the updater names `compose.yml` and would leave them out. */
+const OVERRIDE_FILES = ["compose.override.yml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml"];
+const COMPOSE_FILE_VARIABLE = /^\s*(?:export\s+)?COMPOSE_FILE\s*=/m;
 
 const COMPOSE_REVISION_LINE = /^x-zettel-compose:\s*(\d+)\s*$/m;
 const FALLBACK_ENV_MODE = 0o600;
 
 const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** The text of an error for the journal and the log: what Docker or a registry says is somebody else's text. */
+const messageOf = (e: unknown): string => plain(e instanceof Error ? e.message : String(e)) ?? "";
 
 export class UpdateAgent {
   private readonly timing: AgentTiming;
@@ -108,9 +118,9 @@ export class UpdateAgent {
   private async takeRequest(journal: Journal): Promise<void> {
     const request = this.readRequestFile(REQUEST_FILE);
     if (request.kind === "missing") return;
-    if (request.kind === "refused") return this.deps.log(`Die Anfrage wird nicht gelesen: ${request.reason}`);
+    if (request.kind === "refused") return this.deps.log(`Die Anfrage wird nicht gelesen: ${plain(request.reason)}`);
     const parsed = parseRequest(request.bytes);
-    if (!parsed.ok) return this.deps.log(`Die Anfrage wird nicht gelesen: ${parsed.reason}`);
+    if (!parsed.ok) return this.deps.log(`Die Anfrage wird nicht gelesen: ${plain(parsed.reason)}`);
     const { runId, version, feedSha256, confirmFailed } = parsed.value;
     if (isHandled(journal, runId)) return;
 
@@ -132,6 +142,8 @@ export class UpdateAgent {
     }
     const accepted = acceptFeed({ json: feed.bytes, signature: signature.bytes.toString("utf8"), runningVersion: running, composeRevision: this.composeRevision(), trust: this.deps.trust, requestedVersion: version });
     if (!accepted.ok) return this.reject(journal, runId, accepted.reason);
+    const problem = this.projectProblem();
+    if (problem !== null) return this.reject(journal, runId, problem);
 
     const at = this.iso;
     const run: Run = {
@@ -145,8 +157,24 @@ export class UpdateAgent {
   }
 
   private reject(journal: Journal, runId: string, reason: string): void {
-    this.deps.log(`Update abgelehnt: ${reason}`);
-    writeJournal(this.deps.statusDir, { ...journal, rejected: { runId, reason, at: this.iso } });
+    const text = plain(reason) ?? "";
+    this.deps.log(`Update abgelehnt: ${text}`);
+    writeJournal(this.deps.statusDir, { ...journal, rejected: { runId, reason: text, at: this.iso } });
+  }
+
+  /**
+   * What in the project folder the updater would silently drop: it names `compose.yml` and `.env` itself, so an override file or a
+   * `COMPOSE_FILE` in `.env` (which a `docker compose up` by hand honours) would be left out of the container it makes. Refused, with the reason.
+   */
+  private projectProblem(): string | null {
+    const override = OVERRIDE_FILES.find((name) => existsSync(join(this.deps.projectDir, name)));
+    if (override) {
+      return `Im Projektordner liegt ${override}. Der Updater arbeitet nur mit compose.yml und würde ihren Inhalt weglassen: Übernimm ihn in die compose.yml oder entferne die Datei, dann geht das Update.`;
+    }
+    if (COMPOSE_FILE_VARIABLE.test(this.readEnv())) {
+      return "Die .env setzt COMPOSE_FILE. Der Updater arbeitet nur mit compose.yml und würde die anderen Dateien weglassen: Nimm die Zeile aus der .env oder führe die Dateien in der compose.yml zusammen, dann geht das Update.";
+    }
+    return null;
   }
 
   // ---- the run ------------------------------------------------------------------------------------------------------
@@ -206,7 +234,7 @@ export class UpdateAgent {
     const { reference, to } = journal.run!;
     await this.deps.docker.pull(reference);
     const found = await this.deps.docker.imageVersion(reference);
-    if (found !== to) return this.save(journal, { phase: "aborted", error: `Das gezogene Image trägt die Version ${found === "" ? "(keine)" : found}, der Feed nennt ${to}.` });
+    if (found !== to) return this.save(journal, { phase: "aborted", error: `Das gezogene Image trägt die Version ${found === "" ? "(keine)" : plain(found)}, der Feed nennt ${to}.` });
     return this.save(journal, { phase: "pulled" });
   }
 
@@ -222,7 +250,7 @@ export class UpdateAgent {
         if (status.value.error !== null) return this.abortHeldServer(journal, `Der Server hat das Update nicht vorbereitet: ${status.value.error}`);
         if (status.value.held) {
           if (ageMs(status.value.at, this.deps.now()) > SERVER_STATUS_FRESH_MS) return this.abortHeldServer(journal, "Der Server meldet sich nicht mehr: ein Neustart bricht die Vorbereitung ab.");
-          return this.save(journal, { phase: "switching", previous: this.wayBack(run!) });
+          return this.save(journal, { phase: "switching", previous: await this.wayBack(run!) });
         }
       }
       if (this.deps.now() > deadline) return this.abortHeldServer(journal, "Der Server hat das Update nicht rechtzeitig vorbereitet.");
@@ -241,9 +269,12 @@ export class UpdateAgent {
     return this.save(journal, { phase: "aborted", error });
   }
 
-  /** What the server was before: the version it runs and the digest `.env` has (none for an `.env` that names a tag only). */
-  private wayBack(run: Run): ImageChoice {
-    return { version: run.from, digest: readImageChoice(this.readEnv()).digest };
+  /**
+   * What the server was before: the version it runs and the digest of the image it runs from, as the daemon knows it (what `.env` says may
+   * be a tag that has moved since, or nothing; none when the image has no digest in the repository).
+   */
+  private async wayBack(run: Run): Promise<ImageChoice> {
+    return { version: run.from, digest: await this.deps.docker.runningDigest(this.deps.trust.repository) };
   }
 
   private envPath = () => join(this.deps.projectDir, ".env");
@@ -257,15 +288,18 @@ export class UpdateAgent {
     }
   }
 
-  /** Writes the version and the digest of the image into `.env`, whole and atomic, the file's mode kept. */
+  /** Writes the version and the digest of the image into `.env`, whole and atomic, the file's mode and owner kept (the updater is root, the file is the administrator's). */
   private writeImage(choice: ImageChoice): void {
     let mode = FALLBACK_ENV_MODE;
+    let owner: FileOwner | undefined;
     try {
-      mode = statSync(this.envPath()).mode & 0o777;
+      const { mode: bits, uid, gid } = statSync(this.envPath());
+      mode = bits & 0o777;
+      owner = { uid, gid };
     } catch {
-      // No .env yet: the new one is private.
+      // No .env yet: the new one is private and the updater's.
     }
-    writeFileAtomic(this.envPath(), rewriteEnv(this.readEnv(), choice), mode);
+    writeFileAtomic(this.envPath(), rewriteEnv(this.readEnv(), choice), mode, { owner, chown: this.deps.chown });
   }
 
   private async switchOver(journal: Journal): Promise<Journal> {
@@ -284,7 +318,8 @@ export class UpdateAgent {
       const state = await this.deps.docker.inspectServer();
       if (state.running && state.health === "healthy" && state.version === to) {
         this.deps.log(`Update auf ${to} abgeschlossen.`);
-        return this.save(journal, { phase: "done", error: null, handoff: this.deps.ownVersion === to ? "none" : "pending" });
+        // Only an updater that is older than the server it just installed is replaced: an equal or a newer one stays.
+        return this.save(journal, { phase: "done", error: null, handoff: compareVersions(to, this.deps.ownVersion) > 0 ? "pending" : "none" });
       }
       if (this.deps.now() > deadline) {
         throw new Error(`Der neue Server ist nicht gesund in Version ${to} (läuft: ${state.running}, Zustand: ${state.health ?? "unbekannt"}, Version: ${state.version ?? "unbekannt"}).`);
@@ -299,7 +334,7 @@ export class UpdateAgent {
     const { docker } = this.deps;
     if (run!.previous === null) throw new Error("Im Journal fehlt der Weg zurück.");
     if (run!.step === null) {
-      await docker.stop();
+      await this.withRetries("Das Stoppen des Servers", () => docker.stop());
       return this.save(journal, { step: "stopped" });
     }
     if (run!.step === "stopped") {
@@ -307,12 +342,26 @@ export class UpdateAgent {
       return this.save(journal, { step: "env" });
     }
     if (run!.step === "env") {
-      await docker.rollbackData();
+      await this.withRetries("Das Zurückspielen der Daten", () => docker.rollbackData());
       return this.save(journal, { step: "data" });
     }
-    await docker.up(this.timing.startWaitSeconds);
+    await this.withRetries("Der Start des alten Servers", () => docker.up(this.timing.startWaitSeconds));
     this.deps.log(`Update auf ${run!.to} zurückgerollt: der Server läuft wieder in ${run!.previous.version}.`);
     return this.save(journal, { phase: "rolled-back" });
+  }
+
+  /** A step of the way back, tried again after each wait of `rollbackBackoffMs` before the run is given up: a Docker that hiccups once should not cost the server. */
+  private async withRetries<T>(what: string, action: () => Promise<T>): Promise<T> {
+    const waits = this.timing.rollbackBackoffMs;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await action();
+      } catch (e) {
+        if (attempt >= waits.length) throw e;
+        this.deps.log(`${what} ist gescheitert (Versuch ${attempt + 1} von ${waits.length + 1}): ${messageOf(e)}. Neuer Versuch in ${waits[attempt] / 1000} s.`);
+        await this.deps.sleep(waits[attempt]);
+      }
+    }
   }
 
   /** A new updater takes the place of this one: started from outside, because recreating oneself dies in the middle. */

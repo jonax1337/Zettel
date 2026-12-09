@@ -24,14 +24,24 @@ export const execDocker: Exec = (file, args, { timeoutMs = COMMAND_TIMEOUT_MS } 
 const SERVER_UID = "10001";
 const CONTAINER_ID = /^[0-9a-f]{12,64}$/;
 const HANDOFF_NAME = "zettel-update-handoff";
+const ROLLBACK_NAME = "zettel-update-rollback";
+/** The project name the compose file gives (`name: zettel`) and the labels Compose puts on what it creates. */
+const COMPOSE_LABELS = ["com.docker.compose.project=zettel", `com.docker.compose.service=${ZETTEL_SERVICE}`, "com.docker.compose.oneoff=False"];
+const REPO_DIGEST = /^[a-z0-9][a-z0-9./:_-]*@(sha256:[0-9a-f]{64})$/;
 const DOCKER = "docker";
 
 export type ContainerState = { running: boolean; health: string | null; version: string | null };
 
+type InspectedContainer = {
+  Image?: string;
+  State?: { Running?: boolean; Health?: { Status?: string } };
+  Config?: { Labels?: Record<string, string> };
+};
+
 /** The mount of the project folder in this container: where on the host it comes from, which Compose needs as its project directory. */
 export async function projectSource(exec: Exec, hostname: string, mount = PROJECT_DIR): Promise<string> {
   const format = `{{ range .Mounts }}{{ if eq .Destination "${mount}" }}{{ .Source }}{{ end }}{{ end }}`;
-  const source = (await exec(DOCKER, ["inspect", "--format", format, hostname])).trim();
+  const source = (await exec(DOCKER, ["inspect", "--type", "container", "--format", format, hostname])).trim();
   if (!source.startsWith("/") || /[\0\r\n]/.test(source)) throw new Error(`Der Ordner von ${mount} auf dem Host ist nicht zu bestimmen (docker inspect nennt ${JSON.stringify(source)}).`);
   return source;
 }
@@ -49,19 +59,35 @@ export class Docker {
     return this.exec(DOCKER, ["compose", ...project, ...args], options);
   }
 
-  /** The container of the server, running or not. */
+  /** The container of the server, running or not; a one-off container of the same service (`compose run`, the rollback) is not it. */
   private async containerId(): Promise<string> {
-    const id = (await this.compose(["ps", "-a", "-q", ZETTEL_SERVICE])).trim();
+    const filters = COMPOSE_LABELS.flatMap((label) => ["--filter", `label=${label}`]);
+    const id = (await this.exec(DOCKER, ["ps", "-a", "-q", ...filters])).trim();
     if (!CONTAINER_ID.test(id)) throw new Error(`Der Container des Servers ist nicht eindeutig zu finden (${JSON.stringify(id)}).`);
     return id;
   }
 
+  private async inspectContainer(): Promise<InspectedContainer | undefined> {
+    const [container] = JSON.parse(await this.exec(DOCKER, ["inspect", "--type", "container", await this.containerId()])) as InspectedContainer[];
+    return container;
+  }
+
   async inspectServer(): Promise<ContainerState> {
-    const [container] = JSON.parse(await this.exec(DOCKER, ["inspect", await this.containerId()])) as {
-      State?: { Running?: boolean; Health?: { Status?: string } };
-      Config?: { Labels?: Record<string, string> };
-    }[];
+    const container = await this.inspectContainer();
     return { running: container?.State?.Running === true, health: container?.State?.Health?.Status ?? null, version: container?.Config?.Labels?.[IMAGE_VERSION_LABEL] ?? null };
+  }
+
+  /** The digest the image of the running server has in `repository` (the registry it came from), null when it has none there, as an image that was loaded from a file. */
+  async runningDigest(repository: string): Promise<string | null> {
+    const image = (await this.inspectContainer())?.Image;
+    if (!image || !/^sha256:[0-9a-f]{64}$/.test(image)) throw new Error("Das Image des laufenden Servers ist nicht zu bestimmen.");
+    const digests = JSON.parse(await this.exec(DOCKER, ["image", "inspect", "--format", "{{ json .RepoDigests }}", image])) as unknown;
+    if (!Array.isArray(digests)) return null;
+    for (const entry of digests) {
+      const match = typeof entry === "string" ? REPO_DIGEST.exec(entry) : null;
+      if (match && entry.slice(0, entry.indexOf("@")) === repository) return match[1];
+    }
+    return null;
   }
 
   /** The version of the image the server runs, from its label. */
@@ -88,9 +114,19 @@ export class Docker {
     return this.compose(["stop", ZETTEL_SERVICE]);
   }
 
-  /** `update-rollback` of the image `.env` names, in a container of its own with the volumes of the server, while the server is stopped. */
-  rollbackData(): Promise<string> {
-    return this.compose(["run", "--rm", "--no-deps", "-T", "--user", SERVER_UID, ZETTEL_SERVICE, "update-rollback", "--data", "/data"]);
+  /**
+   * `update-rollback` of the image `.env` names, in a container of its own with the volumes of the server, while the server is stopped.
+   * The container has a name: when an updater was killed while it ran, the daemon goes on with it, and the next one waits for it
+   * instead of starting a second one on the same data.
+   */
+  async rollbackData(): Promise<void> {
+    const earlier = (await this.exec(DOCKER, ["ps", "-a", "-q", "--filter", `name=^${ROLLBACK_NAME}$`])).trim();
+    if (earlier !== "") {
+      const exitCode = (await this.exec(DOCKER, ["wait", ROLLBACK_NAME]).catch(() => "")).trim();
+      await this.exec(DOCKER, ["rm", "-f", ROLLBACK_NAME]).catch(() => undefined);
+      if (exitCode === "0") return;
+    }
+    await this.compose(["run", "--rm", "--no-deps", "-T", "--user", SERVER_UID, "--name", ROLLBACK_NAME, ZETTEL_SERVICE, "update-rollback", "--data", "/data"]);
   }
 
   /** The abort of a held server: it starts again, in the version it is, and its snapshot goes stale. */

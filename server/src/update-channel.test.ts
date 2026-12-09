@@ -251,6 +251,21 @@ describe("the administration asking for an update", () => {
     expect(body).toMatchObject({ agent: { alive: false }, needsConfirmation: true });
   });
 
+  it("says a run is incomplete when the updater stopped in the middle of it", async () => {
+    const session = await s.signIn();
+    v.heartbeat({}, 10 * 60_000);
+    v.journal(v.run({ phase: "switching" }));
+
+    const { body } = await s.call("GET", "/api/admin/updates/run", { session });
+
+    expect(body).toMatchObject({ agent: { alive: false }, run: { phase: "switching" }, updaterMissing: true });
+    v.heartbeat();
+    expect((await s.call("GET", "/api/admin/updates/run", { session })).body).toMatchObject({ updaterMissing: false });
+    v.journal(v.run({ phase: "done" }));
+    v.heartbeat({}, 10 * 60_000);
+    expect((await s.call("GET", "/api/admin/updates/run", { session })).body).toMatchObject({ updaterMissing: false });
+  });
+
   it("shows no updater and no run for a server that has none", async () => {
     const session = await s.signIn();
     v.clear();
@@ -445,6 +460,20 @@ describe("a new version that the updater has not confirmed", () => {
       await s.h.server.updates.tick();
       expect(s.h.server.maintenance.awaitsConfirmation, phase).toBe(true);
     }
+  });
+
+  it("stays locked when the updater has given up (failed) on this version, and opens when the journal speaks of another run", async () => {
+    v.journal(unconfirmed("failed"));
+    await s.h.server.updates.tick();
+    expect(s.h.server.maintenance.awaitsConfirmation).toBe(true);
+    expect((await s.call("GET", "/api/v1/meta")).status).toBe(503);
+
+    v.journal({ ...unconfirmed("requested"), from: version, to: "0.99.0" });
+    await s.h.server.updates.tick();
+    expect(s.h.server.maintenance.awaitsConfirmation).toBe(false);
+
+    v.journal(unconfirmed("verifying"));
+    s.h.server.maintenance.holdUntilConfirmed();
   });
 
   it("opens when the updater writes done, records the update once, and prunes the update backups", async () => {

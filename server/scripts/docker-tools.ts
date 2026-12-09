@@ -8,8 +8,9 @@ import { join, resolve } from "node:path";
  * The two programs the updater container runs (docs/server-updates.md, 3): the static `docker` command line client and the
  * Compose plugin. Both are pinned by version and SHA-256, and fetched at build time; a hash that does not match fails the
  * build. No buildx, no daemon: the updater talks to the daemon of the host through its socket.
- * A new version needs new hashes: the Compose release publishes them (`docker-compose-linux-<arch>.sha256`), the Docker
- * download page does not, so the hash of the archive is the one of the first download from download.docker.com.
+ * A new version needs new hashes: both projects publish them, Compose as `docker-compose-linux-<arch>.sha256` in its
+ * release, Docker as `<archive>.sha256` next to the archive on download.docker.com. The client comes from the archive that holds
+ * the command line client only (`docker-cli_<version>.tgz`), not the one with the daemon.
  */
 export const DOCKER_CLI_VERSION = "29.10.1";
 export const COMPOSE_VERSION = "5.8.1";
@@ -19,14 +20,14 @@ type Pin = { cliUrl: string; cliSha256: string; composeUrl: string; composeSha25
 /** By `process.arch` of the build, which is the architecture of the image. */
 export const DOCKER_TOOLS: Record<"x64" | "arm64", Pin> = {
   x64: {
-    cliUrl: `https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz`,
-    cliSha256: "061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962",
+    cliUrl: `https://download.docker.com/linux/static/stable/x86_64/docker-cli_${DOCKER_CLI_VERSION}.tgz`,
+    cliSha256: "27f08878ebbe062e4cf32f2b7c14f7a40b0fb93b92570fcd750c75de77a2fcaa",
     composeUrl: `https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64`,
     composeSha256: "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359",
   },
   arm64: {
-    cliUrl: `https://download.docker.com/linux/static/stable/aarch64/docker-${DOCKER_CLI_VERSION}.tgz`,
-    cliSha256: "a38c8a9ef6d17bce07499bfd3a3688542274769dc3b4f75c06ea2705fe65053e",
+    cliUrl: `https://download.docker.com/linux/static/stable/aarch64/docker-cli_${DOCKER_CLI_VERSION}.tgz`,
+    cliSha256: "866fd254309313bf714eb8116f8ea058ada51401d2d183e7670b00bef2f2d941",
     composeUrl: `https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-aarch64`,
     composeSha256: "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce",
   },
@@ -52,7 +53,7 @@ async function verified(url: string, sha256: string, download: Download): Promis
 
 /**
  * Puts `docker-tools/docker` and `docker-tools/docker-compose` and the licence texts (`docker-licenses/`) into `stage`, the folder
- * the image is built from. The client comes out of the static archive (`docker/docker`), the daemon in it is left behind.
+ * the image is built from. The client comes out of the archive of the command line client (`bin/docker`).
  */
 export async function stageDockerTools(stage: string, arch: string, { download = fetchBytes, licenses = resolve(import.meta.dirname, "..", "..", "tools", "licenses") }: { download?: Download; licenses?: string } = {}): Promise<void> {
   const pin = DOCKER_TOOLS[arch as keyof typeof DOCKER_TOOLS];
@@ -65,8 +66,8 @@ export async function stageDockerTools(stage: string, arch: string, { download =
   const work = mkdtempSync(join(tmpdir(), "zettel-docker-cli-"));
   try {
     writeFileSync(join(work, "docker.tgz"), archive);
-    execFileSync("tar", ["-xzf", join(work, "docker.tgz"), "-C", work, "docker/docker"]);
-    copyFileSync(join(work, "docker", "docker"), join(target, "docker"));
+    execFileSync("tar", ["-xzf", join(work, "docker.tgz"), "-C", work, "bin/docker"]);
+    copyFileSync(join(work, "bin", "docker"), join(target, "docker"));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -10,7 +10,7 @@ afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, f
 
 describe("the pins of the Docker client and Compose", () => {
   it.each(Object.entries(DOCKER_TOOLS))("name a version, a hash of 64 hex digits and an official address for %s", (_arch, pin) => {
-    expect(pin.cliUrl).toMatch(new RegExp(`^https://download\\.docker\\.com/linux/static/stable/(x86_64|aarch64)/docker-${DOCKER_CLI_VERSION.replaceAll(".", "\\.")}\\.tgz$`));
+    expect(pin.cliUrl).toMatch(new RegExp(`^https://download\\.docker\\.com/linux/static/stable/(x86_64|aarch64)/docker-cli_${DOCKER_CLI_VERSION.replaceAll(".", "\\.")}\\.tgz$`));
     expect(pin.composeUrl).toContain(`https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-`);
     expect(pin.cliSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(pin.composeSha256).toMatch(/^[0-9a-f]{64}$/);
@@ -29,7 +29,7 @@ describe("stageDockerTools", () => {
   it("stops on a download whose hash is not the pinned one, before it writes anything", async () => {
     const stage = tmp();
 
-    await expect(stageDockerTools(stage, "x64", { download: async () => new TextEncoder().encode("anderer Inhalt") })).rejects.toThrow(/hat die Prüfsumme .* erwartet war 061642/);
+    await expect(stageDockerTools(stage, "x64", { download: async () => new TextEncoder().encode("anderer Inhalt") })).rejects.toThrow(/hat die Prüfsumme .* erwartet war 27f088/);
     expect(existsSync(join(stage, "docker-tools"))).toBe(false);
   });
 

@@ -22,9 +22,26 @@ export class FakeDocker {
   readonly behaviour = new Map<string, ImageBehaviour>();
   /** The commands that fail, by their first words (`compose up`, `pull`), with the message. */
   readonly failing = new Map<string, string>();
+  /** Commands that fail a number of times and then work (a Docker that hiccups). */
+  readonly flaky = new Map<string, { message: string; times: number }>();
   /** Runs before a command is answered; throws to make it fail. */
   before: (args: string[]) => void = () => undefined;
-  server = { id: "0123456789ab", version: "0.32.0", running: true, health: "healthy" as string | null };  restarts = 0;
+  server = {
+    id: "0123456789ab",
+    version: "0.32.0",
+    running: true,
+    health: "healthy" as string | null,
+    imageId: `sha256:${"11".repeat(32)}`,
+    /** What the image of the running server knows of the registries it came from. */
+    repoDigests: [] as string[],
+  };
+  /** Containers of the same service that `compose run` made: they show in an unfiltered `ps`, and they are not the server. */
+  readonly oneOffs: string[] = [];
+  /** A rollback container an earlier updater left behind: the exit code it ends with, null for none. */
+  rollbackLeftover: { exitCode: number } | null = null;
+  restarts = 0;
+  /** How often a rollback container was started. */
+  rollbackRuns = 0;
 
   /** `hostProject`: where the project folder is on the host, which the updater hands to Compose as its project directory. */
   constructor(private readonly hostProject = "/srv/zettel") {}
@@ -40,23 +57,40 @@ export class FakeDocker {
     this.commands.push(argv);
     const failure = [...this.failing].find(([prefix]) => this.lines.at(-1)!.startsWith(prefix));
     if (failure) throw new Error(failure[1]);
+    const hiccup = [...this.flaky].find(([prefix, { times }]) => times > 0 && this.lines.at(-1)!.startsWith(prefix));
+    if (hiccup) {
+      hiccup[1].times -= 1;
+      throw new Error(hiccup[1].message);
+    }
     this.before(argv);
     return argv[0] === "compose" ? this.compose(argv) : this.docker(argv);
   };
 
   private docker(args: string[]): string {
     const [command, ...rest] = args;
-    if (command === "inspect" && rest[0] === "--format") return this.hostProject;
     if (command === "inspect") {
-      const { version, running, health } = this.server;
-      return JSON.stringify([{ State: { Running: running, Health: health === null ? undefined : { Status: health } }, Config: { Labels: { [IMAGE_VERSION_LABEL]: version } } }]);
+      if (rest[0] !== "--type" || rest[1] !== "container") throw new Error(`docker inspect ohne --type container: ${args.join(" ")}`);
+      if (rest[2] === "--format") return this.hostProject;
+      if (rest[2] !== this.server.id) throw new Error(`Kein Container ${rest[2]}`);
+      const { version, running, health, imageId } = this.server;
+      return JSON.stringify([{ Image: imageId, State: { Running: running, Health: health === null ? undefined : { Status: health } }, Config: { Labels: { [IMAGE_VERSION_LABEL]: version } } }]);
     }
+    if (command === "ps") {
+      const name = rest.find((part) => part.startsWith("name=^zettel-update-rollback"));
+      if (name) return this.rollbackLeftover ? "feedfacefeed\n" : "";
+      const filtered = rest.includes("label=com.docker.compose.oneoff=False");
+      return [this.server.id, ...(filtered ? [] : this.oneOffs)].join("\n") + "\n";
+    }
+    if (command === "wait") return `${this.rollbackLeftover?.exitCode ?? 0}\n`;
     if (command === "pull") {
       if (!this.registry.has(rest[0])) throw new Error(`manifest for ${rest[0]} not found`);
       this.pulled.add(rest[0]);
       return "";
     }
-    if (command === "image" && rest[0] === "inspect") return `${this.registry.get(rest.at(-1)!) ?? ""}\n`;
+    if (command === "image" && rest[0] === "inspect") {
+      if (rest[2] === "{{ json .RepoDigests }}") return JSON.stringify(this.server.repoDigests);
+      return `${this.registry.get(rest.at(-1)!) ?? ""}\n`;
+    }
     if (command === "restart") {
       this.restarts += 1;
       this.server.running = true;
@@ -70,13 +104,15 @@ export class FakeDocker {
     const [flag1, , flag2, , flag3, envFile] = args.slice(1, COMPOSE_PREFIX_LENGTH);
     if (flag1 !== "--project-directory" || args[2] !== this.hostProject || flag2 !== "-f" || flag3 !== "--env-file") throw new Error(`Compose ohne Projektordner und Dateien: ${args.join(" ")}`);
     const [sub, ...rest] = args.slice(COMPOSE_PREFIX_LENGTH);
-    if (sub === "ps") return `${this.server.id}\n`;
     if (sub === "stop") {
       this.server.running = false;
       return "";
     }
     if (sub === "up" && rest.at(-1) === "zettel") return this.up(envFile);
-    if (sub === "run" && rest.includes("update-rollback")) return "";
+    if (sub === "run" && rest.includes("update-rollback")) {
+      this.rollbackRuns += 1;
+      return "";
+    }
     if (sub === "run" && rest.includes("handoff")) return "";
     if (sub === "up" && rest.at(-1) === "selbst-update") return "";
     throw new Error(`Unbekannter Compose-Befehl: ${args.join(" ")}`);
