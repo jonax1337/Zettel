@@ -1,0 +1,9 @@
+{
+  "version": "0.32.0",
+  "image": "ghcr.io/jonax1337/zettel-server",
+  "digest": "sha256:abababababababababababababababababababababababababababababababab",
+  "composeRevision": 2,
+  "minSelfUpdateFrom": "0.32.0",
+  "notes": "https://github.com/jonax1337/zettel/releases/tag/v0.32.0",
+  "pubDate": "2026-12-09T12:00:00.000Z"
+}
