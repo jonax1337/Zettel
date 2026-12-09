@@ -157,10 +157,16 @@ invoice_sum() { compose exec -T zettel sha256sum /data/documents/Rechnungen/RE-E
 setup_sum() { compose exec -T zettel sha256sum /data/state/setup.json | cut -d' ' -f1; }
 running_version() { docker inspect -f '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$(compose ps -q "${1:-zettel}")"; }
 
-serving() { # the paired phone gets its answer: the server is up, with the data of the setup, and is not locked
+# The paired phone gets its answer: the server is up, with the data of the setup, and is not locked. The server lifts its lock
+# a moment after the updater has written done (it polls the journal), so it is asked again for a minute, and its last answer shown.
+serving() {
+  ready 60 serving_once > /dev/null 2>&1 || serving_once
+}
+
+serving_once() {
   # Only the log of the container that runs now: the link of the first start must not be in it.
   compose logs --no-log-prefix --since "$(docker inspect -f '{{.State.StartedAt}}' "$(compose ps -q zettel)")" zettel > "$E2E/after.log"
-  node "$SCRIPTS/smoke-setup.mjs" restarted --port "$PORT" --device "$E2E/device.json" < "$E2E/after.log" > /dev/null
+  ZETTEL_SMOKE_ADMIN_PASSWORD="$(cat "$E2E/admin-password")" node "$SCRIPTS/smoke-setup.mjs" restarted --port "$PORT" --device "$E2E/device.json" < "$E2E/after.log"
 }
 
 # A request the way the server writes it, for the updater's own checks: the files go into the request volume as the server's user.
@@ -200,7 +206,6 @@ install() { # <version> <feed dir> -> through the command line, as an administra
 run() {
   local invoice setup
   invoice="$(invoice_sum)"
-  setup="$(setup_sum)"
   test "$(running_version zettel)" = "$V1"
   test "$(running_version selbst-update)" = "$V1"
 
@@ -227,10 +232,13 @@ run() {
   make_feed "$V4" "localhost:5000/evil" "$(digest_of "$V4")" test "$E2E/feed-foreign"
   reject "ein fremdes Repository" "anderes Image" "$V4" "$E2E/feed-foreign"
 
-  # 3. An update that does not start: back to V2 with the data of before, the journal says so.
+  # 3. An update that does not start: back to V2 with the data of before, the journal says so. What state/ holds is taken now,
+  # with V2 running: this is what the snapshot of the update must give back.
+  setup="$(setup_sum)"
   make_feed "$V3" "$REPO" "$(digest_of "$V3")" test "$E2E/feed-$V3"
   install "$V3" "$E2E/feed-$V3"
-  wait_for 900 "das Zurückrollen von $V3" '.run.phase == "rolled-back" and .run.to == "'"$V3"'"' || fail "Der kaputte Update wurde nicht zurückgerollt."
+  # The start of the broken server is given up after 900 s (the updater's --wait-timeout); the way back comes after that.
+  wait_for 1500 "das Zurückrollen von $V3" '.run.phase == "rolled-back" and .run.to == "'"$V3"'"' || fail "Der kaputte Update wurde nicht zurückgerollt."
   test "$(running_version zettel)" = "$V2" || fail "Nach dem Zurückrollen läuft nicht $V2."
   test "$(env_value ZETTEL_VERSION)" = "$V2" || fail ".env wurde nicht zurückgesetzt."
   test "$(env_value ZETTEL_DIGEST)" = "@$(digest_of "$V2")" || fail "Der Digest der .env wurde nicht zurückgesetzt."
@@ -240,10 +248,12 @@ run() {
   serving || fail "Der alte Server liefert nach dem Zurückrollen nicht, was er sollte."
   compose exec -T zettel zettel-server health --data /data || fail "Der alte Server ist nach dem Zurückrollen nicht gesund."
 
-  # 4. The updater is killed while it verifies: it comes back (restart policy), finds its journal and ends the run.
+  # 4. The updater is killed while the new server starts: it comes back (restart policy), finds its journal and ends the run. The phase
+  # is switching, not verifying: `up --wait` holds it until the first health check (30 s), while verifying is over with one look (the
+  # restart in verifying is covered by agent.test.ts).
   make_feed "$V4" "$REPO" "$(digest_of "$V4")" test "$E2E/feed-$V4"
   install "$V4" "$E2E/feed-$V4"
-  wait_for 900 "die Phase verifying" '.run.phase == "verifying"' || fail "Der Lauf erreicht die Phase verifying nicht."
+  wait_for 900 "die Phase switching" '.run.phase == "switching"' || fail "Der Lauf erreicht die Phase switching nicht."
   docker kill "$(compose ps -q selbst-update)" > /dev/null
   ready 60 updater_running \
     || { echo "::warning::Der Updater wurde nach docker kill nicht von der Neustart-Richtlinie gestartet."; compose start selbst-update; }

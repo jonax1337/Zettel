@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { agentFixture, DIGEST, ENV_BEFORE, FROM, imageOf, TO, type AgentFixture } from "../testing/update-agent-fixture";
@@ -48,6 +48,18 @@ describe("a request that is accepted", () => {
     await fx.agent().tick();
 
     expect(fx.env()).toBe(["# Zettel", "COMPOSE_PROFILES=selbst-update", `ZETTEL_VERSION=${TO}`, "DOCKER_SOCKET=/run/user/1000/docker.sock", `ZETTEL_DIGEST=@${DIGEST}`, ""].join("\n"));
+  });
+
+  it("writes .env whole or not at all: no temporary file stays, and the mode of the file is kept", async () => {
+    start();
+    chmodSync(join(fx.projectDir, ".env"), 0o640);
+    const runId = fx.request();
+    fx.whileWaiting.act = () => fx.serverHeld(runId);
+
+    await fx.agent().tick();
+
+    expect(readdirSync(fx.projectDir).sort()).toEqual([".env", "compose.yml"]);
+    if (process.platform !== "win32") expect(statSync(join(fx.projectDir, ".env")).mode & 0o777).toBe(0o640);
   });
 
   it("writes the way back into the journal before it touches .env or the container", async () => {

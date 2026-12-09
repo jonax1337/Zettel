@@ -45,11 +45,13 @@ Wer den Docker-Socket hat, kann auf dem Host alles, was Root kann. Der Updater i
 Das Update stößt du an, die Verwaltung zeigt dafür noch keine Seite. Auf dem Server selbst:
 
 ```
-docker compose exec zettel zettel-server update --data /data --to <Version> --feed <Datei server.json>
+docker compose cp server.json zettel:/tmp/feed/server.json
+docker compose cp server.json.sig zettel:/tmp/feed/server.json.sig
+docker compose exec zettel zettel-server update --data /data --to <Version> --feed /tmp/feed/server.json
 docker compose exec zettel zettel-server update-status --data /data
 ```
 
-`--feed` nennt den signierten Feed der Version (`server.json` mit `server.json.sig` daneben, beide am Release). Ein angefordertes Update (Kommandozeile oder Verwaltungsroute) läuft so ab:
+`--feed` nennt den signierten Feed der Version (`server.json` mit `server.json.sig` daneben, beide am Release). Der Pfad gilt im Container, deshalb kopierst du beide Dateien vorher hinein (`/tmp/feed` legst du mit `docker compose exec zettel mkdir -p /tmp/feed` an). Ein angefordertes Update (Kommandozeile oder Verwaltungsroute) läuft so ab:
 
 1. Der Server prüft vorab: Updater lebt und passt zur Compose-Datei, Feed signiert, Version neu genug, Einrichtung fertig, kein Restore, genug freier Platz (1,1 × Datenbank und Belege plus die Datenbank plus 512 MB), nicht schon ein Lauf aktiv. Dann schreibt er den Auftrag.
 2. Der Updater prüft den Feed noch einmal mit dem Schlüssel aus seinem eigenen Image (nicht dem, den der Server ihm nennt), zieht das Image per Digest und vergleicht die Version im Image mit der im Feed. Der Server läuft währenddessen weiter.
@@ -58,7 +60,7 @@ docker compose exec zettel zettel-server update-status --data /data
 5. Wird der neue Server nicht gesund (Exit, Absturz, 15 Minuten ohne Antwort), **rollt der Updater zurück**: Server stoppen, `.env` zurück, die Kopie wiederherstellen (die Daten des gescheiterten Versuchs liegen danach unter `update-snapshots/failed-<Zeit>/`), den alten Server starten. Was Geräte in der Zwischenzeit schrieben, gab es nicht: Deshalb nimmt der neue Server bis zur Bestätigung durch den Updater (`done` im Journal) keine Geräte an, er meldet aber schon „gesund“.
 6. Ist alles gut, ersetzt sich der Updater selbst durch den der neuen Version (über einen kurzlebigen Übergabe-Container).
 
-Es läuft immer nur ein Update, höchstens drei in 24 Stunden. Scheitert auch das Zurückrollen (`failed`), startet nichts mehr, bis du es bestätigst: `zettel-server update … --confirm-failed`. Der Server bleibt dann gestoppt, die Daten sind im Volume und im Backup. Was passiert ist, steht im Journal (`update-status`) und im Ereignisprotokoll der Verwaltung (Update angefordert, abgeschlossen, zurückgerollt, fehlgeschlagen). Ist ein Update abgeschlossen, geht ein Zurückrollen nur von Hand, und Änderungen seit dem Update gingen dabei verloren.
+Es läuft immer nur ein Update, höchstens drei in 24 Stunden. Scheitert auch das Zurückrollen (`failed`), startet nichts mehr, bis du es bestätigst. Der Server bleibt dabei gestoppt, die Daten sind im Volume und im Backup. Sieh in `journal.json` nach (`docker compose logs selbst-update` nennt den Grund), setze in der `.env` `ZETTEL_VERSION` auf die Version, die laufen soll (und lösche `ZETTEL_DIGEST`, wenn sie nicht zu ihr passt), und starte den Server mit `docker compose up -d zettel`. Läuft er, bestätigst du mit `zettel-server update … --confirm-failed` beim nächsten Update. Was passiert ist, steht im Journal (`update-status`) und im Ereignisprotokoll der Verwaltung (Update angefordert, abgeschlossen, zurückgerollt, fehlgeschlagen). Ist ein Update abgeschlossen, geht ein Zurückrollen nur von Hand, und Änderungen seit dem Update gingen dabei verloren.
 
 **Ausschalten:** `COMPOSE_PROFILES` aus der `.env` nehmen und `docker compose up -d --remove-orphans`; der Updater und der Socket sind dann weg.
 
