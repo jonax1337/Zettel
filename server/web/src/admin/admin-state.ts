@@ -1,7 +1,7 @@
 import type { StatusTable } from "$lib/ui/status-meta";
 import { errorMessage } from "$lib/utils/error-message";
 import { ApiError, LOGIN_FAILED_CODE } from "../api";
-import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventAction, EventRow, EventVia, Overview, Role } from "../contract";
+import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventAction, EventRow, EventVia, LastCheck, Overview, Role, UpdateChannel, UpdateStatus } from "../contract";
 import { durationText, formatBytes, formatDateTime, formatTime, relativeTime, uptimeText } from "../format";
 
 export const ADMIN_PAGES = [
@@ -9,6 +9,7 @@ export const ADMIN_PAGES = [
   { href: "/devices", label: "Geräte" },
   { href: "/pair", label: "Koppeln" },
   { href: "/backups", label: "Backups" },
+  { href: "/updates", label: "Updates" },
   { href: "/settings", label: "Einstellungen" },
   { href: "/account", label: "Konto" },
   { href: "/events", label: "Protokoll" },
@@ -88,11 +89,16 @@ export const EVENT_ACTION_LABEL: Record<EventAction, string> = {
   "backup-downloaded": "Backup heruntergeladen",
   "backup-uploaded": "Backup hochgeladen",
   restore: "Backup eingespielt",
+  "update-settings-changed": "Update-Suche geändert",
 };
 export const eventActionLabel = (action: EventAction): string => EVENT_ACTION_LABEL[action];
 
 /** What the server may record of the settings in `fields`; assumed: the names of the changed settings, comma separated. */
 const SETUP_FIELD_LABEL: Record<string, string> = { name: "Name", address: "Adresse" };
+const UPDATE_FIELD_LABEL: Record<string, string> = { check: "Suche", channel: "Kanal" };
+
+/** The changed settings of `fields` (comma separated names) as their labels. */
+const fieldLabels = (fields: string, labels: Record<string, string>): string => fields.split(",").map((f) => labels[f.trim()] ?? f.trim()).join(", ");
 
 const textOf = (value: EventRow["detail"][string] | undefined): string | null => (typeof value === "string" && value !== "" ? value : null);
 
@@ -123,7 +129,11 @@ export function eventDetailText({ action, detail }: Pick<EventRow, "action" | "d
     }
     case "setup-changed": {
       const fields = textOf(detail.fields);
-      return fields === null ? "" : fields.split(",").map((f) => SETUP_FIELD_LABEL[f.trim()] ?? f.trim()).join(", ");
+      return fields === null ? "" : fieldLabels(fields, SETUP_FIELD_LABEL);
+    }
+    case "update-settings-changed": {
+      const fields = textOf(detail.fields);
+      return fields === null ? "" : fieldLabels(fields, UPDATE_FIELD_LABEL);
     }
     case "restore":
       return [detail.result === "ok" ? "Erfolgreich" : "Fehlgeschlagen", quoted].filter(Boolean).join(" · ");
@@ -200,6 +210,48 @@ export function loginProblem(e: unknown): string {
 export function settingsChange(fields: { name: string; address: string }, savedAddress: string): { name: string; address?: string } {
   const address = fields.address.trim();
   return { name: fields.name.trim(), ...(address === savedAddress ? {} : { address }) };
+}
+
+export const UPDATE_SWITCH = [
+  { value: "off", label: "Aus" },
+  { value: "on", label: "Ein" },
+];
+export const UPDATE_CHANNELS: { value: UpdateChannel; label: string }[] = [
+  { value: "stable", label: "Stabil" },
+  { value: "beta", label: "Beta" },
+];
+
+/** The notes of a release as a link, when they are one: a page of this project's releases at GitHub. Anything else is shown as text. */
+const RELEASE_PAGE = /^https:\/\/github\.com\/jonax1337\/[Zz]ettel\/releases\/[\w./-]+$/;
+export const releaseNotesLink = (notes: string): string | null => (RELEASE_PAGE.test(notes) ? notes : null);
+
+/** The two commands of the manual update (website/src/content/docs/server/aktualisieren.md), for a version the server has checked. */
+export const updateCommands = (version: string): { label: string; command: string }[] => [
+  {
+    label: "Compose-Datei der neuen Version laden (sie ersetzt die alte)",
+    command: `curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v${version}/zettel-server-${version}-docker-compose.yml`,
+  },
+  { label: "Container mit der neuen Version starten", command: "docker compose up -d" },
+];
+
+export const lastCheckText = (lastCheck: LastCheck | null, now: Date): string =>
+  lastCheck === null ? "Noch nicht geprüft" : lastCheck.ok ? relativeTime(lastCheck.at, now) : `Fehlgeschlagen, ${relativeTime(lastCheck.at, now)}`;
+
+export function updateRows(status: UpdateStatus, now: Date): DetailRow[] {
+  const rows: DetailRow[] = [{ label: "Installiert", value: status.installed }];
+  if (status.latest) rows.push({ label: "Neueste Version", value: status.latest.version, note: `veröffentlicht ${formatDateTime(status.latest.pubDate)}` });
+  rows.push({ label: "Zuletzt geprüft", value: lastCheckText(status.lastCheck, now) });
+  return rows;
+}
+
+export type UpdateNotice = { tone: "info" | "ok"; text: string };
+
+/** What the page says about the state of the server's version, in one sentence; nothing while a first check is still to come. */
+export function updateNotice(status: UpdateStatus): UpdateNotice | null {
+  if (!status.check) return { tone: "info", text: "Die Update-Suche ist aus: Der Server fragt nirgends nach neuen Versionen. Schalte sie ein, um hier zu erfahren, wenn es eine gibt." };
+  if (status.available && status.latest) return { tone: "info", text: `Version ${status.latest.version} ist verfügbar, installiert ist ${status.installed}.` };
+  if (status.latest) return { tone: "ok", text: "Dieser Server ist auf dem neuesten Stand." };
+  return null;
 }
 
 export const SIGNED_OUT_NOTICE = "Deine Sitzung ist abgelaufen. Melde dich neu an.";

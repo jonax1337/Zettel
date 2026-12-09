@@ -4,6 +4,7 @@ import { PasswordPolicyError } from "./admin-web/password";
 import { changeSetup, describedSetup, issueCodeWithQr, requireRole, singleHeader, tooManyAttempts, uploadAccepted, type ApiContext, type Call, type Route } from "./api-kit";
 import type { SetupLock } from "./backup-upload";
 import { readJson } from "./request-body";
+import { parseUpdateSettings } from "./update-check";
 import { error, type Reply } from "./reply";
 import { lockedImport, MAX_BACKUP_UPLOAD_BYTES, refuseUnread } from "./backup-upload";
 import { SETUP_SESSION_HEADER, SETUP_TOKEN_HEADER } from "./setup-link";
@@ -74,6 +75,7 @@ const setupInfo = async (ctx: ApiContext): Promise<Reply> => ({
     publicUrl: ctx.pairing.publicUrl,
     fingerprint: ctx.pairing.fingerprint,
     backupMaxBytes: MAX_BACKUP_UPLOAD_BYTES,
+    updateCheck: ctx.updates.status().check,
     ...(await ctx.backupUpload!.room()),
   },
 });
@@ -85,6 +87,14 @@ async function changeSetupOverLink({ req, ctx }: Call): Promise<Reply> {
   }
   const fields = changeSetup(ctx, body);
   recordEvent(ctx, { action: "setup-changed", detail: { fields }, ...linkDoer(ctx, req) });
+  return setupInfo(ctx);
+}
+
+/** The one question of the setup that sends something out later: whether the server may look for newer releases. */
+async function changeUpdatesOverLink({ req, ctx }: Call): Promise<Reply> {
+  const change = parseUpdateSettings(await readJson(req));
+  ctx.updates.configure(change);
+  recordEvent(ctx, { action: "update-settings-changed", detail: { fields: Object.keys(change).join(",") }, ...linkDoer(ctx, req) });
   return setupInfo(ctx);
 }
 
@@ -156,6 +166,7 @@ export const SETUP_ROUTES: Route[] = [
   { method: "GET", path: /^\/api\/setup$/, access: "setup", beforePassword: true, handle: async ({ ctx }) => setupInfo(ctx) },
   { method: "PUT", path: /^\/api\/setup\/password$/, access: "setup", beforePassword: true, handle: setPasswordOverLink },
   { method: "PUT", path: /^\/api\/setup$/, access: "setup", handle: changeSetupOverLink },
+  { method: "PUT", path: /^\/api\/setup\/updates$/, access: "setup", handle: changeUpdatesOverLink },
   { method: "POST", path: /^\/api\/setup\/codes$/, access: "setup", handle: issueCodeOverLink },
   { method: "POST", path: /^\/api\/setup\/done$/, access: "setup", handle: finishSetupOverLink },
   { method: "POST", path: /^\/api\/setup\/backup$/, access: "setup", handle: uploadBackupOverLink },

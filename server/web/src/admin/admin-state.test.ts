@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
-import type { BackupInfo, DeviceInfo, Overview } from "../contract";
-import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, COOKIE_NOT_KEPT, loginProblem, overviewStats, serverDetails, settingsChange, storageDetails, transportText } from "./admin-state";
+import type { BackupInfo, DeviceInfo, Overview, UpdateFeed, UpdateStatus } from "../contract";
+import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, COOKIE_NOT_KEPT, lastCheckText, loginProblem, overviewStats, releaseNotesLink, serverDetails, settingsChange, storageDetails, transportText, updateCommands, updateNotice, updateRows } from "./admin-state";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const GB = 1024 ** 3;
@@ -13,7 +13,7 @@ const backup: BackupInfo = { name: "auto.zip", kind: "auto", size: GB, modified:
 const overview = (patch: Partial<Overview> = {}): Overview => ({
   name: "Zettel Server", version: "0.31.0", startedAt: "2026-12-04T08:00:00Z", effectiveAddress: "https://192.168.1.10:8420", address: "https://192.168.1.10:8420",
   addressOverridden: false, fingerprint: "AA:BB", transport: "tls", companion: false, setupState: "done", devices: { phone: 2, desktop: 1, locked: 1 },
-  storage: { database: GB / 4, documents: GB, backups: 2 * GB, free: 90 * GB }, lastBackup: backup, autoBackup: { enabled: true, intervalDays: 1 }, ...patch,
+  storage: { database: GB / 4, documents: GB, backups: 2 * GB, free: 90 * GB }, lastBackup: backup, autoBackup: { enabled: true, intervalDays: 1 }, update: null, ...patch,
 });
 
 describe("navigation", () => {
@@ -118,4 +118,53 @@ describe("settingsChange", () => {
 
 describe("loginProblem for a browser that drops the session", () => {
   it("passes the explanation on as it is", () => expect(loginProblem(new Error(COOKIE_NOT_KEPT))).toBe(COOKIE_NOT_KEPT));
+});
+
+describe("updates", () => {
+  const feed: UpdateFeed = {
+    version: "0.32.0", image: "ghcr.io/jonax1337/zettel-server", digest: "sha256:" + "ab".repeat(32), composeRevision: 2, minSelfUpdateFrom: "0.32.0",
+    notes: "https://github.com/jonax1337/zettel/releases/tag/v0.32.0", pubDate: "2026-12-09T12:00:00Z",
+  };
+  const status = (patch: Partial<UpdateStatus> = {}): UpdateStatus => ({
+    installed: "0.31.0", check: true, channel: "stable", lastCheck: { at: "2026-12-08T11:00:00Z", ok: true }, latest: feed, available: true, ...patch,
+  });
+
+  it("has a page in the navigation", () => expect(ADMIN_PAGES).toContainEqual({ href: "/updates", label: "Updates" }));
+
+  it("says when the last check was and whether it failed", () => {
+    expect(lastCheckText(null, NOW)).toBe("Noch nicht geprüft");
+    expect(lastCheckText({ at: "2026-12-08T11:00:00Z", ok: true }, NOW)).toBe("vor 1 Stunde");
+    expect(lastCheckText({ at: "2026-12-08T11:00:00Z", ok: false, error: "x" }, NOW)).toBe("Fehlgeschlagen, vor 1 Stunde");
+  });
+
+  it("lists the installed and the newest version with the day it came out", () => {
+    expect(updateRows(status(), NOW).map((r) => [r.label, r.value])).toEqual([["Installiert", "0.31.0"], ["Neueste Version", "0.32.0"], ["Zuletzt geprüft", "vor 1 Stunde"]]);
+    expect(updateRows(status({ latest: null, lastCheck: null }), NOW).map((r) => r.label)).toEqual(["Installiert", "Zuletzt geprüft"]);
+  });
+
+  it("words the state of the server's version, and nothing before a first answer", () => {
+    expect(updateNotice(status())).toEqual({ tone: "info", text: "Version 0.32.0 ist verfügbar, installiert ist 0.31.0." });
+    expect(updateNotice(status({ available: false, installed: "0.32.0" }))).toEqual({ tone: "ok", text: "Dieser Server ist auf dem neuesten Stand." });
+    expect(updateNotice(status({ latest: null, lastCheck: null, available: false }))).toBeNull();
+    expect(updateNotice(status({ check: false, latest: null, lastCheck: null, available: false }))?.text).toMatch(/^Die Update-Suche ist aus/);
+  });
+
+  it("makes a link of the notes only when they are a page of this project's releases", () => {
+    expect(releaseNotesLink("https://github.com/jonax1337/zettel/releases/tag/v0.32.0")).toBe("https://github.com/jonax1337/zettel/releases/tag/v0.32.0");
+    for (const notes of ["https://evil.example/releases/tag/v1", "http://github.com/jonax1337/zettel/releases/tag/v1", "https://github.com/jonax1337/zettel/releases/tag/v1 <b>", "https://github.com/other/zettel/releases/tag/v1", "javascript:alert(1)", "Neu: vieles"]) {
+      expect(releaseNotesLink(notes), notes).toBeNull();
+    }
+  });
+
+  it("gives the commands of the manual update for the version", () => {
+    expect(updateCommands("0.32.0").map((c) => c.command)).toEqual([
+      "curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v0.32.0/zettel-server-0.32.0-docker-compose.yml",
+      "docker compose up -d",
+    ]);
+  });
+
+  it("words the changed settings of the search", () => {
+    expect(eventDetailText({ action: "update-settings-changed", detail: { fields: "check,channel" } })).toBe("Suche, Kanal");
+    expect(eventDetailText({ action: "update-settings-changed", detail: {} })).toBe("");
+  });
 });

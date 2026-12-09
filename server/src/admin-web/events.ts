@@ -28,6 +28,7 @@ export const ADMIN_ACTIONS = [
   "backup-downloaded",
   "backup-uploaded",
   "restore",
+  "update-settings-changed",
 ] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 export type AdminVia = "web" | "cli" | "setup";
@@ -60,6 +61,7 @@ const DETAIL_FIELDS: Record<AdminAction, readonly string[]> = {
   "backup-downloaded": ["name"],
   "backup-uploaded": ["name"],
   restore: ["result", "name"],
+  "update-settings-changed": ["fields"],
 };
 
 /** The line of the server log for an event, in German. Built from the stored fields only, which never hold a secret. */
@@ -92,6 +94,7 @@ const LINES: Record<AdminAction, LineBuilder> = {
   "device-removed": device("entfernt"),
   "code-issued": (event) => `Verwaltung: Kopplungscode${typeof event.detail.role === "string" ? ` für ${event.detail.role}` : ""} erstellt ${origin(event)}.`,
   "setup-changed": simple("Servereinstellungen geändert"),
+  "update-settings-changed": simple("Einstellungen der Update-Suche geändert"),
   "setup-done": simple("Einrichtung abgeschlossen"),
   "backup-created": simple("Sicherung erstellt"),
   "backup-downloaded": simple("Sicherung heruntergeladen"),

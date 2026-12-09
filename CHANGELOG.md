@@ -7,6 +7,7 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 ## [Unreleased]
 
 ### Added
+- **Hinweis auf neue Versionen in der Server-Verwaltung (opt-in).** Auf Wunsch (Haken bei der Einrichtung im Browser oder Schalter unter **Updates**, standardmäßig aus) holt der Zettel Server einmal am Tag den signierten Update-Feed von GitHub, prüft die Signatur mit dem Schlüssel des App-Updaters und zeigt in der Übersicht und auf der neuen Seite **Updates**, wenn es eine neuere Version gibt, mit Backup-Knopf und den Befehlen für das manuelle Update. Kanal stabil oder beta, „Jetzt prüfen“ höchstens einmal pro Minute; ohne den Schalter fragt der Server nirgends nach. Einstellung und Ergebnis liegen in `state/updates.json`; das Ereignisprotokoll führt die Änderung.
 - **Signierter Update-Feed für den Zettel Server (intern).** Nach dem Push des Images zu GHCR schreibt die Release-CI `server.json` (Version, Image-Digest) mit minisign-Signatur `server.json.sig` an das Release und in den Beta-Feed; Grundlage für den Update-Hinweis der Verwaltung, noch ohne sichtbare Wirkung.
 
 ## [0.31.0]

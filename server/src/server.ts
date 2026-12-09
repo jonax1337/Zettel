@@ -42,6 +42,7 @@ import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
 import { SetupLink, setupLinkLines } from "./setup-link";
 import { loadCertificate } from "./tls";
+import { UpdateChecker, UPDATES_FILE, type UpdateCheckOptions } from "./update-check";
 import { EMPTY_WEB_ASSETS, type WebAssets } from "./web-assets";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
@@ -102,6 +103,8 @@ export type ServerOptions = {
   passwordParams?: ScryptParams;
   /** How many addresses the limiter of the administration tracks (`MAX_TRACKED_ADDRESSES`); the tests make it small. */
   adminLimiterCapacity?: number;
+  /** The search for newer releases (`update-check.ts`): the network, the key and whether it runs on a schedule; the command line sets the schedule, tests do not want requests. */
+  updates?: UpdateCheckOptions;
 };
 
 export type RunningServer = {
@@ -334,6 +337,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // not a server that lets everybody in or forgets what happened (wiring note 10).
   const adminPassword = AdminPassword.open(join(dir.state, "admin-password.json"), options.passwordParams);
   const adminEvents = AdminEventLog.open(join(dir.state, "admin-events.json"));
+  const updates = UpdateChecker.open(join(dir.state, UPDATES_FILE), { version, now, log, fetch: options.updates?.fetch, publicKey: options.updates?.publicKey });
   // A desktop app that is paired ended the setup, also when writing that down failed back then.
   if (desktop === undefined && devices.hasRole("desktop")) finishSetupOrLog({ setup, log }, "eine Desktop-App ist schon gekoppelt");
   // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode, and never
@@ -393,6 +397,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       setupLink,
       backups: null,
       backupUpload: null,
+      updates,
       admin: {
         password: adminPassword,
         sessions: new SessionStore(),
@@ -471,6 +476,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const running = hostProcess;
     const schedule: AutoBackupSchedule | null =
       backups && options.autoBackupEveryMs !== undefined ? scheduleAutoBackups(backups, options.autoBackupEveryMs, log) : null;
+    const updateSchedule = options.updates?.schedule ? updates.schedule() : null;
     return {
       port,
       adminPort: admin.port,
@@ -481,6 +487,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       backups,
       async close() {
         await schedule?.stop();
+        await updateSchedule?.stop();
         // A waiting poll would hold server.close() until its time is up.
         changes.release();
         await admin.close();

@@ -18,6 +18,7 @@ import type { AdminVia } from "./admin-web/events";
 import { describeSetup, parseSetupChange, type SetupStore } from "./setup";
 import type { BackupUpload } from "./backup-upload";
 import type { SetupLink } from "./setup-link";
+import type { UpdateChecker } from "./update-check";
 
 /** What the routes of the device API share: the context a request runs in, the shape of a route, and the steps several routes take. */
 
@@ -36,6 +37,8 @@ export type ApiContext = {
   backups: BackupService | null;
   /** The backup upload of the setup page (plan 6.3) and of the administration (plan 3.2); null in companion mode. */
   backupUpload: BackupUpload | null;
+  /** The search for newer server releases: off until the owner switches it on (plan: docs/server-updates.md, 2). */
+  updates: UpdateChecker;
   /** The web administration (plan 3.2): the password, the sessions, the event log and what the pages show. */
   admin: AdminWeb;
   /** The setup and administration pages and their assets, as built (plan 4.3). */

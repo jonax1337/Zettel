@@ -127,7 +127,7 @@ Zettel rendert seine UI in einem System-WebView (WebView2 auf Windows, WKWebView
 
 ## Ausgehende Netzwerkverbindungen
 
-Zettel hat exakt drei Funktionen, die das Internet kontaktieren — alle mit klar definierten Endpunkten (verbunden ruft der Zettel Server den Wechselkurs ab, siehe [EZB-Wechselkurs](#ezb-wechselkurs)):
+Zettel hat exakt drei Funktionen, die das Internet kontaktieren — alle mit klar definierten Endpunkten (verbunden ruft der Zettel Server den Wechselkurs ab, siehe [EZB-Wechselkurs](#ezb-wechselkurs); auf Wunsch sucht er außerdem nach neuen Versionen seiner selbst, siehe [Update-Prüfung des Zettel Servers](#update-prüfung-des-zettel-servers)):
 
 ### GitHub Updater
 
@@ -197,7 +197,7 @@ Im Begleitbetrieb (Vorschau) nutzt er stattdessen Datenbank und Dokumente-Ordner
 
 Übertragen werden zwischen Handy und Server die Daten, die die Handy-App anzeigt oder erfasst (Übersicht, Kunden, Rechnungen, Projekte, Zeiten, fotografierte Belege), zwischen einer verbundenen Desktop-App und dem Server alles, was ihre Seiten zeigen oder ändern, und die Dateien, die du wählst (siehe [Desktop-App verbunden](#desktop-app-verbunden)), immer über TLS.
 
-Außer dem EZB-Wechselkurs auf Klick (siehe [EZB-Wechselkurs](#ezb-wechselkurs)) hat der Server keine Ziele: Er sendet keine Telemetrie, sucht nicht nach Updates und gibt nichts an den Hersteller.
+Außer dem EZB-Wechselkurs auf Klick (siehe [EZB-Wechselkurs](#ezb-wechselkurs)) und der Update-Prüfung, die du erst einschalten musst (siehe [Update-Prüfung des Zettel Servers](#update-prüfung-des-zettel-servers)), hat der Server keine Ziele: Er sendet keine Telemetrie und gibt nichts an den Hersteller.
 
 ### Auf dem Handy
 
@@ -237,11 +237,22 @@ Das geht nur zum gekoppelten Server und mit dem Token der App. Außerdem fragt d
 
 Arbeitet die gekoppelte App lokal, fragt sie den Server nur, wenn du unter **Einstellungen → Zettel Server** „Server prüfen“ wählst (und beim Koppeln). Entkoppeln löscht den Eintrag im Schlüsselspeicher; am Server bleibt das Gerät eingetragen und lässt sich dort sperren.
 
+### Update-Prüfung des Zettel Servers
+
+Auf Wunsch kann der Zettel Server nachsehen, ob es eine neuere Version von ihm gibt. Das ist **ausgeschaltet**, bis du es einschaltest (bei der Einrichtung im Browser mit „Nach neuen Versionen suchen“ oder später in der Verwaltung unter **Updates**); ein Update des Servers schaltet es nie von selbst ein.
+
+- Endpunkt stabiler Kanal: `https://github.com/jonax1337/zettel/releases/latest/download/server.json` samt `server.json.sig`; Endpunkt Beta-Kanal: `https://github.com/jonax1337/zettel/releases/download/beta-feed/server.json` samt Signatur. GitHub leitet auf `*.githubusercontent.com` um; andere Ziele folgt der Server nicht
+- Inhalt: zwei HTTPS-Abrufe kleiner statischer Dateien, ohne Cookies und ohne Kennung des Servers (nur `User-Agent: zettel-server`); der Versionsvergleich passiert lokal. Wie bei jedem Abruf sieht GitHub technisch bedingt die IP-Adresse des Servers. Die Datei muss zur Signatur des App-Updaters passen, sonst verwirft der Server sie
+- Frequenz: kurz nach dem Start, wenn die letzte Prüfung über 20 Stunden zurückliegt, danach einmal am Tag und auf „Jetzt prüfen“ (höchstens einmal pro Minute)
+- Einstellung und letztes Ergebnis stehen in `state/updates.json` (nicht in Backups); der Kanal folgt zunächst der installierten Version (Vorabversion: Beta) und lässt sich in der Verwaltung ändern
+- Der Server lädt und installiert nichts selbst: Er zeigt nur, dass eine Version verfügbar ist
+- Nachprüfen im Code: `server/src/update-check.ts`
+
 ### Verwaltung im Browser
 
 Der Server hat unter `/admin` eine Verwaltung, in die du dich mit einem Passwort anmeldest, das du bei der Einrichtung im Browser festlegst. Vom Passwort speichert der Server nur einen Hash (`state/admin-password.json`, nicht in der Datenbank und nicht in Backups).
 
-Der Server führt ein Ereignisprotokoll der Verwaltung (`state/admin-events.json`): die letzten 200 Aktionen (Anmeldung und fehlgeschlagene Anmeldung, Abmelden, Passwort gesetzt, geändert oder zurückgesetzt, Geräte umbenannt, gesperrt, entsperrt oder entfernt, Kopplungscode erzeugt, Name oder Adresse geändert, Einrichtung abgeschlossen, Backup erstellt, heruntergeladen, hochgeladen oder eingespielt) mit Zeitpunkt und der IP-Adresse des Clients, auch die Aktionen der Kommandozeile auf dem Server.
+Der Server führt ein Ereignisprotokoll der Verwaltung (`state/admin-events.json`): die letzten 200 Aktionen (Anmeldung und fehlgeschlagene Anmeldung, Abmelden, Passwort gesetzt, geändert oder zurückgesetzt, Geräte umbenannt, gesperrt, entsperrt oder entfernt, Kopplungscode erzeugt, Name oder Adresse geändert, Einstellungen der Update-Suche geändert, Einrichtung abgeschlossen, Backup erstellt, heruntergeladen, hochgeladen oder eingespielt) mit Zeitpunkt und der IP-Adresse des Clients, auch die Aktionen der Kommandozeile auf dem Server.
 
 Passwörter, Sitzungskennungen und Cookies stehen nie darin. Die Datei liegt in `state/` (nur für den Benutzer des Servers lesbar), du siehst sie in der Verwaltung unter Protokoll. Nichts davon verlässt den Server.
 
