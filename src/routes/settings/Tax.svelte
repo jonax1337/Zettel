@@ -163,13 +163,14 @@
         <Field label="Familienstand (Steuer)">
           <Select items={filingStatusItems} bind:value={s.taxFilingStatus} />
         </Field>
-        <Field label="Weitere Jahreseinkünfte (zu versteuerndes Einkommen, € pro Jahr)" wide>
+        <Field label="Weitere Jahreseinkünfte (zu versteuerndes Einkommen ohne Zettel-Gewinn, € pro Jahr)" wide>
           {#snippet hint()}
-            Brutto-Jahresgehalt aus Anstellung, Rente, Kapitalerträge oder andere Einkünfte abseits von Zettel.
-            Die Einkommensteuer ist progressiv: Ohne diesen Wert würde Zettel den Grenzsteuersatz auf deine
-            Selbstständigkeit unterschätzen. Die Rücklage rechnet als <em>Aufschlag</em>:
-            ESt(Gesamt-zvE) minus ESt(nur hier eingetragene Einkünfte). Den Lohnsteuer-Anteil führt dein
-            Arbeitgeber ja bereits ab.
+            Zu versteuerndes Einkommen (zvE) aus allen Einkünften außer dem Gewinn, den Zettel rechnet, etwa aus
+            Anstellung, Rente oder Vermietung; bei Zusammenveranlagung das gemeinsame zvE. Du findest es im letzten
+            Steuerbescheid in der Zeile „zu versteuerndes Einkommen“. Steckt dort schon ein Gewinn aus deiner
+            Selbstständigkeit drin, zieh ihn ab. Nicht das Brutto-Gehalt eintragen: Es liegt deutlich höher, weil
+            Sozialabgaben, Werbungskosten und Sonderausgaben noch nicht abgezogen sind, und würde die Rücklage zu
+            hoch ansetzen. Die Rücklage rechnet als <em>Aufschlag</em>: ESt(Gesamt-zvE) minus ESt(nur dieses zvE).
           {/snippet}
           <Input
             type="text"

@@ -184,6 +184,50 @@ describe("computeTaxRücklage for the running year", () => {
   });
 });
 
+describe("otherIncomeAnnualCent in the Steuerrücklage", () => {
+  /** Profit of 5.850 € in the running year without VAT, so the EÜR surplus is exactly that. */
+  async function incomeTaxWithOtherIncome(otherIncomeCent: number, status: "single" | "married") {
+    db()
+      .prepare(
+        "UPDATE settings SET other_income_annual_cent = ?, tax_filing_status = ?, church_tax_rate = 0.09 WHERE id = 1",
+      )
+      .run(otherIncomeCent, status);
+    seedPaidInvoice({ issuedAt: at(RUNNING_YEAR, 2, 5), paidAt: at(RUNNING_YEAR, 2, 20), net: 585_000, vat: 0 });
+    const r = await computeTaxRücklage(RUNNING_YEAR);
+    expect(r.profitYtdCent).toBe(585_000);
+    return r.ytd.income;
+  }
+
+  it("treats the other annual income as zvE, not gross salary", async () => {
+    // § 32a EStG 2026, Grundtarif, Zone 3 (17.800 bis 69.878 €): ESt = (173,10 × z + 2.397) × z + 1.034,87,
+    // z = (zvE − 17.799) / 10.000, abgerundet auf volle Euro.
+    //   zvE 43.850 (38.000 + 5.850): z = 2,6051 -> 1.174,75 + 6.244,42 + 1.034,87 = 8.454,04 -> 8.454 €
+    //   zvE 38.000:                  z = 2,0201 ->   706,39 + 4.842,18 + 1.034,87 = 6.583,44 -> 6.583 €
+    // ESt-Aufschlag 8.454 − 6.583 = 1.871 €. KiSt 9 % je Betrag abgerundet: 760 − 592 = 168 €.
+    // Soli: beide ESt unter der Freigrenze (20.350 €), also 0. Summe 2.039 €.
+    expect(await incomeTaxWithOtherIncome(3_800_000, "single")).toMatchObject({
+      est: 187_100,
+      soli: 0,
+      kist: 16_800,
+      total: 203_900,
+    });
+  });
+
+  it("treats the other annual income as joint zvE when filing jointly", async () => {
+    // Splittingtarif: ESt = 2 × ESt_Grundtarif(zvE / 2), Zone 3 wie oben, je Hälfte auf volle Euro abgerundet.
+    //   zvE 43.850 -> 21.925: z = 0,4126 -> 71,42 + 2.468,42 × 0,4126 = 1.018,47; + 1.034,87 = 2.053,34 -> 2.053 € -> 4.106 €
+    //   zvE 38.000 -> 19.000: z = 0,1201 -> 20,79 + 2.417,79 × 0,1201 = 290,38; + 1.034,87 = 1.325,25 -> 1.325 € -> 2.650 €
+    // ESt-Aufschlag 4.106 − 2.650 = 1.456 €. KiSt 9 % je Betrag abgerundet: 369 − 238 = 131 €.
+    // Soli: beide ESt unter der doppelten Freigrenze (40.700 €), also 0. Summe 1.587 €.
+    expect(await incomeTaxWithOtherIncome(3_800_000, "married")).toMatchObject({
+      est: 145_600,
+      soli: 0,
+      kist: 13_100,
+      total: 158_700,
+    });
+  });
+});
+
 describe("projectAnnualProfitCent", () => {
   it("leaves a full year as it is", () => {
     expect(projectAnnualProfitCent(50_000, 3_000, 365, 365)).toBe(50_000);
