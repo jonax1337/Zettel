@@ -32,6 +32,15 @@ describe("server bundle", () => {
     expect(code).not.toMatch(TAURI_CODE);
   }, 60_000);
 
+  it("carries the updater key and nothing else of tauri.conf.json, and no command line of the CI scripts", async () => {
+    const config = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "src-tauri", "tauri.conf.json"), "utf8"));
+    const code = await bundle(serverBuildConfig(outDir, { web: "empty" }));
+
+    expect(code).toContain(config.plugins.updater.pubkey);
+    expect(code).not.toContain(config["$schema"]);
+    expect(code).not.toContain("Aufruf: node .github/scripts");
+  }, 60_000);
+
   it("would show the desktop host's Tauri code if the swap were missing (control)", async () => {
     // Without the host swap only; the web module is still resolved.
     const code = await bundle({ ...serverBuildConfig(outDir, { web: "empty" }), plugins: [webAssets("empty")] });

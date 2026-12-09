@@ -148,7 +148,7 @@ describe("a request that is turned away", () => {
   };
 
   it.each([
-    ["a signature of another key", () => fx.request({ signed: (({ json }) => ({ json, signature: testSigner().sign(json, { file: "server.json", version: TO }) }))(fx.feed()) }), /nicht gültig/],
+    ["a signature of another key", () => fx.request({ signed: (({ json }) => ({ json, signature: testSigner().signFeed(json, { file: "server.json", version: TO }) }))(fx.feed()) }), /nicht gültig/],
     ["a signature for another file", () => fx.request({ signed: fx.feed({}, { file: "latest.json" }) }), /gilt für die Datei latest\.json/],
     ["a signature that binds another version", () => fx.request({ signed: fx.feed({}, { version: "0.99.0" }) }), /bindet die Version 0\.99\.0/],
     ["a feed that was changed after it was signed", () => fx.request({ signed: (({ json, signature }) => ({ json: Buffer.from(json.toString().replace("Hinweise", "Anderes")), signature }))(fx.feed()) }), /passt nicht zur Datei/],

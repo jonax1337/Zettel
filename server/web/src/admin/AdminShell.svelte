@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Router, { link, router } from "svelte-spa-router";
-  import { Archive, History, LayoutDashboard, Power, QrCode, Settings, ShieldCheck, Users } from "$lib/brand-icons";
+  import { Archive, Download, History, LayoutDashboard, Power, QrCode, Settings, ShieldCheck, Users } from "$lib/brand-icons";
   import { cn } from "$lib/utils";
   import Brand from "../ui/Brand.svelte";
   import { BAR_BUTTON } from "../ui/bar";
@@ -15,6 +15,7 @@
   import Overview from "./pages/Overview.svelte";
   import Pair from "./pages/Pair.svelte";
   import ServerSettings from "./pages/ServerSettings.svelte";
+  import Updates from "./pages/Updates.svelte";
   import { adminApi, session, signOut } from "./session.svelte";
 
   const ICONS: Record<AdminPageHref, typeof Users> = {
@@ -22,6 +23,7 @@
     "/devices": Users,
     "/pair": QrCode,
     "/backups": Archive,
+    "/updates": Download,
     "/settings": Settings,
     "/account": ShieldCheck,
     "/events": History,
@@ -31,6 +33,7 @@
     "/devices": Devices,
     "/pair": Pair,
     "/backups": Backups,
+    "/updates": Updates,
     "/settings": ServerSettings,
     "/account": Account,
     "/events": Events,

@@ -14,11 +14,14 @@ import { EVENT_ACTION_LABEL, eventActionLabel, eventDetailText } from "./admin/a
 import type { EventAction, EventDetail, EventRow } from "./contract";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
 import { BACKUP_FREE_RESERVE_BYTES, BACKUP_MAX_BYTES, backupLimits } from "./setup/setup-flow";
+import type { UpdateStatus as ServerUpdateStatus } from "../../src/update-check";
+import type { UpdateStatus } from "./contract";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // Compile-time: the web's action list and event row are the server's, exactly.
 const sameActions: Same<EventAction, AdminAction> = true;
 const sameRow: Same<EventRow, AdminEvent> = true;
+const sameUpdateStatus: Same<UpdateStatus, ServerUpdateStatus> = true;
 
 const sentHeaders = async (call: (api: ReturnType<typeof createAdminApi>) => Promise<unknown>): Promise<Record<string, string>> => {
   let sent: Record<string, string> = {};
@@ -137,6 +140,7 @@ describe("protocol", () => {
     "update-completed": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
     "update-rolled-back": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
     "update-failed": { detail: { from: "0.32.0", to: "0.33.0", phase: "snapshot" }, text: "von 0.32.0 auf 0.33.0 · Phase snapshot" },
+    "update-settings-changed": { detail: { fields: "check,channel" }, text: "Suche, Kanal" },
   };
 
   it.each(ADMIN_ACTIONS)("reads only fields the server records for %s", (action) => {
@@ -149,5 +153,5 @@ describe("protocol", () => {
     expect(eventDetailText({ action: "restore", detail: { result: "error", name: "a.zip" } })).toBe("Fehlgeschlagen · „a.zip“");
   });
 
-  it("types agree", () => expect([sameActions, sameRow]).toEqual([true, true]));
+  it("types agree", () => expect([sameActions, sameRow, sameUpdateStatus]).toEqual([true, true, true]));
 });

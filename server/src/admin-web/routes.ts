@@ -6,6 +6,7 @@ import { changeSetup, COMPANION_BACKUPS, describedSetup, finishSetupOrLog, issue
 import type { BackupService } from "../backups";
 import { error, HttpError, type Reply } from "../reply";
 import { readJson } from "../request-body";
+import { parseUpdateSettings } from "../update-check";
 import { recordEvent } from "./audit";
 import { AUTH_ROUTES, judgePassword } from "./auth-routes";
 import { MAX_EVENTS } from "./events";
@@ -39,6 +40,7 @@ async function overview(ctx: ApiContext): Promise<Reply> {
   const { addressOverridden } = describedSetup(ctx);
   const all = devices.list();
   const { autoBackupIntervalDays } = await ctx.core.read(() => loadSettings());
+  const { available, latest } = ctx.updateCheck.status();
   return {
     status: 200,
     body: {
@@ -56,6 +58,7 @@ async function overview(ctx: ApiContext): Promise<Reply> {
       storage: await admin.storage(),
       lastBackup: backups?.list()[0] ?? null,
       autoBackup: { enabled: admin.autoBackup, intervalDays: autoBackupIntervalDays || DEFAULT_AUTO_BACKUP_DAYS },
+      update: available ? { available, version: latest!.version } : null,
     },
   };
 }
@@ -93,6 +96,13 @@ async function changeServerSetup(call: Call): Promise<Reply> {
   const fields = changeSetup(call.ctx, await readJson(call.req));
   recordEvent(call.ctx, { action: "setup-changed", detail: { fields }, ...doer(call) });
   return { status: 200, body: describedSetup(call.ctx) };
+}
+
+async function changeUpdateSettings(call: Call): Promise<Reply> {
+  const change = parseUpdateSettings(await readJson(call.req));
+  call.ctx.updateCheck.configure(change);
+  recordEvent(call.ctx, { action: "update-settings-changed", detail: { fields: Object.keys(change).join(",") }, ...doer(call) });
+  return { status: 200, body: call.ctx.updateCheck.status() };
 }
 
 async function createBackup(call: Call): Promise<Reply> {
@@ -185,5 +195,8 @@ export const ADMIN_ROUTES: Route[] = [
   { method: "POST", path: /^\/api\/admin\/restore$/, access: "admin", judgesPassword: true, changesState: true, handle: restoreBackup },
   { method: "POST", path: /^\/api\/admin\/updates\/install$/, access: "admin", judgesPassword: true, changesState: true, handle: installUpdate },
   { method: "GET", path: /^\/api\/admin\/updates\/run$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: updatesOf(ctx).describe() }) },
+  { method: "GET", path: /^\/api\/admin\/updates$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: ctx.updateCheck.status() }) },
+  { method: "PUT", path: /^\/api\/admin\/updates\/settings$/, access: "admin", changesState: true, handle: changeUpdateSettings },
+  { method: "POST", path: /^\/api\/admin\/updates\/check$/, access: "admin", changesState: true, handle: async ({ ctx }) => ({ status: 200, body: await ctx.updateCheck.checkNow() }) },
   { method: "GET", path: /^\/api\/admin\/events$/, access: "admin", handle: events },
 ];

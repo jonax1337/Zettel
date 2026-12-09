@@ -59,7 +59,7 @@ Das automatische Update gibt es ab Version 0.4.3. Ältere Installationen musst d
 
 ## Zettel Server
 
-Der Zettel Server sucht nicht selbst nach Updates, und diese Seite gilt nur für die Desktop-App. Wie du den Server aktualisierst, steht unter [Zettel Server aktualisieren](/Zettel/server/aktualisieren/).
+Diese Seite gilt nur für die Desktop-App. Der Zettel Server sucht nur nach Updates, wenn du das in seiner Verwaltung einschaltest. Wie du den Server aktualisierst, steht unter [Zettel Server aktualisieren](/Zettel/server/aktualisieren/).
 
 ## Siehe auch
 

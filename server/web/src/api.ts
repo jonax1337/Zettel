@@ -1,6 +1,6 @@
 import type {
   AdminState, BackupInfo, BackupsAnswer, DeviceInfo, DevicesAnswer, ErrorBody, EventRow, EventsAnswer, IssuedCode, Overview,
-  RestoreReport, Role, SetupDescription, SetupInfo, SetupSession,
+  RestoreReport, Role, SetupDescription, SetupInfo, SetupSession, UpdateChannel, UpdateStatus,
 } from "./contract";
 
 export const SETUP_TOKEN_HEADER = "x-zettel-setup";
@@ -121,6 +121,7 @@ export function createSetupApi(session: () => string | null, fetchFn?: Fetch) {
     change: (change: { name?: string; address?: string }) => request<SetupInfo>("PUT", "/api/setup", change),
     upload: (file: Blob, onProgress: UploadProgress) => uploadZip("/api/setup/backup", file, sessionHeaders(), onProgress),
     restore: (name: string, password: string | null) => request<RestoreReport>("POST", "/api/setup/restore", { name, password }),
+    setUpdateCheck: (check: boolean) => request<SetupInfo>("PUT", "/api/setup/updates", { check }),
     issueCode: (role: Role) => request<IssuedCode>("POST", "/api/setup/codes", { role }),
     finish: () => request<SetupInfo>("POST", "/api/setup/done", {}),
   };
@@ -175,6 +176,9 @@ export function createAdminApi(csrf: () => string | null, onSignedOut: () => voi
       }
     },
     restore: (restore: { name: string; password: string | null; adminPassword: string }) => guarded<RestoreReport>("POST", "/api/admin/restore", restore),
+    updates: () => guarded<UpdateStatus>("GET", "/api/admin/updates"),
+    changeUpdateSettings: (change: { check?: boolean; channel?: UpdateChannel }) => guarded<UpdateStatus>("PUT", "/api/admin/updates/settings", change),
+    checkUpdates: () => guarded<UpdateStatus>("POST", "/api/admin/updates/check", {}),
     events: async (limit: number): Promise<EventRow[]> => (await guarded<EventsAnswer>("GET", `/api/admin/events?limit=${limit}`)).events,
   };
 }

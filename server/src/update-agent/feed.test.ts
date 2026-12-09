@@ -11,7 +11,7 @@ const DIGEST = `sha256:${"cd".repeat(32)}`;
 function signedFeed(fields: Record<string, unknown> = {}) {
   const feed = { version: "0.33.0", image: RELEASE_REPOSITORY, digest: DIGEST, composeRevision: COMPOSE_REVISION, minSelfUpdateFrom: "0.32.0", notes: "Hinweis", pubDate: "2026-12-09T12:00:00.000Z", ...fields };
   const json = Buffer.from(JSON.stringify(feed));
-  return { json, signature: signer.sign(json, { file: "server.json", version: String(feed.version) }) };
+  return { json, signature: signer.signFeed(json, { file: "server.json", version: String(feed.version) }) };
 }
 const check = (feed = signedFeed(), runningVersion = "0.32.0") => acceptFeed({ ...feed, runningVersion, composeRevision: COMPOSE_REVISION, trust });
 

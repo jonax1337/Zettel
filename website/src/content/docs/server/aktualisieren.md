@@ -7,6 +7,10 @@ sidebar:
 
 Zu jedem Release der Desktop-App gibt es den Zettel Server in derselben Version. Diese Seite zeigt, wie du ihn aktualisierst. Am Ende steht der Begleitbetrieb (der Server arbeitet direkt auf den Dateien einer Desktop-App), eine Vorschau, die nicht unterstützt wird.
 
+## Auf neue Versionen hinweisen lassen
+
+Der Server sucht von sich aus nicht nach Updates. Wenn du möchtest, schaltest du die Suche in der Verwaltung unter **Updates** ein (oder bei der Einrichtung mit „Nach neuen Versionen suchen“): Der Server holt dann einmal am Tag eine kleine, signierte Datei von GitHub und weist in der Übersicht und auf der Seite **Updates** auf eine neuere Version hin, dort stehen auch die Befehle unten zum Kopieren und der Knopf für das Backup. Den Kanal („Stabil“ oder „Beta“) stellst du dort ebenfalls ein. Der Server lädt und installiert selbst nichts; was genau abgerufen wird, steht im [Datenschutz](/Zettel/recht/datenschutz/#update-prüfung-des-zettel-servers). Verbundene Desktop-Apps bieten das passende Update danach selbst an.
+
 ## Server aktualisieren
 
 Lege vorher ein Backup an (**Verwaltung → Backups** → „Backup jetzt erstellen“ und „Herunterladen“). Ein älterer Server startet nicht auf einer Datenbank, die ein neuerer migriert hat. Es gibt zwei Wege: von Hand mit Compose oder, wenn du es einschaltest, mit dem Selbst-Update.

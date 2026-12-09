@@ -18,7 +18,7 @@ const FINGERPRINT = "9F:3A:1C:77:D2:48:AB:06:5E:91:C3:D4:7B:E0:28:6F:B1:55:0A:93
 
 export const SCENARIOS = [
   "setup", "setup-password-set", "setup-paired", "setup-public-url", "setup-proxy", "setup-used", "setup-expired", "setup-closed",
-  "admin", "admin-empty", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
+  "admin", "admin-update", "admin-empty", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
   // The setup finds the password gone at the server step; the login is accepted but its cookie is not kept.
   "setup-password-lost", "admin-cookie-dropped",
 ];
@@ -81,6 +81,8 @@ export function createWorld(scenario) {
     tokenState: scenario === "setup-used" ? "used" : scenario === "setup-expired" ? "expired" : "ok",
     started: now - (3 * DAY + 4 * HOUR + 12 * 60_000),
     uploads: 0,
+    // The search for newer releases: on in the scenario that shows one, off otherwise (as on a fresh server).
+    updates: { check: scenario === "admin-update", channel: "stable", lastCheck: scenario === "admin-update" ? { at: iso(now - 5 * HOUR), ok: true } : null, latest: scenario === "admin-update" ? FEED : null },
   };
   if (scenario === "admin-no-password") world.name = "NAS im Keller";
   return world;
@@ -121,6 +123,7 @@ function describeSetup(world) {
 const setupInfo = (world) => ({
   ...describeSetup(world), publicUrl: world.publicUrl, fingerprint: world.proxy ? null : FINGERPRINT,
   backupMaxBytes: 8 * GB, backupFitsBytes: 40 * GB, backupFreeBytes: 96 * GB, adminPasswordSet: world.password !== null, pairedDevices: world.devices.length,
+  updateCheck: world.updates.check,
 });
 
 async function setup(world, req, path, readBody) {
@@ -162,6 +165,10 @@ async function setup(world, req, path, readBody) {
     const { password } = await readBody();
     if (password === "falsch") return json(422, { error: { code: "BACKUP_PASSWORD_WRONG", message: "Das Passwort des Backups stimmt nicht.", removed: true } });
     return json(200, restoreReport());
+  }
+  if (route === "PUT /api/setup/updates") {
+    world.updates.check = (await readBody()).check === true;
+    return json(200, setupInfo(world));
   }
   if (route === "POST /api/setup/codes") return json(201, issue((await readBody()).role, world));
   if (route === "POST /api/setup/done") {
@@ -224,6 +231,13 @@ async function adminApi(world, req, url, readBody) {
   return signedIn(world, req, url, route, readBody, current);
 }
 
+const FEED = {
+  version: "0.32.0", image: "ghcr.io/jonax1337/zettel-server", digest: "sha256:" + "ab".repeat(32), composeRevision: 2, minSelfUpdateFrom: "0.32.0",
+  notes: "https://github.com/jonax1337/zettel/releases/tag/v0.32.0", pubDate: "2026-12-09T09:00:00.000Z",
+};
+
+const updateStatus = (world) => ({ installed: "0.31.0", ...world.updates, available: world.updates.latest !== null && world.updates.latest.version !== "0.31.0" });
+
 function overview(world) {
   const dev = world.devices;
   const last = [...world.backups].sort((a, b) => b.modified.localeCompare(a.modified))[0] ?? null;
@@ -234,6 +248,7 @@ function overview(world) {
     devices: { phone: dev.filter((d) => d.role === "phone").length, desktop: dev.filter((d) => d.role === "desktop").length, locked: dev.filter((d) => d.locked).length },
     storage: { database: 188 * MB, documents: world.scenario === "admin-empty" ? 0 : 1.1 * GB, backups: world.backups.reduce((sum, b) => sum + b.size, 0), free: 96.4 * GB },
     lastBackup: last, autoBackup: { enabled: true, intervalDays: 1 },
+    update: updateStatus(world).available ? { available: true, version: world.updates.latest.version } : null,
   };
 }
 
@@ -294,6 +309,19 @@ async function signedIn(world, req, url, route, readBody, current) {
       const body = await readBody();
       if (body.adminPassword !== world.password) return err(401, "LOGIN_FAILED", "Das Passwort der Verwaltung stimmt nicht.");
       return json(200, restoreReport());
+    }
+    case "GET /api/admin/updates": return json(200, updateStatus(world));
+    case "PUT /api/admin/updates/settings": {
+      const change = await readBody();
+      if (typeof change.check === "boolean") world.updates.check = change.check;
+      if (change.channel === "stable" || change.channel === "beta") world.updates.channel = change.channel;
+      if (!world.updates.check) Object.assign(world.updates, { latest: null, lastCheck: null });
+      return json(200, updateStatus(world));
+    }
+    case "POST /api/admin/updates/check": {
+      if (!world.updates.check) return err(409, "UPDATE_CHECK_OFF", "Die Update-Suche ist ausgeschaltet.");
+      Object.assign(world.updates, { lastCheck: { at: iso(Date.now()), ok: true }, latest: FEED });
+      return json(200, updateStatus(world));
     }
     case "GET /api/admin/events": return json(200, { events: world.events });
     default: return err(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");

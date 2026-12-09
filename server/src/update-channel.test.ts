@@ -9,6 +9,8 @@ import { TEST_OPEN_FLAGS } from "./testing/update-agent-fixture";
 import { emptyJournal, writeJournal, type Journal, type Run } from "./update-agent/journal";
 import { COMPOSE_REVISION, parseRequest, UPDATE_PROTOCOL } from "./update-agent/protocol";
 import { RELEASE_REPOSITORY } from "./update-agent/update-trust";
+import { github, published, release, signer as searchSigner, STABLE, type Files } from "./testing/update-feed";
+import type { UpdateCheckOptions } from "./update-check";
 import type { SignedFeed } from "./update-feed-source";
 
 const GB = 1024 ** 3;
@@ -22,11 +24,11 @@ const trust = { publicKey: signer.publicKey, repository: RELEASE_REPOSITORY };
 function signedFeed(fields: Record<string, unknown> = {}): SignedFeed {
   const feed = { version: TO, image: RELEASE_REPOSITORY, digest: DIGEST, composeRevision: COMPOSE_REVISION, minSelfUpdateFrom: "0.31.0", notes: "Hinweis", pubDate: "2026-12-09T12:00:00.000Z", ...fields };
   const json = Buffer.from(JSON.stringify(feed));
-  return { json, signature: signer.sign(json, { file: "server.json", version: String(feed.version) }) };
+  return { json, signature: signer.signFeed(json, { file: "server.json", version: String(feed.version) }) };
 }
 
 /** The volumes of the updater for one describe, and the server that starts on them. */
-function useUpdaterVolumes(prepareVolumes: (dirs: { requestDir: string; statusDir: string }) => void = () => {}) {
+function useUpdaterVolumes(prepareVolumes: (dirs: { requestDir: string; statusDir: string }) => void = () => {}, search?: UpdateCheckOptions) {
   const root = mkdtempSync(join(tmpdir(), "zettel-channel-"));
   const requestDir = join(root, "request");
   const statusDir = join(root, "status");
@@ -35,7 +37,9 @@ function useUpdaterVolumes(prepareVolumes: (dirs: { requestDir: string; statusDi
   prepareVolumes({ requestDir, statusDir });
   const source = { feed: null as SignedFeed | null };
   const s = useServer({
-    selfUpdate: { requestDir, statusDir, trust, pollMs: 3_600_000, openFlags: TEST_OPEN_FLAGS, feed: { latest: async () => source.feed } },
+    // With a search the feed comes from it, as in the running server; without, from the test.
+    selfUpdate: { requestDir, statusDir, trust: { ...trust, publicKey: search?.publicKey ?? trust.publicKey }, pollMs: 3_600_000, openFlags: TEST_OPEN_FLAGS, ...(search ? {} : { feed: { latest: async () => source.feed } }) },
+    ...(search ? { updates: search } : {}),
     freeBytes: async () => 100 * GB,
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -137,7 +141,7 @@ describe("a request for an update", () => {
     });
 
     it.each([
-      ["a signature of another key", () => ({ json: signedFeed().json, signature: testSigner().sign(signedFeed().json, { file: "server.json", version: TO }) })],
+      ["a signature of another key", () => ({ json: signedFeed().json, signature: testSigner().signFeed(signedFeed().json, { file: "server.json", version: TO }) })],
       ["a foreign repository", () => signedFeed({ image: "ghcr.io/evil/zettel-server" })],
       ["the version that runs", () => signedFeed({ version })],
       ["a downgrade", () => signedFeed({ version: "0.30.0" })],
@@ -252,6 +256,66 @@ describe("the administration asking for an update", () => {
     v.clear();
 
     expect((await s.call("GET", "/api/admin/updates/run", { session })).body).toMatchObject({ enabled: true, agent: null, run: null, rejected: null, needsConfirmation: false });
+  });
+});
+
+describe("the administration installing the feed of the update search", () => {
+  let files: Files = {};
+  let asked = 0;
+  const v = useUpdaterVolumes(undefined, {
+    fetch: (input, init) => {
+      asked++;
+      return github(files).fetch(input, init);
+    },
+    publicKey: searchSigner.publicKey,
+  });
+  const { s } = v;
+  const feed = release(TO, { image: RELEASE_REPOSITORY, composeRevision: COMPOSE_REVISION, minSelfUpdateFrom: "0.31.0" });
+  const install = (session: Awaited<ReturnType<typeof s.signIn>>, extra: { csrf?: null } = {}) =>
+    s.call("POST", "/api/admin/updates/install", { session, body: { version: TO, adminPassword: s.h.password }, ...extra });
+  const search = (session: Awaited<ReturnType<typeof s.signIn>>, check: boolean) => s.call("PUT", "/api/admin/updates/settings", { session, body: { check } });
+
+  beforeEach(async () => {
+    v.clear();
+    v.heartbeat();
+    files = published(STABLE, feed);
+    asked = 0;
+    if ((await s.admin("GET", "/api/devices")).body.devices.length === 0) await s.pairDevice("desktop");
+  });
+
+  it("answers 409 FEED_UNAVAILABLE and asks nobody while the search is off", async () => {
+    const session = await s.signIn();
+    await search(session, false);
+
+    const refused = await install(session);
+
+    expect(refused).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE", message: expect.stringContaining("Suche nach neuen Versionen ein") } } });
+    expect(asked).toBe(0);
+    expect(existsSync(join(v.requestDir, "request.json"))).toBe(false);
+  });
+
+  it("answers 409 FEED_UNAVAILABLE when the search is on but GitHub has no feed", async () => {
+    const session = await s.signIn();
+    await search(session, true);
+    files = {};
+
+    expect(await install(session)).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE" } } });
+  });
+
+  it("hands the updater the bytes the search verified, and the password and the CSRF header are still asked", async () => {
+    const session = await s.signIn();
+    await search(session, true);
+    await s.call("POST", "/api/admin/updates/check", { session, body: {} });
+
+    expect((await install(session, { csrf: null })).body.error.code).toBe("CSRF_REJECTED");
+    expect(existsSync(join(v.requestDir, "request.json"))).toBe(false);
+    const wrong = await s.call("POST", "/api/admin/updates/install", { session, body: { version: TO, adminPassword: "falsch" } });
+    expect(wrong.status).toBe(401);
+    const accepted = await install(session);
+
+    expect(accepted).toMatchObject({ status: 202, body: { from: version, to: TO } });
+    expect(readFileSync(join(v.requestDir, "server.json"))).toEqual(feed.body);
+    expect(readFileSync(join(v.requestDir, "server.json.sig"), "utf8")).toBe(feed.signature);
   });
 });
 

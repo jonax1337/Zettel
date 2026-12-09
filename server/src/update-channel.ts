@@ -265,7 +265,7 @@ export class UpdateChannel {
     const may = mayStartRun(journal, confirmFailed ? failed : null, ctx.now());
     if (!may.ok) throw refused(409, "UPDATE_BLOCKED", may.reason);
     const feed = given ?? (await this.options.feed.latest());
-    if (feed === null) throw refused(409, "FEED_UNAVAILABLE", "Es gibt keinen signierten Update-Feed, den der Server prüfen könnte.");
+    if (feed === null) throw refused(409, "FEED_UNAVAILABLE", "Der Server hat keinen geprüften Update-Feed. Schalte unter Updates die Suche nach neuen Versionen ein (dann holt und prüft er den Feed bei GitHub) oder gib dem Befehl mit --feed einen signierten Feed mit.");
     const accepted = acceptFeed({ json: feed.json, signature: feed.signature, runningVersion: this.version, composeRevision: COMPOSE_REVISION, trust: this.options.trust ?? builtInTrust(), requestedVersion: version });
     if (!accepted.ok) throw refused(409, "UPDATE_REJECTED", accepted.reason);
     await this.update!.checkRoom();

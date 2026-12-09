@@ -62,6 +62,8 @@ export type SetupInfo = SetupDescription & {
   backupFreeBytes: number;
   adminPasswordSet: boolean;
   pairedDevices: number;
+  /** Whether the server may look for newer releases (off until it is switched on). */
+  updateCheck: boolean;
 };
 
 export type SetupSession = { sessionKey: string; expiresAt: string };
@@ -87,6 +89,31 @@ export type Overview = {
   storage: Storage;
   lastBackup: BackupInfo | null;
   autoBackup: AutoBackup;
+  /** A newer release than the installed one, found by the update search; null when there is none or the search is off. */
+  update: { available: boolean; version: string } | null;
+};
+
+export type UpdateChannel = "stable" | "beta";
+/** The signed feed of a release (`server.json`), as the server has checked it. */
+export type UpdateFeed = {
+  version: string;
+  image: string;
+  digest: string;
+  composeRevision: number;
+  minSelfUpdateFrom: string;
+  /** Usually the address of the release's page; free text otherwise. Never markup. */
+  notes: string;
+  pubDate: string;
+};
+export type LastCheck = { at: string; ok: boolean; error?: string };
+/** `GET /api/admin/updates`, and what the changes of the search and a check answer. */
+export type UpdateStatus = {
+  installed: string;
+  check: boolean;
+  channel: UpdateChannel;
+  lastCheck: LastCheck | null;
+  latest: UpdateFeed | null;
+  available: boolean;
 };
 
 /** The closed list of actions in the protocol (plan 3.3); a test pins it to `ADMIN_ACTIONS` of the server. */
@@ -96,7 +123,7 @@ export type EventAction =
   | "device-renamed" | "device-locked" | "device-unlocked" | "device-removed"
   | "code-issued" | "setup-changed" | "setup-done"
   | "backup-created" | "backup-downloaded" | "backup-uploaded" | "restore"
-  | "update-requested" | "update-completed" | "update-rolled-back" | "update-failed";
+  | "update-settings-changed" | "update-requested" | "update-completed" | "update-rolled-back" | "update-failed";
 export type EventVia = "web" | "cli" | "setup";
 /** Flat, with the few fields each action may record (`DETAIL_FIELDS` of the server). */
 export type EventDetail = Readonly<Record<string, string | number | boolean | null>>;

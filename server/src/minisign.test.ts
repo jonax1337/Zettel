@@ -1,8 +1,8 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parsePublicKey, verifyMinisign } from "./minisign";
+import { encode, testSigner } from "./testing/minisign-signer";
 
 // A real feed and the signature `tauri signer sign --app-version 0.32.0` made for it, with a key made for the fixture only.
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, "testing", "minisign-test-only", name));
@@ -11,7 +11,6 @@ const signature = fixture("server.json.sig").toString("utf8").trim();
 const message = fixture("server.json");
 const real = { publicKey, signature, message };
 
-const encode = (lines: string[]) => Buffer.from(lines.join("\n") + "\n").toString("base64");
 const decode = (base64: string) => Buffer.from(base64, "base64").toString("utf8").trimEnd().split("\n");
 /** The signature with its four lines changed by `change`. */
 const edited = (change: (lines: string[]) => void) => {
@@ -32,28 +31,6 @@ const rejected = (input: Partial<Parameters<typeof verifyMinisign>[0]>) => {
   if (result.ok) throw new Error("accepted");
   return result.reason;
 };
-
-/** A key pair and a signer in the format of `tauri signer`, for the cases the real signature cannot reach (it cannot be re-signed). */
-function testSigner() {
-  const { publicKey: key, privateKey } = generateKeyPairSync("ed25519");
-  const keyId = randomBytes(8);
-  const raw = key.export({ format: "der", type: "spki" }).subarray(-32);
-  return {
-    publicKey: encode(["untrusted comment: minisign public key: test", Buffer.concat([Buffer.from("Ed"), keyId, raw]).toString("base64")]),
-    sign: (body: Buffer, trustedComment: string, algorithm = "ED") => signWith(privateKey, keyId, body, trustedComment, algorithm),
-  };
-}
-function signWith(privateKey: KeyObject, keyId: Buffer, body: Buffer, trustedComment: string, algorithm: string) {
-  const signed = algorithm === "ED" ? createHash("blake2b512").update(body).digest() : body;
-  const fileSignature = sign(null, signed, privateKey);
-  const globalSignature = sign(null, Buffer.concat([fileSignature, Buffer.from(trustedComment)]), privateKey);
-  return encode([
-    "untrusted comment: signature from test key",
-    Buffer.concat([Buffer.from(algorithm), keyId, fileSignature]).toString("base64"),
-    `trusted comment: ${trustedComment}`,
-    globalSignature.toString("base64"),
-  ]);
-}
 
 describe("verifyMinisign with a signature of the tauri CLI", () => {
   it("accepts the feed and tells what the trusted comment says", () => {

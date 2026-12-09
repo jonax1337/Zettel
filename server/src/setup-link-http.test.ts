@@ -259,6 +259,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
       "POST ^\\/api\\/setup\\/done$": { method: "POST", path: "/api/setup/done", body: {} },
       "POST ^\\/api\\/setup\\/backup$": { method: "POST", path: "/api/setup/backup", body: {} },
       "POST ^\\/api\\/setup\\/restore$": { method: "POST", path: "/api/setup/restore", body: {} },
+      "PUT ^\\/api\\/setup\\/updates$": { method: "PUT", path: "/api/setup/updates", body: { check: false } },
     };
     const ENTRY_CALLS = [
       { method: "GET", path: "/setup" },
@@ -313,6 +314,7 @@ describe.each(MODES)("the setup link %s", (_name, mode) => {
         addressOverridden: false,
         adminPasswordSet: true,
         pairedDevices: 0,
+        updateCheck: false,
         state: "open",
         setupLink: { import: true, address: true },
         publicUrl: mode.publicUrl ?? null,

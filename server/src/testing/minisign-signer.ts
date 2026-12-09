@@ -1,31 +1,30 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 
-/**
- * A throw-away minisign key for tests: signs the way `tauri signer sign` does (algorithm ED, the hash of the file, a trusted
- * comment with file and version, the global signature), so that the tests of the update feed run with real signatures and no
- * secret key in the repository. Never a key anybody trusts.
- */
-export type TestSigner = { publicKey: string; sign(message: Buffer, trusted: { file: string; version: string }): string };
+/** The lines of a minisign file as the base64 text the `.sig` and `.pub` files of `tauri signer` hold. */
+export const encode = (lines: string[]) => Buffer.from(lines.join("\n") + "\n").toString("base64");
 
-const text = (lines: string[]) => Buffer.from(lines.join("\n") + "\n").toString("base64");
-
-export function testSigner(): TestSigner {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+/** A key pair and a signer in the format of `tauri signer`, for the cases the real signature cannot reach (it cannot be re-signed). */
+export function testSigner() {
+  const { publicKey: key, privateKey } = generateKeyPairSync("ed25519");
   const keyId = randomBytes(8);
-  const key = privateKey;
-  return {
-    publicKey: text(["untrusted comment: minisign public key (test only)", Buffer.concat([Buffer.from("Ed"), keyId, raw]).toString("base64")]),
-    sign(message, { file, version }) {
-      const fileSignature = sign(null, createHash("blake2b512").update(message).digest(), key);
-      const trustedComment = `timestamp:1\tfile:${file}\tversion:${version}`;
-      const global = sign(null, Buffer.concat([fileSignature, Buffer.from(trustedComment, "latin1")]), key);
-      return text([
-        "untrusted comment: signature from tauri secret key",
-        Buffer.concat([Buffer.from("ED"), keyId, fileSignature]).toString("base64"),
-        `trusted comment: ${trustedComment}`,
-        global.toString("base64"),
-      ]);
-    },
+  const raw = key.export({ format: "der", type: "spki" }).subarray(-32);
+  const signer = {
+    publicKey: encode(["untrusted comment: minisign public key: test", Buffer.concat([Buffer.from("Ed"), keyId, raw]).toString("base64")]),
+    sign: (body: Buffer, trustedComment: string, algorithm = "ED") => signWith(privateKey, keyId, body, trustedComment, algorithm),
+    /** The signature `tauri signer sign --app-version` makes for a release file: the trusted comment names file and version. */
+    signFeed: (body: Buffer, { file, version }: { file: string; version: string }) => signer.sign(body, `timestamp:1\tfile:${file}\tversion:${version}`),
   };
+  return signer;
+}
+
+function signWith(privateKey: KeyObject, keyId: Buffer, body: Buffer, trustedComment: string, algorithm: string) {
+  const signed = algorithm === "ED" ? createHash("blake2b512").update(body).digest() : body;
+  const fileSignature = sign(null, signed, privateKey);
+  const globalSignature = sign(null, Buffer.concat([fileSignature, Buffer.from(trustedComment)]), privateKey);
+  return encode([
+    "untrusted comment: signature from test key",
+    Buffer.concat([Buffer.from(algorithm), keyId, fileSignature]).toString("base64"),
+    `trusted comment: ${trustedComment}`,
+    globalSignature.toString("base64"),
+  ]);
 }

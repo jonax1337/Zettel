@@ -27,6 +27,9 @@ const STATE_WRITING: Record<string, { path: string; body?: unknown }> = {
   // A restore and an update both end in a rollback or a replaced state/: neither may start while a run waits for its confirmation.
   "POST ^\\/api\\/admin\\/restore$": { path: "/api/admin/restore", body: {} },
   "POST ^\\/api\\/admin\\/updates\\/install$": { path: "/api/admin/updates/install", body: { version: "0.99.0", adminPassword: "egal" } },
+  // The settings and the result of the search live in state/updates.json, which a rollback puts back.
+  "PUT ^\\/api\\/admin\\/updates\\/settings$": { path: "/api/admin/updates/settings", body: { check: false } },
+  "POST ^\\/api\\/admin\\/updates\\/check$": { path: "/api/admin/updates/check", body: {} },
 };
 
 /** The routes that change something and stay open, and why: nothing of them reaches state/. */

@@ -68,7 +68,7 @@ export function agentFixture({ ownVersion = FROM }: { ownVersion?: string } = {}
   function feed(overrides: Partial<FeedFields> = {}, signedFor?: { file?: string; version?: string }) {
     const fields = feedFields(overrides);
     const json = Buffer.from(`${JSON.stringify(fields, null, 2)}\n`);
-    return { json, signature: signer.sign(json, { file: signedFor?.file ?? FEED_FILE, version: signedFor?.version ?? fields.version }) };
+    return { json, signature: signer.signFeed(json, { file: signedFor?.file ?? FEED_FILE, version: signedFor?.version ?? fields.version }) };
   }
 
   /** What the server writes into the request volume: the feed first, the request last. */

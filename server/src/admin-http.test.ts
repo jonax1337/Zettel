@@ -47,6 +47,11 @@ const CASES: Case[] = [
   { method: "GET", path: "/api/admin/backups/x.zip/download", access: "admin" },
   { method: "POST", path: "/api/admin/backups/upload", access: "admin", raw: Buffer.concat([ZIP_MAGIC, Buffer.from("x")]), contentType: "application/zip" },
   { method: "POST", path: "/api/admin/restore", access: "admin", body: { name: "x.zip", adminPassword: "x" } },
+  { method: "GET", path: "/api/admin/updates", access: "admin" },
+  { method: "POST", path: "/api/admin/updates/install", access: "admin", body: { version: "0.99.0", adminPassword: "x" } },
+  { method: "GET", path: "/api/admin/updates/run", access: "admin" },
+  { method: "PUT", path: "/api/admin/updates/settings", access: "admin", body: { check: false } },
+  { method: "POST", path: "/api/admin/updates/check", access: "admin", body: {} },
   { method: "GET", path: "/api/admin/events", access: "admin" },
 ];
 const ADMIN_CASES = CASES.filter((c) => c.access === "admin");
