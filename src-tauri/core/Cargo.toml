@@ -21,7 +21,7 @@ futures-core = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 # The Jahresarchiv: the versions and features of the desktop app's own (src-tauri/Cargo.toml).
 zip = { version = "9", default-features = false, features = ["deflate"] }
-sha2 = "0.10"
+sha2 = "0.11"
 walkdir = "2"
 aes-gcm = "0.11"
 argon2 = "0.6"
