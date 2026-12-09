@@ -33,6 +33,17 @@ describe("server/Dockerfile", () => {
     expect(instructions.indexOf(instruction("RUN")[0])).toBeLessThan(instructions.indexOf("USER zettel"));
   });
 
+  it("makes the updater's status folder as well, and leaves it to root: the server only reads what the updater writes", () => {
+    const run = instruction("RUN")[0];
+    expect(run).toContain("mkdir -p /update/request /update/status");
+    expect(run).not.toMatch(/chown [^&]*\/update\/status/);
+  });
+
+  it("carries the docker client and the Compose plugin for the updater from the staged folder, and no buildx", () => {
+    expect(instruction("COPY")).toEqual(expect.arrayContaining(["COPY docker-tools/docker /usr/local/bin/docker", "COPY docker-tools/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose"]));
+    expect(instructions.join("\n")).not.toMatch(/buildx/);
+  });
+
   it("has the health check the updater waits for: 30 s apart, 10 s each, 15 minutes to start", () => {
     expect(instruction("HEALTHCHECK")).toEqual(['HEALTHCHECK --interval=30s --timeout=10s --start-period=15m CMD ["zettel-server", "health", "--data", "/data"]']);
   });

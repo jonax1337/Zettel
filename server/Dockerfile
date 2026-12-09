@@ -30,7 +30,7 @@ RUN test -n "${VERSION}" || { echo "Das Build-Argument VERSION fehlt (--build-ar
  && useradd --system --uid 10001 --home-dir /data --no-create-home zettel \
  && mkdir /data \
  && chown zettel /data \
- && mkdir -p /update/request \
+ && mkdir -p /update/request /update/status \
  && chown zettel /update/request
 
 # zettel-host finds the sidecar, the validator and the JRE in the folder beside it. The image has no
@@ -43,6 +43,12 @@ COPY jre /opt/zettel/jre/
 COPY LICENSE LICENSE.node THIRD_PARTY_LICENSES.md /opt/zettel/
 # The fonts of the web interface (Nunito, Nunito Sans) are under the SIL Open Font License; the texts travel with them.
 COPY Nunito-OFL.txt NunitoSans-OFL.txt /opt/zettel/
+# The updater (the compose service selbst-update, the same image as root with the subcommand update-agent) drives the Docker of the host:
+# the static docker client and the Compose plugin, pinned with their hashes in server/scripts/docker-tools.ts. No buildx, no daemon.
+# /update/status is the volume the updater writes (owned by root, the server only reads it); /update/request belongs to the server.
+COPY docker-tools/docker /usr/local/bin/docker
+COPY docker-tools/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+COPY docker-licenses /opt/zettel/docker-licenses/
 ENV PATH=/opt/zettel:$PATH
 # The home of the user is the data volume: fontconfig's cache for a missing system cache goes elsewhere.
 ENV XDG_CACHE_HOME=/tmp/cache

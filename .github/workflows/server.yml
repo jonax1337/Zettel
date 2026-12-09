@@ -138,6 +138,10 @@ jobs:
           # What the image's HEALTHCHECK runs, and the folder the updater's request file goes to.
           docker exec zettel-smoke zettel-server health --data /data
           docker exec zettel-smoke test -w /update/request
+          # What the updater container of the same image runs: the docker client and the Compose plugin of the pinned versions, no buildx.
+          docker run --rm --user 0:0 --entrypoint docker "zettel-server:$VERSION" --version | grep -F "Docker version 29.10.1"
+          docker run --rm --user 0:0 --entrypoint docker "zettel-server:$VERSION" compose version | grep -F "v5.8.1"
+          if docker run --rm --user 0:0 --entrypoint docker "zettel-server:$VERSION" buildx version > /dev/null 2>&1; then echo "::error::Das Image enthält buildx."; exit 1; fi
           node server/scripts/smoke-host.mjs request /data/documents/Rechnungen/RE-SMOKE.pdf \
             | docker exec -i zettel-smoke zettel-host serve --data /data \
             | node server/scripts/smoke-host.mjs verify
@@ -162,8 +166,10 @@ jobs:
           mkdir "$RUNNER_TEMP/zettel"
           cp "$RUNNER_TEMP/server/zettel-server-$VERSION-docker-compose.yml" "$RUNNER_TEMP/zettel/compose.yml"
           cd "$RUNNER_TEMP/zettel"
-          image="$(docker compose config --images)"
+          # One image for both services, with and without the profile of the updater.
+          image="$(docker compose config --images | sort -u)"
           test "$image" = "ghcr.io/jonax1337/zettel-server:$VERSION"
+          test "$(COMPOSE_PROFILES=selbst-update docker compose config --images | sort -u)" = "$image"
           docker tag "zettel-server:$VERSION" "$image"
           ready() { for i in $(seq 1 60); do "$@" && return 0; sleep 1; done; return 1; }
 
@@ -235,6 +241,7 @@ jobs:
           if cd "$RUNNER_TEMP/zettel"; then
             docker compose logs --no-log-prefix | sed 's/#token=.*/#token=***/' || true
             docker compose down --volumes || true
+            COMPOSE_PROFILES=selbst-update docker compose down --volumes || true
           fi
           docker rm -f zettel-first || true
 
@@ -313,3 +320,49 @@ jobs:
           cp "$feed/server.json" "$feed/other-version/"
           $tauri signer sign --app-version 0.32.1 "$feed/other-version/server.json"
           refused "Die Signatur bindet die Version 0.32.1, nicht 0.32.0." verify "$feed/other-version"
+
+  # The self-update (docs/server-updates.md, 3) against a real Docker daemon: three servers of the shipped code, built here with a
+  # throwaway key and a local registry as the only thing they trust (package.mjs --update-trust, which needs ZETTEL_TEST_TRUST=1).
+  # The sidecar, validator and JRE are stubs; nothing of the update uses them. Scenarios and their checks: server/scripts/self-update-e2e.sh.
+  self-update-e2e:
+    name: Self-update (end to end)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: server/.node-version
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The real zettel-host: the server migrates and opens its database with it.
+      - name: Build zettel-host
+        working-directory: src-tauri
+        run: cargo build -p zettel-host --release --locked
+
+      - name: Build the images, start the project and set it up
+        run: bash server/scripts/self-update-e2e.sh prepare
+
+      - name: Update, rejections, rollback, kill of the updater
+        run: bash server/scripts/self-update-e2e.sh run
+
+      - name: Logs
+        if: failure()
+        run: bash server/scripts/self-update-e2e.sh logs
+
+      - name: Cleanup
+        if: always()
+        run: bash server/scripts/self-update-e2e.sh cleanup
