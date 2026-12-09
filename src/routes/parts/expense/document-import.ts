@@ -5,11 +5,11 @@ import {
   extractTextFields,
   extractTextPdf,
   extractZugferd,
-  recognizeDocumentText,
   type ExtractedInvoice,
   type ExtractedText,
   type ExtractResult,
 } from "$lib/sidecar/extract";
+import { recognizeDocumentText } from "$lib/device/text-recognition";
 import { errorMessage } from "$lib/utils/error-message";
 import { validatePdf, validateXml } from "$lib/validator";
 import { findVendorByName, findVendorByNameLoosely, findVendorByVatId } from "./vendor-match";

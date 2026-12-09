@@ -43,7 +43,7 @@
     toast,
   } from "$lib/ui";
   import { FileText, Send, Trash2 } from "$lib/brand-icons";
-  import { openPath } from "@tauri-apps/plugin-opener";
+  import { openStoredFile } from "$lib/device/download";
   import { renderReminderSheet } from "$lib/sidecar/preview";
   import DocumentSheet from "$lib/components/DocumentSheet.svelte";
   import { parseCustomerSnapshot } from "./invoice/customer-snapshot";
@@ -249,7 +249,7 @@
 
   async function openPdf(path: string) {
     try {
-      await openPath(path);
+      await openStoredFile(path);
     } catch (e) {
       toast.error("PDF konnte nicht geöffnet werden", errorMessage(e));
     }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { openPath } from "@tauri-apps/plugin-opener";
+  import { openStoredFile } from "$lib/device/download";
   import { Button, toast } from "$lib/ui";
   import { errorMessage } from "$lib/utils/error-message";
   import { fileNameOf } from "../bank/statement-summary";
@@ -22,7 +22,7 @@
 
   async function openStored(path: string) {
     try {
-      await openPath(path);
+      await openStoredFile(path);
     } catch (e) {
       toast.error("Beleg konnte nicht geöffnet werden", errorMessage(e));
     }

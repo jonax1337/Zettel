@@ -52,5 +52,5 @@ const sidecarExe = join(sidecar, "dist", "zettel-sidecar", win ? "zettel-sidecar
 smokeTest(sidecarExe, [], '{"command":"ping"}\n', '"pong": true', "sidecar");
 
 runBuild(join(cli, "build.py"), root);
-const cliExe = join(cli, "dist", win ? "zettel-cli.exe" : "zettel-cli");
+const cliExe = join(cli, "dist", "zettel-cli", win ? "zettel-cli.exe" : "zettel-cli");
 smokeTest(cliExe, ["--version"], "", "zettel-cli", "CLI");

@@ -8,7 +8,8 @@ import { loadSettings } from "$lib/db/queries";
 import { loadAuditData } from "$lib/export/gdpdu/load";
 import { buildIndexXml, DTD_FILE_NAME, INDEX_FILE_NAME } from "$lib/export/gdpdu/standard";
 import { auditTables, type AuditData } from "$lib/export/gdpdu/tables";
-import type { ArchiveText, YearArchive } from "./year-archive";
+import type { ArchiveSummary } from "$lib/host";
+import { writeArchiveZip, type ArchiveText, type YearArchive } from "./year-archive";
 
 const README_FILE_NAME = "LIESMICH.txt";
 /** Version of this delivery in `index.xml` (not of the standard). */
@@ -69,4 +70,9 @@ export async function loadAuditExport(year: number, createdAt: Date): Promise<Ye
   const [data, settings] = await Promise.all([loadAuditData(year), loadSettings()]);
   const supplier = { name: settings.companyName || settings.ownerName, location: settings.city };
   return { texts: buildAuditExport(data, supplier, createdAt), files: [] };
+}
+
+/** Loads the Datenüberlassung of `year` and writes it to `target`. */
+export async function writeAuditExport(target: string, year: number, createdAt: Date): Promise<ArchiveSummary> {
+  return writeArchiveZip(target, await loadAuditExport(year, createdAt));
 }

@@ -1,7 +1,7 @@
 import { errorMessage } from "$lib/utils/error-message";
 import { toast } from "$lib/ui/toast.svelte";
 import { COMPANY_INCOMPLETE_CODE } from "$lib/sidecar/company-guard";
-import { openPreviewPdf } from "$lib/sidecar/pdf-preview";
+import { openPreviewPdf } from "$lib/device/download";
 import type { SidecarResponse } from "$lib/sidecar/types";
 import { companySettingsRoute } from "$lib/utils/company-completeness";
 import { notifyCompanyIncomplete } from "$lib/utils/company-guard";

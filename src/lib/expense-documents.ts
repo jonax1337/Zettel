@@ -2,7 +2,7 @@
  * What Zettel accepts as the receipt of an expense: a PDF (with or without
  * ZUGFeRD XML, scanned or digital), a standalone e-invoice XML (XRechnung in
  * CII or UBL) and photos or scans as images, read by the operating system's
- * text recognition. Mirrors `RECEIPT_EXTENSIONS` in src-tauri/src/inbox.rs.
+ * text recognition. Mirrors `RECEIPT_EXTENSIONS` in src-tauri/core/src/inbox.rs.
  */
 export const RECEIPT_EXTENSIONS = ["pdf", "xml", "png", "jpg", "jpeg", "tif", "tiff", "heic", "heif", "webp"] as const;
 

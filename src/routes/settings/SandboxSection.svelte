@@ -1,18 +1,20 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { readNextSandbox, readSandboxFlag, setSandbox } from "$lib/device/data-set";
   import { Button, ConfirmDialog, toast, FormSection } from "$lib/ui";
-  import { relaunchApp } from "$lib/utils/relaunch";
+  import { switchSandboxAndRelaunch } from "$lib/device/sandbox-switch";
 
+  // `sandbox` is this run's data set; `nextSandbox` the next start's, which differs only while a switch waits for the restart.
   let sandbox = $state(false);
+  let nextSandbox = $state(false);
   let busy = $state(false);
   let confirmOpen = $state(false);
   let pendingSandbox = $state(false);
 
   onMount(async () => {
     try {
-      sandbox = await invoke<boolean>("is_sandbox");
+      [sandbox, nextSandbox] = await Promise.all([readSandboxFlag(), readNextSandbox()]);
     } catch (e) {
       toast.error("Sandbox-Status konnte nicht gelesen werden", errorMessage(e));
     }
@@ -25,11 +27,30 @@
 
   async function applyToggle() {
     busy = true;
+    const result = await switchSandboxAndRelaunch(pendingSandbox, sandbox);
+    if (result.outcome === "not-set") {
+      toast.error("Sandbox konnte nicht umgeschaltet werden", errorMessage(result.error));
+      busy = false;
+      return;
+    }
+    nextSandbox = result.outcome === "restart-failed" && result.failed.takenBack ? sandbox : pendingSandbox;
+    // The process is about to exit: stay locked, a take-back now could write the flag while the new process reads it.
+    if (result.outcome === "restarting") return;
+    const { failed } = result;
+    const kept = failed.takenBack
+      ? `Zettel bleibt ${sandbox ? "in der Sandbox" : "bei deinen echten Daten"}.`
+      : "Der nächste Start übernimmt die Umschaltung.";
+    toast.error("Neustart fehlgeschlagen", `${errorMessage(failed.error)} ${kept}`);
+    busy = false;
+  }
+
+  async function takeBackSwitch() {
+    busy = true;
     try {
-      await invoke("set_sandbox", { enabled: pendingSandbox });
-      await relaunchApp();
+      await setSandbox(sandbox);
+      nextSandbox = sandbox;
     } catch (e) {
-      toast.error("Sandbox konnte nicht umgeschaltet werden", errorMessage(e));
+      toast.error("Umschaltung konnte nicht zurückgenommen werden", errorMessage(e));
     } finally {
       busy = false;
     }
@@ -49,6 +70,14 @@
   >
     {sandbox ? "Sandbox verlassen" : "Sandbox aktivieren"}
   </Button>
+  {#if nextSandbox !== sandbox}
+    <p class="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+      {nextSandbox
+        ? "Beim nächsten Start arbeitet Zettel in der Sandbox."
+        : "Beim nächsten Start verlässt Zettel die Sandbox."}
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onclick={takeBackSwitch}>Zurücknehmen</Button>
+    </p>
+  {/if}
 </FormSection>
 
 <ConfirmDialog

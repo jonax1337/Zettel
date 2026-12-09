@@ -1,13 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { link, router } from "svelte-spa-router";
-  import { invoke } from "@tauri-apps/api/core";
-  import { save } from "@tauri-apps/plugin-dialog";
+  import { chooseSaveTarget } from "$lib/device/dialog";
+  import { writeExport } from "$lib/device/download";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { Button, QueryBoundary, Select, Stat, StatRow, StatusBadge, toast } from "$lib/ui";
   import { EUER_KZ } from "$lib/reports/euer-form";
   import { PROCEDURE_DOC_ARCHIVE_NOTE } from "$lib/reports/procedure-doc";
-  import { loadAuditExport } from "$lib/reports/audit-export";
-  import { loadYearArchive } from "$lib/reports/year-archive";
+  import { writeAuditExport } from "$lib/reports/audit-export";
+  import { writeYearArchive } from "$lib/reports/year-archive";
   import { loadYearEndFacts } from "$lib/reports/year-end";
   import { nowUnix } from "$lib/utils/date";
   import { errorMessage } from "$lib/utils/error-message";
@@ -51,17 +52,15 @@
     return facts.data?.euer.lines.find((line) => line.kz === kz)?.amountCent ?? 0;
   }
 
-  type ZipSummary = { written: number; missing: string[] };
-
-  const askZipTarget = (defaultPath: string) => save({ defaultPath, filters: [{ name: "ZIP", extensions: ["zip"] }] });
+  const askZipTarget = (defaultPath: string) => chooseSaveTarget(defaultPath, [{ name: "ZIP", extensions: ["zip"] }]);
 
   async function saveArchive(year: number) {
-    const target = await askZipTarget(`Zettel_Jahresarchiv_${year}.zip`);
+    const filename = `Zettel_Jahresarchiv_${year}.zip`;
+    const target = await askZipTarget(filename);
     if (!target) return;
     archiving = true;
     try {
-      const { texts, files } = await loadYearArchive(year, new Date());
-      const summary = await invoke<ZipSummary>("write_year_archive", { target, texts, files });
+      const summary = await writeExport(target, filename, async (path) => writeYearArchive(path, year, new Date(), await isSandboxActive()));
       if (summary.missing.length > 0) {
         toast.error(
           "Archiv gespeichert, aber unvollständig",
@@ -78,12 +77,12 @@
   }
 
   async function saveAuditExport(year: number) {
-    const target = await askZipTarget(`Zettel_Betriebspruefung_${year}.zip`);
+    const filename = `Zettel_Betriebspruefung_${year}.zip`;
+    const target = await askZipTarget(filename);
     if (!target) return;
     exporting = true;
     try {
-      const { texts, files } = await loadAuditExport(year, new Date());
-      const summary = await invoke<ZipSummary>("write_year_archive", { target, texts, files });
+      const summary = await writeExport(target, filename, (path) => writeAuditExport(path, year, new Date()));
       toast.success("Export für die Betriebsprüfung gespeichert", `${summary.written} Dateien mit Prüfsummen, darunter index.xml.`);
     } catch (e) {
       toast.error("Export nicht gespeichert", errorMessage(e));

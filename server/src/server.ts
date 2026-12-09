@@ -1,0 +1,396 @@
+import { existsSync, statSync } from "node:fs";
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import { hostname, networkInterfaces } from "node:os";
+import { join } from "node:path";
+import { setDbDriver } from "$lib/db/client";
+import { createCallQueue, nodeDriver, openNodeDatabase, YIELD_PAUSE_MS, type CallQueue, type CallRunner, type NodeDatabase } from "$lib/db/driver-node";
+import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
+import { version } from "../package.json";
+import { guessNetworkAddress } from "./addresses";
+import { startAdmin } from "./admin";
+import { FailureLimiter } from "./attempts";
+import {
+  BackupService,
+  checkIntegrity,
+  describeIntegrity,
+  forgetRestoreRequest,
+  PENDING_MARKER,
+  refusedStagedRestore,
+  scheduleAutoBackups,
+  type AutoBackupSchedule,
+} from "./backups";
+import { CHANGE_HOLD_MS, ChangeFeed, publishWrites } from "./changes";
+import { layoutProblem, useHostProcess } from "./core-host";
+import { ServerDatabase } from "./database";
+import { dataDirAt, prepareDataDir, type DataDir, type DesktopFiles } from "./data-dir";
+import { startUploadSweep, sweepUploads, UPLOADS_MAX_BYTES, UPLOADS_MAX_COUNT, UploadBudget } from "./desktop-upload";
+import { DeviceStore } from "./devices";
+import { createApi, type ApiContext } from "./http";
+import type { Log } from "./log";
+import { PairingCodes } from "./pairing";
+import { error, HttpError } from "./reply";
+import { loadCertificate } from "./tls";
+import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
+
+/** Where the server listens behind a reverse proxy: plain HTTP never reaches the network (plan, "TLS immer"). */
+export const LOOPBACK = "127.0.0.1";
+
+/**
+ * How the server is reached: HTTPS with its own certificate on `listen`, or plain HTTP on the
+ * loopback address for a reverse proxy that holds a real certificate.
+ */
+export type Transport = { kind: "tls"; listen: string } | { kind: "proxy" };
+
+export type ServerOptions = {
+  dataDir: string;
+  port: number;
+  transport: Transport;
+  /** Port of the admin listener on 127.0.0.1. */
+  adminPort: number;
+  /** The https address devices use: required behind a proxy, otherwise taken from the listen address. */
+  publicUrl?: string;
+  zettelHost: HostLauncher;
+  /**
+   * Companion mode (preview, plan 3.6): the database and documents of a desktop app on this machine.
+   * The server does not migrate them, and it leaves the file free between its calls.
+   */
+  desktop?: DesktopFiles;
+  log: Log;
+  /** The clock for code validity, failure windows and "zuletzt gesehen"; the tests move it. */
+  now?: () => number;
+  /** How much the uploads of desktop apps may take together, and how many there may be; the tests lower them. */
+  uploadsMaxBytes?: number;
+  uploadsMaxCount?: number;
+  /**
+   * How often the automatic backup is looked at, in milliseconds (once at the start, too). Left out, the
+   * server makes none: the command line sets it, tests do not want backups on every start.
+   */
+  autoBackupEveryMs?: number;
+  /** How long a poll for changes waits when nothing changed (`CHANGE_HOLD_MS`); the tests shorten it. */
+  changeHoldMs?: number;
+};
+
+export type RunningServer = {
+  port: number;
+  adminPort: number;
+  /** The address that goes into pairing links. */
+  address: string;
+  /** Of the own certificate; null behind a proxy. */
+  fingerprint: string | null;
+  /** The backups of the data set; null in companion mode, where the desktop app makes them. */
+  backups: BackupService | null;
+  close(): Promise<void>;
+};
+
+function schemaVersion(db: NodeDatabase): number {
+  const [row] = db.prepare("PRAGMA user_version").all() as { user_version: number }[];
+  return row.user_version;
+}
+
+function journalMode(db: NodeDatabase): string {
+  const [row] = db.prepare("PRAGMA journal_mode").all() as { journal_mode: string }[];
+  return row.journal_mode;
+}
+
+/** Why a schema other than this server's is refused, and what to update. */
+function schemaMismatch(found: number, desktop: boolean): string {
+  const expected = CURRENT_DB_SCHEMA_VERSION;
+  if (!desktop) return `Die Datenbank hat Schema ${found}, dieser Server erwartet ${expected}. Server und zettel-host müssen aus demselben Release stammen.`;
+  const update = found < expected ? "Die Desktop-App aktualisieren und einmal starten" : "Den Server auf das Release der Desktop-App aktualisieren";
+  return `Die Datenbank der Desktop-App hat Schema ${found}, dieser Server erwartet ${expected}. ${update}, dann den Server neu starten.`;
+}
+
+/** Opens a database at the current schema and refuses any other. */
+function openCurrentDatabase(path: string, desktop: boolean): NodeDatabase {
+  const db = openNodeDatabase(path);
+  try {
+    const version = schemaVersion(db);
+    if (version !== CURRENT_DB_SCHEMA_VERSION) throw new Error(schemaMismatch(version, desktop));
+    return db;
+  } catch (e) {
+    // Also a file that is no database at all: left open, it stays locked on Windows.
+    db.close();
+    throw e;
+  }
+}
+
+/** What the start did with a staged restore: none was there, it was applied, or it is to be discarded. */
+type StagedRestoreOutcome = "none" | "applied" | "discard";
+
+/**
+ * A restore that was staged and not applied comes first, before the database opens: the admin's restore,
+ * if the server stopped in the middle of it, is finished, and the integrity check runs once the database is
+ * open. Any other (`refusedStagedRestore`) is logged and left for `zettel-host serve` to discard. So is a
+ * restore that cannot be applied: the server starts on the database it has, and a later start must not apply
+ * that old backup over what was written in between.
+ */
+async function applyStagedRestore(options: ServerOptions, { root, state }: DataDir): Promise<StagedRestoreOutcome> {
+  if (!existsSync(join(state, PENDING_MARKER))) {
+    forgetRestoreRequest(state);
+    return "none";
+  }
+  const refused = refusedStagedRestore(state);
+  if (refused) {
+    options.log(`Ein vorbereitetes Backup wird verworfen, nicht eingespielt: ${refused}`);
+    forgetRestoreRequest(state);
+    return "discard";
+  }
+  let applied: boolean;
+  try {
+    const outcome = await applyRestore(options.zettelHost, root);
+    applied = outcome.applied;
+    if (applied) options.log("Ein vorbereitetes Backup wurde wiederhergestellt; die bisherige Datenbank liegt als zettel.db.bak daneben.");
+    for (const warning of outcome.warnings) options.log(`Wiederherstellung: ${warning}`);
+  } catch (e) {
+    options.log(
+      `Ein vorbereitetes Backup ließ sich nicht wiederherstellen; es wird verworfen, und der Server startet mit der vorhandenen Datenbank: ${e instanceof Error ? e.message : String(e)}`,
+    );
+    forgetRestoreRequest(state);
+    return "discard";
+  }
+  forgetRestoreRequest(state);
+  return applied ? "applied" : "none";
+}
+
+/** Discards a staged restore the start did not apply; one left behind is refused again at the next start. */
+async function discardStagedRestore(host: HostProcess, log: Log): Promise<void> {
+  try {
+    await host.call("discard_pending_restore", {}, "server");
+  } catch (e) {
+    log(`Die verworfene Wiederherstellung ließ sich nicht wegräumen: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Brings the server's own database to the current schema with `zettel-host` (creates it if missing; a new file comes out as `wal`). */
+async function migrateOwnDatabase(options: ServerOptions, path: string): Promise<void> {
+  const { applied, latest } = await migrateDatabase(options.zettelHost, path);
+  options.log(applied.length > 0 ? `Datenbank auf Schema ${latest} gebracht (${applied.length} Migrationen).` : `Datenbank aktuell (Schema ${latest}).`);
+}
+
+/** Checks the desktop app's database and documents folder; they are never created or migrated here: that is the app's job on its own start. */
+function checkDesktopFiles({ database, documents }: DesktopFiles, log: Log): void {
+  if (!existsSync(database)) throw new Error(`Begleitbetrieb: Die Datenbank ${database} gibt es nicht. --db zeigt auf die zettel.db der Desktop-App.`);
+  if (!existsSync(documents) || !statSync(documents).isDirectory()) {
+    throw new Error(`Begleitbetrieb: Den Ordner ${documents} gibt es nicht. --documents zeigt auf den Dokumente-Ordner der Desktop-App.`);
+  }
+  log("Begleitbetrieb (Vorschau): Datenbank und Dokumente der Desktop-App, keine Migration.");
+}
+
+/**
+ * Core calls on the desktop app's file: after each a pause in which the app gets the lock, and in each
+ * the schema checked again, because the app migrates the file when a newer version of it starts.
+ */
+function desktopCallQueue(db: NodeDatabase): CallQueue {
+  const queue = createCallQueue(db, { pauseMs: YIELD_PAUSE_MS });
+  const checked =
+    (run: CallRunner): CallRunner =>
+    (call) =>
+      run(() => {
+        const version = schemaVersion(db);
+        if (version !== CURRENT_DB_SCHEMA_VERSION) throw new HttpError(error(503, "SCHEMA_CHANGED", schemaMismatch(version, true)));
+        return call();
+      });
+  return { write: checked(queue.write), read: checked(queue.read), exclusive: checked(queue.exclusive) };
+}
+
+function listen(server: Server, port: number, address: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, address, () => {
+      server.off("error", reject);
+      resolve((server.address() as AddressInfo).port);
+    });
+  });
+}
+
+const urlHost = (address: string) => (address.includes(":") ? `[${address}]` : address);
+
+/** `publicUrl` checked, or null when the address is to be taken from the listen address. */
+function checkedPublicUrl(options: ServerOptions): string | null {
+  if (options.publicUrl === undefined) {
+    if (options.transport.kind === "proxy") {
+      throw new Error("Hinter einem Proxy braucht der Server --public-url, die https-Adresse, unter der Geräte den Proxy erreichen.");
+    }
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(options.publicUrl);
+  } catch {
+    throw new Error(`Ungültige --public-url: ${options.publicUrl}`);
+  }
+  if (url.protocol !== "https:") throw new Error(`--public-url muss mit https:// beginnen: ${options.publicUrl}`);
+  // The apps put /api/v1/… right behind it; a path would silently be dropped.
+  if (url.pathname !== "/" || url.search || url.hash) throw new Error(`--public-url ohne Pfad angeben: ${options.publicUrl}`);
+  return url.origin;
+}
+
+/** `https://<listen>:<port>`; on all interfaces a guess among this machine's addresses, with the candidates. */
+function listenAddressUrl(listen: string, port: number): { url: string; candidates: string[] | null } {
+  if (listen !== "0.0.0.0" && listen !== "::") return { url: `https://${urlHost(listen)}:${port}`, candidates: null };
+  const candidates = Object.values(networkInterfaces())
+    .flat()
+    .filter((a) => a && a.family === "IPv4" && !a.internal)
+    .map((a) => a!.address);
+  return { url: `https://${guessNetworkAddress(candidates) ?? LOOPBACK}:${port}`, candidates };
+}
+
+/**
+ * The address failed attempts count against. Behind a proxy every connection comes from 127.0.0.1,
+ * so there it is the last X-Forwarded-For entry, the one the proxy added; with TLS that header is
+ * the client's own word and ignored.
+ */
+function clientAddressFor(transport: Transport): (req: IncomingMessage) => string {
+  return (req) => {
+    if (transport.kind === "proxy") {
+      const forwarded = req.headers["x-forwarded-for"];
+      const last = (Array.isArray(forwarded) ? forwarded.join(",") : forwarded)?.split(",").at(-1)?.trim();
+      if (last) return last;
+    }
+    return req.socket.remoteAddress ?? "unbekannt";
+  };
+}
+
+type Listener = { server: Server; address: string; url: (port: number) => string; fingerprint: string | null };
+
+/** The HTTPS server with the own certificate (created on the first start), or HTTP for a proxy. */
+async function createListener(options: ServerOptions, tlsDir: string, handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<Listener> {
+  const { transport, log } = options;
+  if (transport.kind === "proxy") {
+    return { server: createHttpServer(handler), address: LOOPBACK, url: (port) => `http://${LOOPBACK}:${port} (hinter einem Reverse Proxy)`, fingerprint: null };
+  }
+  const { certificate, created } = await loadCertificate(options.zettelHost, tlsDir);
+  if (created) log(`Zertifikat erzeugt: ${tlsDir}`);
+  log(`Zertifikat (SHA-256): ${certificate.fingerprint}`);
+  return {
+    server: createHttpsServer({ cert: certificate.cert, key: certificate.key }, handler),
+    address: transport.listen,
+    url: (port) => `https://${urlHost(transport.listen)}:${port}`,
+    fingerprint: certificate.fingerprint,
+  };
+}
+
+/**
+ * Starts the server on its data directory: migrates the database through `zettel-host` (in companion
+ * mode only checks the desktop app's; the journal mode stays what the file has), connects the core to
+ * it, starts `zettel-host serve` for the host commands and listens, with TLS or behind a proxy.
+ */
+export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  const { log } = options;
+  const now = options.now ?? Date.now;
+  const { desktop } = options;
+  // Checked before anything is created: in companion mode the folders would land in the app's documents.
+  const overlap = layoutProblem({ ...dataDirAt(options.dataDir), ...desktop });
+  if (overlap) throw new Error(overlap);
+  const dir = prepareDataDir(options.dataDir, desktop);
+  const publicUrl = checkedPublicUrl(options);
+  // What a desktop app uploaded before is not waited for any more; its core call would find nothing.
+  const uploadBudget = new UploadBudget(options.uploadsMaxBytes ?? UPLOADS_MAX_BYTES, options.uploadsMaxCount ?? UPLOADS_MAX_COUNT);
+  sweepUploads(dir.desktopUploads, now(), 0, uploadBudget);
+
+  let stagedRestore: StagedRestoreOutcome = "none";
+  if (desktop) checkDesktopFiles(desktop, log);
+  else {
+    stagedRestore = await applyStagedRestore(options, dir);
+    await migrateOwnDatabase(options, dir.database);
+  }
+  const changes = new ChangeFeed();
+  const database = new ServerDatabase(
+    () => {
+      const db = openCurrentDatabase(dir.database, desktop !== undefined);
+      // A restored file is a copy made by VACUUM INTO, which comes out in the default journal mode.
+      if (!desktop) db.exec("PRAGMA journal_mode = WAL");
+      return db;
+    },
+    (db) => publishWrites(desktop ? desktopCallQueue(db) : createCallQueue(db), () => db, changes),
+  );
+  const db = database.connect();
+  log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
+  setDbDriver(nodeDriver(database.connection));
+  if (stagedRestore === "applied") for (const line of describeIntegrity(await checkIntegrity(database.core))) log(line);
+  const closeDatabase = () => {
+    setDbDriver(null);
+    database.disconnect();
+  };
+
+  const stopUploadSweep = startUploadSweep(dir.desktopUploads, now, log, undefined, uploadBudget);
+  let hostProcess: HostProcess | null = null;
+  try {
+    const pairing = { address: "", fingerprint: null as string | null };
+    const ctx: ApiContext = {
+      core: database.core,
+      uploads: { dir: dir.uploads, inFlight: new Set() },
+      desktopUploads: {
+        dir: dir.desktopUploads,
+        budget: uploadBudget,
+        now,
+        logoDir: join(dir.documents, "Logo"),
+        logosInUse: () => (db.prepare("SELECT logo_path FROM settings WHERE logo_path IS NOT NULL").all() as { logo_path: string }[]).map((row) => row.logo_path),
+      },
+      devices: DeviceStore.open(join(dir.state, "devices.json")),
+      codes: new PairingCodes(),
+      limiter: new FailureLimiter(),
+      now,
+      log,
+      server: { name: hostname(), version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      pairing,
+      clientAddress: clientAddressFor(options.transport),
+      companion: desktop !== undefined,
+      changes,
+      changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
+    };
+    const listener = await createListener(options, dir.tls, createApi(ctx));
+    const { server } = listener;
+    pairing.fingerprint = listener.fingerprint;
+
+    hostProcess = HostProcess.start(options.zettelHost, dir.root, desktop?.documents);
+    if (stagedRestore === "discard") await discardStagedRestore(hostProcess, log);
+    const documents = String(await hostProcess.call("get_documents_root", {}, "server"));
+    useHostProcess(hostProcess, { documents, uploads: dir.uploads, cache: dir.cache, archives: dir.archives, desktopUploads: dir.desktopUploads });
+    log(`Dokumente: ${documents}`);
+    const backups = desktop ? null : new BackupService({ database, changes, host: hostProcess, launcher: options.zettelHost, root: dir.root, state: dir.state, documents, now, log });
+    const port = await listen(server, options.port, listener.address);
+    const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
+    pairing.address = listening.url;
+    const admin = await startAdmin(ctx, backups, options.adminPort, dir.state).catch(async (e: unknown) => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      throw e;
+    });
+    log(`Bereit auf ${listener.url(port)}`);
+    log(
+      listening.candidates
+        ? `Adresse für Geräte: ${pairing.address} (geraten aus ${listening.candidates.join(", ") || "keiner Netzwerkadresse"}; festlegen mit --public-url)`
+        : `Adresse für Geräte: ${pairing.address}`,
+    );
+    log(`Verwaltung auf http://127.0.0.1:${admin.port} (Adresse mit Schlüssel: zettel-server admin --data <Verzeichnis>)`);
+    const running = hostProcess;
+    const schedule: AutoBackupSchedule | null =
+      backups && options.autoBackupEveryMs !== undefined ? scheduleAutoBackups(backups, options.autoBackupEveryMs, log) : null;
+    return {
+      port,
+      adminPort: admin.port,
+      address: pairing.address,
+      fingerprint: listener.fingerprint,
+      backups,
+      async close() {
+        await schedule?.stop();
+        // A waiting poll would hold server.close() until its time is up.
+        changes.release();
+        await admin.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        stopUploadSweep();
+        useHostProcess(null);
+        await running.stop();
+        closeDatabase();
+      },
+    };
+  } catch (e) {
+    stopUploadSweep();
+    useHostProcess(null);
+    await hostProcess?.stop();
+    closeDatabase();
+    throw e;
+  }
+}

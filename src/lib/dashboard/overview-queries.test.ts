@@ -10,7 +10,7 @@ vi.mock("$lib/db/client", async (importOriginal) => ({
 import { SECONDS_PER_DAY, toUnix } from "$lib/utils/date";
 import { overdueOf } from "./age-buckets";
 import { oneYearEarlier, periodForYear } from "./period";
-import { cashFlowForecast30d, monthlyRevenueInPeriod, oldestOverdue, openInvoiceRows } from "./queries";
+import { cashFlowForecast30d, listOpenInvoices, monthlyRevenueInPeriod, oldestOverdue, openInvoiceRows } from "./queries";
 import {
   draftInvoiceSummary,
   expectedPaymentsByWeek,
@@ -311,5 +311,32 @@ describe("draftInvoiceSummary", () => {
 
   it("reports nothing when there are no drafts", async () => {
     expect(await draftInvoiceSummary()).toEqual({ count: 0, total: 0, unconvertedCount: 0 });
+  });
+});
+
+describe("listOpenInvoices", () => {
+  it("lists exactly the receivables openInvoiceRows sums, with the same EUR balance", async () => {
+    seedInvoice({ total: 10_000, dueDate: day(-3) });
+    seedInvoice({ status: "partial", total: 20_000, amountPaidCent: 5_000, dueDate: day(5) });
+    // 1190,00 USD frozen at 1000,00 EUR, half paid: 500,00 EUR open.
+    seedInvoice({ total: 119_000, eurTotalCent: 100_000, amountPaidCent: 59_500, currency: "USD", dueDate: day(1) });
+    const settled = seedInvoice({ total: 5_000, dueDate: day(-20) });
+    seedInvoice({ total: -5_000, creditNoteOf: settled });
+    const partlyCredited = seedInvoice({ total: 8_000, dueDate: day(-1) });
+    seedInvoice({ total: -3_000, creditNoteOf: partlyCredited });
+    seedInvoice({ status: "paid", total: 7_000, amountPaidCent: 7_000 });
+    seedInvoice({ status: "draft", total: 9_000 });
+    seedInvoice({ status: "cancelled", total: 9_000 });
+
+    const open = await listOpenInvoices();
+    const sums = await openInvoiceRows();
+
+    expect(open.map((i) => [i.number, i.status, i.dueDate, i.total, i.currency, i.openCent, i.openEurCent, i.customerName])).toEqual([
+      ["RE-1", "sent", day(-3), 10_000, "EUR", 10_000, 10_000, "Acme GmbH"],
+      ["RE-6", "sent", day(-1), 8_000, "EUR", 5_000, 5_000, "Acme GmbH"],
+      ["RE-3", "sent", day(1), 119_000, "USD", 59_500, 50_000, "Acme GmbH"],
+      ["RE-2", "partial", day(5), 20_000, "EUR", 15_000, 15_000, "Acme GmbH"],
+    ]);
+    expect(open.map((i) => i.openEurCent).sort()).toEqual(sums.map((r) => r.balance).sort());
   });
 });

@@ -317,8 +317,8 @@ describe.each(MUTABLE_CASES)("changes to $table", ({ table, insertSql, parentCol
 });
 
 describe("the tables that stay unaudited", () => {
-  // Templates and a preliminary stage, not Belege (COMPLIANCE.md, "Nicht protokolliert").
-  it.each([["recurring_invoices"], ["recurring_invoice_items"], ["recurring_expenses"], ["recurring_expense_items"], ["time_entries"]])(
+  // Templates, a preliminary stage and the server's receipt of phone operations, not Belege (COMPLIANCE.md, "Nicht protokolliert").
+  it.each([["recurring_invoices"], ["recurring_invoice_items"], ["recurring_expenses"], ["recurring_expense_items"], ["time_entries"], ["client_ops"]])(
     "has no audit trigger on %s",
     (table) => {
       expect(AUDITED_TABLES).not.toContain(table);

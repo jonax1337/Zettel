@@ -60,7 +60,7 @@ ZUGFeRD- / Factur-X-konforme PDF/A-3 mit eingebettetem EN-16931-XML und XRechnun
 
 Ich bin Solo-Selbstständig und hatte keine Lust auf weitere 20–30 € pro Monat für SaaS-Buchhaltung, nur um ein paar Rechnungen pro Quartal zu schreiben. Erst recht nicht, wenn meine Buchhaltungs-Daten dann irgendwo in einem AWS-Bucket eines deutschen GmbH-mit-niederländischer-Holding-Konstrukts liegen.
 
-Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **lokal** läuft, die **deutsche E-Rechnungs-Norm EN 16931** korrekt umsetzt, den **Kleinunternehmer-Modus (§ 19 UStG)** als First-Class-Feature behandelt — und keine Telemetrie sendet, weil es keinen Server gibt, an den es senden könnte.
+Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **lokal** läuft, die **deutsche E-Rechnungs-Norm EN 16931** korrekt umsetzt, den **Kleinunternehmer-Modus (§ 19 UStG)** als First-Class-Feature behandelt — und keine Telemetrie sendet, weil es keinen Dienst des Herstellers gibt, an den es senden könnte. Wer Belege und Zeiten vom Handy will, startet den Zettel Server auf eigener Hardware, und die Desktop-App kann sich mit ihm verbinden und auf seinen Daten arbeiten; ohne ihn bleibt alles auf dem Rechner.
 
 |  | SaaS-Tools | Zettel |
 |---|---|---|
@@ -138,8 +138,9 @@ Zettel ist das, was dabei rausgekommen ist: ein kleines Desktop-Tool, das **loka
 - **Backup** als verschlüsseltes ZIP (AES-256-GCM + Argon2id) oder unverschlüsselt
 - **Auto-Backup** mit konfigurierbarem Intervall (rotierender Wochen-Snapshot)
 - **Restore** komplett oder nur der Kunden; Rechnungen, Ausgaben, Bank, Meldungen und Einstellungen nur vollständig, weil sie steuerlich zusammenhängen
-- **Sandbox-Modus** mit separater DB zum Ausprobieren
-- **Mandanten:** mehrere getrennte Datenbanken, wählbar unten links in der Sidebar
+- **Sandbox-Modus** mit separater DB zum Ausprobieren (nur lokal)
+- **Mandanten:** mehrere getrennte Datenbanken, wählbar unten links in der Sidebar (nur lokal)
+- **Verbunden mit deinem Zettel Server:** Einstellungen → Zettel Server; Daten und Belege liegen dann auf deinem Server statt auf diesem Rechner (siehe [Zettel Server](#zettel-server))
 - **Auto-Update** Ed25519-signiert via GitHub Releases, wahlweise im stabilen Kanal oder im **Beta-Kanal** (Release Candidates)
 - **Gefahrenbereich** (Einstellungen → Gefahrenbereich) mit Auto-Backup vor jeder destruktiven Aktion
 
@@ -165,6 +166,19 @@ brew install pango cairo gdk-pixbuf
 
 Auto-Update ist ab v0.4.3 aktiv. Ältere Installationen einmal manuell auf die aktuelle Version ziehen. Die Prüfung läuft automatisch kurz nach dem Start; unter Einstellungen → Updates wählst du zwischen stabilem Kanal und Beta-Kanal (Release Candidates). Details: [`PRIVACY.md`](./PRIVACY.md).
 
+### Zettel Server
+
+Optional und ab 0.30: Der Zettel Server hält Datenbank und Belege auf einem Rechner, den du selbst betreibst (PC, NAS, Server zu Hause oder gemietet). Mit ihm spricht die Handy-App für Belege und Zeiterfassung, und die Desktop-App kann auf seinen Daten arbeiten. Jedes Release hat ihn als Archiv für Windows, macOS und Linux (`zettel-server-<version>-…`, ohne installiertes Node) und als Container-Image `ghcr.io/jonax1337/zettel-server`.
+
+```
+zettel-server serve --data <Datenverzeichnis>
+zettel-server pair --data <Datenverzeichnis>     # QR-Code für das Handy
+```
+
+Start, Autostart, Heimnetz, VPN, Reverse Proxy, Container und Backup: [`docs/server-betrieb.md`](./docs/server-betrieb.md).
+
+Die Handy-App für Android liegt jedem Release als APK bei (`Zettel_<version>_android.apk`), die für iOS kommt über Apple. Gekoppelt wird sie per QR-Code mit deinem Server; „Ohne Server ausprobieren“ zeigt sie mit Beispieldaten, ohne etwas zu senden. Die Desktop-App arbeitet in einer von zwei Betriebsarten. **Lokal** (Standard) hält sie Datenbank und Belege auf dem Rechner, wie bisher. **Verbunden** arbeitet sie auf den Daten deines Servers: unter Einstellungen → Zettel Server den Kopplungslink aus `zettel-server pair --role desktop` einfügen, die Betriebsart „Verbunden“ wählen und neu starten; dieselbe Seite wechselt zurück. Verbunden gibt es keine Mandanten und keine Sandbox, der Server sichert selbst, und die Kommandozeile `zettel-cli` arbeitet weiter nur mit der Datenbank dieses Rechners. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Umzug in [`docs/server-betrieb.md`](./docs/server-betrieb.md)). Plan und Stand: [`docs/server-und-mobile.md`](./docs/server-und-mobile.md).
+
 ## Quickstart
 
 Beim ersten Start führt der **Onboarding-Wizard** durch Firma, Steuer, Bank. Schließt du ihn einfach, erscheint er beim nächsten Start wieder, solange kein Firmenname gespeichert ist; „Nicht mehr anzeigen“ blendet ihn dauerhaft aus. Wer manuell loslegen will:
@@ -183,10 +197,10 @@ Bewusst ausgeschlossen — diese Dinge sind im Scope anderer Tools besser aufgeh
 
 - **Keine vollständige Buchhaltung** (kein doppelter Eintrag, kein Konten-Plan, kein Jahresabschluss)
 - **Keine Online-Banking-Anbindung** — der Bank-Import liest CAMT.053-/MT940-Dateien lokal ein, keine Live-Verbindung zur Bank
-- **Keine Cloud, kein Sync, keine Mobile-App** — bewusst nicht in Scope
+- **Keine Cloud des Herstellers** — der Zettel Server läuft, wenn du ihn willst, bei dir (siehe [Zettel Server](#zettel-server)); die Desktop-App braucht ihn nicht
 - **Kein SMTP** — Zettel übergibt die Rechnung samt PDF an dein Mail-Programm, versendet wird dort
 - **Kein mitgeliefertes OCR** — Fotos und Scans liest die Texterkennung des Betriebssystems (Windows, macOS); unter Linux trägst du die Werte von Hand ein
-- **Keine Telemetrie** — es gibt buchstäblich keinen Server, der was empfangen könnte
+- **Keine Telemetrie** — es gibt buchstäblich keinen Dienst des Herstellers, der was empfangen könnte
 
 Umsatzsteuer-Voranmeldung, Umsatzsteuererklärung, Anlage EÜR mit AVEÜR und Zusammenfassende Meldung sendet Zettel direkt an ELSTER (die Anlage EÜR für 2025). Was bis 1.0 noch fehlt, steht in der [Roadmap bis 1.0](./docs/roadmap-1.0.md).
 
@@ -217,7 +231,7 @@ Vier Laufzeiten, sternförmig orchestriert über Rust — Frontend, Python und J
 
 - **Frontend** (`src/`) — Svelte 5 mit Runes, hash-Routing via `svelte-spa-router`, UI als shadcn-Style-Wrapper über Bits UI in `src/lib/ui/`. Ruft Rust über Tauri-`invoke()` auf
 - **Persistenz** (`src/lib/db/`) — SQLite direkt via `@tauri-apps/plugin-sql`. Schema-Typen aus Drizzle (nur compile-time), Queries als raw parameterized SQL. Migrations werden compile-time via `include_str!` in den Rust-Layer eingebettet
-- **Rust** (`src-tauri/src/`) — der zentrale Orchestrator: Tauri-Commands, Backup, Crypto, Sandbox und Mandanten, ECB-Wechselkurs, Mail-Übergabe (`mail.rs`), Updater (`updates.rs`), Sidecar-Bridge (`sidecar.rs`) und Validator-Bridge (`validator.rs`)
+- **Rust** (`src-tauri/src/`) — der zentrale Orchestrator: Tauri-Commands, Backup, Crypto, Sandbox und Mandanten, ECB-Wechselkurs, Mail-Übergabe (`mail.rs`), Updater (`updates.rs`), Sidecar-Bridge (`sidecar.rs`, die Logik in `core/src/sidecar.rs`, sie nutzt auch `zettel-host` für den Server) und Validator-Bridge (`validator.rs`, die Logik in `core/src/validator.rs`, ebenso)
 - **Python-Sidecar** (`sidecar/`) — JSON-RPC über stdin/stdout. Rust spawnt pro Aufruf einen frischen Prozess. PDF-Rendering via WeasyPrint + Jinja2, ZUGFeRD-XML via `factur-x`, eingehende PDFs via `factur-x.extract` oder `pypdf`-Heuristik. PyInstaller-gebundelt im Release-Build
 - **Java-Validator** (`tools/kosit-validator`, `tools/jre`) — der offizielle [KoSIT-Validator](https://github.com/itplr-kosit/validator) (`validator.jar`) prüft erzeugte und eingehende E-Rechnungen gegen die XRechnung-Scenarios. Rust extrahiert dazu erst die XML über den Sidecar und startet dann Java als CLI-Subprozess (`java -jar validator.jar …`). Eine per `jlink` minimierte JRE (~35 MB) wird mitgebundelt — **kein System-Java nötig**. Nur im Release-Build aktiv (bzw. in dev mit lokalem `tools/jre` + `tools/kosit-validator`)
 

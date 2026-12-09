@@ -1,0 +1,24 @@
+Zettel Server
+=============
+
+Der Datenbestand von Zettel auf einem eigenen Rechner, für die Handy-App.
+
+Starten (das Datenverzeichnis wird beim ersten Start angelegt):
+
+  zettel-server serve --data <Verzeichnis>
+
+Ein Handy koppeln, während der Server läuft:
+
+  zettel-server pair --data <Verzeichnis>
+
+Verwaltungsseite (Geräte, Kopplungscodes):
+
+  zettel-server admin --data <Verzeichnis>
+
+zettel-host muss neben zettel-server liegen, die Ordner sidecar (erzeugt die PDFs;
+unter Linux und macOS braucht er Pango, Cairo und gdk-pixbuf des Systems),
+kosit-validator und jre (prüfen E-Rechnungen, ohne Java auf dem System) neben
+zettel-host. Lizenzen der gebündelten Teile: THIRD_PARTY_LICENSES.md (die EUPL-1.2 des Schematrons der
+EN 16931: kosit-validator/EUPL-1.2.txt). Betrieb, Autostart, Heimnetz,
+VPN, Reverse Proxy und Backup: docs/server-betrieb.md im Repository
+https://github.com/jonax1337/Zettel

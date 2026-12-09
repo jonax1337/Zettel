@@ -1,4 +1,5 @@
 import { countOverdueInvoices } from "$lib/db/reminders";
+import { reloadOnServerChange } from "$lib/device/server-changes";
 
 let overdueInvoiceCount = $state(0);
 let latestRequest = 0;
@@ -19,4 +20,9 @@ export async function refreshOverdueCount(): Promise<void> {
   } catch (e) {
     console.error("Counting overdue invoices failed", e);
   }
+}
+
+/** Connected, another device can settle, issue or cancel an invoice: the count follows its reports. Returns the function that stops it. */
+export function followOverdueChanges(): () => void {
+  return reloadOnServerChange("invoices", refreshOverdueCount);
 }

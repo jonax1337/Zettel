@@ -2,7 +2,7 @@
   import { errorMessage } from "$lib/utils/error-message";
   import { Dialog as DialogPrimitive } from "bits-ui";
   import { push } from "svelte-spa-router";
-  import { invoke } from "@tauri-apps/api/core";
+  import { dataSetKey } from "$lib/device/data-set";
   import {
     Search,
     FileText,
@@ -82,7 +82,7 @@
 
   async function refreshRecents() {
     try {
-      recentsContext = await invoke<string>("get_active_db_url");
+      recentsContext = await dataSetKey();
       recents = loadRecents(localStorage, recentsContext);
     } catch {
       recentsContext = null;

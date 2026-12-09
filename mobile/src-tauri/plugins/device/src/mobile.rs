@@ -1,0 +1,80 @@
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use tauri::{
+    plugin::{PluginApi, PluginHandle},
+    AppHandle, Runtime,
+};
+
+#[cfg(target_os = "ios")]
+tauri::ios_plugin_binding!(init_plugin_zettel_device);
+
+pub fn init<R: Runtime, C: DeserializeOwned>(
+    _app: &AppHandle<R>,
+    api: PluginApi<R, C>,
+) -> crate::Result<Device<R>> {
+    #[cfg(target_os = "android")]
+    let handle = api.register_android_plugin("digital.laux.zettel.device", "DevicePlugin")?;
+    #[cfg(target_os = "ios")]
+    let handle = api.register_ios_plugin(init_plugin_zettel_device)?;
+    Ok(Device(handle))
+}
+
+pub struct Device<R: Runtime>(PluginHandle<R>);
+
+#[derive(Serialize)]
+struct Key<'a> {
+    key: &'a str,
+}
+
+#[derive(Serialize)]
+struct KeyValue<'a> {
+    key: &'a str,
+    value: &'a str,
+}
+
+#[derive(Serialize)]
+struct Uri<'a> {
+    uri: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Secret {
+    value: Option<String>,
+}
+
+impl<R: Runtime> Device<R> {
+    /// Keeps `value` under `key` in the system's key store, replacing what was there.
+    pub fn set_secret(&self, key: &str, value: &str) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>("setSecret", KeyValue { key, value })?;
+        Ok(())
+    }
+
+    /// The secret under `key`, or `None` when there is none or the system can no longer decrypt it.
+    pub fn secret(&self, key: &str) -> crate::Result<Option<String>> {
+        Ok(self
+            .0
+            .run_mobile_plugin::<Secret>("getSecret", Key { key })?
+            .value)
+    }
+
+    pub fn delete_secret(&self, key: &str) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>("deleteSecret", Key { key })?;
+        Ok(())
+    }
+
+    /// Hands a `tel:`, `mailto:` or map link to the app the system has for it.
+    pub fn open_uri(&self, uri: &str) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>("openUri", Uri { uri })?;
+        Ok(())
+    }
+
+    /// Removes the copies the camera left for the webview's file chooser (Android); the app keeps
+    /// receipts in its own folder.
+    pub fn discard_camera_photos(&self) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin::<serde_json::Value>("discardCameraPhotos", ())?;
+        Ok(())
+    }
+}

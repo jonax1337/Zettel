@@ -1,9 +1,14 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
-  import { open, save } from "@tauri-apps/plugin-dialog";
-  import { invoke } from "@tauri-apps/api/core";
-  import { writeBackupZip, writeSafetyBackup } from "$lib/utils/backup";
-  import { relaunchApp } from "$lib/utils/relaunch";
+  import { open, save } from "$lib/device/dialog";
+  import {
+    applyPendingPartialRestore,
+    discardPendingRestore,
+    stageRestore as stageBackup,
+    writeBackupZip,
+    writeSafetyBackup,
+  } from "$lib/utils/backup";
+  import { relaunchApp } from "$lib/device/relaunch";
   import { Button, Input, Label, Card, ConfirmDialog, toast, PERSISTENT_TOAST, FormSection, CheckField, Field, Segmented } from "$lib/ui";
   import { Download, Upload } from "$lib/brand-icons";
   import {
@@ -70,12 +75,8 @@
     restorePassword = "";
   }
 
-  function stageRestore() {
-    return invoke<string>("stage_restore", {
-      sourceZip: pendingRestoreZip,
-      sections: restoreSections(restoreScope),
-      password: restorePassword || null,
-    });
+  function stageRestore(sourceZip: string) {
+    return stageBackup(sourceZip, restoreSections(restoreScope), restorePassword || null);
   }
 
   async function attemptRestore(restore: () => Promise<void>): Promise<RestoreOutcome> {
@@ -110,18 +111,19 @@
 
   async function onConfirmPartialRestore() {
     if (!pendingRestoreZip) return;
+    const sourceZip = pendingRestoreZip;
     let safetyBackup = "";
     const outcome = await attemptRestore(async () => {
       // Staging first: it rejects a wrong or missing password before any
       // safety backup gets written.
-      await stageRestore();
+      await stageRestore(sourceZip);
       try {
         safetyBackup = await writeSafetyBackup(SAFETY_BACKUP_PREFIX);
       } catch (e) {
-        await invoke<void>("discard_pending_restore");
+        await discardPendingRestore();
         throw new Error(`Sicherheits-Backup fehlgeschlagen, nichts wurde verändert: ${errorMessage(e)}`);
       }
-      await invoke<void>("apply_pending_partial_restore");
+      await applyPendingPartialRestore();
     });
     if (outcome === "done") {
       toast.success(
@@ -133,8 +135,9 @@
 
   async function onConfirmFullRestore() {
     if (!pendingRestoreZip) return;
+    const sourceZip = pendingRestoreZip;
     const outcome = await attemptRestore(async () => {
-      await stageRestore();
+      await stageRestore(sourceZip);
     });
     if (outcome === "done") {
       restartPending = true;
@@ -162,7 +165,7 @@
 
 <FormSection level={3}
   title="Backup und Wiederherstellung"
-  description="Sichert die Datenbank und alle PDFs (Rechnungen, Angebote, Mahnungen, Ausgaben) in eine ZIP-Datei. Eine vollständige Wiederherstellung wird beim nächsten App-Start eingespielt, „Nur Kunden“ sofort."
+  description="Sichert die Datenbank, alle PDFs und Belege (Rechnungen, Angebote, Mahnungen, Ausgaben, Eingang) und das Logo in eine ZIP-Datei. Eine vollständige Wiederherstellung wird beim nächsten App-Start eingespielt, „Nur Kunden“ sofort."
 >
   {#if restartPending}
     <div class="mb-4 flex flex-wrap items-center gap-3 rounded-lg bg-status-warn-bg px-3.5 py-2.5 text-sm text-status-warn">

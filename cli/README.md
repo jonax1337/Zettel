@@ -22,8 +22,11 @@ Wie die App (`src-tauri/src/tenants.rs`): `sandbox.flag` → Sandbox-DB,
 sonst aktiver Tenant aus `tenants.json`, sonst Standard-`zettel.db`.
 Unter Linux liegen die eingebauten DBs in `~/.config/digital.laux.zettel/`, `sandbox.flag` und `tenants.json` in `~/.local/share/digital.laux.zettel/`.
 
+**Mit der verbundenen App:** Die CLI öffnet immer eine lokale Datenbank und spricht nie mit einem Zettel Server; welche Betriebsart die App gerade hat, liest sie nicht (die Betriebsart ist die Datei `connected.flag` im App-Datenordner, neben `sandbox.flag`). Arbeitet die App in der Betriebsart „Verbunden“ (Einstellungen → Zettel Server), liegen ihre Daten auf dem Server: Die CLI sieht sie nicht und ändert sie nicht, sondern arbeitet auf dem lokalen Bestand, der verbunden unverändert daliegt. Was sie dort anlegt, erscheint in der verbundenen App nicht, und der lokale Nummernkreis kann Nummern vergeben, die der Server schon hat. Die lokale Datenbank bringt die App nur auf den neuen Stand, wenn sie lokal läuft (`open_database`): Nach einem Update, solange die App verbunden ist, bricht die CLI mit einem Schema-Unterschied ab, bis die App einmal lokal gestartet war. Eine CLI gegen den Server gibt es noch nicht (Plan, Phase 6: „CLI als API-Client“).
+
 **Nicht parallel zur laufenden App schreiben** (SQLite single-writer).
-Lesende Befehle sind unproblematisch.
+Lesende Befehle sind unproblematisch. Ein Zettel Server im Begleitbetrieb auf derselben Datei
+(`docs/server-betrieb.md`) gibt sie nach jedem Aufruf frei; die CLI wartet dann höchstens kurz.
 
 ## Befehle
 
@@ -123,7 +126,7 @@ Der CLI repliziert bewusst die App-Logik aus `src/lib/db/{invoices,offers,remind
   installierte App, `sidecar/.venv` im Repo. `ZETTEL_SIDECAR` nimmt das Sidecar-Binary oder einen
   Python-Interpreter (Dateiname beginnt mit `python`), der dann `sidecar/main.py` ausführt. Die installierte
   `zettel-cli` nimmt nur `ZETTEL_SIDECAR` (als Binary) oder den Sidecar ihrer Installation (`../sidecar/`),
-  nie Repo-Pfade: das onefile-Binary entpackt sich nach `/tmp`, Pfade relativ dazu wären fremd beschreibbar
+  nie Repo-Pfade: `__file__` liegt in der gebauten CLI in `cli/_internal/`, Repo-Pfade relativ dazu gibt es dort nicht
 
 Bei Änderungen an der App-Logik (Migrationen, Payload-Format) müssen beide
 Stellen angefasst werden.

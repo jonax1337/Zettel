@@ -1,0 +1,381 @@
+{
+  "dashboard/kleinunternehmer-turnover": [
+    "loadKleinunternehmerTurnover"
+  ],
+  "dashboard/overview-queries": [
+    "draftInvoiceSummary",
+    "expectedPaymentsByWeek",
+    "monthlyExpensesNet",
+    "receivablesByAge"
+  ],
+  "dashboard/queries": [
+    "cashFlowForecast30d",
+    "loadFollowUps",
+    "loadKpis",
+    "monthlyRevenueInPeriod",
+    "oldestOverdue",
+    "openInvoiceRows",
+    "topCustomersInPeriod"
+  ],
+  "dashboard/tax": [
+    "computeTaxRücklage"
+  ],
+  "db/annual-filings": [
+    "listAnnualFilings",
+    "recordAnnualFiling"
+  ],
+  "db/assets": [
+    "createAsset",
+    "deleteAsset",
+    "getAsset",
+    "listAssets",
+    "listAssetsOfExpense",
+    "loadReportAssets",
+    "updateAsset"
+  ],
+  "db/audit": [
+    "hasReleasedTimeEntries",
+    "listInvoiceHistory",
+    "listOfferHistory",
+    "loadAuditLogForExport"
+  ],
+  "db/bank": [
+    "assignBookingToExpense",
+    "assignBookingToInvoice",
+    "countOpenBankBookings",
+    "createExpenseFromTemplate",
+    "getBankBooking",
+    "getBankBookingYears",
+    "importBankBookings",
+    "linkBookingToTransaction",
+    "listBankAccounts",
+    "listBankBookings",
+    "loadAllBookingLinks",
+    "renameBankAccount",
+    "setBankBookingIgnored",
+    "unlinkBankBooking"
+  ],
+  "db/bank-statements": [
+    "loadAccountStatements"
+  ],
+  "db/catalog": [
+    "createCatalogItem",
+    "deleteCatalogItem",
+    "getCatalogItem",
+    "listCatalog",
+    "searchCatalog",
+    "setArchived",
+    "updateCatalogItem"
+  ],
+  "db/customer-overview": [
+    "loadCustomerListFigures",
+    "loadCustomerOverview",
+    "unbilledMinutes"
+  ],
+  "db/danger": [
+    "resetNumberingCounters",
+    "wipeAllBusinessData",
+    "wipeTables"
+  ],
+  "db/eric-filings": [
+    "filingWithTicket",
+    "recordEricFiling"
+  ],
+  "db/expense-categories": [
+    "createCategory",
+    "listCategories",
+    "setCategoryArchived",
+    "updateCategory"
+  ],
+  "db/expense-discounts": [
+    "addExpenseDiscount",
+    "deleteExpenseDiscount",
+    "getExpenseDiscount",
+    "loadDiscountsBetween",
+    "previewExpenseDiscount"
+  ],
+  "db/expense-payments": [
+    "addExpensePayment",
+    "deleteExpensePayment",
+    "listExpensePayments",
+    "payExpenseInFull"
+  ],
+  "db/expenses": [
+    "cancelExpense",
+    "createExpense",
+    "deleteExpense",
+    "getExpense",
+    "getExpenseYears",
+    "listCategories",
+    "listExpenseListCategories",
+    "listExpenses",
+    "loadExpensesForExport",
+    "markExpensePaid",
+    "recordExpenseValidation",
+    "updateExpense"
+  ],
+  "db/flat-rates": [
+    "createFlatRate",
+    "deleteFlatRate",
+    "getFlatRate",
+    "getFlatRateYears",
+    "listFlatRates",
+    "loadFlatRatesBetween",
+    "updateFlatRate"
+  ],
+  "db/invoice-payments": [
+    "addPayment",
+    "deletePayment",
+    "listPayments"
+  ],
+  "db/invoices": [
+    "cancelInvoice",
+    "createCreditNoteFromInvoice",
+    "createInvoice",
+    "deleteInvoice",
+    "findCreditNoteFor",
+    "getInvoice",
+    "getInvoiceYears",
+    "listInvoices",
+    "loadCreditedCent",
+    "loadInvoicesForExport",
+    "markPaid",
+    "markSent",
+    "recordInvoiceValidation",
+    "reopenDraft",
+    "updateInvoice",
+    "updateInvoiceInternalMeta"
+  ],
+  "db/kleinunternehmer": [
+    "countInvoicesWithOldStatus",
+    "listKleinunternehmerPeriods",
+    "recordKleinunternehmerChange",
+    "removeLatestKleinunternehmerChange",
+    "setInitialKleinunternehmerStatus"
+  ],
+  "db/offers": [
+    "convertToInvoice",
+    "createOffer",
+    "deleteOffer",
+    "expireDueOffers",
+    "getOffer",
+    "getOfferYears",
+    "listOffers",
+    "markAccepted",
+    "markRejected",
+    "markSent",
+    "openOffersStats",
+    "reopenDraft",
+    "updateOffer"
+  ],
+  "db/project-overview": [
+    "loadProjectTimeFigures"
+  ],
+  "db/projects": [
+    "createProject",
+    "deleteProject",
+    "listProjects",
+    "setProjectArchived",
+    "updateProject"
+  ],
+  "db/queries": [
+    "createCustomer",
+    "createVendor",
+    "deleteCustomer",
+    "deleteVendor",
+    "getCustomer",
+    "getVendor",
+    "listCustomers",
+    "listVendors",
+    "loadSettings",
+    "saveAutoBackupInterval",
+    "saveNumberCounters",
+    "saveSettings",
+    "updateCustomer",
+    "updateVendor"
+  ],
+  "db/recurring": [
+    "createRecurring",
+    "deleteRecurring",
+    "dueRecurring",
+    "generateInvoiceFromRecurring",
+    "getRecurring",
+    "listRecurring",
+    "toggleActive",
+    "updateRecurring"
+  ],
+  "db/recurring-expenses": [
+    "createRecurringExpense",
+    "deleteRecurringExpense",
+    "dueRecurringExpenses",
+    "generateExpenseFromRecurring",
+    "getRecurringExpense",
+    "listRecurringExpenses",
+    "recurringExpenseInputFromExpense",
+    "setRecurringExpenseActive",
+    "updateRecurringExpense"
+  ],
+  "db/reminders": [
+    "buildReminderDraft",
+    "countOverdueInvoices",
+    "createReminder",
+    "deleteReminder",
+    "getReminder",
+    "listOverdueInvoices",
+    "listReminders",
+    "listRemindersForInvoice",
+    "markReminderSent",
+    "updateReminder"
+  ],
+  "db/seals": [
+    "checkInvoiceSeal",
+    "sealPendingInvoices",
+    "verifyInvoiceChain"
+  ],
+  "db/search": [
+    "search"
+  ],
+  "db/time-billing": [
+    "billTimeEntries",
+    "countReleasableTimeEntries",
+    "previewTimeBilling",
+    "releaseTimeEntriesOfReversedInvoice"
+  ],
+  "db/time-entries": [
+    "createTimeEntry",
+    "deleteTimeEntry",
+    "getRunningTimer",
+    "listTimeEntries",
+    "startTimer",
+    "stopTimer",
+    "updateTimeEntry"
+  ],
+  "db/transactions": [
+    "createTransaction",
+    "deleteTransaction",
+    "getTransaction",
+    "getTransactionYears",
+    "listTransactions",
+    "loadTransactionsPaidBetween",
+    "updateTransaction"
+  ],
+  "db/vat-filings": [
+    "listVatFilings",
+    "recordVatFiling"
+  ],
+  "db/vendor-overview": [
+    "loadVendorListFigures"
+  ],
+  "db/zm-filings": [
+    "listZmFilings",
+    "recordZmFiling"
+  ],
+  "documents": [
+    "documentPath",
+    "exportPath",
+    "importFilingProtocol"
+  ],
+  "exchange-rate": [
+    "fetchEcbExchangeRate"
+  ],
+  "inbox": [
+    "addToInbox",
+    "inboxContains",
+    "listInbox",
+    "removeInboxFile",
+    "setAsideInboxFile"
+  ],
+  "reports/annual-return-status": [
+    "loadUnfiledAnnualReturns"
+  ],
+  "reports/audit-export": [
+    "writeAuditExport"
+  ],
+  "reports/euer-filing": [
+    "loadChangedEuerYears"
+  ],
+  "reports/euer-load": [
+    "buildEuerReport"
+  ],
+  "reports/procedure-doc-load": [
+    "loadProcedureDoc"
+  ],
+  "reports/tax-prepayment-status": [
+    "loadUnpaidTaxPrepayments"
+  ],
+  "reports/ustva": [
+    "loadUstvaContaining",
+    "loadUstvaPeriod"
+  ],
+  "reports/vat-annual": [
+    "loadChangedVatReturnYears",
+    "loadVatAnnualReturn"
+  ],
+  "reports/vat-return-status": [
+    "loadVatReturnStatus"
+  ],
+  "reports/vat-special-prepayment": [
+    "loadDueSpecialPrepayment",
+    "loadSpecialPrepaymentProposal"
+  ],
+  "reports/year-archive": [
+    "writeYearArchive"
+  ],
+  "reports/year-end": [
+    "loadYearEndFacts"
+  ],
+  "reports/zm": [
+    "loadIntraEuInvoicesForYears"
+  ],
+  "reports/zm-status": [
+    "loadZmStatus"
+  ],
+  "sidecar/bank": [
+    "parseBankStatement"
+  ],
+  "sidecar/extract": [
+    "extractEinvoiceXml",
+    "extractTextFields",
+    "extractTextPdf",
+    "extractZugferd",
+    "importExpensePdf",
+    "importTransactionDocument"
+  ],
+  "sidecar/invoice": [
+    "exportInvoiceXrechnung",
+    "generateInvoicePdf",
+    "listPdfVersions",
+    "previewInvoicePdf"
+  ],
+  "sidecar/offer": [
+    "generateOfferPdf",
+    "previewOfferPdf"
+  ],
+  "sidecar/pdf-preview": [
+    "discardPdfPreviews"
+  ],
+  "sidecar/preview": [
+    "renderInvoiceSheet",
+    "renderOfferSheet",
+    "renderReminderSheet"
+  ],
+  "sidecar/reminder": [
+    "generateReminderPdf"
+  ],
+  "utils/auto-backup": [
+    "maybeRunAutoBackup"
+  ],
+  "utils/backup": [
+    "applyPendingPartialRestore",
+    "backupFolder",
+    "discardPendingRestore",
+    "stageRestore",
+    "writeBackupZip",
+    "writeSafetyBackup"
+  ],
+  "validator": [
+    "getValidatorStatus",
+    "validatePdf",
+    "validateXml"
+  ]
+}

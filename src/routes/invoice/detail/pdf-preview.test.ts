@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const toast = vi.hoisted(() => ({ show: vi.fn(), error: vi.fn() }));
 vi.mock("$lib/ui/toast.svelte", () => ({ toast }));
 const openPreviewPdf = vi.hoisted(() => vi.fn(async (_path: string) => {}));
-vi.mock("$lib/sidecar/pdf-preview", () => ({ openPreviewPdf }));
+vi.mock("$lib/device/download", () => ({ openPreviewPdf }));
 const notifyCompanyIncomplete = vi.hoisted(() => vi.fn());
 vi.mock("$lib/utils/company-guard", () => ({ notifyCompanyIncomplete }));
 

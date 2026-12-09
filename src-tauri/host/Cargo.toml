@@ -1,0 +1,27 @@
+[package]
+name = "zettel-host"
+version = "0.30.0"
+description = "zettel-core's host commands for the Zettel server, as JSON lines on stdin/stdout, and its migrations"
+authors = ["Jonas Laux"]
+edition = "2021"
+rust-version = "1.77"
+publish = false
+
+[lib]
+name = "zettel_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zettel-host"
+path = "src/main.rs"
+
+[dependencies]
+zettel-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Default features: ring (already in the app through rustls), not aws-lc-rs.
+rcgen = "0.14"
+
+[dev-dependencies]
+# Reads the Jahresarchiv back; the version and features of zettel-core's.
+zip = { version = "9", default-features = false, features = ["deflate"] }

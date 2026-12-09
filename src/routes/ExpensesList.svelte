@@ -45,14 +45,9 @@
   import ReceiptDropZone from "./parts/expense/ReceiptDropZone.svelte";
   import InboxReceipts from "./parts/expense/InboxReceipts.svelte";
   import { setPendingImport } from "./parts/expense/pending-import";
-  import {
-    addToInbox,
-    inboxContains,
-    listInbox,
-    openInboxFolder,
-    setAsideInboxFile,
-    type InboxFile,
-  } from "$lib/inbox";
+  import { addToInbox, inboxContains, setAsideInboxFile, type InboxFile } from "$lib/inbox";
+  import { createInboxReceipts } from "./parts/expense/inbox-receipts.svelte";
+  import { openInboxFolder } from "$lib/device/data-set";
   import { onMount } from "svelte";
 
   const VENDOR_COUNTERPARTY = { label: "Lieferant", allLabel: "Alle Lieferanten" };
@@ -106,28 +101,8 @@
 
   const statusItems = statusFilterItems(EXPENSE_STATUS, EXPENSE_STATUS_FILTER_ORDER);
 
-  let inboxFiles = $state<InboxFile[]>([]);
-
-  let inboxUnreadable = false;
-
-  async function reloadInbox() {
-    try {
-      inboxFiles = await listInbox();
-      inboxUnreadable = false;
-    } catch (e) {
-      // Read again on every focus: one message per outage, not one per window switch.
-      if (!inboxUnreadable) toast.error("Eingangsordner konnte nicht gelesen werden", errorMessage(e));
-      inboxUnreadable = true;
-    }
-  }
-
-  // Receipts arrive in the folder from outside (a synced phone folder), so it is read again on return to the window.
-  onMount(() => {
-    void reloadInbox();
-    const onFocus = () => void reloadInbox();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  });
+  const inbox = createInboxReceipts();
+  onMount(() => inbox.follow());
 
   function captureReceipt(path: string, fromInbox: boolean) {
     setPendingImport({ path, fromInbox });
@@ -148,7 +123,7 @@
     } catch (e) {
       toast.error("Belege nicht übernommen", errorMessage(e));
     }
-    await reloadInbox();
+    await inbox.reload();
   }
 
   async function setAside(file: InboxFile) {
@@ -158,7 +133,7 @@
     } catch (e) {
       toast.error("Aussortieren fehlgeschlagen", errorMessage(e));
     }
-    await reloadInbox();
+    await inbox.reload();
   }
 
   async function openFolder() {
@@ -254,7 +229,7 @@
 />
 
 <InboxReceipts
-  files={inboxFiles}
+  files={inbox.files}
   onCapture={(file) => captureReceipt(file.path, true)}
   onSetAside={setAside}
 />

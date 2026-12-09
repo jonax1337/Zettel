@@ -5,7 +5,7 @@
   import { Segmented, Select, Stat, StatRow } from "$lib/ui";
   import { centsToEur } from "$lib/utils/money";
   import { computeTaxRücklage, type TaxRücklageResult } from "$lib/dashboard/tax";
-  import { loadDefaultPeriod } from "$lib/dashboard/period";
+  import { loadDefaultPeriod } from "$lib/components/default-period";
   import PauschalComparison from "./parts/reports/PauschalComparison.svelte";
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";

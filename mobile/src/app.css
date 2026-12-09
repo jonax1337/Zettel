@@ -1,0 +1,34 @@
+@import "../../src/app.css";
+
+/* The shared kit and icons live outside this app's root; the Android and iOS projects hold no classes. */
+@source "../../src/lib/ui";
+@source "../../src/lib/brand-icons";
+@source not "../src-tauri";
+
+:root {
+  --inset-top: max(env(safe-area-inset-top), var(--system-inset-top, 0px));
+  --inset-bottom: max(env(safe-area-inset-bottom), var(--system-inset-bottom, 0px));
+}
+
+@layer base {
+  body {
+    font-size: 15px;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Below 16 px iOS zooms into a focused field. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* While the QR scanner runs the camera sits behind the webview: only the overlay stays visible. */
+html.scanning,
+html.scanning body {
+  background: transparent;
+}
+html.scanning #app > :not(.scan-overlay) {
+  visibility: hidden;
+}

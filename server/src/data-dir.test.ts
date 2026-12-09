@@ -1,0 +1,75 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { prepareDataDir } from "./data-dir";
+
+let parent: string;
+
+beforeEach(() => {
+  parent = mkdtempSync(join(tmpdir(), "zettel-data-dir-"));
+});
+
+afterEach(() => rmSync(parent, { recursive: true, force: true }));
+
+/** The access entries icacls lists for a path, one per line after the path itself. */
+function accessEntries(path: string): string[] {
+  const out = execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), [path], { encoding: "utf8" });
+  return out
+    .split(/\r?\n/)
+    .map((line) => line.replace(path, "").trim())
+    .filter((line) => /:\(/.test(line));
+}
+
+describe("prepareDataDir", () => {
+  it.skipIf(process.platform === "win32")("creates its folders for the server's user only", () => {
+    const dir = prepareDataDir(join(parent, "daten"));
+
+    for (const path of [dir.root, dir.documents, dir.state, dir.cache, dir.archives]) expect(statSync(path).mode & 0o777).toBe(0o700);
+  });
+
+  it.skipIf(process.platform !== "win32")("gives new folders on Windows only the server's user and SYSTEM", () => {
+    const dir = prepareDataDir(join(parent, "daten"));
+
+    const root = accessEntries(dir.root);
+    expect(root).toHaveLength(2);
+    expect(root.some((e) => e.toLowerCase().includes(userInfo().username.toLowerCase()))).toBe(true);
+    expect(root.every((e) => !e.includes("(I)"))).toBe(true);
+    // Inside it everything inherits exactly these two.
+    expect(accessEntries(dir.state).map((e) => e.replace("(I)", ""))).toEqual(root);
+  });
+
+  it.skipIf(process.platform === "win32")("makes an existing state folder private again", () => {
+    const state = join(parent, "daten", "state");
+    mkdirSync(state, { recursive: true });
+    chmodSync(state, 0o755);
+
+    prepareDataDir(join(parent, "daten"));
+
+    expect(statSync(state).mode & 0o777).toBe(0o700);
+  });
+
+  it.skipIf(process.platform !== "win32")("restricts an existing state folder on Windows on every start", () => {
+    const state = join(parent, "daten", "state");
+    mkdirSync(state, { recursive: true });
+    expect(accessEntries(state).length).toBeGreaterThan(2);
+
+    prepareDataDir(join(parent, "daten"));
+
+    expect(accessEntries(state)).toHaveLength(2);
+  });
+
+  it.skipIf(process.platform !== "win32")("leaves the permissions of an existing folder alone", () => {
+    const root = join(parent, "vorhanden");
+    mkdirSync(root);
+    const before = accessEntries(root);
+
+    const dir = prepareDataDir(root);
+
+    expect(accessEntries(root)).toEqual(before);
+    expect(before.length).toBeGreaterThan(2);
+    // Folders it adds inside get their own restriction.
+    expect(accessEntries(dir.state)).toHaveLength(2);
+  });
+});

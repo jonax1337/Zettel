@@ -382,6 +382,7 @@
           description={`Voranmeldung ${vatPeriodLabel(report.period)}. Zettel hält die Kennzahlen fest, wie sie jetzt berechnet sind; ein Vermerk lässt sich danach nicht mehr ändern. Vermerke nur, was so abgegeben ist: Im Übermittlungsprotokoll muss Kennzahl 83 ${centsToEur(values.payableCent)} lauten.`}
           channelLabels={MANUAL_VAT_FILING_CHANNEL_LABELS}
           protocolForm="ustva"
+          table="vat"
           year={report.period.year}
           record={(entry) => recordVatFiling({ ...values, ...entry, period: report.period })}
           onRecorded={() => ustva.reload()}
@@ -471,6 +472,7 @@
           description={`Sondervorauszahlung ${proposal.year}. Trag den Betrag ein, den du angemeldet hast; die Voranmeldung für Dezember zieht ihn ab. Ein Vermerk lässt sich danach nicht mehr ändern.`}
           channelLabels={MANUAL_ANNUAL_FILING_CHANNEL_LABELS}
           protocolForm="ustva"
+          table="annual"
           year={proposal.year}
           complete={isWholeEuroAmount(announcedPrepaymentEuros)}
           record={(entry) => {

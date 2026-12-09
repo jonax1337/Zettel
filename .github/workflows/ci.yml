@@ -19,7 +19,7 @@ jobs:
   frontend:
     name: Frontend (check, vitest, build)
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -33,7 +33,18 @@ jobs:
       - name: Versions in all manifests agree
         run: node scripts/version.mjs check
       - run: pnpm check
+      # The restore tests of the server (server/src/restore-real-host.test.ts) run the real zettel-host;
+      # without it they fail in CI instead of being skipped.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Build zettel-host
+        working-directory: src-tauri
+        run: cargo build -p zettel-host --locked
       - run: pnpm test
+        env:
+          ZETTEL_HOST: ${{ github.workspace }}/src-tauri/target/debug/zettel-host
       - run: pnpm build
 
   sidecar:
@@ -55,7 +66,7 @@ jobs:
       - working-directory: sidecar
         run: |
           pip install -r requirements.txt
-          pip install 'pytest>=8.0' 'pytest-cov>=5.0'
+          pip install 'pytest>=8.0' 'pytest-cov>=5.0' pyinstaller==6.22.3
           pytest -ra
 
   rust:
@@ -72,7 +83,7 @@ jobs:
           workspaces: src-tauri
       - name: cargo fmt
         working-directory: src-tauri
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       # Tauri Linux build deps — required even for lib tests because tauri-build
       # links against system libs at compile-time.
       - run: |
@@ -90,10 +101,11 @@ jobs:
           touch tools/jre/bin/java
       - name: cargo clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # --workspace: the app, zettel-core, zettel-host and zettel-client (src-tauri is a Cargo workspace).
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --lib --locked
+        run: cargo test --workspace --lib --bins --locked
 
   # Single required check for branch protection, independent of job renames.
   ci-ok:

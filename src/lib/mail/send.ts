@@ -1,12 +1,13 @@
 import { errorMessage } from "$lib/utils/error-message";
-import { invoke } from "@tauri-apps/api/core";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { device } from "$lib/device/commands";
+import { pathOnThisComputer, revealFileOnThisComputer } from "$lib/device/download";
+import { openUrl } from "$lib/device/opener";
 import { getCustomer, loadSettings } from "$lib/db/queries";
 import { toast, PERSISTENT_TOAST } from "$lib/ui/toast.svelte";
 import { buildMailtoUrl, type MailDraft } from "./mailto";
 import { composeMailText, type MailContext, type MailKind } from "./templates";
 
-type MailOutcome =
+export type MailOutcome =
   | { status: "handedOff" }
   | { status: "cancelled" }
   | { status: "unavailable"; message: string };
@@ -49,8 +50,10 @@ export async function sendDocumentByMail(
   return sendByMail({ ...text, ...target });
 }
 
-async function sendByMail(message: MailMessage): Promise<MailHandoff> {
-  const outcome = await invoke<MailOutcome>("compose_mail", { request: message });
+/** The mail program attaches a file of this computer: with the data on a server, a copy of the PDF is fetched first. */
+async function sendByMail(stored: MailMessage): Promise<MailHandoff> {
+  const message = { ...stored, attachmentPath: await pathOnThisComputer(stored.attachmentPath) };
+  const outcome = await device.call("compose_mail", { request: message });
   switch (outcome.status) {
     case "handedOff":
       return "handed-off";
@@ -78,7 +81,7 @@ async function failureOf(action: () => Promise<void>): Promise<string | null> {
  */
 async function openMailtoFallback(message: MailMessage, reason: string): Promise<void> {
   const mailError = await failureOf(() => openUrl(buildMailtoUrl(message)));
-  const folderError = await failureOf(() => revealItemInDir(message.attachmentPath));
+  const folderError = await failureOf(() => revealFileOnThisComputer(message.attachmentPath));
 
   const mailPart = mailError
     ? `Die E-Mail konnte nicht geöffnet werden (${mailError}). Bitte selbst eine E-Mail an ${message.to} erstellen.`

@@ -22,12 +22,21 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 SPEC = ROOT / "zettel-sidecar.spec"
+
+# macOS: PyInstaller imports weasyprint while it analyses, WeasyPrint loads Pango and Cairo by
+# name, and dyld does not search Homebrew's folders. Without them the import fails ("cannot load
+# library 'libgobject-2.0-0'") and the bundle is built without what the import would have shown.
+# The same folders as SidecarLaunch gives the sidecar at run time (src-tauri/core/src/sidecar.rs),
+# added after the entries the environment has (a CI tool may set the variable for its own folders).
+MACOS_LIBRARY_PATH_ENV = "DYLD_FALLBACK_LIBRARY_PATH"
+MACOS_LIBRARY_FOLDERS = ("/opt/homebrew/lib", "/usr/local/lib", "/usr/lib")
 APP_NAME = "zettel-sidecar"
 
 # Sentinel DLL: if this is present, we accept the directory as a GTK runtime.
@@ -51,14 +60,19 @@ def clean() -> None:
             path.unlink()
 
 
-def run_pyinstaller() -> None:
+def pyinstaller_args() -> list[str]:
     sep = ";" if sys.platform == "win32" else ":"
-    args = [
+    return [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm",
         "--clean",
         "--onedir",
         "--console",
+        # Modules as .pyc files instead of an archive inside the executable. With
+        # the archive, every import reopens the .exe, and Windows scans an
+        # executable on each open (~75 ms here): 630 imports made each sidecar
+        # call (one process per request) take 40 s, a PDF over a minute.
+        "--debug", "noarchive",
         "--name", APP_NAME,
         "--add-data", f"templates{sep}templates",
         "--collect-all", "weasyprint",
@@ -74,8 +88,37 @@ def run_pyinstaller() -> None:
         "--hidden-import", "lxml.etree",
         "main.py",
     ]
+
+
+def pyinstaller_env(platform: str, environ: Mapping[str, str]) -> dict[str, str]:
+    env = dict(environ)
+    if platform == "darwin":
+        folders = [folder for folder in env.get(MACOS_LIBRARY_PATH_ENV, "").split(":") if folder]
+        folders += [folder for folder in MACOS_LIBRARY_FOLDERS if folder not in folders]
+        env[MACOS_LIBRARY_PATH_ENV] = ":".join(folders)
+    return env
+
+
+def run_pyinstaller() -> None:
+    args = pyinstaller_args()
     print(">>", " ".join(args))
-    subprocess.run(args, cwd=ROOT, check=True)
+    subprocess.run(args, cwd=ROOT, check=True, env=pyinstaller_env(sys.platform, os.environ))
+
+
+def check_modules_outside_executable(exe: Path) -> None:
+    """Fail the build when the executable carries the Python modules (see pyinstaller_args)."""
+    # Imported here: PyInstaller is installed where the bundle is built, not for the tests.
+    from PyInstaller.archive.readers import CArchiveReader
+
+    archive = CArchiveReader(str(exe))
+    if "PYZ.pyz" not in archive.toc:
+        return
+    modules = archive.open_embedded_archive("PYZ.pyz").toc
+    if modules:
+        raise SystemExit(
+            f"{exe} carries {len(modules)} Python modules inside the executable; "
+            "every import would reopen it. Build with --debug noarchive."
+        )
 
 
 STRAY_FILE_PATTERNS = ("err.log", "test-output.pdf", "*.tmp")
@@ -124,11 +167,12 @@ def main() -> int:
         print(">> Cleaned dist/build/spec")
         return 0
 
+    exe = DIST / APP_NAME / (f"{APP_NAME}.exe" if sys.platform == "win32" else APP_NAME)
     run_pyinstaller()
+    check_modules_outside_executable(exe)
     copy_gtk_dlls()
     remove_stray_files()
 
-    exe = DIST / APP_NAME / (f"{APP_NAME}.exe" if sys.platform == "win32" else APP_NAME)
     print(f"\n>> Done. Bundle: {DIST / APP_NAME}\n>> Entry:  {exe}")
     return 0
 

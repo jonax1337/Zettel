@@ -5,10 +5,11 @@
   import { Plus, UserPlus } from "$lib/brand-icons";
   import PeriodSwitcher from "$lib/components/PeriodSwitcher.svelte";
   import { overdueOf } from "$lib/dashboard/age-buckets";
-  import { isRunning, loadDefaultPeriod, type Period } from "$lib/dashboard/period";
+  import { isRunning, type Period } from "$lib/dashboard/period";
+  import { loadDefaultPeriod } from "$lib/components/default-period";
   import { computeTaxRücklage, type TaxRücklageResult } from "$lib/dashboard/tax";
   import { buildSetupChecklist, isSetupComplete } from "$lib/dashboard/setup-checklist";
-  import { isSandboxActive } from "$lib/db/client";
+  import { isSandboxActive } from "$lib/device/data-set";
   import { getInvoiceYears } from "$lib/db/invoices";
   import { loadSettings } from "$lib/db/queries";
   import { missingCompanyData } from "$lib/utils/company-completeness";

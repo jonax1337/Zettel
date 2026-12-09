@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Settings } from "$lib/db/schema";
 import type { UstvaReport, UstvaRow, UstvaSummary } from "$lib/reports/ustva";
-import { ericFindings, ericVatFiling, passedValidation, serverProblems, ustvaSubmission, type EricResult } from "./eric";
+import { ericFindings, passedValidation, serverProblems, ustvaFilingRecord, ustvaSubmission, type EricResult } from "./eric";
 
 /** A made-up Hersteller-ID; the real one is a build secret. */
 const ID = "12345";
@@ -58,8 +58,9 @@ function result(overrides: Partial<EricResult>): EricResult {
     serverResponse: null,
     transferTicket: null,
     delivery: null,
-    protocolPath: null,
+    pending: null,
     protocolError: null,
+    keepError: null,
     testTransmission: false,
     ...overrides,
   };
@@ -126,19 +127,17 @@ describe("passedValidation", () => {
   });
 });
 
-describe("ericVatFiling", () => {
-  it("records the declared values with ELSTER's ticket and the stored protocol", () => {
-    const filing = ericVatFiling(INPUT, result({ transferTicket: "abc", protocolPath: "Steuer/UStVA/2026/p.pdf" }), 1_796_000_000);
-
-    expect(filing).toEqual({
-      kennzahlen: { "66": 12_345, "81": 1_000_000 },
-      payableCent: 177_655,
-      period: REPORT.period,
-      filedAt: 1_796_000_000,
-      channel: "eric",
-      transferTicket: "abc",
-      protocolPath: "Steuer/UStVA/2026/p.pdf",
-      note: null,
+describe("ustvaFilingRecord", () => {
+  it("records the declared values of the period", () => {
+    expect(ustvaFilingRecord(INPUT)).toEqual({
+      table: "vat",
+      filing: { kennzahlen: { "66": 12_345, "81": 1_000_000 }, payableCent: 177_655, period: REPORT.period, isCorrection: true },
     });
+  });
+
+  it("refuses a period without a Voranmeldung before anything is sent", () => {
+    expect(() => ustvaFilingRecord({ ...INPUT, summary: { kind: "kleinunternehmer" } })).toThrow(
+      "Für diesen Zeitraum ist keine Voranmeldung abzugeben.",
+    );
   });
 });

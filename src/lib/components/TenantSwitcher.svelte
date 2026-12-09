@@ -1,11 +1,20 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { onMount } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { open, save } from "@tauri-apps/plugin-dialog";
-  import { execute, isSandboxActive } from "$lib/db/client";
+  import { writeDatabaseCopy } from "$lib/db/database-copy";
+  import {
+    addTenant,
+    chooseTenantDatabase,
+    isSandboxActive,
+    listTenants,
+    relocateActiveTenant,
+    removeTenant as forgetTenant,
+    setActiveTenant,
+    type DatabaseChoice,
+    type TenantEntry,
+  } from "$lib/device/data-set";
   import { loadSettings } from "$lib/db/queries";
-  import { relaunchApp } from "$lib/utils/relaunch";
+  import { relaunchApp, relaunchOrTakeBack } from "$lib/device/relaunch";
   import { version as appVersion } from "../../../package.json";
   import {
     Button,
@@ -29,13 +38,6 @@
   } from "$lib/brand-icons";
 
   const DEFAULT_TENANT_ID = "default";
-
-  type TenantEntry = {
-    id: string;
-    label: string;
-    path: string;
-    current: boolean;
-  };
 
   let tenants = $state<TenantEntry[]>([]);
   let companyName = $state("");
@@ -65,7 +67,7 @@
 
   async function loadTenants() {
     try {
-      tenants = await invoke<TenantEntry[]>("list_tenants");
+      tenants = await listTenants();
     } catch (e) {
       tenants = [];
       toast.error("Mandanten konnten nicht geladen werden", errorMessage(e));
@@ -87,78 +89,98 @@
     return t.id === DEFAULT_TENANT_ID ? companyName || t.label : t.label;
   }
 
-  async function changeTenantAndRelaunch(failureTitle: string, change: () => Promise<unknown>) {
+  // This run stays on the data set it started with (Rust fixed it), whatever the restart does. When the restart fails,
+  // `undo` takes the choice back, so no later start opens a tenant this run only seemed to switch to.
+  async function changeTenantAndRelaunch(
+    failureTitle: string,
+    change: () => Promise<unknown>,
+    undo: (() => Promise<unknown>) | null,
+  ) {
     busy = true;
     try {
       await change();
-      await relaunchApp();
     } catch (e) {
       toast.error(failureTitle, errorMessage(e));
       busy = false;
+      return;
     }
+    const failed = undo
+      ? await relaunchOrTakeBack(undo)
+      : await relaunchApp().then(
+          () => null,
+          (error: unknown) => ({ error, takenBack: false }),
+        );
+    if (!failed) return;
+    const kept = !undo
+      ? "Starte Zettel neu, bevor du weiterarbeitest: Der Mandant zeigt schon auf die Kopie."
+      : failed.takenBack
+        ? "Zettel bleibt beim geöffneten Mandanten."
+        : "Zettel bleibt bis zum nächsten Start beim geöffneten Mandanten.";
+    toast.error("Neustart fehlgeschlagen", `${errorMessage(failed.error)} ${kept}`);
+    await loadTenants();
+    busy = false;
   }
+
+  const takeBackChoice = (open: TenantEntry | null) => () => setActiveTenant(open?.id ?? DEFAULT_TENANT_ID);
 
   async function switchTenant(id: string) {
     if (actionsLocked) return;
     const target = tenants.find((t) => t.id === id);
     if (!target || target.current) return;
-    await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () =>
-      invoke("set_active_tenant", { id }),
-    );
+    await changeTenantAndRelaunch("Wechsel fehlgeschlagen", () => setActiveTenant(id), takeBackChoice(current));
   }
 
-  async function pickNew() {
-    const p = await save({
-      title: "Neue Datenbank anlegen",
-      defaultPath: `${slugify(newLabel || companyName)}.db`,
-      filters: [{ name: "SQLite-Datenbank", extensions: ["db"] }],
-    });
-    if (p) newPath = p;
-  }
-
-  async function pickExisting() {
-    const p = await open({
-      multiple: false,
-      directory: false,
-      title: "Vorhandene Datenbank wählen",
-      filters: [{ name: "SQLite-Datenbank", extensions: ["db", "sqlite"] }],
-    });
-    if (typeof p === "string") newPath = p;
+  // The dialog is Rust's: `add_tenant` takes only a database the user chose in it.
+  async function chooseDatabase(choice: DatabaseChoice) {
+    try {
+      const path = await chooseTenantDatabase(choice, choice === "new" ? `${slugify(newLabel || companyName)}.db` : null);
+      if (path) newPath = path;
+    } catch (e) {
+      toast.error("Datenbank nicht übernommen", errorMessage(e));
+    }
   }
 
   async function addAndSwitch() {
     if (actionsLocked || !newLabel.trim() || !newPath) return;
-    await changeTenantAndRelaunch("Mandant konnte nicht angelegt werden", async () => {
-      const id = await invoke<string>("add_tenant", {
-        label: newLabel.trim(),
-        path: newPath,
-      });
-      await invoke("set_active_tenant", { id });
-    });
+    await changeTenantAndRelaunch(
+      "Mandant konnte nicht angelegt werden",
+      async () => {
+        const id = await addTenant(newLabel.trim(), newPath);
+        await setActiveTenant(id);
+      },
+      takeBackChoice(current),
+    );
   }
 
   // Move the *active* DB to a new location (e.g. a cloud folder). Uses
   // VACUUM INTO for a consistent copy of the open DB; the old local file
-  // stays behind as a backup.
+  // stays behind as a backup. The copy goes only to a place chosen as a new
+  // database in Rust's dialog (`local_db.rs`).
   async function moveToCloud(t: TenantEntry) {
     if (actionsLocked || !t.current) return;
     const label = tenantDisplayName(t);
-    const dest = await save({
-      title: "Datenbank verschieben",
-      defaultPath: `${slugify(label)}.db`,
-      filters: [{ name: "SQLite-Datenbank", extensions: ["db"] }],
-    });
+    let dest: string | null;
+    try {
+      dest = await chooseTenantDatabase("new", `${slugify(label)}.db`);
+    } catch (e) {
+      toast.error("Verschieben fehlgeschlagen", errorMessage(e));
+      return;
+    }
     if (!dest) return;
-    await changeTenantAndRelaunch("Verschieben fehlgeschlagen", async () => {
-      await execute("VACUUM INTO ?", [dest]);
-      await invoke("relocate_active_tenant", { path: dest, label });
-    });
+    await changeTenantAndRelaunch(
+      "Verschieben fehlgeschlagen",
+      async () => {
+        await writeDatabaseCopy(dest);
+        await relocateActiveTenant(dest, label);
+      },
+      null,
+    );
   }
 
   async function removeTenant(id: string) {
     if (actionsLocked) return;
     try {
-      await invoke("remove_tenant", { id });
+      await forgetTenant(id);
       await loadTenants();
       toast.success("Mandant entfernt", "Die DB-Datei selbst bleibt erhalten.");
     } catch (e) {
@@ -249,7 +271,7 @@
               Wechseln
             </Button>
           {/if}
-          {#if t.id !== DEFAULT_TENANT_ID}
+          {#if t.id !== DEFAULT_TENANT_ID && !t.current}
             <button
               type="button"
               onclick={() => removeTenant(t.id)}
@@ -283,10 +305,10 @@
           <div class="truncate text-xs text-muted-foreground font-mono" title={newPath}>{newPath}</div>
         {/if}
         <div class="flex gap-2">
-          <Button variant="outline" size="sm" onclick={pickNew}>
+          <Button variant="outline" size="sm" onclick={() => chooseDatabase("new")}>
             <FilePlus2 class="size-4" /> Neue DB anlegen…
           </Button>
-          <Button variant="outline" size="sm" onclick={pickExisting}>
+          <Button variant="outline" size="sm" onclick={() => chooseDatabase("existing")}>
             <FolderOpen class="size-4" /> Vorhandene wählen…
           </Button>
         </div>

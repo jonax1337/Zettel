@@ -62,6 +62,9 @@ const TABLES_TO_CLEAR: Record<WipeableTable, string[]> = {
   bank: BANK_TABLES,
 };
 
+// The server's record of operations it took over from the phone; empty along with what they created.
+const CLIENT_OPS = "client_ops";
+
 const ALL_BUSINESS_TABLES = [
   "assets",
   ...INVOICE_TABLES,
@@ -74,6 +77,7 @@ const ALL_BUSINESS_TABLES = [
   ...BANK_TABLES,
   "customers",
   "vendors",
+  CLIENT_OPS,
 ];
 
 async function deleteAllRows(tables: string[]): Promise<void> {

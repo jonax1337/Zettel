@@ -4,7 +4,9 @@ The host (Rust) branches on `error.code`, so every code stays pinned here.
 """
 from __future__ import annotations
 
+import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -45,15 +47,17 @@ def test_generate_commands_report_missing_payload_field(command):
     assert _error_code(main.handle({"command": command, "payload": {}})) == "MISSING_FIELD"
 
 
-def test_generate_xrechnung_writes_the_xml_file(tmp_path):
+def test_generate_xrechnung_writes_the_xml_file_and_reports_its_path_as_given(tmp_path):
     payload_file = Path(__file__).parent.parent / "test-payloads" / "08-xrechnung-standard-19.json"
     payload = json.loads(payload_file.read_text(encoding="utf-8"))["payload"]
-    target = tmp_path / "Rechnungen" / "RE-2026-XR-01.xml"
-    payload["outputPath"] = str(target)
+    (tmp_path / "a").mkdir()
+    # Not as resolved: the app stores the path that comes back.
+    given = f"{(tmp_path / 'a').as_posix()}/../Rechnungen/RE-2026-XR-01.xml"
+    payload["outputPath"] = given
     response = main.handle({"command": "generate_xrechnung", "payload": payload})
     assert response["success"] is True
-    assert Path(response["xmlPath"]) == target.resolve()
-    assert "xrechnung_3.0" in target.read_text(encoding="utf-8")
+    assert response["xmlPath"] == given
+    assert "xrechnung_3.0" in (tmp_path / "Rechnungen" / "RE-2026-XR-01.xml").read_text(encoding="utf-8")
 
 
 def test_einvoice_xml_requires_its_path_and_reports_a_missing_file(tmp_path):
@@ -133,3 +137,20 @@ class TestRespond:
 
     def test_roundtrip(self):
         assert main.respond(json.dumps({"command": "ping"}).encode("utf-8"))["pong"] is True
+
+
+def test_a_handler_that_prints_still_leaves_one_json_object_on_stdout(monkeypatch, capsys):
+    def noisy(_payload):
+        print("WeasyPrint warning: something odd")
+        return {"success": True}
+
+    monkeypatch.setitem(main._COMMANDS, "noisy", main._Command(noisy, "NOISY_FAILED"))
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b'{"command": "noisy"}')))
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    assert main.main() == 0
+    stdout.flush()  # what the interpreter does at exit: text a handler left in the text layer comes out now
+
+    assert json.loads(stdout.buffer.getvalue()) == {"success": True}
+    assert "WeasyPrint warning: something odd" in capsys.readouterr().err

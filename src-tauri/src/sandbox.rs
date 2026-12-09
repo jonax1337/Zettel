@@ -3,15 +3,24 @@ use std::io;
 
 use tauri::AppHandle;
 
+use crate::data_set;
 use crate::paths::app_data_dir;
 
-pub const FLAG_FILE: &str = "sandbox.flag";
+pub use zettel_core::tenants::SANDBOX_FLAG_FILE as FLAG_FILE;
 
+/// Whether this run works on the sandbox; switching it takes effect at the next start.
 #[tauri::command]
 pub async fn is_sandbox(app: AppHandle) -> Result<bool, String> {
+    Ok(data_set::of_run(&app)?.active.sandbox)
+}
+
+/// Whether the next start works on the sandbox: what `set_sandbox` chose, or this run's state.
+#[tauri::command]
+pub async fn next_sandbox(app: AppHandle) -> Result<bool, String> {
     Ok(app_data_dir(&app)?.join(FLAG_FILE).exists())
 }
 
+/// Takes effect at the next start.
 #[tauri::command]
 pub async fn set_sandbox(app: AppHandle, enabled: bool) -> Result<(), String> {
     let dir = app_data_dir(&app)?;

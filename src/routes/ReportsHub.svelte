@@ -3,7 +3,7 @@
   import { ChevronRight } from "$lib/brand-icons";
   import { REPORT_PAGES } from "$lib/navigation";
   import { computeTaxRücklage, type TaxRücklageResult } from "$lib/dashboard/tax";
-  import { loadDefaultPeriod } from "$lib/dashboard/period";
+  import { loadDefaultPeriod } from "$lib/components/default-period";
   import { buildEuerReport } from "$lib/reports/euer-load";
   import type { EuerReport } from "$lib/reports/euer";
   import { loadUstvaContaining, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";

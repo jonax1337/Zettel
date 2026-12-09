@@ -1,18 +1,28 @@
 use std::time::Duration;
 
 use tauri::{plugin::TauriPlugin, AppHandle, Manager, Runtime};
-use tauri_plugin_sql::{Migration, MigrationKind, PluginConfig};
 use tauri_plugin_window_state::StateFlags;
 
+use connection_mode::ConnectionMode;
+use data_set::DataSetOfRun;
+
 mod backup;
-mod crypto;
+mod connection_mode;
+mod core_download;
+mod core_events;
+mod core_server;
+mod core_upload;
+mod data_set;
 mod eric;
 mod exchange;
 mod fs_export;
 mod inbox;
+mod local_db;
+mod local_reads;
 mod mail;
 mod ocr;
 mod paths;
+mod picked_files;
 mod process;
 mod sandbox;
 mod sidecar;
@@ -23,136 +33,21 @@ mod updates;
 mod validator;
 mod year_archive;
 
-/// `(version, description, file name without `.sql` in src/lib/db/migrations)`.
-/// Versions are `user_version` of the migration; the highest must equal
-/// `backup::CURRENT_SCHEMA`.
-macro_rules! up_migrations {
-    ($(($version:expr, $description:expr, $file:expr)),+ $(,)?) => {
-        vec![$(Migration {
-            version: $version,
-            description: $description,
-            sql: include_str!(concat!("../../src/lib/db/migrations/", $file, ".sql")),
-            kind: MigrationKind::Up,
-        }),+]
-    };
-}
-
-fn build_migrations() -> Vec<Migration> {
-    up_migrations![
-        (1, "initial_schema", "0000_initial"),
-        (2, "invoices", "0001_invoices"),
-        (3, "zugferd_profile", "0002_zugferd_profile"),
-        (4, "reverse_charge", "0003_reverse_charge"),
-        (5, "recurring_invoices", "0004_recurring_invoices"),
-        (6, "offers", "0005_offers"),
-        (7, "credit_notes", "0006_credit_notes"),
-        (8, "pdf_theme", "0007_pdf_theme"),
-        (9, "reverse_charge_type", "0008_reverse_charge_type"),
-        (10, "expenses", "0009_expenses"),
-        (11, "reminders", "0010_reminders"),
-        (12, "validation_status", "0011_validation_status"),
-        (13, "v0.10_flexibility", "0012_v0.10_flexibility"),
-        (14, "v0.10_cleanup", "0013_v0.10_cleanup"),
-        (15, "v0.11_tax_profile", "0014_v0.11_tax_profile"),
-        (16, "v0.11_pauschal_mode", "0015_v0.11_pauschal_mode"),
-        (17, "v0.11_tax_prepayments", "0016_v0.11_tax_prepayments"),
-        (18, "v0.11_other_income", "0017_v0.11_other_income"),
-        (
-            19,
-            "v0.11_fix_storno_eur_total",
-            "0018_v0.11_fix_storno_eur_total"
-        ),
-        (20, "v0.12_service_periods", "0019_v0.12_service_periods"),
-        (21, "v0.14_catalog", "0020_v0.14_catalog"),
-        (22, "v0.14_skonto", "0021_v0.14_skonto"),
-        (23, "v0.15_partial_payments", "0022_v0.15_partial_payments"),
-        (24, "v0.15_auto_backup", "0023_v0.15_auto_backup"),
-        (25, "v0.16_pdf_language", "0024_v0.16_pdf_language"),
-        (
-            26,
-            "v0.16_expense_categories",
-            "0025_v0.16_expense_categories"
-        ),
-        (27, "v0.22_tax_options", "0026_v0.22_tax_options"),
-        (28, "v0.23_lifecycle", "0027_v0.23_lifecycle"),
-        (29, "v0.24_mail_xrechnung", "0028_v0.24_mail_xrechnung"),
-        (30, "v0.24_gobd_audit", "0029_v0.24_gobd_audit"),
-        (31, "v0.24_euer_mapping", "0030_v0.24_euer_mapping"),
-        (32, "v0.24_time_tracking", "0031_v0.24_time_tracking"),
-        (33, "v0.24_pdf_renderer", "0032_v0.24_pdf_renderer"),
-        (
-            34,
-            "v0.27_kleinunternehmer_periods",
-            "0033_v0.27_kleinunternehmer_periods"
-        ),
-        (
-            35,
-            "v0.27_expense_category_audit",
-            "0034_v0.27_expense_category_audit"
-        ),
-        (36, "v0.27_transactions", "0035_v0.27_transactions"),
-        (37, "v0.27_flat_rates", "0036_v0.27_flat_rates"),
-        (
-            38,
-            "v0.27_builtin_category_accounts",
-            "0037_v0.27_builtin_category_accounts"
-        ),
-        (39, "v0.27_assets", "0038_v0.27_assets"),
-        (40, "v0.27_bank", "0039_v0.27_bank"),
-        (41, "v0.27_vat_filings", "0040_v0.27_vat_filings"),
-        (42, "v0.27_annual_filings", "0041_v0.27_annual_filings"),
-        (
-            43,
-            "v0.27_expense_supply_kind",
-            "0042_v0.27_expense_supply_kind"
-        ),
-        (
-            44,
-            "v0.27_vat_deadline_extension",
-            "0043_v0.27_vat_deadline_extension"
-        ),
-        (45, "v0.27_zm_filings", "0044_v0.27_zm_filings"),
-        (
-            46,
-            "v0.27_recurring_expenses",
-            "0045_v0.27_recurring_expenses"
-        ),
-        (
-            47,
-            "v0.27_transaction_documents",
-            "0046_v0.27_transaction_documents"
-        ),
-        (48, "v0.27_bank_statements", "0047_v0.27_bank_statements"),
-        (
-            49,
-            "v0.27_expense_discounts",
-            "0048_v0.27_expense_discounts"
-        ),
-        (50, "v0.28_audit_offers", "0049_v0.28_audit_offers"),
-        (
-            51,
-            "v0.28_reverse_charge_rate",
-            "0050_v0.28_reverse_charge_rate"
-        ),
-        (
-            52,
-            "v0.29_asset_private_use",
-            "0051_v0.29_asset_private_use"
-        ),
-        (53, "v0.29_elster_company", "0052_v0.29_elster_company"),
-    ]
-}
-
-fn sql_plugin<R: Runtime>() -> TauriPlugin<R, Option<PluginConfig>> {
-    let mut sql = tauri_plugin_sql::Builder::default()
-        .add_migrations(tenants::DEFAULT_DB_URL, build_migrations())
-        .add_migrations(tenants::SANDBOX_DB_URL, build_migrations());
-    // The active custom-tenant DB needs its migrations registered under its
-    // exact URL string (read from config before startup).
-    if let Some(url) = tenants::active_custom_db_url_static() {
-        sql = sql.add_migrations(&url, build_migrations());
+/// Locally the webview works on this computer's database through the SQL plugin, which Rust opens and
+/// migrates for it (`local_db.rs`); connected, the plugin is not there, so the webview has no SQL. The
+/// data set of the run is there in both modes: it also names the documents folder.
+fn with_data_source<R: Runtime>(
+    builder: tauri::Builder<R>,
+    mode: ConnectionMode,
+    data_set: DataSetOfRun,
+) -> tauri::Builder<R> {
+    let builder = builder
+        .plugin(connection_mode::plugin(mode))
+        .manage(data_set);
+    match mode {
+        ConnectionMode::Local => builder.plugin(tauri_plugin_sql::Builder::default().build()),
+        ConnectionMode::Connected => builder,
     }
-    sql.build()
 }
 
 const MAIN_WINDOW: &str = "main";
@@ -184,21 +79,42 @@ fn reveal_main_window_after_timeout(app: AppHandle) {
     });
 }
 
+/// What the app keeps in its cache for a while: the PDF previews and what a connected app downloaded.
+pub(crate) fn clear_cache_files(app: &tauri::AppHandle) {
+    fs_export::clear_pdf_previews(app);
+    core_download::clear_downloads(app);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Apply any pending restore BEFORE the SQL plugin opens the DB.
-    backup::apply_pending_restore_blocking();
-
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let identifier = &context.config().identifier;
+    // Apply any pending restore BEFORE the SQL plugin opens the DB and the data set of the run is read.
+    backup::apply_pending_restore_blocking(identifier);
+    let mode = connection_mode::at_start(identifier);
+    let data_set = DataSetOfRun::at_start(identifier);
+    with_data_source(tauri::Builder::default(), mode, data_set)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(window_state_plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .plugin(sql_plugin())
+        .manage(core_server::CoreServer::default())
+        .manage(core_server::PairingChanges::default())
+        .manage(picked_files::PickedFiles::default())
+        .manage(picked_files::SaveTargets::default())
+        .manage(tenants::TenantDatabases::default())
+        .manage(picked_files::UploadedPicks::default())
+        .on_webview_event(|webview, event| {
+            // Files dropped on the window are registered here, in Rust, not from what the webview reports.
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                picked_files::files_dropped(webview, paths);
+            }
+        })
+        .manage(core_events::CoreEvents::default())
         .setup(|app| {
             reveal_main_window_after_timeout(app.handle().clone());
-            fs_export::clear_pdf_previews(app.handle());
+            clear_cache_files(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -209,6 +125,7 @@ pub fn run() {
             sidecar::extract_einvoice_xml,
             sidecar::extract_text_fields,
             ocr::recognize_document_text,
+            ocr::recognize_server_file,
             inbox::open_inbox_folder,
             inbox::inbox_contains,
             inbox::list_inbox,
@@ -227,11 +144,13 @@ pub fn run() {
             year_archive::write_year_archive,
             fs_export::import_expense_pdf,
             fs_export::import_transaction_document,
+            fs_export::import_logo,
             fs_export::archive_pdf_version,
             fs_export::restore_pdf_version,
             fs_export::list_pdf_versions,
             fs_export::open_pdf_preview,
             fs_export::discard_pdf_previews,
+            fs_export::export_target,
             backup::snapshot_db_path,
             backup::auto_backup_target,
             backup::bundle_backup,
@@ -242,10 +161,16 @@ pub fn run() {
             validator::validate_einvoice_xml,
             validator::validate_einvoice_pdf,
             sandbox::is_sandbox,
+            sandbox::next_sandbox,
             sandbox::set_sandbox,
             tenants::get_active_db_url,
+            local_db::open_database,
+            connection_mode::next_connection_mode,
+            connection_mode::set_connection_mode,
+            connection_mode::carry_over_connection_mode,
             tenants::get_documents_root,
             tenants::list_tenants,
+            tenants::choose_tenant_database,
             tenants::add_tenant,
             tenants::set_active_tenant,
             tenants::relocate_active_tenant,
@@ -258,12 +183,37 @@ pub fn run() {
             eric::eric_open_privacy_notice,
             eric::eric_validate,
             eric::eric_send,
+            eric::eric_pending_filings,
+            eric::eric_upload_protocol,
+            eric::eric_save_protocol,
+            eric::eric_claim_filing,
+            eric::eric_release_filing,
+            eric::eric_forget_filing,
+            core_server::core_calls,
+            core_download::download_server_file,
+            core_download::download_server_preview,
+            core_download::open_server_file,
+            core_download::reveal_server_file,
+            core_download::reveal_download,
+            core_download::save_server_file,
+            core_download::discard_server_files,
+            core_server::pair_core_server,
+            core_server::core_server_address,
+            core_server::core_server_info,
+            core_server::core_server_state,
+            core_server::core_server_devices,
+            core_server::core_server_set_device_locked,
+            core_server::unpair_core_server,
+            core_upload::upload_to_server,
+            picked_files::pick_files,
+            picked_files::choose_save_target,
+            core_events::watch_core_server,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                fs_export::clear_pdf_previews(app);
+                clear_cache_files(app);
                 eric::shutdown();
             }
         });
@@ -272,37 +222,101 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
+    use tauri_plugin_sql::DbInstances;
+
+    fn started(mode: ConnectionMode) -> tauri::App<MockRuntime> {
+        let data = crate::testutil::TempDir::new("started");
+        with_data_source(
+            mock_builder(),
+            mode,
+            DataSetOfRun::of(data_set::DataSet::resolved_in(
+                data.path(),
+                data.path(),
+                None,
+            )),
+        )
+        .build(mock_context(noop_assets()))
+        .unwrap()
+    }
 
     #[test]
-    fn migration_versions_are_contiguous_and_match_the_backup_schema() {
-        let migrations = build_migrations();
-        let versions: Vec<i64> = migrations.iter().map(|m| m.version).collect();
-        let expected: Vec<i64> = (1..=migrations.len() as i64).collect();
-        assert_eq!(versions, expected);
+    fn a_connected_start_has_no_sql() {
+        let app = started(ConnectionMode::Connected);
+
+        assert!(app.try_state::<DbInstances>().is_none());
         assert_eq!(
-            migrations.last().map(|m| m.version),
-            Some(i64::from(backup::CURRENT_SCHEMA))
+            local_db::webview_pools(app.handle()).err().as_deref(),
+            Some(local_db::NO_LOCAL_DATABASE)
         );
     }
 
     #[test]
-    fn migrations_set_the_user_version_matching_their_registry_version() {
-        for migration in build_migrations() {
-            let pragma = format!("PRAGMA user_version = {};", migration.version);
-            let sets_other_version =
-                migration.sql.contains("PRAGMA user_version") && !migration.sql.contains(&pragma);
+    fn control_a_local_start_has_the_sql_plugin() {
+        let app = started(ConnectionMode::Local);
+
+        assert!(local_db::webview_pools(app.handle()).is_ok());
+    }
+
+    /// The webview runs SQL on the database Rust opened for it, and opens none itself.
+    #[test]
+    fn the_webview_may_select_and_execute_but_not_load_or_close() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let sql: Vec<&str> = capability["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|permission| permission.as_str())
+            .filter(|permission| permission.starts_with("sql:"))
+            .collect();
+        assert_eq!(sql, ["sql:allow-execute", "sql:allow-select"]);
+
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(
+            config["plugins"].get("sql").is_none(),
+            "the plugin would open a database on its own"
+        );
+    }
+
+    /// The restore folders, `DataSetOfRun` and `connection_mode::at_start` resolve their folders through
+    /// `dirs::*` and the identifier and ignore this override, which Tauri's path resolver honours.
+    #[test]
+    fn no_config_overrides_the_app_directories() {
+        for (name, source) in [
+            ("tauri.conf.json", include_str!("../tauri.conf.json")),
+            (
+                "tauri.bundle.conf.json",
+                include_str!("../tauri.bundle.conf.json"),
+            ),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(source).unwrap();
             assert!(
-                !sets_other_version,
-                "migration {} ({}) sets a different user_version",
-                migration.version, migration.description
+                config["app"].get("appDirectoriesOverride").is_none(),
+                "{name} sets app.appDirectoriesOverride"
             );
         }
     }
 
+    /// The CLI mirrors `APP_IDENTIFIER` to find the same folders as the app.
+    #[test]
+    fn the_identifier_is_the_same_in_the_config_core_and_cli() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let cli = include_str!("../../cli/zettel.py")
+            .lines()
+            .find_map(|line| line.strip_prefix("APP_IDENTIFIER = "))
+            .map(|value| value.trim_matches('"'));
+
+        assert_eq!(config["identifier"], zettel_core::paths::APP_IDENTIFIER);
+        assert_eq!(cli, Some(zettel_core::paths::APP_IDENTIFIER));
+    }
+
     mod lifecycle_migration {
-        use super::*;
         use crate::testutil::TempDir;
         use rusqlite::Connection;
+        use zettel_core::migrations::build_migrations;
 
         const LIFECYCLE_VERSION: i64 = 28;
 
@@ -368,10 +382,11 @@ mod tests {
         }
 
         struct Migrated {
-            _dir: TempDir,
             conn: Connection,
             other_pool_connection: Connection,
             counts_before: Vec<i64>,
+            // Last: the connections close first, or Windows cannot remove the open db file.
+            _dir: TempDir,
         }
 
         fn migrated_from_version_27() -> Migrated {
@@ -387,10 +402,10 @@ mod tests {
 
             migrate(&mut conn, LIFECYCLE_VERSION..=LIFECYCLE_VERSION);
             Migrated {
-                _dir: dir,
                 conn,
                 other_pool_connection,
                 counts_before,
+                _dir: dir,
             }
         }
 

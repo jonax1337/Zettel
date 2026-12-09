@@ -1,16 +1,25 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { push, router } from "svelte-spa-router";
-  import { onMount, type Snippet } from "svelte";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { onMount, untrack, type Snippet } from "svelte";
+  import { getCurrentWindow } from "$lib/device/window";
   import { FlaskConical } from "$lib/brand-icons";
   import { Toaster, Titlebar, CommandPalette, ConfirmDialog, toast } from "$lib/ui";
-  import { isSandboxActive } from "$lib/db/client";
+  import { isSandboxActive } from "$lib/device/data-set";
+  import { isConnected } from "$lib/core/transport";
+  import { reloadsPagesAfter, startupChecksMayRun } from "$lib/device/connection-state";
+  import { connectionWatch } from "$lib/device/connection-watch.svelte";
+  import { localTimeZone, timeZoneNotice } from "$lib/device/core-server";
   import { loadSettings } from "$lib/db/queries";
   import { sealPendingInvoices } from "$lib/db/seals";
-  import { maybeRunAutoBackup } from "$lib/utils/auto-backup";
+  import { recordPendingEricFilings } from "$lib/elster/eric-pending";
+  import { backsUpLocally, runAutoBackup } from "./auto-backup-run";
   import { isMac } from "$lib/utils/platform";
+  import { refreshOverdueCount } from "$lib/overdue-count.svelte";
+  import { dirtyForms } from "$lib/utils/unsaved-guard";
   import { leavePage, pendingNavigation, stayOnPage } from "$lib/utils/unsaved-guard.svelte";
+  import { connectionNotice } from "./connection-notice";
+  import ConnectionGate from "./ConnectionGate.svelte";
   import OnboardingWizard from "./OnboardingWizard.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { isOnboardingDismissed } from "./onboarding-dismissal";
@@ -18,10 +27,27 @@
   let { children }: { children?: Snippet } = $props();
 
   let sandbox = $state(false);
+  const connected = isConnected();
   let paletteOpen = $state(false);
   let onboardingOpen = $state(false);
   let windowTitle = $state("Zettel");
   let mainEl = $state<HTMLElement | null>(null);
+  // Over the pages while the link to the server is not usable; they stay where they are, so a form keeps its input.
+  const blocked = $derived(connected && connectionNotice(connectionWatch.view) !== null);
+  // Loads that were turned away while blocked do not recover by themselves: the pages start over.
+  let pageEpoch = $state(0);
+  let wasBlocked = false;
+  $effect(() => {
+    const isBlocked = blocked;
+    untrack(() => {
+      if (reloadsPagesAfter(wasBlocked, isBlocked, dirtyForms.isDirty())) pageEpoch++;
+      if (wasBlocked && !isBlocked) {
+        void refreshOverdueCount();
+        void recordAcceptedSends();
+      }
+      wasBlocked = isBlocked;
+    });
+  });
 
   // Each page starts at the top; the scroll container outlives the route.
   $effect(() => {
@@ -57,13 +83,39 @@
     }
   }
 
+  /** Sends ELSTER accepted whose filing a lost link or a closed app left unrecorded. */
+  async function recordAcceptedSends() {
+    try {
+      const { recorded, failed, unreadable } = await recordPendingEricFilings();
+      if (recorded > 0) {
+        toast.success(recorded === 1 ? "Abgabe an ELSTER nachträglich vermerkt" : `${recorded} Abgaben an ELSTER nachträglich vermerkt`);
+      }
+      if (failed.length > 0) toast.error("Abgabe an ELSTER nicht vermerkt", errorMessage(failed[0].error));
+      if (unreadable.length > 0) {
+        toast.warning("Festgehaltene Abgabe an ELSTER nicht lesbar", `${unreadable[0].folder}: ${unreadable[0].error}`);
+      }
+    } catch (e) {
+      console.error("Recording accepted ELSTER sends failed", e);
+      toast.error("Abgabe an ELSTER nicht vermerkt", errorMessage(e));
+    }
+  }
+
+  /**
+   * A connected app follows the server's day boundaries; it says so when they are not this computer's.
+   * When the server cannot be reached, the notice over the pages says why.
+   */
+  async function checkServer() {
+    const view = await connectionWatch.known();
+    if (view.state !== "connected") return;
+    const notice = timeZoneNotice(view.info.timeZone, localTimeZone());
+    if (notice) toast.warning("Andere Zeitzone als dieser Rechner", notice);
+  }
+
   onMount(async () => {
+    if (connected) checkServer();
     sandbox = await isSandboxActive();
-    openOnboardingOnFreshInstall();
-    sealUnsealedInvoices();
-    // Sandbox data is disposable, so it is never backed up.
-    if (!sandbox) {
-      maybeRunAutoBackup()
+    if (backsUpLocally(sandbox, connected)) {
+      runAutoBackup()
         .then((outcome) => {
           if (outcome.status === "failed") {
             toast.error("Auto-Backup fehlgeschlagen", outcome.message);
@@ -71,6 +123,18 @@
         })
         .catch((e) => console.error("Auto-backup failed", e));
     }
+  });
+
+  // Connected, these wait for a usable link (once, whenever it first turns up) instead of failing under the notice.
+  let startupChecksDone = false;
+  $effect(() => {
+    if (startupChecksDone || !startupChecksMayRun(connected, connectionWatch.view)) return;
+    startupChecksDone = true;
+    untrack(() => {
+      openOnboardingOnFreshInstall();
+      sealUnsealedInvoices();
+      recordAcceptedSends();
+    });
   });
 
   onMount(() => {
@@ -90,7 +154,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onGlobalKey} />
+<svelte:window onkeydown={onGlobalKey} onfocus={() => connected && connectionWatch.refreshIfPolling()} />
 
 <div class="flex flex-col h-full bg-background text-foreground">
   <Titlebar title={windowTitle}>
@@ -111,15 +175,18 @@
   <div class="flex flex-1 min-h-0">
     <Sidebar onOpenSearch={() => (paletteOpen = true)} />
 
-    <main bind:this={mainEl} class="min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
-      <div class="@container mx-auto max-w-[1360px] px-7 pt-7 pb-24 min-[1181px]:px-10">
-        {#key router.location}
-          <div class="animate-route">
-            {@render children?.()}
-          </div>
-        {/key}
-      </div>
-    </main>
+    <div class="relative flex min-w-0 flex-1">
+      <main bind:this={mainEl} inert={blocked} class="min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+        <div class="@container mx-auto max-w-[1360px] px-7 pt-7 pb-24 min-[1181px]:px-10">
+          {#key `${router.location}#${pageEpoch}`}
+            <div class="animate-route">
+              {@render children?.()}
+            </div>
+          {/key}
+        </div>
+      </main>
+      {#if connected}<ConnectionGate />{/if}
+    </div>
   </div>
 </div>
 

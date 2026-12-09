@@ -1,0 +1,38 @@
+use std::marker::PhantomData;
+
+use serde::de::DeserializeOwned;
+use tauri::{plugin::PluginApi, AppHandle, Runtime};
+
+pub fn init<R: Runtime, C: DeserializeOwned>(
+    _app: &AppHandle<R>,
+    _api: PluginApi<R, C>,
+) -> Device<R> {
+    Device(PhantomData)
+}
+
+/// The desktop build only checks and tests the phone app's Rust code; it has no key store and no
+/// phone apps to hand links to.
+pub struct Device<R: Runtime>(PhantomData<fn() -> R>);
+
+impl<R: Runtime> Device<R> {
+    pub fn set_secret(&self, _key: &str, _value: &str) -> crate::Result<()> {
+        Err(crate::Error::Unsupported)
+    }
+
+    pub fn secret(&self, _key: &str) -> crate::Result<Option<String>> {
+        Err(crate::Error::Unsupported)
+    }
+
+    pub fn delete_secret(&self, _key: &str) -> crate::Result<()> {
+        Err(crate::Error::Unsupported)
+    }
+
+    pub fn open_uri(&self, _uri: &str) -> crate::Result<()> {
+        Err(crate::Error::Unsupported)
+    }
+
+    /// No camera, so nothing to remove.
+    pub fn discard_camera_photos(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}

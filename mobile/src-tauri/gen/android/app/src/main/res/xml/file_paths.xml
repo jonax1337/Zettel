@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only where the camera writes a photo for the webview's file chooser (wry's RustWebChromeClient,
+     getExternalFilesDir(DIRECTORY_PICTURES)); the app removes it once it holds its own copy. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+  <external-files-path name="camera" path="Pictures/" />
+</paths>

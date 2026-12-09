@@ -2,8 +2,8 @@
  * Reads what the Verfahrensdokumentation can state about this installation: settings, Kleinunternehmer
  * periods, the documents root and which optional features have data. Read-only.
  */
-import { invoke } from "@tauri-apps/api/core";
-import { isSandboxActive, select } from "$lib/db/client";
+import { host } from "$lib/host";
+import { select } from "$lib/db/client";
 import { listKleinunternehmerPeriods } from "$lib/db/kleinunternehmer";
 import { loadSettings } from "$lib/db/queries";
 import type { Settings } from "$lib/db/schema";
@@ -37,7 +37,7 @@ async function loadFeatureUsage(): Promise<FeatureUsage> {
 
 async function loadDocumentsRoot(): Promise<string | null> {
   try {
-    return await invoke<string>("get_documents_root");
+    return await host.call("get_documents_root");
   } catch (e) {
     console.error("Resolving the documents root failed", e);
     return null;
@@ -47,17 +47,17 @@ async function loadDocumentsRoot(): Promise<string | null> {
 /** Facts of a real installation: unlike the template, every one is known. */
 export type LoadedProcedureDocFacts = ProcedureDocFacts & { settings: Settings; usage: FeatureUsage };
 
-export async function loadProcedureDocFacts(generatedAt: Date): Promise<LoadedProcedureDocFacts> {
-  const [settings, kleinunternehmerPeriods, usage, documentsRoot, sandbox] = await Promise.all([
+/** `sandbox`: whether the open data set is the sandbox, which the device knows (`isSandboxActive`). */
+export async function loadProcedureDocFacts(generatedAt: Date, sandbox: boolean): Promise<LoadedProcedureDocFacts> {
+  const [settings, kleinunternehmerPeriods, usage, documentsRoot] = await Promise.all([
     loadSettings(),
     listKleinunternehmerPeriods(),
     loadFeatureUsage(),
     loadDocumentsRoot(),
-    isSandboxActive(),
   ]);
   return { generatedAt, appVersion, settings, kleinunternehmerPeriods, documentsRoot, usage, sandbox };
 }
 
-export async function loadProcedureDoc(generatedAt: Date): Promise<string> {
-  return buildProcedureDoc(await loadProcedureDocFacts(generatedAt));
+export async function loadProcedureDoc(generatedAt: Date, sandbox: boolean): Promise<string> {
+  return buildProcedureDoc(await loadProcedureDocFacts(generatedAt, sandbox));
 }
