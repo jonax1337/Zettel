@@ -30,8 +30,8 @@
     "devalue": "6.0.4",
     "drizzle-orm": "^0.45.4",
     "svelte-spa-router": "^5.1.1",
-    "tailwind-merge": "^3.7.1",
-    "tailwind-variants": "^4.0.2"
+    "tailwind-merge": "^3.7.3",
+    "tailwind-variants": "^4.1.0"
   },
   "devDependencies": {
     "@phosphor-icons/core": "2.1.1",
