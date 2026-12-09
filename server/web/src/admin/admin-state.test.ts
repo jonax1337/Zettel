@@ -77,6 +77,23 @@ describe("overview", () => {
 
 describe("eventActionLabel", () => {
   it("words the action codes", () => expect([eventActionLabel("login"), eventActionLabel("device-locked")]).toEqual(["Anmeldung", "Gerät gesperrt"]));
+  it("words the actions of an update", () =>
+    expect(["update-requested", "update-completed", "update-rolled-back", "update-failed"].map(eventActionLabel)).toEqual([
+      "Update angefordert",
+      "Update abgeschlossen",
+      "Update zurückgerollt",
+      "Update fehlgeschlagen",
+    ]));
+  // A server that was rolled back to an older version reads the events of the newer one.
+  it.each(["update-paused", "constructor", "toString"])("words an action it does not know (%s) as such", (action) => expect(eventActionLabel(action)).toBe("Unbekanntes Ereignis"));
+});
+
+describe("eventDetailText of an update", () => {
+  it("names the versions and, for a failure, the phase", () => {
+    expect(eventDetailText({ action: "update-requested", detail: { from: "0.32.0", to: "0.33.0" } })).toBe("von 0.32.0 auf 0.33.0");
+    expect(eventDetailText({ action: "update-failed", detail: { from: "0.32.0", to: "0.33.0", phase: "backup" } })).toBe("von 0.32.0 auf 0.33.0 · Phase backup");
+  });
+  it("reads an action it does not know as having no detail", () => expect(eventDetailText({ action: "update-paused" as never, detail: { from: "1" } })).toBe(""));
 });
 
 describe("eventDetailText", () => {

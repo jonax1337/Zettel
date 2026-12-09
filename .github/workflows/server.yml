@@ -114,7 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p 'require("./server/package.json").version')"
-          docker build -f server/Dockerfile -t "zettel-server:$version" "$RUNNER_TEMP/server/zettel-server-$version-linux-x86_64"
+          docker build -f server/Dockerfile --build-arg VERSION="$version" -t "zettel-server:$version" "$RUNNER_TEMP/server/zettel-server-$version-linux-x86_64"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # Starts, answers over TLS without a token, pairs through docker exec, creates an invoice with
@@ -126,12 +126,16 @@ jobs:
         run: |
           set -euo pipefail
           docker volume create zettel-smoke
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.version" }}' "zettel-server:$VERSION")" = "$VERSION"
           docker run -d --name zettel-smoke -p 127.0.0.1:18420:8420 -v zettel-smoke:/data "zettel-server:$VERSION" \
             serve --data /data --public-url https://127.0.0.1:18420
           for i in $(seq 1 60); do docker logs zettel-smoke 2>&1 | grep -q "Bereit auf" && break; sleep 1; done
           docker logs zettel-smoke 2>&1 | sed 's/#token=.*/#token=***/'
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18420/api/v1/overview)" = 401
           docker exec zettel-smoke zettel-server pair --data /data | grep -E "Code {11}[A-Z0-9]{4,}"
+          # What the image's HEALTHCHECK runs, and the folder the updater's request file goes to.
+          docker exec zettel-smoke zettel-server health --data /data
+          docker exec zettel-smoke test -w /update/request
           node server/scripts/smoke-host.mjs request /data/documents/Rechnungen/RE-SMOKE.pdf \
             | docker exec -i zettel-smoke zettel-host serve --data /data \
             | node server/scripts/smoke-host.mjs verify

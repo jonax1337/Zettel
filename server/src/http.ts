@@ -5,6 +5,7 @@ import { admit, adminAddress, isAdminPath } from "./admin-web/gate";
 import { ADMIN_ROUTES } from "./admin-web/routes";
 import { arrivalLimits, BACKUP_UPLOAD, continuations, finishSetupOrLog, isAdminAccess, isSetupAccess, refuseWhileImporting, tooManyAttempts, type ApiContext, type Call, type Route } from "./api-kit";
 import { coreCalls } from "./core-calls";
+import { updatingReply } from "./database";
 import { coreFile } from "./core-files";
 import { uploadDesktopFile } from "./desktop-upload";
 import type { Device, Role } from "./devices";
@@ -132,7 +133,8 @@ async function pollChanges(ctx: ApiContext, req: IncomingMessage, device: Device
   req.socket.once("close", onClose);
   try {
     const changes = await ctx.changes.next(after, ctx.changeHoldMs, { device: device.id, gone: gone.signal });
-    // The token was checked when the poll came in; a lock while it waited counts as well.
+    // The token was checked when the poll came in; a lock while it waited counts as well, and so does an update that began.
+    if (ctx.maintenance.active) return updatingReply();
     return device.locked ? deviceLocked() : { status: 200, body: changes };
   } finally {
     req.socket.off("close", onClose);
@@ -140,7 +142,8 @@ async function pollChanges(ctx: ApiContext, req: IncomingMessage, device: Device
 }
 
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */
-export const routeAccess = () => ROUTES.map(({ method, path, access }) => ({ method, path: path.source, access }));
+export const routeAccess = () =>
+  ROUTES.map(({ method, path, access, staysOpenInMaintenance }) => ({ method, path: path.source, access, staysOpenInMaintenance: staysOpenInMaintenance === true }));
 
 const deviceLocked = () => error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.");
 
@@ -205,6 +208,8 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, u
     if ("reply" in admitted) return admitted.reply;
     return route.handle({ req, params, query: url.searchParams, device: null, admin: admitted.admin, ctx });
   }
+  // Every route a device may use, the public ones included (a pairing writes state/ after the update's snapshot), whoever asks.
+  if (ctx.maintenance.active && !route.staysOpenInMaintenance) return updatingReply();
   const auth = authenticate(ctx, req);
   if ("reply" in auth) return auth.reply;
   const { device } = auth;
@@ -213,7 +218,8 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, u
     if (!route.access.includes(device.role)) return error(403, "FORBIDDEN", "Das darf ein Gerät dieser Rolle nicht.");
   }
   if (device) ctx.devices.seen(device, ctx.now());
-  return route.handle({ req, params, query: url.searchParams, device, admin: null, ctx });
+  // Counted until it has answered: the update waits for these (an upload is no core call and is not held by the queue).
+  return ctx.maintenance.track(() => route.handle({ req, params, query: url.searchParams, device, admin: null, ctx }));
 }
 
 /** The request target as URL, or null when it is none (`//`, `http://[`). */

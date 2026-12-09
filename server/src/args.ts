@@ -20,6 +20,9 @@ export const USAGE = [
   "  zettel-server backups --data <Verzeichnis>",
   "  zettel-server backup --data <Verzeichnis>",
   "  zettel-server restore --data <Verzeichnis> --file <Backup aus dem Backup-Ordner | Pfad>   (Passwort: Umgebungsvariable ZETTEL_BACKUP_PASSWORD)",
+  "  zettel-server update-prepare --data <Verzeichnis> --to <Version>   (Wartungsmodus, Backup und Kopie der Daten vor einem Update)",
+  "  zettel-server update-rollback --data <Verzeichnis>   (bei gestopptem Server: stellt die Kopie vor dem Update wieder her)",
+  "  zettel-server health --data <Verzeichnis>   (Exit 0 nur, wenn der laufende Server bereit ist)",
 ].join("\n");
 
 export type ServeArgs = {
@@ -42,6 +45,9 @@ export type AdminPasswordArgs = { command: "admin-password"; dataDir: string };
 export type BackupsArgs = { command: "backups"; dataDir: string };
 export type BackupArgs = { command: "backup"; dataDir: string };
 export type RestoreArgs = { command: "restore"; dataDir: string; file: string };
+export type UpdatePrepareArgs = { command: "update-prepare"; dataDir: string; to: string };
+export type UpdateRollbackArgs = { command: "update-rollback"; dataDir: string };
+export type HealthArgs = { command: "health"; dataDir: string };
 export type DevicesArgs = { command: "devices"; dataDir: string; lock: { id: string; locked: boolean } | undefined };
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -52,7 +58,9 @@ function parsePort(value: string | undefined, fallback: number): number {
 }
 
 /** One of the commands with its options; behind a proxy the address is fixed to 127.0.0.1. */
-export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminPasswordArgs | DevicesArgs | BackupsArgs | BackupArgs | RestoreArgs {
+export function parseCommand(
+  argv: string[],
+): ServeArgs | PairArgs | AdminPasswordArgs | DevicesArgs | BackupsArgs | BackupArgs | RestoreArgs | UpdatePrepareArgs | UpdateRollbackArgs | HealthArgs {
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -70,6 +78,7 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminPasswo
       lock: { type: "string" },
       unlock: { type: "string" },
       file: { type: "string" },
+      to: { type: "string" },
       "no-auto-backup": { type: "boolean" },
       "admin-from-anywhere": { type: "boolean" },
     },
@@ -82,7 +91,13 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminPasswo
     if (!isRole(role)) throw new Error(`Unbekannte Rolle: ${role} (phone oder desktop)`);
     return { command, dataDir: values.data, role };
   }
-  if (command === "backups" || command === "backup" || command === "admin-password") return { command, dataDir: values.data };
+  if (command === "backups" || command === "backup" || command === "admin-password" || command === "update-rollback" || command === "health") {
+    return { command, dataDir: values.data };
+  }
+  if (command === "update-prepare") {
+    if (!values.to) throw new Error("update-prepare braucht --to: die Version, auf die aktualisiert wird, etwa 0.33.0.");
+    return { command, dataDir: values.data, to: values.to };
+  }
   if (command === "restore") {
     if (!values.file) throw new Error("restore braucht --file: den Namen eines Backups aus dem Backup-Ordner (zettel-server backups) oder einen Pfad.");
     return { command, dataDir: values.data, file: values.file };

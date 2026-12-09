@@ -87,6 +87,17 @@ describe("parseCommand", () => {
     expect(() => parseCommand(["restore", "--data", "d"])).toThrow("restore braucht --file");
   });
 
+  it("prepares an update for a version, rolls it back and asks for the health, each with a data directory", () => {
+    expect(parseCommand(["update-prepare", "--data", "d", "--to", "0.33.0"])).toEqual({ command: "update-prepare", dataDir: "d", to: "0.33.0" });
+    expect(() => parseCommand(["update-prepare", "--data", "d"])).toThrow("update-prepare braucht --to");
+    expect(parseCommand(["update-rollback", "--data", "d"])).toEqual({ command: "update-rollback", dataDir: "d" });
+    expect(parseCommand(["health", "--data", "/data"])).toEqual({ command: "health", dataDir: "/data" });
+    for (const command of ["update-prepare", "update-rollback", "health"]) {
+      expect(() => parseCommand([command])).toThrow(USAGE);
+      expect(USAGE).toContain(`zettel-server ${command} --data`);
+    }
+  });
+
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
     expect(() => parseCommand(["launch", "--data", "d"])).toThrow(USAGE);

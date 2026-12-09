@@ -6,6 +6,9 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Added
+- **Grundlagen für Selbst-Updates des Servers** (`docs/server-updates.md`, Teil 3; der Updater selbst folgt). `zettel-server update-prepare --data /data --to <Version>` versetzt den Server in einen Wartungsmodus (alle Geräte bekommen 503 `UPDATING` mit `Retry-After`, die Verwaltung bleibt erreichbar), schreibt ein Pflicht-Backup `pre-update-<Version>-<Zeit>.zip` (neue Art „vor einem Update“, nie von der Wochentags-Rotation ersetzt), schließt die Datenbank und legt eine rohe Kopie von Datenbank und `state/` unter `update-snapshots/` ab; scheitert etwas, läuft der Server unverändert weiter. Er braucht dafür freien Platz (1,1 × Datenbank und Belege plus die Datenbank plus 512 MB). `zettel-server update-rollback --data /data` stellt diese Kopie bei gestopptem Server wieder her (nie `documents/`), `zettel-server health --data /data` meldet mit dem Exitcode, ob der Server lauscht, die Datenbank offen ist und `zettel-host` antwortet. Das Image trägt die Version als Label `org.opencontainers.image.version`, hat ein `HEALTHCHECK` und den Ordner `/update/request`. Neue Ereignisse im Protokoll der Verwaltung: Update angefordert, abgeschlossen, zurückgerollt, fehlgeschlagen; die Seite zeigt ihr unbekannte Ereignisse als „Unbekanntes Ereignis“ statt zu scheitern.
+
 ## [0.31.0]
 
 ### Fixed

@@ -56,6 +56,7 @@ export const BACKUP_KIND_LABEL: Record<BackupKind, string> = {
   auto: "Automatisch",
   manual: "Von Hand",
   "pre-restore": "Vor Wiederherstellung",
+  "pre-update": "Vor Update",
   import: "Eingespielt",
   other: "Andere",
 };
@@ -64,6 +65,7 @@ export const BACKUP_KIND_STATUS: StatusTable<BackupKind> = {
   auto: { label: BACKUP_KIND_LABEL.auto, variant: "calm" },
   manual: { label: BACKUP_KIND_LABEL.manual, variant: "calm" },
   "pre-restore": { label: BACKUP_KIND_LABEL["pre-restore"], variant: "open" },
+  "pre-update": { label: BACKUP_KIND_LABEL["pre-update"], variant: "open" },
   import: { label: BACKUP_KIND_LABEL.import, variant: "open" },
   other: { label: BACKUP_KIND_LABEL.other, variant: "draft" },
 };
@@ -88,8 +90,15 @@ export const EVENT_ACTION_LABEL: Record<EventAction, string> = {
   "backup-downloaded": "Backup heruntergeladen",
   "backup-uploaded": "Backup hochgeladen",
   restore: "Backup eingespielt",
+  "update-requested": "Update angefordert",
+  "update-completed": "Update abgeschlossen",
+  "update-rolled-back": "Update zurückgerollt",
+  "update-failed": "Update fehlgeschlagen",
 };
-export const eventActionLabel = (action: EventAction): string => EVENT_ACTION_LABEL[action];
+
+/** What an action this page does not know is called: an older server, rolled back to, may read events a newer one recorded. */
+export const UNKNOWN_ACTION_LABEL = "Unbekanntes Ereignis";
+export const eventActionLabel = (action: string): string => (Object.hasOwn(EVENT_ACTION_LABEL, action) ? EVENT_ACTION_LABEL[action as EventAction] : UNKNOWN_ACTION_LABEL);
 
 /** What the server may record of the settings in `fields`; assumed: the names of the changed settings, comma separated. */
 const SETUP_FIELD_LABEL: Record<string, string> = { name: "Name", address: "Adresse" };
@@ -127,6 +136,15 @@ export function eventDetailText({ action, detail }: Pick<EventRow, "action" | "d
     }
     case "restore":
       return [detail.result === "ok" ? "Erfolgreich" : "Fehlgeschlagen", quoted].filter(Boolean).join(" · ");
+    case "update-requested":
+    case "update-completed":
+    case "update-rolled-back":
+    case "update-failed": {
+      const from = textOf(detail.from);
+      const to = textOf(detail.to);
+      const phase = textOf(detail.phase);
+      return [from && to ? `von ${from} auf ${to}` : (from ?? to), phase && `Phase ${phase}`].filter(Boolean).join(" · ");
+    }
     default:
       return "";
   }

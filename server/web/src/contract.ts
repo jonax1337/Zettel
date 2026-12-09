@@ -17,7 +17,7 @@ export type DeviceInfo = {
   locked: boolean;
 };
 
-export type BackupKind = "auto" | "manual" | "pre-restore" | "import" | "other";
+export type BackupKind = "auto" | "manual" | "pre-restore" | "pre-update" | "import" | "other";
 export type BackupInfo = { name: string; kind: BackupKind; size: number; modified: string };
 
 /** A pairing code with the link it stands for and the QR code of that link as SVG text. */
@@ -95,7 +95,8 @@ export type EventAction =
   | "password-set" | "password-changed" | "password-reset"
   | "device-renamed" | "device-locked" | "device-unlocked" | "device-removed"
   | "code-issued" | "setup-changed" | "setup-done"
-  | "backup-created" | "backup-downloaded" | "backup-uploaded" | "restore";
+  | "backup-created" | "backup-downloaded" | "backup-uploaded" | "restore"
+  | "update-requested" | "update-completed" | "update-rolled-back" | "update-failed";
 export type EventVia = "web" | "cli" | "setup";
 /** Flat, with the few fields each action may record (`DETAIL_FIELDS` of the server). */
 export type EventDetail = Readonly<Record<string, string | number | boolean | null>>;

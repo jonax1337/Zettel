@@ -4,7 +4,7 @@ import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { setDbDriver } from "$lib/db/client";
+import { select, setDbDriver } from "$lib/db/client";
 import { createCallQueue, nodeDriver, openNodeDatabase, YIELD_PAUSE_MS, type CallQueue, type CallRunner, type NodeDatabase } from "$lib/db/driver-node";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
@@ -13,7 +13,7 @@ import { startAdmin } from "./admin";
 import { AdminEventLog } from "./admin-web/events";
 import { AdminPassword, type ScryptParams } from "./admin-web/password";
 import { SessionStore } from "./admin-web/sessions";
-import { storageProbe } from "./admin-web/storage";
+import { folderBytes, storageProbe } from "./admin-web/storage";
 import { webPages } from "./admin-web/web-pages";
 import { FailureLimiter } from "./attempts";
 import { BackupUpload, freeBytesOf, removeLeftoverUploads, UPLOAD_IDLE_TIMEOUT_MS, type FreeBytes } from "./backup-upload";
@@ -37,10 +37,12 @@ import { DeviceStore } from "./devices";
 import { finishSetupOrLog, type ApiContext } from "./api-kit";
 import { createApi, REQUEST_TIMEOUT_MS, type Api } from "./http";
 import type { Log } from "./log";
+import { Maintenance } from "./maintenance";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
 import { SetupLink, setupLinkLines } from "./setup-link";
+import { UpdatePreparer } from "./update-prepare";
 import { loadCertificate } from "./tls";
 import { EMPTY_WEB_ASSETS, type WebAssets } from "./web-assets";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
@@ -113,6 +115,8 @@ export type RunningServer = {
   fingerprint: string | null;
   /** The backups of the data set; null in companion mode, where the desktop app makes them. */
   backups: BackupService | null;
+  /** On while the server is prepared for an update (503 `UPDATING` for devices). */
+  maintenance: Maintenance;
   close(): Promise<void>;
 };
 
@@ -424,6 +428,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
       changes,
+      maintenance: new Maintenance(),
       changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
     };
     const listener = await createListener(options, dir.tls, createApi(ctx));
@@ -447,7 +452,24 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
     listeningUrl = listening.url;
-    const admin = await startAdmin(ctx, backups, options.adminPort, dir.state).catch(async (e: unknown) => {
+    const running = hostProcess;
+    const update = new UpdatePreparer(ctx, {
+      database,
+      dir,
+      measure: async () => {
+        const sizes = await ctx.admin.storage();
+        // The probe sums the documents in the background and may not have the number yet; an update needs the real one.
+        const documents = sizes.documents ?? (await folderBytes(places.documents, backupFolder(places.documents)));
+        return { database: sizes.database, documents, free: sizes.free };
+      },
+    });
+    // The container's health check: the process listens, the database answers and zettel-host answers.
+    const health = async () => {
+      if (!server.listening) throw new Error("Der Server nimmt keine Verbindungen an.");
+      await database.core.read(() => select("SELECT 1"));
+      await running.call("get_documents_root", {}, "server");
+    };
+    const admin = await startAdmin(ctx, { backups, update, health }, options.adminPort, dir.state).catch(async (e: unknown) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       throw e;
     });
@@ -468,7 +490,6 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const guessed = publicUrl === null && setup.address === null && listening.candidates !== null;
       for (const line of setupLinkLines({ address: pairing.address(), token: setupLink.token, fingerprint: listener.fingerprint, guessed })) log(line);
     }
-    const running = hostProcess;
     const schedule: AutoBackupSchedule | null =
       backups && options.autoBackupEveryMs !== undefined ? scheduleAutoBackups(backups, options.autoBackupEveryMs, log) : null;
     return {
@@ -479,6 +500,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       fingerprint: listener.fingerprint,
       backups,
+      maintenance: ctx.maintenance,
       async close() {
         await schedule?.stop();
         // A waiting poll would hold server.close() until its time is up.

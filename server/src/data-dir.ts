@@ -17,6 +17,8 @@ export type DataDir = {
   archives: string;
   /** Files of a connected desktop app, below `cache/` so that remote host calls reach them and no backup does. */
   desktopUploads: string;
+  /** What an update leaves for a way back: raw copies of the database and `state/` (`update-snapshot.ts`). Created when it is needed. */
+  updateSnapshots: string;
 };
 
 /** Companion mode: the desktop app's database and documents folder instead of the server's own. */
@@ -33,6 +35,7 @@ export function dataDirAt(root: string): DataDir {
     cache: join(root, "cache"),
     archives: join(root, "cache", "archives"),
     desktopUploads: join(root, "cache", "uploads"),
+    updateSnapshots: join(root, "update-snapshots"),
   };
 }
 
@@ -58,6 +61,13 @@ function restrictToUser(path: string): void {
   if (process.platform !== "win32") return;
   const grant = (sid: string) => ["/grant:r", `*${sid}:(OI)(CI)F`];
   execFileSync(windowsTool("icacls.exe"), [path, "/inheritance:r", ...grant(currentUserSid()), ...grant("S-1-5-18")], { stdio: "ignore" });
+}
+
+/** A folder private to the server's user, like `state/`: it may hold what `state/` holds. Left alone where it exists. */
+export function makePrivateDir(path: string): void {
+  if (existsSync(path)) return;
+  mkdirSync(path, { mode: 0o700 });
+  restrictToUser(path);
 }
 
 /**

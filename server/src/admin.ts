@@ -11,6 +11,7 @@ import { COMPANION_BACKUPS, finishSetupOrLog, issueCodeWithQr, requireRole, setD
 import { replyForError, requestPath, send } from "./http";
 import { readJson } from "./request-body";
 import { error, type Reply } from "./reply";
+import { isVersion, type UpdatePreparer } from "./update-prepare";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
 export const ADMIN_ADDRESS = "127.0.0.1";
@@ -59,9 +60,35 @@ async function backupCall(ctx: ApiContext, backups: BackupService | null, req: I
   return null;
 }
 
-async function adminCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply> {
-  const backupReply = await backupCall(ctx, backups, req, method, path);
+/** What the control channel needs of the running server beyond its context. */
+export type AdminServices = {
+  backups: BackupService | null;
+  update: UpdatePreparer;
+  /** Resolves when the server listens, its database is open and `zettel-host` answers; rejects with the reason otherwise. */
+  health: () => Promise<void>;
+};
+
+/** Prepares the server for the update to the version in the body (`zettel-server update-prepare`). */
+async function prepareUpdate(update: UpdatePreparer, req: IncomingMessage): Promise<Reply> {
+  const { to } = await readJson(req);
+  if (!isVersion(to)) return error(400, "BAD_REQUEST", "to fehlt: die Version, auf die aktualisiert wird, etwa 0.33.0.");
+  return { status: 200, body: await update.prepare(to, CLI) };
+}
+
+async function checkHealth(health: () => Promise<void>): Promise<Reply> {
+  try {
+    await health();
+  } catch (e) {
+    return error(503, "UNHEALTHY", e instanceof Error ? e.message : String(e));
+  }
+  return { status: 200, body: { ok: true } };
+}
+
+async function adminCall(ctx: ApiContext, services: AdminServices, req: IncomingMessage, method: string, path: string): Promise<Reply> {
+  const backupReply = await backupCall(ctx, services.backups, req, method, path);
   if (backupReply) return backupReply;
+  if (method === "POST" && path === "/api/update/prepare") return prepareUpdate(services.update, req);
+  if (method === "GET" && path === "/api/health") return checkHealth(services.health);
   if (method === "GET" && path === "/api/devices") return { status: 200, body: { devices: ctx.devices.list() } };
   const lock = /^\/api\/devices\/([\w-]+)\/(lock|unlock)$/.exec(path);
   if (method === "POST" && lock) {
@@ -85,12 +112,13 @@ export type RunningAdmin = { port: number; close(): Promise<void> };
 
 /**
  * The control channel of the exec CLI on `127.0.0.1`, API only: devices, locking and pairing codes, the same as
- * `zettel-server pair`, the backups of the data set (`zettel-server backups`, `backup`, `restore`) and the new
- * password of the web administration (`zettel-server admin-password`). What it does the event log records as `cli`. Loopback
+ * `zettel-server pair`, the backups of the data set (`zettel-server backups`, `backup`, `restore`), the new
+ * password of the web administration (`zettel-server admin-password`), the preparation for an update
+ * (`update-prepare`) and the health check of the container (`health`). What it does the event log records as `cli`. Loopback
  * alone is no login (another local user, a web page doing DNS rebinding): the Host header must name this listener
  * and the API wants the key from `state/admin.json`, new on every start, in its own header.
  */
-export async function startAdmin(ctx: ApiContext, backups: BackupService | null, port: number, stateDir: string): Promise<RunningAdmin> {
+export async function startAdmin(ctx: ApiContext, services: AdminServices, port: number, stateDir: string): Promise<RunningAdmin> {
   const key = randomBytes(32).toString("base64url");
   const expected = digestOf(key);
   let hosts: string[] = [];
@@ -109,7 +137,7 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
     }
     let reply: Reply;
     try {
-      reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await adminCall(ctx, backups, req, method, path);
+      reply = path === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await adminCall(ctx, services, req, method, path);
     } catch (e) {
       reply = replyForError(e, ctx.log, `Verwaltung ${method} ${path}`);
     }

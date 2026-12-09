@@ -133,6 +133,10 @@ describe("protocol", () => {
     "backup-downloaded": { detail: { name: "a.zip" }, text: "„a.zip“" },
     "backup-uploaded": { detail: { name: "a.zip" }, text: "„a.zip“" },
     restore: { detail: { result: "ok", name: "a.zip" }, text: "Erfolgreich · „a.zip“" },
+    "update-requested": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
+    "update-completed": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
+    "update-rolled-back": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
+    "update-failed": { detail: { from: "0.32.0", to: "0.33.0", phase: "snapshot" }, text: "von 0.32.0 auf 0.33.0 · Phase snapshot" },
   };
 
   it.each(ADMIN_ACTIONS)("reads only fields the server records for %s", (action) => {

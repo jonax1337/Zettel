@@ -299,6 +299,31 @@ describe("AdminEventLog", () => {
     });
   });
 
+  describe("an action it does not know", () => {
+    // The file of a newer server, which a server rolled back to an older version opens: unknown actions inside a known file version are no breakage.
+    const NEWER = { at: "2026-12-08T11:00:00.000Z", action: "update-paused", detail: { until: "morgen" }, address: "cli", via: "cli" };
+
+    it("is read, listed, and kept when the log is written again", () => {
+      writeFileSync(file, JSON.stringify({ version: 1, events: [NEWER] }));
+      const log = AdminEventLog.open(file);
+
+      login(log);
+
+      expect(log.list().map((event) => event.action)).toEqual(["login", "update-paused"]);
+      expect(stored().events[0]).toEqual(NEWER);
+    });
+
+    it("stays when the failed logins are counted again", () => {
+      writeFileSync(file, JSON.stringify({ version: 1, events: [NEWER] }));
+      const log = AdminEventLog.open(file);
+
+      log.recordLoginFailure({ address: "192.168.1.20", via: "web" }, T0);
+      log.recordLoginFailure({ address: "192.168.1.20", via: "web" }, T0 + 1);
+
+      expect(log.list().map((event) => event.action)).toEqual(["login-failed", "update-paused"]);
+    });
+  });
+
   describe("a file that cannot be read", () => {
     it("is not a broken one: the error names the code and does not say to delete the file", () => {
       mkdirSync(file);
@@ -352,8 +377,19 @@ describe("eventLogLine", () => {
     expect(eventLogLine(event({ action: "restore", detail: { result: "error" } }))).toContain("fehlgeschlagen");
   });
 
+  it("names the versions of an update, and the phase in which it failed", () => {
+    const update = { from: "0.32.0", to: "0.33.0" };
+    expect(eventLogLine(event({ action: "update-requested", detail: update, via: "cli", address: "cli" }))).toBe("Verwaltung: Update von 0.32.0 auf 0.33.0 angefordert über die Kommandozeile.");
+    expect(eventLogLine(event({ action: "update-completed", detail: update }))).toBe("Verwaltung: Update von 0.32.0 auf 0.33.0 abgeschlossen von 192.168.1.20.");
+    expect(eventLogLine(event({ action: "update-rolled-back", detail: update }))).toBe("Verwaltung: Update von 0.32.0 auf 0.33.0 zurückgerollt von 192.168.1.20.");
+    expect(eventLogLine(event({ action: "update-failed", detail: { ...update, phase: "backup" }, via: "cli", address: "cli" }))).toBe(
+      "Verwaltung: Update von 0.32.0 auf 0.33.0 fehlgeschlagen (Phase backup) über die Kommandozeile.",
+    );
+    expect(eventLogLine(event({ action: "update-failed" }))).toBe("Verwaltung: Update fehlgeschlagen von 192.168.1.20.");
+  });
+
   it.each(ADMIN_ACTIONS)("has one German line for %s without line breaks", (action) => {
-    const line = eventLogLine(event({ action, detail: { name: "Pixel", role: "phone", result: "ok" } }));
+    const line = eventLogLine(event({ action, detail: { name: "Pixel", role: "phone", result: "ok", from: "0.32.0", to: "0.33.0", phase: "backup" } }));
 
     expect(line).toMatch(/^Verwaltung: .+\.$/);
     expect(line).not.toMatch(/[\r\n]/);

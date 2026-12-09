@@ -150,7 +150,7 @@ function events({ ctx, query }: Call): Reply {
 
 export const ADMIN_ROUTES: Route[] = [
   { method: "GET", path: /^\/admin$/, access: "admin-entry", handle: ({ ctx }) => ctx.web.page("/admin") },
-  { method: "GET", path: /^\/assets\/([\w.-]+)$/, access: "public", handle: ({ ctx, params: [name] }) => ctx.web.asset(name) },
+  { method: "GET", path: /^\/assets\/([\w.-]+)$/, access: "public", staysOpenInMaintenance: true, handle: ({ ctx, params: [name] }) => ctx.web.asset(name) },
   ...AUTH_ROUTES,
   { method: "GET", path: /^\/api\/admin\/overview$/, access: "admin", handle: ({ ctx }) => overview(ctx) },
   { method: "GET", path: /^\/api\/admin\/devices$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: { devices: ctx.devices.list() } }) },

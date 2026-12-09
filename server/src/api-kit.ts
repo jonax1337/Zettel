@@ -8,6 +8,7 @@ import type { BodyKind } from "./admin-web/csrf";
 import type { FailureLimiter } from "./attempts";
 import type { ChangeFeed } from "./changes";
 import type { DesktopUploads } from "./desktop-upload";
+import type { Maintenance } from "./maintenance";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import type { ReceiptUploads } from "./mobile-write";
@@ -59,6 +60,8 @@ export type ApiContext = {
   companion: boolean;
   /** What changed, for the connected desktop apps (plan 5.10). */
   changes: ChangeFeed;
+  /** On while the server is prepared for an update: the device API answers 503 `UPDATING`. */
+  maintenance: Maintenance;
   /** How long a poll for changes waits when nothing changed. */
   changeHoldMs: number;
 };
@@ -94,6 +97,8 @@ export type Route = {
   judgesPassword?: true;
   /** What the body of an administration route is; without it JSON for a method that sends one, none otherwise. */
   body?: BodyKind;
+  /** A route of the device API that the maintenance mode of an update leaves up: the assets of the setup and administration pages, which a browser loads. */
+  staysOpenInMaintenance?: true;
   handle: (call: Call) => Reply | Promise<Reply>;
 };
 

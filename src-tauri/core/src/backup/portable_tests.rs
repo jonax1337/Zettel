@@ -619,7 +619,11 @@ fn the_desktop_app_falls_back_to_its_data_folder_when_its_backups_folder_cannot_
 fn a_backup_of_its_own_never_replaces_one_of_the_same_name_but_a_weekday_slot_does() {
     let dir = TempDir::new("portable-backup-names");
     let server = Machine::server(dir.path());
-    for name in ["pre-restore-2026-12-07_12-00-00.zip", "auto-mon.zip"] {
+    for name in [
+        "pre-restore-2026-12-07_12-00-00.zip",
+        "pre-update-0.32.0-2026-12-07_12-00-00.zip",
+        "auto-mon.zip",
+    ] {
         write_file(&server.document(&[BACKUPS_DIR, name]), b"vorhanden");
     }
     let target = |name| PathBuf::from(auto_backup_target(&server.ctx, name).unwrap());
@@ -627,6 +631,11 @@ fn a_backup_of_its_own_never_replaces_one_of_the_same_name_but_a_weekday_slot_do
     assert_eq!(
         target("pre-restore-2026-12-07_12-00-00.zip"),
         server.document(&[BACKUPS_DIR, "pre-restore-2026-12-07_12-00-00-2.zip"])
+    );
+    // The backup before an update is no weekday slot either: the automatic backup's rotation never replaces it.
+    assert_eq!(
+        target("pre-update-0.32.0-2026-12-07_12-00-00.zip"),
+        server.document(&[BACKUPS_DIR, "pre-update-0.32.0-2026-12-07_12-00-00-2.zip"])
     );
     assert_eq!(
         target("auto-mon.zip"),

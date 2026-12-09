@@ -1,6 +1,6 @@
 /**
  * The commands that ask the server running on a data directory, over its control channel on 127.0.0.1
- * with the key from `state/admin.json`: `pair`, `devices`, `backups`, `backup`, `restore` and `admin-password`. They work wherever the
+ * with the key from `state/admin.json`: `pair`, `devices`, `backups`, `backup`, `restore`, `admin-password`, `update-prepare` and `health`. They work wherever the
  * server's own machine is, also through `docker exec` into its container, whose loopback port the host cannot reach.
  */
 import { request } from "node:http";
@@ -8,6 +8,7 @@ import { isAbsolute, resolve } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
 import type { BackupInfo, RestoreReport } from "./backups";
+import type { UpdatePrepared } from "./update-prepare";
 import type { DeviceInfo, Role } from "./devices";
 import type { issueCode } from "./api-kit";
 
@@ -26,7 +27,7 @@ function connectionError(e: NodeJS.ErrnoException, port: number): Error {
  * default): a restore or backup of a large data set can take longer, and an admin told the server does
  * not answer would restart one that is still at work.
  */
-async function adminRequest<T>(stateDir: string, method: string, path: string, body?: object): Promise<T> {
+async function adminRequest<T>(stateDir: string, method: string, path: string, body?: object, timeoutMs?: number): Promise<T> {
   const access = readAdminAccess(stateDir);
   return new Promise((resolveReply, reject) => {
     const req = request(
@@ -51,6 +52,7 @@ async function adminRequest<T>(stateDir: string, method: string, path: string, b
       },
     );
     req.on("error", (e) => reject(connectionError(e, access.port)));
+    if (timeoutMs !== undefined) req.setTimeout(timeoutMs, () => req.destroy(new Error(`keine Antwort innerhalb von ${timeoutMs / 1000} Sekunden`)));
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }
@@ -81,6 +83,27 @@ export async function listBackups(stateDir: string): Promise<BackupInfo[]> {
 export async function createBackup(stateDir: string): Promise<BackupInfo> {
   return (await adminRequest<{ backup: BackupInfo }>(stateDir, "POST", "/api/backups", {})).backup;
 }
+
+/** Puts the server into maintenance and makes the backup and the raw copy of the data an update to `to` needs; the server answers when it is done. */
+export function prepareUpdate(stateDir: string, to: string): Promise<UpdatePrepared> {
+  return adminRequest<UpdatePrepared>(stateDir, "POST", "/api/update/prepare", { to });
+}
+
+/** How long `zettel-server health` waits: less than the 10 seconds the container's HEALTHCHECK gives it. */
+export const HEALTH_TIMEOUT_MS = 8000;
+
+/** Resolves when the running server listens, has its database open and `zettel-host` answers; rejects with the reason otherwise. */
+export async function checkHealth(stateDir: string): Promise<void> {
+  await adminRequest<{ ok: true }>(stateDir, "GET", "/api/health", undefined, HEALTH_TIMEOUT_MS);
+}
+
+/** What `zettel-server update-prepare` prints. */
+export const formatUpdatePrepared = ({ from, to, backup, snapshot }: UpdatePrepared) =>
+  [
+    `Update von ${from} auf ${to} vorbereitet. Der Server nimmt keine Anfragen von Geräten mehr an und ist bereit, ersetzt zu werden.`,
+    `Backup davor: ${backup.name}`,
+    `Kopie der Datenbank und von state/: ${snapshot}`,
+  ].join("\n");
 
 /** A bare name stays the name of a backup in the server's folder; a relative path is made absolute from here, which the server cannot know. */
 export const backupFile = (file: string) => (/[\\/]/.test(file) && !isAbsolute(file) ? resolve(file) : file);
@@ -115,6 +138,7 @@ const KIND_LABEL: Record<BackupInfo["kind"], string> = {
   auto: "automatisch",
   manual: "von Hand",
   "pre-restore": "vor einer Wiederherstellung",
+  "pre-update": "vor einem Update",
   import: "eingespielt",
   other: "andere",
 };

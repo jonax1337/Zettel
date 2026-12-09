@@ -37,6 +37,8 @@ Scheitert die Kopie selbst (etwa bei voller Platte), steht eine Warnung im Proto
 
 Eine verbundene Desktop-App legt vor dem Löschen im Gefahrenbereich ihr Sicherheits-Backup hier als `pre-wipe-<Zeit>.zip` an (in der Liste als „andere“); gelingt das nicht, löscht sie nichts. `manual-`, `pre-restore-`, `pre-wipe-` und `import-` löscht niemand für dich.
 
+**Vor einem Update:** Bereitet der Server sich auf ein Update vor (`zettel-server update-prepare --data <Datenverzeichnis> --to <Version>`, später der Selbst-Update-Dienst), schreibt er zuerst ein Pflicht-Backup `pre-update-<Version>-<Zeit>.zip` (in der Liste „vor einem Update“, in der Verwaltung „Vor Update“). Es ist kein Wochentags-Slot, die Rotation des automatischen Backups überschreibt es nie. Der Server räumt sie nicht von selbst weg; wenn der Selbst-Update-Dienst ein Update abgeschlossen hat, behält er die zwei neuesten davon. Dazu hält der Server in dieser Zeit alle Geräte mit „wird gerade aktualisiert“ (Handy und Desktop-App versuchen es später noch einmal) und legt unter `update-snapshots/` im Datenverzeichnis eine rohe Kopie von `zettel.db` und `state/` ab (nie von `documents/`): der Weg zurück, den `zettel-server update-rollback` bei gestopptem Server nutzt. Er braucht dafür freien Platz von etwa dem 1,1-Fachen von Datenbank und Belegen plus der Datenbank und 512 MB, sonst lehnt er ab, bevor er etwas ändert.
+
 Im [Begleitbetrieb](/Zettel/server/aktualisieren/#begleitbetrieb-vorschau-nicht-unterstützt) (nicht unterstützt) macht und spielt die Desktop-App die Backups, der Server nicht.
 
 Das Backup deckt Datenbank und Belege ab. Willst du den ganzen Server sichern, nimm das Datenverzeichnis:

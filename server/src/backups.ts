@@ -65,7 +65,7 @@ export function refusedStagedRestore(state: string): string | null {
  */
 export const DEFAULT_AUTO_BACKUP_DAYS = 1;
 
-export type BackupKind = "auto" | "manual" | "pre-restore" | "import" | "other";
+export type BackupKind = "auto" | "manual" | "pre-restore" | "pre-update" | "import" | "other";
 
 export type BackupInfo = { name: string; kind: BackupKind; size: number; modified: string };
 
@@ -90,6 +90,10 @@ export type RestoreReport = {
 export const INTEGRITY_FINDINGS_EXIT_CODE = 2;
 
 export const IMPORT_PREFIX = "import";
+/** The backup an update is prepared with, `pre-update-<version>-<time>.zip`: no weekday slot, so the rotation of the automatic backup never replaces it. */
+export const UPDATE_BACKUP_PREFIX = "pre-update-";
+/** How many of these a finished update leaves: the one just made and the one before. */
+export const KEPT_UPDATE_BACKUPS = 2;
 
 /** Where the backups of a documents folder lie. */
 export const backupFolder = (documents: string) => join(documents, "Backups");
@@ -104,9 +108,11 @@ const kindOf = (name: string): BackupKind =>
       ? "manual"
       : name.startsWith("pre-restore-")
         ? "pre-restore"
-        : name.startsWith(`${IMPORT_PREFIX}-`)
-          ? "import"
-          : "other";
+        : name.startsWith(UPDATE_BACKUP_PREFIX)
+          ? "pre-update"
+          : name.startsWith(`${IMPORT_PREFIX}-`)
+            ? "import"
+            : "other";
 
 /** Runs the integrity check on the open data set; it only reads. */
 export async function checkIntegrity(core: CallQueue): Promise<IntegrityCheck> {
@@ -184,9 +190,14 @@ export type BackupDeps = {
 };
 
 export class BackupService {
-  private restoring = false;
+  private isRestoring = false;
 
   constructor(private readonly deps: BackupDeps) {}
+
+  /** Whether a full restore is in progress, from the check of the backup to the end of its report. */
+  get restoring(): boolean {
+    return this.isRestoring;
+  }
 
   private get folder(): string {
     return backupFolder(this.deps.documents);
@@ -231,6 +242,25 @@ export class BackupService {
   async create(): Promise<BackupInfo> {
     const target = await this.deps.database.core.exclusive(() => asServerCall(() => writeSafetyBackup("manual", new Date(this.deps.now()))));
     return this.info(basename(target));
+  }
+
+  /**
+   * The backup before an update, `pre-update-<from>-<time>.zip`. Written directly, not through the call queue: the caller
+   * holds the database (`ServerDatabase.retire`), as a restore does for its safety backup.
+   */
+  async writeUpdateBackup(from: string): Promise<BackupInfo> {
+    const target = await asServerCall(() => writeSafetyBackup(`${UPDATE_BACKUP_PREFIX}${from}`, new Date(this.deps.now())));
+    return this.info(basename(target));
+  }
+
+  /** Removes the backups of updates beyond the `keep` newest, which a completed update calls; returns the names it removed. */
+  pruneUpdateBackups(keep = KEPT_UPDATE_BACKUPS): string[] {
+    const removed = this.list()
+      .filter((backup) => backup.kind === "pre-update")
+      .slice(keep)
+      .map((backup) => backup.name);
+    for (const name of removed) rmSync(join(this.folder, name), { force: true });
+    return removed;
   }
 
   /** The automatic backup, if it is due: the app's own rule (`maybeRunAutoBackup`) on the server's clock. */
@@ -279,8 +309,8 @@ export class BackupService {
    */
   async restore(file: string, password: string | null, { ownsFile = false, onKept }: { ownsFile?: boolean; onKept?: () => void } = {}): Promise<RestoreReport> {
     const given = this.resolve(file);
-    if (this.restoring) throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
-    this.restoring = true;
+    if (this.isRestoring) throw new HttpError(error(409, "RESTORING", "Es läuft schon eine Wiederherstellung."));
+    this.isRestoring = true;
     try {
       const { zip, kept, copyFailure } = await this.inBackupFolder(given, ownsFile);
       let replaced = false;
@@ -307,7 +337,7 @@ export class BackupService {
       for (const line of describeIntegrity(integrity)) this.deps.log(line);
       return report;
     } finally {
-      this.restoring = false;
+      this.isRestoring = false;
     }
   }
 
