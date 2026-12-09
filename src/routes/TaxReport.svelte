@@ -9,6 +9,7 @@
   import PauschalComparison from "./parts/reports/PauschalComparison.svelte";
   import ReportsShell from "./parts/reports/ReportsShell.svelte";
   import ReportToolbar from "./parts/reports/ReportToolbar.svelte";
+  import { TAX_REPORT_FILING_NOTE } from "./parts/reports/report-notes";
   import ReserveBreakdown from "./parts/reports/ReserveBreakdown.svelte";
   import ReserveHero from "./parts/reports/ReserveHero.svelte";
   import {
@@ -111,7 +112,7 @@
         <a href="/reports/ustva" use:link class="underline underline-offset-2 hover:text-foreground">Voranmeldungen</a>
         der begonnenen Zeiträume. Steuerzahlungen unter Vorgänge zählen für das Jahr, für das sie geleistet sind.
       </p>
-      <p>Für eine verbindliche Steuererklärung wende dich an deine Steuerberatung. Zettel hat keine ELSTER-Anbindung.</p>
+      <p>{TAX_REPORT_FILING_NOTE}</p>
     </div>
   {/if}
 </ReportsShell>

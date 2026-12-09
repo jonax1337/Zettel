@@ -92,11 +92,11 @@ Reihenfolge ist die Baureihenfolge. Paket 1 und 2 machen die Zahlen vollständig
 | Nr. | Lücke | Beleg | Zu tun |
 |---|---|---|---|
 | 5.1 | **Erledigt (0.28):** Export für die Datenüberlassung (Z3) im Beschreibungsstandard: `index.xml` plus CSV je Tabelle für Rechnungen, Ausgaben, Zahlungen, Vorgänge, Anlagen, Stammdaten, Bankumsätze und das Änderungsprotokoll eines Jahres (Auswertungen → Jahresabschluss). | `src/lib/export/gdpdu/`, `src/lib/reports/audit-export.ts` | Geprüft gegen eine öffentliche Kopie der DTD und eine aus dem Standard abgeleitete Fassung, nicht mit der Prüfsoftware IDEA. Die DTD liegt nicht bei. Der Standard ist für Software freiwillig, die Zugriffsart wählt das Finanzamt. |
-| 5.2 | **Erledigt (0.28):** Angebote und ihre Positionen stehen im Änderungsprotokoll (Migration 0049), die Angebotsseite zeigt den Verlauf. Wiederkehrende Rechnungen und Zeiteinträge bewusst nicht: Vorlagen sind keine Belege, abgerechnete Zeiteinträge stehen mit ihrer Rechnung im Protokoll (`releaseTimeEntriesOfReversedInvoice`). | `COMPLIANCE.md`, `tools/gen_audit_triggers.py` (`AUDITED_TABLES`) | Jede neue steuerrelevante Tabelle auditieren (Guard-Test `audit-log.test.ts`). |
-| 5.3 | **Stammdaten sind nicht versioniert** (der aktuelle Stand überschreibt den alten). | `COMPLIANCE.md` | Reicht mit dem Änderungsprotokoll, solange Belege Snapshots tragen; Lieferanten-Snapshot an Ausgaben gibt es, für neue Vorgänge beibehalten. |
+| 5.2 | **Erledigt (0.28):** Angebote und ihre Positionen stehen im Änderungsprotokoll (Migration 0049), die Angebotsseite zeigt den Verlauf. Wiederkehrende Rechnungen und Zeiteinträge bewusst nicht: Vorlagen sind keine Belege, abgerechnete Zeiteinträge stehen mit ihrer Rechnung im Protokoll (`releaseTimeEntriesOfReversedInvoice`). | `website/src/content/docs/recht/compliance.md`, `tools/gen_audit_triggers.py` (`AUDITED_TABLES`) | Jede neue steuerrelevante Tabelle auditieren (Guard-Test `audit-log.test.ts`). |
+| 5.3 | **Stammdaten sind nicht versioniert** (der aktuelle Stand überschreibt den alten). | `website/src/content/docs/recht/compliance.md` | Reicht mit dem Änderungsprotokoll, solange Belege Snapshots tragen; Lieferanten-Snapshot an Ausgaben gibt es, für neue Vorgänge beibehalten. |
 | 5.4 | **Erledigt (0.28):** Die Teil-Wiederherstellung bietet nur noch Kunden an; Rechnungen, Einstellungen und alles Steuerrelevante kommen nur mit der vollständigen Wiederherstellung zurück. | `src-tauri/src/backup.rs` (`PartialRestoreSections`), `BackupSection.svelte` | Charakterisierungstests zeigten, dass einzeln zurückgeholte Rechnungen Bank-Zuordnungen und abgegebene Voranmeldungen still verfälschten und Einstellungen den Status abgegebener Zeiträume zurückdrehten. „Nur Kunden“ bricht ab, wenn ein Verweis ins Leere oder auf einen anderen Kunden zeigen würde. |
 | 5.5 | **Erledigt (0.28):** Zettel erzeugt die Verfahrensdokumentation vorbefüllt aus Einstellungen und Daten (Einstellungen → Daten und Backup), jedes Jahresarchiv enthält sie. | `src/lib/reports/procedure-doc.ts`, `docs/verfahrensdokumentation.md` (Generator-Ausgabe ohne Daten, per Test verglichen) | Organisatorisches bleibt als Platzhalter oder „[bestätigen: …]“ für den Nutzer. |
-| 5.6 | **Steuerlogik ist nicht fachlich geprüft.** | `COMPLIANCE.md` („nach bestem Wissen“) | Vor 1.0 beide Testjahre von einer Steuerberatung gegenrechnen lassen (kostet Geld). |
+| 5.6 | **Steuerlogik ist nicht fachlich geprüft.** | `website/src/content/docs/recht/compliance.md` („nach bestem Wissen“) | Vor 1.0 beide Testjahre von einer Steuerberatung gegenrechnen lassen (kostet Geld). |
 
 ### Paket 6: Rechnungsseite
 
@@ -107,7 +107,7 @@ Kein Steuer-Gate, aber für 1.0 erwartet.
 | 6.1 | **Abschlags- und Schlussrechnungen** fehlen. | kein Treffer im Code | Abschlagsrechnung mit Bezug zum Auftrag, Schlussrechnung mit Abzug der Abschläge, im XML korrekt abgebildet. |
 | 6.2 | **Kein Import.** Ohne ihn steigt kein Bestandsnutzer um. | kein Treffer | CSV für Kunden, Lieferanten, Katalog; Übernahme alter Jahre als Belege mit Summen (lexoffice, sevDesk) mindestens als archivierte PDFs plus Eröffnungswerte (offene Posten, Anlagen-Restwerte). |
 | 6.3 | **Verzugszinsen sind ein Handeingabefeld.** | `src/routes/ReminderEdit.svelte:450` | Vorschlag aus Basiszinssatz, Verzugstagen und Betrag. |
-| 6.4 | **Profile BASIC und EXTENDED werden nicht geprüft.** | `COMPLIANCE.md` | Prüfen oder als „ungeprüft“ aus der Auswahl nehmen. |
+| 6.4 | **Profile BASIC und EXTENDED werden nicht geprüft.** | `website/src/content/docs/recht/compliance.md` | Prüfen oder als „ungeprüft“ aus der Auswahl nehmen. |
 | 6.5 | **Englische Oberfläche** fehlt. | README-Roadmap; kein i18n-Paket | Für 1.0 nicht nötig (Zielgruppe deutsch), bewusst danach. |
 | 6.6 | **Offene Gestaltungsfragen aus 0.26:** Stempel „Bezahlt“, Belege im dunklen Design, „Exportieren“ in Listen, Anzeige verworfener Entwürfe. | im Konzept zu 0.26 vorgesehen, nicht gebaut | Je Punkt entscheiden oder streichen. |
 
@@ -131,8 +131,8 @@ Aus `CLAUDE.md`, hier als Prüfliste je Änderung:
 - **Auditierte Tabellen:** Trigger neu erzeugen (`tools/gen_audit_triggers.py`); bei `invoices`/`invoice_items` die Siegel-Entscheidung.
 - **CLI:** Fachlogik spiegeln, Paritätsfälle in `sidecar/tests/fixtures/invoice-parity.json`.
 - **Backup:** Voll-Backup und vollständige Wiederherstellung tragen neue Tabellen automatisch; die Teil-Wiederherstellung kennt seit 0.28 nur Kunden (5.4); „Daten löschen“ (`danger.ts`) trägt neue Tabellen nicht automatisch.
-- **DATEV-Export:** neue Vorgänge mit Konten (`docs/datev-export.md`).
-- **Doku:** `COMPLIANCE.md`, `PRIVACY.md` (sobald Zettel für ELSTER oder Bank ins Netz geht), `docs/verfahrensdokumentation.md`, README.
+- **DATEV-Export:** neue Vorgänge mit Konten (`website/src/content/docs/export/datev.md`).
+- **Doku:** `website/src/content/docs/recht/compliance.md`, `website/src/content/docs/recht/datenschutz.md` (sobald Zettel für ELSTER oder Bank ins Netz geht), `docs/verfahrensdokumentation.md`, README.
 - **Navigation:** neue Seiten in `src/lib/navigation.ts`, Routen im Lint-Test.
 - **Geld:** Cent als Integer, Rundung wie `computeLineTotal`.
 
@@ -171,7 +171,7 @@ Bilanzierung, GmbH/UG, Lohn, private Einkommensteuererklärung, Gewerbesteuererk
 
 ## Server
 
-Seit dem 2026-12-05 wird der Server gebaut (ab 0.30, parallel zu den Arbeitspaketen oben). Er ist ein Container-Image mit Compose-Datei und hält Datenbank und Belege; die Desktop-App wird sein Client, dazu kommt eine Handy-App für Belege und Zeiterfassung. Ob er zu 1.0 gehört, ist damit nicht gesagt: 1.0 bleibt über die Arbeitspakete definiert. Phasen, Technik und offene Entscheidungen stehen in `docs/server-und-mobile.md`. Stand 2026-12-06: Der Server selbst (Phase 3) ist auf `release/v0.30` fertig und kommt mit jedem Release als Container-Image mit Compose-Datei; Betrieb in `docs/server-betrieb.md`. Handy-App und verbundene Desktop-App folgen. Stand 2026-12-08: Ein Server im Windows-Installer und ein Assistent „Diesen PC zum Server machen“ sind entfallen, ebenso die Server-Archive; Einrichtung und Verwaltung laufen im Browser (Phase 6 in `docs/server-und-mobile.md`).
+Seit dem 2026-12-05 wird der Server gebaut (ab 0.30, parallel zu den Arbeitspaketen oben). Er ist ein Container-Image mit Compose-Datei und hält Datenbank und Belege; die Desktop-App wird sein Client, dazu kommt eine Handy-App für Belege und Zeiterfassung. Ob er zu 1.0 gehört, ist damit nicht gesagt: 1.0 bleibt über die Arbeitspakete definiert. Phasen, Technik und offene Entscheidungen stehen in `docs/server-und-mobile.md`. Stand 2026-12-06: Der Server selbst (Phase 3) ist auf `release/v0.30` fertig und kommt mit jedem Release als Container-Image mit Compose-Datei; Betrieb in `website/src/content/docs/server/`. Handy-App und verbundene Desktop-App folgen. Stand 2026-12-08: Ein Server im Windows-Installer und ein Assistent „Diesen PC zum Server machen“ sind entfallen, ebenso die Server-Archive; Einrichtung und Verwaltung laufen im Browser (Phase 6 in `docs/server-und-mobile.md`).
 
 - **Was er bringt:** Belege und Zeiten vom Handy, mehrere Geräte; später Lesezugang für die Steuerberatung, Bankabruf und wiederkehrende Vorgänge im Hintergrund.
 - **Was er kostet:** Anmeldung, TLS und ein Netzwerkdienst mit Finanzdaten. Das bisherige Versprechen („kein Server, an den etwas gesendet werden könnte“) wird enger: kein Dienst des Herstellers; wer keinen Server betreibt, hat keinen, und wie er erreichbar ist, bestimmt der Betreiber. Die Regel „Keine Backend-HTTP-Server“ gilt weiter für die Desktop-App.

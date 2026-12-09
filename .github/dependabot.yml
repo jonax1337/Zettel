@@ -33,6 +33,20 @@ updates:
           - "@vitest/*"
           - "typescript"
 
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      astro:
+        patterns:
+          - "astro"
+          - "@astrojs/*"
+          - "starlight-*"
+          - "@fontsource/*"
+
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:

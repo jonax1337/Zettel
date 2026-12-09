@@ -1,0 +1,69 @@
+/*
+ * Zettel brand theme on top of Starlight.
+ * Palette and type: branding/buerofreund/GUIDELINES.md and tokens/brand-tokens.css.
+ * Contrast (WCAG AA, 4.5:1 for text) was calculated for every text colour on the page,
+ * navigation and inline-code backgrounds of both themes.
+ */
+
+:root {
+  --zettel-coral: #f06b53;
+  --zettel-coral-deep: #b84332;
+  --zettel-blush: #ffe6e0;
+  --zettel-ink: #30272c;
+  --zettel-cream: #fff9f5;
+  --zettel-dark: #241f23;
+}
+
+/* Dark theme (Starlight default) */
+:root {
+  --sl-font: "Nunito Sans";
+  --sl-color-white: var(--zettel-cream);
+  --sl-color-gray-1: #f3e8e4;
+  --sl-color-gray-2: #d9ccc8;
+  --sl-color-gray-3: #b8a7ac;
+  --sl-color-gray-4: #7b646c;
+  --sl-color-gray-5: #3a3237;
+  --sl-color-gray-6: #2d272b;
+  --sl-color-black: var(--zettel-dark);
+
+  --sl-color-accent-low: #4b2a27;
+  --sl-color-accent: var(--zettel-coral);
+  --sl-color-accent-high: #f5826d;
+  --sl-color-text-invert: var(--zettel-dark);
+}
+
+/* Light theme */
+:root[data-theme="light"] {
+  --sl-color-white: var(--zettel-ink);
+  --sl-color-gray-1: #3a3035;
+  --sl-color-gray-2: #4a3f44;
+  --sl-color-gray-3: #6e5860;
+  --sl-color-gray-4: #a08a91;
+  --sl-color-gray-5: #e7d8d3;
+  --sl-color-gray-6: #f7eae5;
+  --sl-color-gray-7: #fff3ee;
+  --sl-color-black: var(--zettel-cream);
+
+  --sl-color-accent-low: var(--zettel-blush);
+  --sl-color-accent: var(--zettel-coral-deep);
+  --sl-color-accent-high: #8e3022;
+  --sl-color-text-invert: var(--zettel-cream);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: "Nunito", var(--sl-font-system);
+  font-weight: 800;
+}
+
+/*
+ * Starlight sizes the theme select in ch units of the system font. Nunito Sans is wider,
+ * so "System" gets cut off. Add room for the wider glyphs.
+ */
+starlight-theme-select select {
+  width: calc(var(--sl-select-width) + var(--sl-inline-padding) * 2 + 1.5ch);
+}

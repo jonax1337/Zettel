@@ -426,7 +426,7 @@ async function loadDomesticNet(
       net19: outgoing.net19,
       net7: outgoing.net7,
       computedFrom: (rate) =>
-        `Rechnungen mit USt-Satz ${rate} % (Status versendet/bezahlt), Stornos negativ, dazu ${otherIncomeOf(rate)}.`,
+        `Rechnungen mit USt-Satz ${rate} % (Status versendet, teilbezahlt oder bezahlt), Stornos negativ, dazu ${otherIncomeOf(rate)}.`,
     };
   }
   const netByRate = cashBasisNetByRate(await loadCashBasisRows(from, to));
@@ -613,7 +613,7 @@ export async function buildUstvaReport(
       amount: inputVat,
       wholeEuros: false,
       computedFrom:
-        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen/bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer. Ein Skonto mindert sie im Zeitraum des Skontos um seinen Steueranteil (§ 17 UStG).",
+        "Vorsteuer aus Eingangsrechnungen ohne §13b (Status offen, teilbezahlt oder bezahlt) und aus sonstigen Ausgaben, nicht aus der Zeit als Kleinunternehmer. Ein Skonto mindert sie im Zeitraum des Skontos um seinen Steueranteil (§ 17 UStG).",
     },
     taxRow(
       KZ_REVERSE_CHARGE_INPUT_VAT,

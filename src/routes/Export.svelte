@@ -189,7 +189,7 @@
       if (documentCount(documents) === 0) {
         toast.error(
           "Keine Belege im Zeitraum",
-          "Rechnungen müssen 'Versendet', 'Teilbezahlt' oder 'Bezahlt' sein, Ausgaben 'Offen' oder 'Bezahlt'. Vorgänge zählen mit ihrem Zahlungsdatum, Pauschalen mit ihrem Datum, die AfA zum 31.12.",
+          "Rechnungen müssen 'Versendet', 'Teilbezahlt' oder 'Bezahlt' sein, Ausgaben 'Offen', 'Teilbezahlt' oder 'Bezahlt'. Vorgänge zählen mit ihrem Zahlungsdatum, Pauschalen mit ihrem Datum, die AfA zum 31.12.",
         );
         return;
       }
@@ -269,7 +269,7 @@
           <Checkbox bind:checked={includeExpenses} />
           <span>
             Ausgaben als Aufwand
-            <span class="font-normal text-muted-foreground">(Status „Offen“ oder „Bezahlt“)</span>
+            <span class="font-normal text-muted-foreground">(Status „Offen“, „Teilbezahlt“ oder „Bezahlt“)</span>
           </span>
         </label>
         <label

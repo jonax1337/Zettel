@@ -11,6 +11,7 @@
   import { runDangerAction } from "./danger-run";
   import {
     DANGER_CONFIRM_WORD,
+    WIPE_ALL_SCOPE,
     dangerActionDescription,
     dangerActionLabel,
     displayTableLabels,
@@ -123,8 +124,7 @@
 
   <DangerSection title="Alle Geschäftsdaten löschen">
     {#snippet description()}
-      Rechnungen, Angebote, Mahnungen, Ausgaben, Kunden, Lieferanten, wiederkehrende Rechnungen,
-      Vorgänge (auch Steuerzahlungen), Projekte und Zeiteinträge. Einstellungen (Firma, Steuerprofil, Logo) bleiben.
+      {WIPE_ALL_SCOPE}. Einstellungen (Firma, Steuerprofil, Logo) bleiben.
     {/snippet}
     <Button
       type="button"

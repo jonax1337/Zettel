@@ -1,0 +1,54 @@
+---
+title: Verfahrensdokumentation
+description: Wie du in Zettel eine vorausgefüllte Verfahrensdokumentation erzeugst, was du ergänzen musst und wie die leere Vorlage aussieht.
+sidebar:
+  order: 3
+---
+
+import { Steps } from "@astrojs/starlight/components";
+import Vorlage from "../../../../../docs/verfahrensdokumentation.md";
+
+Eine Verfahrensdokumentation beschreibt schriftlich, wie du Belege erfasst, ablegst und aufbewahrst. Zettel erzeugt sie auf Knopfdruck mit den Angaben aus deinen eigenen Daten. Die leere Vorlage steht weiter unten auf dieser Seite.
+
+## Wofür du sie brauchst
+
+Bei einer Betriebsprüfung kann das Finanzamt verlangen, deine Verfahrensdokumentation einzusehen. Sie zu führen ist deine Pflicht, nicht die der Software. Warum das so ist und was eine Minimal-Fassung enthalten sollte, steht auf der Seite [GoBD und Aufbewahrung](/Zettel/recht/gobd/#du-brauchst-eine-verfahrensdokumentation).
+
+## Verfahrensdokumentation erzeugen
+
+<Steps>
+
+1. Öffne **Einstellungen → Daten und Backup**.
+2. Wähle im Abschnitt „Verfahrensdokumentation“ den Button **Verfahrensdokumentation erzeugen**.
+3. Wähle im Speichern-Dialog einen Ort. Zettel schlägt den Namen `Zettel_Verfahrensdokumentation_<Datum>.md` vor, mit dem aktuellen Datum und im Dateityp Markdown. Nach dem Speichern meldet Zettel „Verfahrensdokumentation gespeichert“.
+4. Öffne die Datei in einem Texteditor. Markdown ist eine einfache Textdatei.
+5. Fülle alles aus, was in `[eckigen Klammern]` steht, und streiche Abschnitte, die nicht zutreffen. Der Hinweisblock am Anfang ist vor der Weitergabe zu löschen.
+6. Bewahre die ergänzte und unterschriebene Fassung gesondert auf.
+
+</Steps>
+
+## Was Zettel einträgt und was du ergänzt
+
+Zettel trägt ein, was es aus den Einstellungen und den Daten kennt, zum Beispiel Unternehmen, Rechtsform, Anschrift, Steuernummer und USt-IdNr., Besteuerung, die Version von Zettel und das Intervall des automatischen Backups.
+
+Alles in `[eckigen Klammern]` kann Zettel nicht wissen. Das trägst du selbst ein oder passt es an. „[bestätigen: …]“ markiert Aussagen über deine Organisation, die nur du bestätigen kannst.
+
+:::note
+Jedes Jahresarchiv enthält eine neu erzeugte, vorausgefüllte Fassung vom Tag der Archiverstellung. Die ergänzte und unterschriebene Fassung bewahrst du gesondert auf.
+:::
+
+:::caution
+Zettel ist nicht GoBD-zertifiziert, und die Dokumentation ist keine Rechts- oder Steuerberatung. Lass sie im Zweifel von deiner Steuerberatung prüfen.
+:::
+
+## Die leere Vorlage
+
+Die Vorlage zeigt die Gliederung ohne Angaben. Du kannst sie lesen, bevor du die Datei in Zettel erzeugst. Sie ist dieselbe Gliederung, die Zettel mit deinen Angaben füllt.
+
+<Vorlage />
+
+## Siehe auch
+
+- [GoBD und Aufbewahrung](/Zettel/recht/gobd/)
+- [Backup](/Zettel/daten/backup/)
+- [Betriebsprüfung](/Zettel/export/betriebspruefung/)
