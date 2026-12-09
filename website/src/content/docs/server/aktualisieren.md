@@ -26,7 +26,7 @@ Ohne Compose lädst du das Image der neuen Version (`docker pull` oder `docker l
 Mit dem Selbst-Update aktualisiert sich der Server auf Wunsch selbst: Ein zweiter Container, der **Updater**, tauscht das Image aus und rollt zurück, wenn die neue Version nicht gesund hochkommt. Es ist aus, bis du es einschaltest, und es gibt nur Compose, kein `docker run`.
 
 :::caution[Der Updater bekommt den Docker-Socket des Hosts]
-Wer den Docker-Socket hat, kann auf dem Host alles, was Root kann. Der Updater ist deshalb klein gehalten: ohne Netzwerk, ohne veröffentlichten Port, er liest nur feste Dateien aus einem Auftrags-Ordner und führt nur die fünf Docker-Befehle aus, die das Update braucht. Der Server selbst bekommt den Socket nie. Schalte es nur ein, wenn du dem Host und dem Image vertraust, das du ohnehin betreibst.
+Wer den Docker-Socket hat, kann auf dem Host alles, was Root kann. Der Updater ist deshalb klein gehalten: ohne Netzwerk, ohne veröffentlichten Port, er liest nur feste Dateien aus einem Auftrags-Ordner und ruft nur die wenigen Docker-Befehle auf, die das Update braucht (inspect, pull, compose up, stop und run, restart). Der Server selbst bekommt den Socket nie. Schalte es nur ein, wenn du dem Host und dem Image vertraust, das du ohnehin betreibst.
 :::
 
 **Einschalten:**
@@ -49,7 +49,7 @@ docker compose exec zettel zettel-server update --data /data --to <Version> --fe
 docker compose exec zettel zettel-server update-status --data /data
 ```
 
-`--feed` nennt den signierten Feed der Version (`server.json` mit `server.json.sig` daneben, beide am Release). Ein Update, das das Backup der Verwaltung oder die Kommandozeile anfordert, läuft so ab:
+`--feed` nennt den signierten Feed der Version (`server.json` mit `server.json.sig` daneben, beide am Release). Ein angefordertes Update (Kommandozeile oder Verwaltungsroute) läuft so ab:
 
 1. Der Server prüft vorab: Updater lebt und passt zur Compose-Datei, Feed signiert, Version neu genug, Einrichtung fertig, kein Restore, genug freier Platz (1,1 × Datenbank und Belege plus die Datenbank plus 512 MB), nicht schon ein Lauf aktiv. Dann schreibt er den Auftrag.
 2. Der Updater prüft den Feed noch einmal mit dem Schlüssel aus seinem eigenen Image (nicht dem, den der Server ihm nennt), zieht das Image per Digest und vergleicht die Version im Image mit der im Feed. Der Server läuft währenddessen weiter.

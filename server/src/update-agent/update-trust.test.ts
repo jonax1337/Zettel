@@ -13,7 +13,7 @@ describe("what a release trusts an update to be", () => {
   });
 
   it("is compiled into the bundle: the release's by default, another only when the build is told", () => {
-    const defined = (trust?: { publicKey: string; repository: string }) => JSON.parse(JSON.parse(serverBuildConfig(undefined, { web: "skip", trust }).define!.__ZETTEL_UPDATE_TRUST__));
+    const defined = (trust?: { publicKey: string; repository: string }) => JSON.parse(JSON.parse(serverBuildConfig(undefined, { web: "empty", trust }).define!.__ZETTEL_UPDATE_TRUST__));
 
     expect(defined()).toEqual(releaseUpdateTrust());
     expect(defined({ publicKey: "k", repository: "localhost:5000/zettel-server" })).toEqual({ publicKey: "k", repository: "localhost:5000/zettel-server" });
