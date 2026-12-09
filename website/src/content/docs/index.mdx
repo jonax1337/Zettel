@@ -1,0 +1,55 @@
+---
+title: Zettel
+description: Handbuch für Zettel, die Rechnungs-App für deutsche Freelancer und Kleinunternehmer. Lokal, ohne Cloud, ohne Abo.
+template: splash
+hero:
+  tagline: Papierkram, halb so wild.
+  image:
+    file: ../../assets/mascot.svg
+    alt: Das Zettel-Maskottchen, ein lächelnder Beleg
+  actions:
+    - text: Erste Schritte
+      link: /Zettel/start/erste-schritte/
+      icon: right-arrow
+    - text: Herunterladen
+      link: https://github.com/jonax1337/zettel/releases/latest
+      variant: minimal
+      icon: external
+---
+
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+Zettel schreibt Rechnungen für deutsche Freelancer und Kleinunternehmer: offline-first, lokal auf deinem Rechner, ohne Cloud und ohne Abo. Die PDFs sind ZUGFeRD- und Factur-X-konform (PDF/A-3 mit eingebettetem EN-16931-XML), den XRechnung-Export gibt es dazu.
+
+<CardGrid>
+  <LinkCard
+    title="Installation"
+    description="Installer für Windows, macOS und Linux."
+    href="/Zettel/start/installation/"
+  />
+  <LinkCard
+    title="Rechnungen"
+    description="Rechnung schreiben, versenden, Zahlungen erfassen, stornieren."
+    href="/Zettel/verkauf/rechnungen/"
+  />
+  <LinkCard
+    title="Steuer"
+    description="Umsatzsteuer-Voranmeldung, Umsatzsteuererklärung, Anlage EÜR und Zusammenfassende Meldung vorbereiten und an ELSTER senden."
+    href="/Zettel/steuer/ueberblick/"
+  />
+  <LinkCard
+    title="Zettel Server und Handy"
+    description="Optional: ein eigener Server für die Handy-App und die Desktop-App."
+    href="/Zettel/server/ueberblick/"
+  />
+  <LinkCard
+    title="Recht und Sicherheit"
+    description="GoBD-Unterstützung, Verfahrensdokumentation und Datenschutz. Ohne Telemetrie."
+    href="/Zettel/recht/compliance/"
+  />
+  <LinkCard
+    title="Hilfe"
+    description="Häufige Fragen, Fehlerbehebung, Versionshinweise und Support."
+    href="/Zettel/hilfe/faq/"
+  />
+</CardGrid>

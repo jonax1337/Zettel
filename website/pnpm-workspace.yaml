@@ -1,0 +1,5 @@
+# Own workspace root: the docs site is not part of the app workspace in the repository root.
+# pnpm runs install scripts only for dependencies listed here.
+allowBuilds:
+  esbuild: true
+  sharp: true

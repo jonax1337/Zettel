@@ -1,0 +1,218 @@
+[
+  {
+    "file": "dashboard.png",
+    "route": "/",
+    "title": "Übersicht",
+    "alt": "Die Übersicht der Zettel-App mit der Liste „Zu erledigen“, dem Gewinn des Jahres, Einnahmen und Ausgaben und den offenen Forderungen."
+  },
+  {
+    "file": "invoices.png",
+    "route": "/invoices",
+    "title": "Rechnungen",
+    "alt": "Die Rechnungsliste mit den Reitern Alle, Offen, Überfällig und Mahnungen sowie Serien, mit Suche, Filtern und Rechnungen in den Status Entwurf, Versendet, Bezahlt und überfällig."
+  },
+  {
+    "file": "invoice-editor.png",
+    "route": "/invoices/218/edit",
+    "title": "Rechnung bearbeiten",
+    "alt": "Eine Rechnung im Entwurf, die direkt auf dem Blatt bearbeitet wird, mit mehreren Positionen und den Optionen zu Währung, PDF-Sprache und Reverse-Charge in der Seitenspalte."
+  },
+  {
+    "file": "invoice-validated.png",
+    "route": "/invoices/201",
+    "title": "Rechnung",
+    "alt": "Eine bezahlte Rechnung als Blatt, daneben in der Seitenspalte die Zahlung, die PDF-Versionen und die bestandene KoSIT-Prüfung."
+  },
+  {
+    "file": "offers.png",
+    "route": "/offers",
+    "title": "Angebote",
+    "alt": "Die Angebotsliste mit Angeboten im Status Entwurf, Abgelaufen und Angenommen."
+  },
+  {
+    "file": "reminders.png",
+    "route": "/reminders",
+    "title": "Mahnungen",
+    "alt": "Der Reiter „Überfällig und Mahnungen“ mit einer Rechnung, die jetzt gemahnt werden kann, und einer bereits versendeten Zahlungserinnerung."
+  },
+  {
+    "file": "recurring.png",
+    "route": "/recurring",
+    "title": "Wiederkehrende Rechnungen",
+    "alt": "Die Serien für wiederkehrende Rechnungen mit Rhythmus, nächster Rechnung und Status."
+  },
+  {
+    "file": "time-tracking.png",
+    "route": "/time",
+    "title": "Zeiten",
+    "alt": "Die Zeiterfassung mit Timer, Wochenansicht, den Kennzahlen zu offenen Zeiten und den erfassten Einträgen der Woche."
+  },
+  {
+    "file": "catalog.png",
+    "route": "/catalog",
+    "title": "Katalog",
+    "alt": "Der Katalog mit wiederkehrenden Leistungen und Artikeln samt Einheit, Umsatzsteuer und Preis."
+  },
+  {
+    "file": "expenses.png",
+    "route": "/expenses",
+    "title": "Ausgaben",
+    "alt": "Die Ausgabenliste mit Belegablage, Filtern und Ausgaben verschiedener Lieferanten, Kategorien und Status."
+  },
+  {
+    "file": "expense-editor.png",
+    "route": "/expenses/153",
+    "title": "Ausgabe",
+    "alt": "Eine offene Ausgabe mit hinterlegtem Beleg, Lieferant, Rechnungsdatum, Fälligkeit und zwei Positionen."
+  },
+  {
+    "file": "recurring-expenses.png",
+    "route": "/recurring-expenses",
+    "title": "Wiederkehrende Ausgaben",
+    "alt": "Die Vorlagen für wiederkehrende Ausgaben mit einer monatlichen Vorlage, ihrem Betrag und der nächsten Fälligkeit."
+  },
+  {
+    "file": "customers.png",
+    "route": "/customers",
+    "title": "Kunden",
+    "alt": "Die Kundenliste mit Nummer, Ort, E-Mail, Jahresumsatz, offenem Betrag und letzter Rechnung."
+  },
+  {
+    "file": "customer-detail.png",
+    "route": "/customers/57",
+    "title": "Kunde",
+    "alt": "Die Seite eines Kunden mit Kennzahlen, allen Belegen, den Kontaktdaten und der zugehörigen Serie."
+  },
+  {
+    "file": "vendors.png",
+    "route": "/vendors",
+    "title": "Lieferanten",
+    "alt": "Die Lieferantenliste mit Ort, E-Mail, den Ausgaben des Jahres und der letzten Ausgabe."
+  },
+  {
+    "file": "reports.png",
+    "route": "/reports",
+    "title": "Auswertungen",
+    "alt": "Die Übersicht der Auswertungen mit den Reitern UStVA, Anlage EÜR, USt-Erklärung, ZM, Jahresabschluss, Steuer-Rücklage, DATEV-Export und E-Rechnung prüfen."
+  },
+  {
+    "file": "ustva.png",
+    "route": "/reports/ustva",
+    "title": "UStVA",
+    "alt": "Die Umsatzsteuer-Voranmeldung für das vierte Quartal mit Kennzahlen und Beträgen."
+  },
+  {
+    "file": "euer.png",
+    "route": "/reports/euer",
+    "title": "Anlage EÜR",
+    "alt": "Die Anlage EÜR 2026 mit Hinweisen, den Summen für Einnahmen, Ausgaben und Überschuss und den Zeilen des Vordrucks."
+  },
+  {
+    "file": "vat-return.png",
+    "route": "/reports/vat-return?year=2026",
+    "title": "Umsatzsteuererklärung",
+    "alt": "Die Umsatzsteuererklärung 2026 mit verbleibender Umsatzsteuer, Vorauszahlungen und den Zeilen des Vordrucks."
+  },
+  {
+    "file": "zm.png",
+    "route": "/reports/zm?year=2026&month=12",
+    "title": "Zusammenfassende Meldung",
+    "alt": "Die Zusammenfassende Meldung für das vierte Quartal mit einer Meldezeile für eine sonstige Leistung an einen Kunden in Österreich."
+  },
+  {
+    "file": "year-end.png",
+    "route": "/reports/year-end",
+    "title": "Jahresabschluss",
+    "alt": "Der Jahresabschluss 2025 mit den Kennzahlen des Jahres und einer Prüfliste mit erledigten und offenen Punkten."
+  },
+  {
+    "file": "tax-reserve.png",
+    "route": "/reports/taxes",
+    "title": "Steuer-Rücklage",
+    "alt": "Die Steuer-Rücklage mit der Hochrechnung aufs Jahr und der Aufstellung, wie viel noch zurückzulegen ist."
+  },
+  {
+    "file": "datev-export.png",
+    "route": "/export",
+    "title": "DATEV-Export",
+    "alt": "Der DATEV-Export mit Zeitraum, Kontenrahmen, Auswahl der Buchungsarten und dem Knopf zum Exportieren."
+  },
+  {
+    "file": "validate.png",
+    "route": "/validate",
+    "title": "E-Rechnung prüfen",
+    "alt": "Die Prüfung einer E-Rechnung mit dem Ergebnis „Bestanden“ für eine geprüfte PDF-Datei."
+  },
+  {
+    "file": "transactions.png",
+    "route": "/transactions",
+    "title": "Vorgänge",
+    "alt": "Die Liste der Vorgänge, also Geld ohne Rechnung wie sonstige Einnahmen und Ausgaben, Privatentnahmen und Steuerzahlungen."
+  },
+  {
+    "file": "flat-rates.png",
+    "route": "/flat-rates",
+    "title": "Pauschalen",
+    "alt": "Die Liste der Pauschalen ohne Beleg, etwa Homeoffice-Tagespauschale und Firmenwagen."
+  },
+  {
+    "file": "assets.png",
+    "route": "/assets",
+    "title": "Anlagen",
+    "alt": "Das Anlageverzeichnis mit Anschaffungen, Abschreibung, Kosten und Buchwert."
+  },
+  {
+    "file": "bank-import.png",
+    "route": "/bank-import",
+    "title": "Bank-Abgleich",
+    "alt": "Der Bank-Abgleich mit Kontoumsätzen, die einer Rechnung, Ausgabe oder einem Vorgang zugeordnet werden."
+  },
+  {
+    "file": "settings-company.png",
+    "route": "/settings/company",
+    "title": "Einstellungen: Unternehmen",
+    "alt": "Die Einstellungen im Bereich Unternehmen mit Firmenname, Kontaktdaten und Anschrift."
+  },
+  {
+    "file": "settings-tax.png",
+    "route": "/settings/tax",
+    "title": "Einstellungen: Steuern",
+    "alt": "Die Einstellungen im Bereich Steuern mit Steuernummer, USt-IdNr., Kleinunternehmerregelung und Besteuerung der Umsätze."
+  },
+  {
+    "file": "settings-documents.png",
+    "route": "/settings/documents",
+    "title": "Einstellungen: Belege und Nummern",
+    "alt": "Die Einstellungen im Bereich Belege und Nummern mit den Nummernkreisen und den Vorgaben für neue Belege."
+  },
+  {
+    "file": "settings-einvoice.png",
+    "route": "/settings/einvoice",
+    "title": "Einstellungen: E-Rechnung und PDF",
+    "alt": "Die Einstellungen im Bereich E-Rechnung und PDF mit ZUGFeRD-Profil, PDF-Design, Sprache und PDF-Engine."
+  },
+  {
+    "file": "settings-data.png",
+    "route": "/settings/data",
+    "title": "Einstellungen: Daten und Backup",
+    "alt": "Die Einstellungen im Bereich Daten und Backup mit Backup und Wiederherstellung, Auto-Backup und Integritätsprüfung."
+  },
+  {
+    "file": "settings-server.png",
+    "route": "/settings/server",
+    "title": "Einstellungen: Zettel Server",
+    "alt": "Die Einstellungen im Bereich Zettel Server mit der Kopplung und der Betriebsart Lokal oder Verbunden."
+  },
+  {
+    "file": "settings-updates.png",
+    "route": "/settings/updates",
+    "title": "Einstellungen: Updates",
+    "alt": "Die Einstellungen im Bereich Updates mit der installierten Version und der Suche nach Updates."
+  },
+  {
+    "file": "command-palette.png",
+    "route": "/",
+    "title": "Befehlspalette",
+    "alt": "Die Befehlspalette über der Übersicht mit den Aktionen zum Neuanlegen und den Zielen von „Gehe zu“."
+  }
+]
