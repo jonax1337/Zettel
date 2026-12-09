@@ -1,0 +1,31 @@
+# Handy-App — Claude Code Context
+
+Gilt für `mobile/`. Projektweite Regeln stehen in der Root-`CLAUDE.md`; Plan in `docs/server-und-mobile.md` (Phase 4), Veröffentlichung in `docs/mobile-release.md`, Server-Seite in `server/CLAUDE.md`.
+
+## Aufbau
+- Handy-App (Tauri Mobile, eigenes Paket im pnpm-Workspace). Eigener Einstieg, nutzt aus `src/lib` nur UI-Bausteine, Theme, Icons und Helfer, nie die DB-Schicht (`mobile/scripts/check-bundle.mjs`).
+- `mobile/src-tauri` ist ein eigener Cargo-Workspace; `mobile/src-tauri/gen/android` ist eingecheckt (Anpassungen in `MainActivity.kt`), `mobile/src-tauri/gen/apple` erzeugt `mobile.yml` mit `tauri ios init`.
+- Tests der Handy-Oberfläche (`mobile/src/**/*.test.ts`) laufen im Projekt „unit“ des Wurzel-Vitest.
+
+## Server, Token, Lesen
+- Server-Verbindung und Token nur in Rust (`mobile/src-tauri/src/server.rs`, Pinning und Kopplungslink aus `src-tauri/client`, `mobile/src-tauri/src/connection.rs`), Schlüsselspeicher im lokalen Plugin `mobile/src-tauri/plugins/device` (Kotlin und Swift, nur von Rust gerufen); der Webview bekommt nie ein Token.
+- Lesen über `mobile/src-tauri/src/reads.rs` (der Webview nennt eine Ressource, keinen Pfad; letzter Stand je Ressource als Datei unter `readings/` im Cache-Ordner der App, damit er unter iOS nicht in Backups landet; Koppeln, Entkoppeln und ein gesperrtes Gerät löschen ihn, ein Zähler in `Readings` hält Antworten zurück, die vor dem Löschen losgingen).
+- Anrufen, Mail und Route über `mobile/src-tauri/src/contact.rs` (Link wird in Rust gebaut, `openUri` im Geräte-Plugin; der Android-Webview öffnet `tel:` nicht selbst).
+- Koppeln und Entkoppeln leeren Kopien, Ausgangskorb, Belege, Timer und Demo (`forget_pairing_data`).
+
+## Ausgangskorb, Timer, Belege
+- Ausgangskorb in `mobile/src-tauri/src/outbox.rs` (`outbox.json` im Datenordner, Vorgänge mit UUID-`opId`, nacheinander gesendet; wann gesendet wird, entscheidet `mobile/src/outbox.svelte.ts`), Timer des Handys in `mobile/src-tauri/src/timer.rs`; Ändern und Löschen von Einträgen auf dem Server nur online (`apply_now`).
+- Ein Vorgang mit `attempted` (vielleicht schon angekommen, `OpFailure::may_have_arrived`) wird nicht geändert, nur mit derselben `opId` erneut gesendet; eine neue `opId` darf nur ein Vorgang bekommen, den der Server sicher nicht aufgezeichnet hat.
+- Belege in `mobile/src-tauri/src/receipts.rs`: Der Webview übergibt die Datei in Base64-Stücken (`append_receipt_part`; Android-IPC ist nur JSON, `Uint8Array` würde ein Zahlen-Array) in `receipts/<opId>.part`, `queue_receipt` macht daraus `<opId>.<ext>` und den Vorgang `receipt.upload` in einem Schritt; aufbereitet werden Fotos in `mobile/src/receipt-capture.ts`.
+- „Foto aufnehmen“ ist `<input capture>`; wry startet die Kamera-App nur, wenn das Manifest `IMAGE_CAPTURE` unter `<queries>` nennt, sonst kommt still die Fotoauswahl.
+- Projektauswahl auf dem Handy ist ein natives `<select>` (`NativeSelect.svelte`), nicht der Select aus `src/lib/ui`.
+
+## Demo-Modus
+- `mobile/src-tauri/src/demo.rs` antwortet statt eines Servers aus `demo.json` im Datenordner; alles, was liest oder sendet, geht über `Backend::open` (`mobile/src-tauri/src/backend.rs`), nie direkt an `Server::new`.
+- Die Antworten der Demo hält `mobile/src-tauri/tests/fixtures/demo-replies.json` fest; ändert sich eine Antwort des Servers, schlägt `server/src/mobile-read.test.ts` fehl, bis die Demo nachzieht.
+
+## Build und Veröffentlichung
+- Unter Windows scheitert `tauri android build` am Symlink in `jniLibs` (Entwicklermodus aus): `.so` aus `target/<triple>/debug` kopieren und `gradlew assemble<Arch>Debug -x rustBuild<Arch>Debug`.
+- Veröffentlichung (APK im Release, TestFlight) über die Jobs `android` und `ios` in `build.yml`, Schlüssel und App-Store-Angaben in `docs/mobile-release.md`.
+- Release-Builds verkleinert R8: Was per Reflexion lädt (ML Kit des QR-Scanners), braucht eine Regel in `mobile/src-tauri/gen/android/app/proguard-rules.pro`, und ein neues Plugin wird im Release-Build ausprobiert, nicht nur im Debug-Build.
+- Die Handy-App bindet die Crate `src-tauri/client` per Pfad ein; `mobile.yml` baut bei Änderungen dort mit (`src-tauri/CLAUDE.md`).
