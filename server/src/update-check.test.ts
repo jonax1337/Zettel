@@ -87,6 +87,12 @@ describe("a server that was never asked to search", () => {
     expect(open({ stored: { check: true } }).status().check).toBe(true);
   });
 
+  it("shows nothing of an earlier search when the file says off", () => {
+    const checker = open({ stored: { check: false, latest: feedObject("0.32.0"), lastCheck: { at: "2026-12-09T10:00:00.000Z", ok: true } } });
+
+    expect(checker.status()).toMatchObject({ check: false, latest: null, lastCheck: null, available: false });
+  });
+
   it("drops a cached feed that is not valid and keeps the switch", () => {
     const checker = open({ stored: enabled({ latest: feedObject("0.32.0", { digest: "sha256:zz" }), lastCheck: { at: "2026-12-09T10:00:00.000Z", ok: true } }) });
 
@@ -433,6 +439,69 @@ describe("the schedule", () => {
     await running.stop();
 
     expect(network.calls).toHaveLength(2);
+  });
+
+  it("checks 2 minutes after the search is switched on, when no check ran lately", async () => {
+    const network = github(published(STABLE, release("0.32.0")));
+    const checker = open({ fetch: network.fetch });
+    const running = schedule(checker);
+
+    checker.configure({ check: true });
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_DELAY_MS - 1);
+    expect(network.calls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(network.calls).toHaveLength(2);
+    expect(checker.status()).toMatchObject({ available: true, latest: { version: "0.32.0" } });
+    await running.stop();
+  });
+
+  it("does not check again 2 minutes after the switch when the owner asked for a check meanwhile", async () => {
+    const network = github(published(STABLE, release("0.32.0")));
+    const checker = open({ fetch: network.fetch });
+    const running = schedule(checker);
+
+    checker.configure({ check: true });
+    await checker.checkNow();
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_DELAY_MS);
+
+    expect(network.calls).toHaveLength(2);
+    await running.stop();
+  });
+
+  it("asks nothing 2 minutes after a switch that turned the search off, and one timer is enough for several switches", async () => {
+    const network = github(published(STABLE, release("0.32.0")));
+    const checker = open({ stored: enabled({ lastCheck: { at: new Date(T0).toISOString(), ok: true } }), fetch: network.fetch });
+    const running = schedule(checker);
+
+    checker.configure({ check: false });
+    checker.configure({ check: true });
+    checker.configure({ check: false });
+    checker.configure({ check: true });
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_DELAY_MS);
+    expect(network.calls).toHaveLength(2);
+    await running.stop();
+
+    const quiet = github({});
+    const off = open({ stored: enabled(), fetch: quiet.fetch });
+    const offRunning = schedule(off);
+    off.configure({ check: false });
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_DELAY_MS);
+    expect(quiet.calls).toEqual([]);
+    await offRunning.stop();
+  });
+
+  it("does not arm anything for a switch before the schedule runs or after it stopped", async () => {
+    vi.useFakeTimers();
+    const checker = open();
+    checker.configure({ check: true });
+    expect(vi.getTimerCount()).toBe(0);
+
+    const running = checker.schedule();
+    await running.stop();
+    checker.configure({ check: false });
+    checker.configure({ check: true });
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not keep the process alive and stops cleanly", async () => {

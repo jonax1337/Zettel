@@ -67,6 +67,19 @@ describe("the update routes of the administration", () => {
     expect(updatesFile().latest.version).toBe(NEWER);
   });
 
+  it("refuse a change and a check without the CSRF header: 403, nothing changed, nothing asked", async () => {
+    const session = await s.signIn();
+    const before = updatesFile();
+    files = published(STABLE, release(NEWER));
+
+    const change = await s.call("PUT", "/api/admin/updates/settings", { session, body: { check: false }, csrf: null });
+    const check = await s.call("POST", "/api/admin/updates/check", { session, body: {}, csrf: null });
+
+    expect([change.status, change.body.error.code]).toEqual([403, "CSRF_REJECTED"]);
+    expect([check.status, check.body.error.code]).toEqual([403, "CSRF_REJECTED"]);
+    expect(updatesFile()).toEqual(before);
+  });
+
   it("allow a check once a minute", async () => {
     const session = await s.signIn();
 

@@ -119,11 +119,13 @@ function readState(path: string, log: Log): StoredState {
     log(`Update-Suche bleibt aus: ${path} hat ein unbekanntes Format. Zum Zurücksetzen die Datei löschen.`);
     return OFF;
   }
-  const latest = file.latest === null || file.latest === undefined ? null : validateFeed(file.latest);
+  const check = file.check === true;
+  // What was found belongs to the switch: a file that says "off" shows nothing of an earlier search.
+  const latest = check && file.latest !== null && file.latest !== undefined ? validateFeed(file.latest) : null;
   return {
-    check: file.check === true,
+    check,
     channel: isChannel(file.channel) ? file.channel : null,
-    lastCheck: validLastCheck(file.lastCheck),
+    lastCheck: check ? validLastCheck(file.lastCheck) : null,
     latest: typeof latest === "string" ? null : latest,
   };
 }
@@ -210,6 +212,8 @@ export type UpdateSchedule = { stop(): Promise<void> };
 
 export class UpdateChecker {
   private running: Promise<void> | null = null;
+  /** Set while `schedule()` runs: arms the first check after the search was switched on. */
+  private armFirstCheck: (() => void) | null = null;
   private lastManualAt = Number.NEGATIVE_INFINITY;
   private readonly fetchFeed: typeof fetch;
   private readonly publicKey: string;
@@ -241,7 +245,7 @@ export class UpdateChecker {
 
   status(): UpdateStatus {
     const { check, lastCheck, latest } = this.state;
-    const available = latest !== null && isVersion(this.deps.version) && compareVersions(latest.version, this.deps.version) > 0;
+    const available = check && latest !== null && isVersion(this.deps.version) && compareVersions(latest.version, this.deps.version) > 0;
     return { installed: this.deps.version, check, channel: this.channel(), lastCheck, latest, available };
   }
 
@@ -254,7 +258,9 @@ export class UpdateChecker {
     if (!next.check || this.channel(next) !== this.channel()) Object.assign(next, { lastCheck: null, latest: null });
     // The file first: when it cannot be written, the memory does not claim a setting the file lacks.
     this.write(next);
+    const switchedOn = next.check && !this.state.check;
     this.state = next;
+    if (switchedOn) this.armFirstCheck?.();
     this.deps.log(next.check ? `Update-Suche eingeschaltet (Kanal ${this.channel()}).` : "Update-Suche ausgeschaltet.");
   }
 
@@ -270,20 +276,30 @@ export class UpdateChecker {
     return this.status();
   }
 
-  /** The first check 2 minutes after the start (if the last one is not recent), then one every 24 hours; each one asks the settings again. */
+  /**
+   * The first check 2 minutes after the start and after the search is switched on (if the last one is not recent), then one
+   * every 24 hours; each one asks the settings again.
+   */
   schedule(): UpdateSchedule {
     let tail: Promise<void> = Promise.resolve();
     const tick = () => {
       tail = tail.then(() => this.scheduledCheck());
     };
-    const first = setTimeout(() => {
-      if (this.lastCheckAgeMs() >= FIRST_CHECK_STALE_MS) tick();
-    }, FIRST_CHECK_DELAY_MS);
+    let first: ReturnType<typeof setTimeout>;
+    const armFirst = () => {
+      clearTimeout(first);
+      first = setTimeout(() => {
+        if (this.lastCheckAgeMs() >= FIRST_CHECK_STALE_MS) tick();
+      }, FIRST_CHECK_DELAY_MS);
+      first.unref();
+    };
     const every = setInterval(tick, CHECK_INTERVAL_MS);
-    first.unref();
     every.unref();
+    armFirst();
+    this.armFirstCheck = armFirst;
     return {
-      async stop() {
+      stop: async () => {
+        this.armFirstCheck = null;
         clearTimeout(first);
         clearInterval(every);
         await tail;
