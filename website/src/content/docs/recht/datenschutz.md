@@ -132,11 +132,12 @@ Zettel hat exakt drei Funktionen, die das Internet kontaktieren — alle mit kla
 ### GitHub Updater
 
 - Endpunkt stabiler Kanal: `https://github.com/jonax1337/zettel/releases/latest/download/latest.json`; Endpunkt Beta-Kanal: `https://github.com/jonax1337/zettel/releases/download/beta-feed/latest.json`; die Ed25519-Signatur steht in der `latest.json`. Der Installer wird erst heruntergeladen, wenn du bei der Update-Meldung auf „Installieren“ klickst (GitHub leitet den Download auf `*.githubusercontent.com` um)
+- Mit dem Zettel Server verbunden (Betriebsart „Verbunden“) und neuerem Server: Endpunkt `https://github.com/jonax1337/zettel/releases/download/v<Version>/latest.json`, wobei `<Version>` die Version ist, mit der dein Zettel Server läuft (nur die Version, die der Server meldet und Zettel als gültige Versionsnummer erkannt hat). Zettel installiert dann nur genau diese Version, damit die Verbindung zum Server erhalten bleibt; die Signatur wird wie sonst geprüft. Ist der Server gleich alt oder älter, ruft Zettel höchstens den Endpunkt des gewählten Kanals ab und installiert nichts
 - Inhalt: ein HTTPS-Abruf einer statischen Datei; der Versionsvergleich passiert lokal in der App. Wie bei jedem Abruf sieht GitHub technisch bedingt deine IP-Adresse
 - Frequenz: automatisch kurz (etwa 10 Sekunden) nach dem App-Start und manuell über „Nach Updates suchen“ unter **Einstellungen → Updates**
 - Die Wahl **stabil/beta** triffst du unter **Einstellungen → Updates** („Beta-Updates erhalten“); sie wird im `localStorage` unter `zettel.update_channel` gespeichert
 - **Nicht abschaltbar:** Es gibt keinen Schalter, der die Prüfung deaktiviert. Offline schlägt sie still fehl; wer keine Prüfung will, betreibt die App offline bzw. sperrt den Zugriff auf GitHub (`github.com` und `*.githubusercontent.com`) in seiner Firewall
-- Nachprüfen im Code: `@tauri-apps/plugin-updater`, Kanal-Logik in `src-tauri/src/updates.rs`
+- Nachprüfen im Code: `@tauri-apps/plugin-updater`, Kanal-Logik und Abruf einer festen Version in `src-tauri/src/updates.rs`, Entscheidung in `src/lib/device/update-gate.ts`
 
 ### EZB-Wechselkurs
 

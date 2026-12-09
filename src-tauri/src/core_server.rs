@@ -165,9 +165,10 @@ struct Meta {
 }
 
 /// What the app can say about its link to the paired server. Only `Unreachable` (also: the server
-/// or a proxy in front of it answers with a 5xx while it restarts) is worth asking again by itself:
-/// a locked or unknown device is turned away (and counted against the address's failed attempts)
-/// each time, and a refusal has to be read first.
+/// or a proxy in front of it answers with a 5xx while it restarts) and `VersionMismatch` (the
+/// server may be updated meanwhile; the token is fine, so asking is no failed attempt) are worth
+/// asking again by itself: a locked or unknown device is turned away (and counted against the
+/// address's failed attempts) each time, and a refusal has to be read first.
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ConnectionState {
@@ -189,6 +190,13 @@ pub enum ConnectionState {
     /// The server answered, but not with a description of itself.
     Refused {
         message: String,
+    },
+    /// The server runs another version than this app, so it turns the app's calls away. Updating one
+    /// side fixes it, and the app asks again by itself because the server may be updated meanwhile.
+    VersionMismatch {
+        message: String,
+        #[serde(rename = "serverVersion")]
+        server_version: String,
     },
 }
 
@@ -876,12 +884,20 @@ impl CoreClient {
     async fn state(&self) -> ConnectionState {
         match self.described().await {
             Ok(info) => match info.version.as_deref() {
-                Some(server) if server != self.version => ConnectionState::Refused {
-                    message: format!(
+                Some(server) if server != self.version => {
+                    let message = format!(
                         "Der Zettel Server hat Version {server}, diese Desktop-App Version {}. Beide müssen aus demselben Release stammen.",
                         self.version
-                    ),
-                },
+                    );
+                    // The server is untrusted: only a version that reads as one is acted on.
+                    match semver::Version::parse(server) {
+                        Ok(_) => ConnectionState::VersionMismatch {
+                            message,
+                            server_version: server.to_owned(),
+                        },
+                        Err(_) => ConnectionState::Refused { message },
+                    }
+                }
                 _ => ConnectionState::Connected { info },
             },
             Err(failure) => ConnectionState::failed(failure),
@@ -2199,9 +2215,39 @@ pub(crate) mod tests {
 
         assert_eq!(
             state_after("200 OK", reply),
-            ConnectionState::Refused {
-                message: "Der Zettel Server hat Version 1.0.0, diese Desktop-App Version 9.9.9. Beide müssen aus demselben Release stammen.".to_owned()
+            ConnectionState::VersionMismatch {
+                message: "Der Zettel Server hat Version 1.0.0, diese Desktop-App Version 9.9.9. Beide müssen aus demselben Release stammen.".to_owned(),
+                server_version: "1.0.0".to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn a_server_version_that_is_no_version_stays_a_refusal() {
+        for version in ["latest", "1.0", "<script>", ""] {
+            let reply = format!(
+                r#"{{"apiVersions":[1],"name":"nas","version":"{version}","role":"desktop","timeZone":"Europe/Berlin","deviceId":"d1"}}"#
+            );
+
+            let state = state_after("200 OK", &reply);
+
+            assert!(
+                matches!(state, ConnectionState::Refused { .. }),
+                "{version:?}: {state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_mismatch_goes_to_the_webview_with_the_servers_version() {
+        let mismatch = ConnectionState::VersionMismatch {
+            message: "Andere Version".to_owned(),
+            server_version: "1.0.0".to_owned(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(mismatch).unwrap(),
+            json!({ "state": "versionMismatch", "message": "Andere Version", "serverVersion": "1.0.0" })
         );
     }
 

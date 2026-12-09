@@ -5,6 +5,9 @@ Gilt für `src/lib/device/`: Was auf dem Rechner der App bleibt (Dialoge, Öffne
 ## Änderungsmeldungen (verbunden)
 Der Server meldet grobe Themen (`src/lib/core/change-topics.ts`), Rust leitet sie an den Webview (`src/lib/device/server-changes.ts`). `createQueryState` lädt bei jeder Meldung still neu; was seine Daten anders lädt und andere Geräte ändern können, meldet sich mit `reloadOnServerChange` an. Eine neue Tabelle braucht ein Thema in `TABLE_TOPICS` (`server/src/changes.ts`, ein Test prüft es).
 
+## Updates (verbunden)
+Der Server nimmt Kern-Aufrufe nur von der App derselben Version an. Deshalb entscheidet `update-gate.ts` (`updateTarget`), was die App installieren darf: lokal den Feed des Kanals, verbunden bei neuerem Server genau dessen Version (`check_for_update` mit `version`, Rust nimmt nur diese Version und nur, wenn sie neuer ist), bei gleicher Version nur einen Hinweis, bei älterem oder unbekanntem Server nichts. Der Verbindungszustand `versionMismatch` trägt die Version des Servers (Rust prüft, dass sie Semver ist, sonst `refused`) und wird jede Minute neu geprüft; der Wächter über den Seiten (`ConnectionGate`) bietet dort das Update an. Neue Stellen, die ein Update anbieten, gehen über `currentUpdateTarget()` und `checkForUpdate(target)` in `updater.ts`, nie am Gate vorbei.
+
 ## Dateien dieses Rechners (zum Server)
 - Verbunden darf kein Host-Befehl einen Pfad dieses Rechners bekommen. Wo der Nutzer eine Datei wählt oder ablegt, macht `pathForCore` (`src/lib/device/upload.ts`, Rust `upload_to_server`) daraus den Pfad einer Kopie auf dem Server; lokal ist es die Identität.
 - Gewählt wird über `pickFiles` (Rust öffnet den Dialog, `picked_files.rs`), und abgelegte Dateien trägt Rust aus dem Fensterereignis ein. Jede Datei bekommt ein einmaliges Handle (verfällt nach 15 Minuten; Ablegen trägt Rust nur ein, wenn gekoppelt), und `upload_to_server` nimmt nur ein Handle, nie einen Pfad aus dem Webview.

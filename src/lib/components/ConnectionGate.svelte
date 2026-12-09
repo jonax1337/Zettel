@@ -1,14 +1,19 @@
 <script lang="ts">
   import { errorMessage } from "$lib/utils/error-message";
   import { Button, toast } from "$lib/ui";
+  import { version as appVersion } from "../../../package.json";
   import { setConnectionMode } from "$lib/device/connection-mode";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
+  import { openUrl } from "$lib/device/opener";
+  import { checkForUpdate } from "$lib/device/updater";
+  import { SERVER_UPDATE_GUIDE_URL } from "$lib/device/update-gate";
   import { connectionNotice } from "./connection-notice";
   import PairingForm from "./PairingForm.svelte";
 
-  const notice = $derived(connectionNotice(connectionWatch.view));
+  const notice = $derived(connectionNotice(connectionWatch.view, appVersion));
   let asking = $state(false);
+  let updating = $state(false);
   let heading = $state<HTMLElement | null>(null);
 
   // The pages are inert under the notice: focus moves to it when it appears, so a screen reader announces it.
@@ -20,6 +25,31 @@
       await connectionWatch.refresh();
     } finally {
       asking = false;
+    }
+  }
+
+  // The server's version decides: the check is pinned to it, whatever channel is chosen.
+  async function updateApp(version: string) {
+    updating = true;
+    try {
+      const result = await checkForUpdate({ kind: "exact", version });
+      if (!result.available || !result.install) {
+        toast.error("Update nicht verfügbar", result.notice ?? "Zettel hat kein Update für diese Version des Servers gefunden.");
+        return;
+      }
+      await result.install();
+    } catch (e) {
+      toast.error("Update fehlgeschlagen", errorMessage(e));
+    } finally {
+      updating = false;
+    }
+  }
+
+  async function openServerGuide() {
+    try {
+      await openUrl(SERVER_UPDATE_GUIDE_URL);
+    } catch (e) {
+      toast.error("Die Anleitung ließ sich nicht öffnen", `${errorMessage(e)} Adresse: ${SERVER_UPDATE_GUIDE_URL}`);
     }
   }
 
@@ -43,10 +73,17 @@
       <p id="connection-gate-message" class="text-sm">{notice.message}</p>
       <p class="text-[13px] text-muted-foreground">{notice.hint}</p>
       <div class="flex flex-wrap gap-2">
-        {#if notice.retry}
-          <Button type="button" variant={notice.pairing ? "outline" : "default"} disabled={asking} onclick={retry}>{asking ? "Frage…" : notice.retry}</Button>
+        {#if notice.remedy?.kind === "update-app"}
+          {@const version = notice.remedy.version}
+          <Button type="button" disabled={updating} onclick={() => updateApp(version)}>{updating ? "Installiere…" : `Auf v${version} aktualisieren`}</Button>
         {/if}
-        <Button type="button" variant="outline" onclick={backToLocal}>Mit den Daten dieses Rechners neu starten</Button>
+        {#if notice.retry}
+          <Button type="button" variant={notice.pairing || notice.remedy?.kind === "update-app" ? "outline" : "default"} disabled={asking || updating} onclick={retry}>{asking ? "Frage…" : notice.retry}</Button>
+        {/if}
+        {#if notice.remedy?.kind === "update-server"}
+          <Button type="button" variant="outline" onclick={openServerGuide}>Anleitung: Zettel Server aktualisieren</Button>
+        {/if}
+        <Button type="button" variant="outline" disabled={updating} onclick={backToLocal}>Mit den Daten dieses Rechners neu starten</Button>
       </div>
       {#if notice.pairing}
         <div class="border-t pt-4">

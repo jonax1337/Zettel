@@ -66,6 +66,19 @@ describe("ConnectionWatch", () => {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
+  it("asks a server of another version every minute and picks up its update", async () => {
+    const OTHER_VERSION: ConnectionState = { state: "versionMismatch", message: "Andere Version.", serverVersion: "1.1.0" };
+    const probe = vi.fn().mockResolvedValueOnce(OTHER_VERSION).mockResolvedValue(CONNECTED);
+    const watch = new ConnectionWatch(probe);
+
+    watch.start();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(watch.view).toEqual(OTHER_VERSION);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(watch.view).toEqual(CONNECTED);
+  });
+
   it("stops asking by itself once the device is locked, since each question would be turned away", async () => {
     const probe = vi.fn().mockResolvedValue(LOCKED);
     const watch = new ConnectionWatch(probe);

@@ -19,6 +19,7 @@
   import { dirtyForms } from "$lib/utils/unsaved-guard";
   import { leavePage, pendingNavigation, stayOnPage } from "$lib/utils/unsaved-guard.svelte";
   import { connectionNotice } from "./connection-notice";
+  import { version as appVersion } from "../../../package.json";
   import ConnectionGate from "./ConnectionGate.svelte";
   import OnboardingWizard from "./OnboardingWizard.svelte";
   import Sidebar from "./Sidebar.svelte";
@@ -33,7 +34,7 @@
   let windowTitle = $state("Zettel");
   let mainEl = $state<HTMLElement | null>(null);
   // Over the pages while the link to the server is not usable; they stay where they are, so a form keeps its input.
-  const blocked = $derived(connected && connectionNotice(connectionWatch.view) !== null);
+  const blocked = $derived(connected && connectionNotice(connectionWatch.view, appVersion) !== null);
   // Loads that were turned away while blocked do not recover by themselves: the pages start over.
   let pageEpoch = $state(0);
   let wasBlocked = false;
