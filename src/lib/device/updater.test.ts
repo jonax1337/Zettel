@@ -1,12 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConnectionView } from "./connection-state";
 
 const mocks = vi.hoisted(() => ({
+  known: vi.fn(),
   call: vi.fn(),
   downloadAndInstall: vi.fn(),
   relaunch: vi.fn(),
 }));
 
 vi.mock("./commands", () => ({ device: { call: mocks.call } }));
+vi.mock("./connection-watch.svelte", () => ({ connectionWatch: { known: mocks.known, view: { state: "checking" } } }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: mocks.relaunch }));
 vi.mock("@tauri-apps/plugin-updater", () => ({
   Update: class {
@@ -21,7 +24,7 @@ vi.mock("@tauri-apps/plugin-updater", () => ({
 }));
 
 import { version as appVersion } from "../../../package.json";
-import { checkForUpdate, isPrerelease, resolveUpdateChannel } from "./updater";
+import { checkForUpdate, currentUpdateTarget, isPrerelease, resolveUpdateChannel } from "./updater";
 
 describe("isPrerelease", () => {
   it("detects release candidates and other pre-release tags", () => {
@@ -118,5 +121,47 @@ describe("checkForUpdate", () => {
 
     expect(await checkForUpdate({ kind: "feed" })).toEqual({ available: false, notice: null });
     expect(mocks.call).not.toHaveBeenCalled();
+  });
+});
+
+describe("currentUpdateTarget", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    mocks.known.mockReset();
+  });
+
+  it("takes the feed on a local app without asking the connection", async () => {
+    expect(await currentUpdateTarget()).toEqual({ kind: "feed" });
+    expect(mocks.known).not.toHaveBeenCalled();
+  });
+
+  describe("when connected", () => {
+    beforeEach(() => vi.stubGlobal("__ZETTEL_CONNECTION_MODE__", "connected"));
+
+    it("waits for the server's first answer and decides by it", async () => {
+      let answer!: (view: ConnectionView) => void;
+      mocks.known.mockReturnValue(new Promise<ConnectionView>((resolve) => (answer = resolve)));
+      const settled = vi.fn();
+
+      const target = currentUpdateTarget().then((value) => (settled(), value));
+      await Promise.resolve();
+      expect(settled).not.toHaveBeenCalled();
+      answer({ state: "versionMismatch", message: "Andere Version", serverVersion: "99.0.0" });
+
+      expect(await target).toEqual({ kind: "exact", version: "99.0.0" });
+    });
+
+    it("holds the app back where the server's version is not known", async () => {
+      mocks.known.mockResolvedValue({ state: "unreachable", message: "Nicht erreichbar" });
+
+      expect(await currentUpdateTarget()).toMatchObject({ kind: "hold" });
+    });
+
+    it("only informs where the server runs the app's own version", async () => {
+      const info = { address: "https://zettel.example", name: "nas", version: appVersion, timeZone: null, deviceId: "d1" };
+      mocks.known.mockResolvedValue({ state: "connected", info });
+
+      expect(await currentUpdateTarget()).toMatchObject({ kind: "inform" });
+    });
   });
 });

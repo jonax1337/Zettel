@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectionView } from "./connection-state";
-import { updateTarget, type UpdateTarget } from "./update-gate";
+import { updateCheckReady, updateTarget, type UpdateTarget } from "./update-gate";
 
 const APP = "0.31.0";
 const info = (version: string | null) => ({ address: "https://zettel.example", name: "nas", version, timeZone: null, deviceId: "d1" });
@@ -50,5 +50,28 @@ describe("updateTarget", () => {
 
   it("holds when the app's own version is no version, rather than comparing with it", () => {
     expect(updateTarget("connected", mismatch("0.32.0"), "dev").kind).toBe("hold");
+  });
+});
+
+describe("updateCheckReady", () => {
+  it("lets a local app check at once", () => {
+    expect(updateCheckReady("local", { state: "checking" })).toBe(true);
+  });
+
+  it.each<[string, ConnectionView]>([
+    ["connected", connected(APP)],
+    ["of another version", mismatch("0.32.0")],
+  ])("lets a connected app check once the server is %s", (_name, view) => {
+    expect(updateCheckReady("connected", view)).toBe(true);
+  });
+
+  it.each<ConnectionView>([
+    { state: "checking" },
+    { state: "unreachable", message: "" },
+    { state: "locked", message: "" },
+    { state: "unpaired", message: "" },
+    { state: "refused", message: "" },
+  ])("keeps a connected app from checking while the link is %j", (view) => {
+    expect(updateCheckReady("connected", view)).toBe(false);
   });
 });

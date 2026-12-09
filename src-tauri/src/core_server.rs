@@ -889,13 +889,14 @@ impl CoreClient {
                         "Der Zettel Server hat Version {server}, diese Desktop-App Version {}. Beide müssen aus demselben Release stammen.",
                         self.version
                     );
-                    // The server is untrusted: only a version that reads as one is acted on.
+                    // The server is untrusted: only a plain release version is acted on. Build metadata
+                    // is left out because no release tag carries it (`updates::pinned_feed` refuses it too).
                     match semver::Version::parse(server) {
-                        Ok(_) => ConnectionState::VersionMismatch {
+                        Ok(parsed) if parsed.build.is_empty() => ConnectionState::VersionMismatch {
                             message,
                             server_version: server.to_owned(),
                         },
-                        Err(_) => ConnectionState::Refused { message },
+                        _ => ConnectionState::Refused { message },
                     }
                 }
                 _ => ConnectionState::Connected { info },
@@ -2224,7 +2225,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_server_version_that_is_no_version_stays_a_refusal() {
-        for version in ["latest", "1.0", "<script>", ""] {
+        for version in ["latest", "1.0", "<script>", "", "1.0.0+build.5"] {
             let reply = format!(
                 r#"{{"apiVersions":[1],"name":"nas","version":"{version}","role":"desktop","timeZone":"Europe/Berlin","deviceId":"d1"}}"#
             );

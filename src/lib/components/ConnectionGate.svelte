@@ -6,6 +6,7 @@
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { openUrl } from "$lib/device/opener";
+  import { versionLabel } from "$lib/utils/version-order";
   import { checkForUpdate } from "$lib/device/updater";
   import { SERVER_UPDATE_GUIDE_URL } from "$lib/device/update-gate";
   import { connectionNotice } from "./connection-notice";
@@ -75,7 +76,7 @@
       <div class="flex flex-wrap gap-2">
         {#if notice.remedy?.kind === "update-app"}
           {@const version = notice.remedy.version}
-          <Button type="button" disabled={updating} onclick={() => updateApp(version)}>{updating ? "Installiere…" : `Auf v${version} aktualisieren`}</Button>
+          <Button type="button" disabled={updating} onclick={() => updateApp(version)}>{updating ? "Installiere…" : `Auf ${versionLabel(version)} aktualisieren`}</Button>
         {/if}
         {#if notice.retry}
           <Button type="button" variant={notice.pairing || notice.remedy?.kind === "update-app" ? "outline" : "default"} disabled={asking || updating} onclick={retry}>{asking ? "Frage…" : notice.retry}</Button>

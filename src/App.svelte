@@ -57,6 +57,9 @@
   import NotFound from "./routes/NotFound.svelte";
   import { onMount } from "svelte";
   import { checkForUpdate, currentUpdateTarget, isTauri } from "$lib/device/updater";
+  import { updateCheckReady } from "$lib/device/update-gate";
+  import { runningConnectionMode } from "$lib/device/connection-mode";
+  import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { versionLabel } from "$lib/utils/version-order";
   import { toast, PERSISTENT_TOAST } from "$lib/ui";
 
@@ -91,9 +94,20 @@
     }
   }
 
+  let startupDelayPassed = $state(false);
+  let offered = false;
+
+  // Once: after the start-up delay, and for a connected app once its server has told its version, so a
+  // server that was out of reach at the start is not skipped for the whole run.
+  $effect(() => {
+    if (offered || !startupDelayPassed || !updateCheckReady(runningConnectionMode(), connectionWatch.view)) return;
+    offered = true;
+    void offerUpdateIfAvailable();
+  });
+
   onMount(() => {
     if (!isTauri()) return;
-    const timer = setTimeout(offerUpdateIfAvailable, UPDATE_CHECK_DELAY_MS);
+    const timer = setTimeout(() => (startupDelayPassed = true), UPDATE_CHECK_DELAY_MS);
     return () => clearTimeout(timer);
   });
 

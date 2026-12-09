@@ -36,6 +36,14 @@ function reportedServerVersion(view: ConnectionView): string | null {
 }
 
 /**
+ * Whether the link has said enough to decide on an update: a connected app waits until it knows the
+ * server's version (or that it differs), so a server that is out of reach at start is asked about later.
+ */
+export function updateCheckReady(mode: ConnectionMode, view: ConnectionView): boolean {
+  return mode !== "connected" || view.state === "connected" || view.state === "versionMismatch";
+}
+
+/**
  * The update the app may take. `view` is the settled state of the link: a caller that meets
  * "checking" waits for the first answer first (`connectionWatch.known()`).
  */

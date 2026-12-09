@@ -10,6 +10,7 @@
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { versionLabel } from "$lib/utils/version-order";
   import { cn } from "$lib/utils";
+  import { untrack } from "svelte";
 
   let updateChecking = $state(false);
   let betaUpdates = $state(getUpdateChannel() === "beta");
@@ -21,6 +22,13 @@
 
   const connectedToServer = runningConnectionMode() === "connected";
   const view = $derived(connectionWatch.view);
+
+  // A reason found by the last check belongs to the state it was found in: once the link changes (the
+  // server was updated, say), the live reason below stands in for it.
+  $effect(() => {
+    void view.state;
+    untrack(() => (heldBack = null));
+  });
   const serverVersion = $derived(
     view.state === "connected" ? view.info.version : view.state === "versionMismatch" ? view.serverVersion : null,
   );

@@ -48,7 +48,7 @@ Den Kanal wählst du unter **Einstellungen → Updates** mit dem Häkchen **Beta
 - Hast du eine Vorab-Version installiert und noch nie einen Kanal gewählt, steht Zettel automatisch im Beta-Kanal.
 - Die Wahl gilt für diesen Rechner.
 
-Stabile Installationen bekommen Vorab-Versionen nie angeboten.
+Stabile Installationen bekommen Vorab-Versionen nie angeboten. Die Ausnahme ist die Verbindung zu einem Zettel Server, der selbst eine Vorab-Version betreibt: Dann bietet Zettel genau diese Version an, damit die Verbindung bestehen bleibt (siehe unten, [Mit dem Zettel Server verbunden](#mit-dem-zettel-server-verbunden)).
 
 ## Mit dem Zettel Server verbunden
 
