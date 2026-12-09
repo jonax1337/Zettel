@@ -6,6 +6,8 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.29.0]
+
 ### Fixed
 - **Buchwert am Ende in der Anlage AVEÜR.** Hat eine Gruppe Beträge, aber am Jahresende keinen Buchwert mehr (etwa nach dem Verkauf des einzigen Grundstücks oder dem Ende der Abschreibung), zeigt die AVEÜR den Buchwert am Ende jetzt als 0,00 € statt als leere Zeile; ELSTER verlangt ihn neben Zugängen und Abgängen.
 
