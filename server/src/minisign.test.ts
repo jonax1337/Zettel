@@ -138,6 +138,34 @@ describe("verifyMinisign with a signature of the tauri CLI", () => {
   });
 });
 
+describe("verifyMinisign with input of the wrong type", () => {
+  const wrong = (input: Record<string, unknown>) => verifyMinisign({ ...real, ...input } as Parameters<typeof verifyMinisign>[0]);
+
+  it.each([
+    ["publicKey", undefined, "Der öffentliche Schlüssel fehlt."],
+    ["publicKey", null, "Der öffentliche Schlüssel fehlt."],
+    ["publicKey", 42, "Der öffentliche Schlüssel fehlt."],
+    ["signature", undefined, "Die Signatur fehlt."],
+    ["signature", null, "Die Signatur fehlt."],
+    ["signature", {}, "Die Signatur fehlt."],
+    ["message", undefined, "Die Datei zur Signatur fehlt."],
+    ["message", "{}", "Die Datei zur Signatur fehlt."],
+    ["message", null, "Die Datei zur Signatur fehlt."],
+    ["expectFile", 1, "Der erwartete Dateiname ist kein Text."],
+    ["expectVersion", null, "Die erwartete Version ist kein Text."],
+  ])("answers %s = %j with a reason instead of throwing", (name, value, reason) => {
+    expect(wrong({ [name]: value })).toEqual({ ok: false, reason });
+  });
+
+  it("answers an unexpected exception with a reason", () => {
+    const hostile = { toString: () => "x" };
+    Object.defineProperty(hostile, "trim", { get: () => { throw new Error("boom"); } });
+
+    expect(wrong({ publicKey: hostile }).ok).toBe(false);
+    expect(wrong({ publicKey: undefined, message: undefined })).toMatchObject({ ok: false });
+  });
+});
+
 describe("verifyMinisign with signatures made here", () => {
   const body = Buffer.from("{}");
 

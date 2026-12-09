@@ -25,6 +25,7 @@ on:
       - 'src/assets/fonts/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/server.yml'
+      - '.github/workflows/server-image.yml'
       - '.github/scripts/**'
 
 permissions:
@@ -271,25 +272,40 @@ jobs:
         run: |
           set -euo pipefail
           feed="$RUNNER_TEMP/feed"
-          verify() { node server/scripts/server-feed.mjs verify --pubkey "$(cat "$feed/test.key.pub")" --file "$1/server.json" --sig "$1/server.json.sig"; }
-          refused() { if "$@"; then echo "::error::Accepted: $*"; exit 1; fi; }
+          tauri="node node_modules/@tauri-apps/cli/tauri.js"
+          image=ghcr.io/jonax1337/zettel-server
+          verify() { node server/scripts/server-feed.mjs verify --pubkey "$(cat "$feed/test.key.pub")" --file "$1/server.json" --sig "$1/server.json.sig" "${@:2}"; }
+          # What must fail has to fail for its reason: the command is refused and says the expected text.
+          refused() {
+            local expected="$1" output
+            shift
+            if output="$("$@" 2>&1)"; then echo "::error::Accepted: $*"; exit 1; fi
+            if ! grep -qF "$expected" <<< "$output"; then
+              echo "::error::Refused for another reason than '$expected':"
+              echo "$output"
+              exit 1
+            fi
+          }
 
           mkdir -p "$feed/changed" "$feed/other-version"
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test-only
-          pnpm tauri signer generate --ci -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" -w "$feed/test.key"
+          $tauri signer generate --ci -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" -w "$feed/test.key"
           export TAURI_SIGNING_PRIVATE_KEY="$(cat "$feed/test.key")"
 
-          node server/scripts/server-feed.mjs build --version 0.32.0 --digest "sha256:$(printf 'ab%.0s' $(seq 32))" \
+          node server/scripts/server-feed.mjs build --version 0.32.0 --image "$image" --digest "sha256:$(printf 'ab%.0s' $(seq 32))" \
             --notes https://github.com/jonax1337/zettel/releases/tag/v0.32.0 --out "$feed/server.json"
-          pnpm tauri signer sign --app-version 0.32.0 "$feed/server.json"
-          verify "$feed"
+          $tauri signer sign --app-version 0.32.0 "$feed/server.json"
+          verify "$feed" --expect-version 0.32.0
+
+          # Not the version that was to be published.
+          refused "erwartet wurde 0.32.1" verify "$feed" --expect-version 0.32.1
 
           # Changed after it was signed.
           sed 's/"composeRevision": 2/"composeRevision": 3/' "$feed/server.json" > "$feed/changed/server.json"
           cp "$feed/server.json.sig" "$feed/changed/"
-          refused verify "$feed/changed"
+          refused "Die Signatur passt nicht zur Datei." verify "$feed/changed"
 
           # Signed with the right key, but bound to another version.
           cp "$feed/server.json" "$feed/other-version/"
-          pnpm tauri signer sign --app-version 0.32.1 "$feed/other-version/server.json"
-          refused verify "$feed/other-version"
+          $tauri signer sign --app-version 0.32.1 "$feed/other-version/server.json"
+          refused "Die Signatur bindet die Version 0.32.1, nicht 0.32.0." verify "$feed/other-version"

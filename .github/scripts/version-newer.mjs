@@ -1,8 +1,10 @@
 // Which of two release versions is newer, for the rolling feeds in the `beta-feed` release: update-feed.yml (`latest.json`) and
 // server-image.yml (`server.json`) copy a feed there only if its version is newer than the one that is there, so a hotfix for an
 // older line never rolls beta users back. Semver 2.0 precedence without build metadata, which release tags do not carry.
-//   node .github/scripts/version-newer.mjs <candidate> [<current>]   prints true or false (true without a current version)
+//   node .github/scripts/version-newer.mjs [--not-older] <candidate> [<current>]   prints true or false (true without a current version)
+// `--not-older` also says true for the same version: a rerun then completes a feed whose upload stopped halfway.
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 
 const IDENTIFIER = String.raw`(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)`;
 /** `X.Y.Z` or `X.Y.Z-pre.release`, the form of the version of a release. */
@@ -39,8 +41,11 @@ export function compareVersions(a, b) {
 
 export const isNewer = (candidate, current) => !current || compareVersions(candidate, current) > 0;
 
+export const isNotOlder = (candidate, current) => !current || compareVersions(candidate, current) >= 0;
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [candidate, current] = process.argv.slice(2);
-  if (!candidate) throw new Error("Aufruf: node .github/scripts/version-newer.mjs <Kandidat> [<aktuell>]");
-  console.log(isNewer(candidate, current));
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { "not-older": { type: "boolean" } } });
+  const [candidate, current] = positionals;
+  if (!candidate || positionals.length > 2) throw new Error("Aufruf: node .github/scripts/version-newer.mjs [--not-older] <Kandidat> [<aktuell>]");
+  console.log((values["not-older"] ? isNotOlder : isNewer)(candidate, current));
 }

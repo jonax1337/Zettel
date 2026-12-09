@@ -117,9 +117,26 @@ function parseTrustedComment(comment: string): MinisignTrusted {
   return { timestamp: timestamp === undefined ? undefined : Number(timestamp), file: fields.get("file"), version: fields.get("version") };
 }
 
-/** Checks algorithm, key id, the signature of the file and the global signature over signature and trusted comment, then what the trusted comment says. Never throws for bad input. */
-export function verifyMinisign({ publicKey, signature, message, expectFile, expectVersion }: MinisignInput): MinisignResult {
+/** What the caller handed over has the types of `MinisignInput`; it comes from files and the network, so the types are checked at run time. */
+function requireInput({ publicKey, signature, message, expectFile, expectVersion }: MinisignInput): void {
+  if (typeof publicKey !== "string") reject("Der öffentliche Schlüssel fehlt.");
+  if (typeof signature !== "string") reject("Die Signatur fehlt.");
+  if (!Buffer.isBuffer(message)) reject("Die Datei zur Signatur fehlt.");
+  if (expectFile !== undefined && typeof expectFile !== "string") reject("Der erwartete Dateiname ist kein Text.");
+  if (expectVersion !== undefined && typeof expectVersion !== "string") reject("Die erwartete Version ist kein Text.");
+}
+
+/**
+ * Checks algorithm, key id, the signature of the file and the global signature over signature and trusted comment, then what
+ * the trusted comment says. Never throws: bad input and anything unexpected come back as `{ ok: false, reason }`.
+ *
+ * It does not protect against a rollback. An old feed with its old, valid signature passes just like the current one; whoever
+ * acts on a feed has to require its version to be higher than the installed one.
+ */
+export function verifyMinisign(input: MinisignInput): MinisignResult {
   try {
+    requireInput(input);
+    const { publicKey, signature, message, expectFile, expectVersion } = input;
     const { keyId, key } = parsePublicKey(publicKey);
     const parsed = parseSignature(signature);
     if (!parsed.keyId.equals(keyId)) reject("Die Signatur stammt von einem anderen Schlüssel.");
@@ -138,6 +155,6 @@ export function verifyMinisign({ publicKey, signature, message, expectFile, expe
     return { ok: true, trusted };
   } catch (error) {
     if (error instanceof Rejected) return { ok: false, reason: error.message };
-    throw error;
+    return { ok: false, reason: `Die Prüfung der Signatur ist unerwartet fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}` };
   }
 }

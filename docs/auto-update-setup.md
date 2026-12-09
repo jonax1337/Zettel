@@ -66,7 +66,7 @@ which is the endpoint configured in `tauri.conf.json`.
 4. **Verify.** Publishing triggers `update-feed.yml`; wait for the run to finish, then check:
    - `gh release view --json tagName` still names the newest *stable* release (an RC must never become "Latest").
    - `releases/download/beta-feed/latest.json` shows the new version (the feed only moves forward: a candidate that is not newer than the current feed is skipped).
-   - The server feed, once `server-image.yml` has run (it pushes the image to GHCR first, the feed comes last): the release carries `server.json` and `server.json.sig`, and `releases/download/beta-feed/server.json` names the new version unless a newer one is there. A release without a server image has neither, and that is fine.
+   - The server feed, once `server-image.yml` has run (it pushes the image to GHCR first, the feed comes last): the release carries `server.json` and `server.json.sig`, and `releases/download/beta-feed/server.json` names the new version unless a higher one is there (semver order, not the order of publishing). A release without a server image has neither, and that is fine.
 
 If a tag build fails during setup with a message like `configuration … not supported`, GitHub has retired the runner image named in the `build.yml` matrix (`runs-on`): bump it to the current image and re-run. The same applies to `ci.yml`.
 
@@ -97,9 +97,9 @@ The Zettel Server announces its updates with its own feed, `server.json` plus th
 | Channel | Feed |
 |---|---|
 | stable | `releases/latest/download/server.json` (the file on the newest non-pre-release) |
-| beta | `releases/download/beta-feed/server.json` (newest published release, pre-releases included, only moves forward) |
+| beta | `releases/download/beta-feed/server.json` (the highest version published so far in semver order, pre-releases included, whichever was published last) |
 
-The order of versions for both feeds comes from one script, `.github/scripts/version-newer.mjs` (also used by `update-feed.yml`). To repair a feed by hand, run `server-image.yml` with the tag via `workflow_dispatch` (it pushes the image again, which gives the same digest, and rebuilds the feed). The key must not be rotated without the transitional version described below, for the server's feed too: a server that knows key A rejects a feed signed with B.
+The order of versions for both feeds comes from one script, `.github/scripts/version-newer.mjs` (also used by `update-feed.yml`). The job `feed` signs and attaches the feed to the release and has no concurrency group, so a newer run cannot cancel it; the job `beta` (group `server-feed-beta`) copies it to `beta-feed` when its version is not older than the one there (the same version too, so a rerun completes a copy that stopped before the `.sig`). To repair a feed by hand, run `server-image.yml` with the tag via `workflow_dispatch`: it pushes the image again and rebuilds the feed. A new push may give another digest than the first one (the manifest of the image can differ), and the rebuilt feed names the new one; the `--clobber` upload replaces the old feed of that release. The feed is no protection against a rollback: an old feed with its valid signature verifies like the current one, so whoever acts on it must require a version higher than the installed one. The key must not be rotated without the transitional version described below, for the server's feed too: a server that knows key A rejects a feed signed with B.
 
 ## Release candidates
 
