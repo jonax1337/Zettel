@@ -7,6 +7,7 @@ import {
   displayTableLabels,
   isDangerConfirmed,
   tableCountLabel,
+  WIPE_ALL_SCOPE,
 } from "./danger-actions";
 
 const labels = { invoices: "Rechnungen", customers: "Kunden" } as Record<WipeableTable, string>;
@@ -55,6 +56,14 @@ describe("displayTableLabels", () => {
 });
 
 describe("dangerActionDescription", () => {
+  it("describes a full wipe with everything it removes", () => {
+    const description = dangerActionDescription({ kind: "wipeAll" }, labels);
+    expect(description).toContain(WIPE_ALL_SCOPE);
+    for (const word of ["Anlagegüter", "Kontoumsätze", "Projekte", "Zeiteinträge", "Pauschalen"]) {
+      expect(WIPE_ALL_SCOPE).toContain(word);
+    }
+  });
+
   it("lists the selected tables by their display labels", () => {
     const description = dangerActionDescription(
       { kind: "wipeTables", tables: ["invoices", "customers"] },

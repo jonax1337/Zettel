@@ -415,6 +415,15 @@ describe("buildUstvaReport", () => {
     expect(report.rows.find((r) => r.kz === "81")?.computedFrom).toContain("Ist-Versteuerung");
   });
 
+  it("names partly paid documents in the Kennzahl 81 and 66 descriptions, as the queries count them", async () => {
+    mockDb();
+
+    const report = await buildUstvaReport({ year: 2026, kind: "quarter", index: 1 }, "accrual");
+
+    expect(report.rows.find((r) => r.kz === "81")?.computedFrom).toContain("versendet, teilbezahlt oder bezahlt");
+    expect(report.rows.find((r) => r.kz === "66")?.computedFrom).toContain("offen, teilbezahlt oder bezahlt");
+  });
+
   it("keeps Kennzahl 21, 46, 84 by invoice date under Ist-Versteuerung", async () => {
     mockDb();
 
