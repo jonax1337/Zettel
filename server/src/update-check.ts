@@ -207,7 +207,13 @@ export type UpdateCheckOptions = {
   schedule?: boolean;
 };
 
-type Deps = Pick<UpdateCheckOptions, "fetch" | "publicKey"> & { version: string; now?: () => number; log: Log };
+type Deps = Pick<UpdateCheckOptions, "fetch" | "publicKey"> & {
+  version: string;
+  now?: () => number;
+  log: Log;
+  /** True while an update holds `state/`: a rollback replaces it, so a check neither starts nor writes its result then. */
+  paused?: () => boolean;
+};
 
 export type UpdateSchedule = { stop(): Promise<void> };
 
@@ -267,6 +273,15 @@ export class UpdateChecker implements FeedSource {
     if (dropsFound) this.verifiedFeed = null;
     if (switchedOn) this.armFirstCheck?.();
     this.deps.log(next.check ? `Update-Suche eingeschaltet (Kanal ${this.channel()}).` : "Update-Suche ausgeschaltet.");
+  }
+
+  unavailableReason(): string {
+    if (!this.state.check) {
+      return "Die Suche nach neuen Versionen ist aus, deshalb hat der Server keinen Update-Feed. Schalte unter Updates die Suche nach neuen Versionen ein (dann holt und prüft er den Feed bei GitHub) oder gib dem Befehl mit --feed einen signierten Feed mit.";
+    }
+    const { lastCheck } = this.state;
+    const problem = lastCheck?.ok === false && lastCheck.error ? ` Letzter Fehler: ${lastCheck.error}` : "";
+    return `Die Suche ist an, aber der Server hat keinen geprüften Update-Feed: Er ließ sich nicht holen oder nicht prüfen.${problem} Versuche es unter Updates mit „Jetzt prüfen“ noch einmal oder gib dem Befehl mit --feed einen signierten Feed mit.`;
   }
 
   /** A check the owner asked for: only while the search is on, and at most once a minute. */
@@ -329,7 +344,7 @@ export class UpdateChecker implements FeedSource {
   }
 
   private async scheduledCheck(): Promise<void> {
-    if (!this.state.check) return;
+    if (!this.state.check || this.deps.paused?.()) return;
     await this.run();
   }
 
@@ -342,7 +357,7 @@ export class UpdateChecker implements FeedSource {
   private async check(): Promise<void> {
     const channel = this.channel();
     let outcome: Pick<StoredState, "lastCheck" | "latest">;
-    let signed = this.verifiedFeed;
+    let signed: SignedFeed | null = null;
     const at = new Date(this.now()).toISOString();
     try {
       const found = await this.download(channel);
@@ -358,9 +373,12 @@ export class UpdateChecker implements FeedSource {
     }
     // The owner changed the channel or switched off while GitHub was asked: what came back is not theirs to see any more.
     if (!this.state.check || this.channel() !== channel) return;
+    // An update began while GitHub was asked: `state/` is its to keep, and a rollback would put the old file back.
+    if (this.deps.paused?.()) return;
     const next = { ...this.state, ...outcome };
     this.state = next;
-    this.verifiedFeed = signed;
+    // A failed check leaves the feed as it is now, not as it was when the check began: a switch in between may have dropped it.
+    if (signed !== null) this.verifiedFeed = signed;
     try {
       this.write(next);
     } catch (e) {

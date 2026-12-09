@@ -22,6 +22,15 @@ describe("createRequester", () => {
     expect(calls[0].init.body).toBe('{"k":"v"}');
   });
 
+  it("hands the signal of a call to fetch, so a call can be given up", async () => {
+    const { calls, fetchFn } = recorder(() => json(200, {}));
+    const signal = new AbortController().signal;
+
+    await createRequester(() => ({}), fetchFn)("GET", "/x", undefined, undefined, signal);
+
+    expect(calls[0].init.signal).toBe(signal);
+  });
+
   it("answers undefined for 204 and sends no content type without a body", async () => {
     const { calls, fetchFn } = recorder(() => new Response(null, { status: 204 }));
     expect(await createRequester(() => ({}), fetchFn)("DELETE", "/x")).toBeUndefined();
@@ -84,6 +93,16 @@ describe("createAdminApi", () => {
     expect((await withRequest(() => json(200, { devices: [{ id: "d1" }] })).api.devices())).toEqual([{ id: "d1" }]);
     expect((await withRequest(() => json(200, { backups: [{ name: "b.zip" }] })).api.backups())).toEqual([{ name: "b.zip" }]);
     expect((await withRequest(() => json(200, { events: [{ action: "login" }] })).api.events(50))).toEqual([{ action: "login" }]);
+  });
+
+  it("looks at the run with a deadline: a server that does not answer is given up on", async () => {
+    const { api, calls } = withRequest(() => json(200, { run: null }));
+
+    await api.updateRun();
+
+    const { signal } = calls[0].init;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal!.aborted).toBe(false);
   });
 
   it("logs in with the fixed CSRF value, whatever token it holds", async () => {

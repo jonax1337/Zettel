@@ -356,7 +356,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // not a server that lets everybody in or forgets what happened (wiring note 10).
   const adminPassword = AdminPassword.open(join(dir.state, "admin-password.json"), options.passwordParams);
   const adminEvents = AdminEventLog.open(join(dir.state, "admin-events.json"));
-  const updateCheck = UpdateChecker.open(join(dir.state, UPDATES_FILE), { version, now, log, fetch: options.updates?.fetch, publicKey: options.updates?.publicKey });
+  const maintenance = new Maintenance();
+  const updateCheck = UpdateChecker.open(join(dir.state, UPDATES_FILE), {
+    version, now, log, fetch: options.updates?.fetch, publicKey: options.updates?.publicKey, paused: () => maintenance.active,
+  });
   // A desktop app that is paired ended the setup, also when writing that down failed back then.
   if (desktop === undefined && devices.hasRole("desktop")) finishSetupOrLog({ setup, log }, "eine Desktop-App ist schon gekoppelt");
   // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode, and never
@@ -452,7 +455,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
       changes,
-      maintenance: new Maintenance(),
+      maintenance,
       changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
     };
     // Before the server listens: a start into an update the updater has not confirmed keeps devices out from the first request.

@@ -22,7 +22,9 @@ export const SCENARIOS = [
   // The self-update: the updater beats and an update is available; a run in progress; its end, rolled back; its end, failed.
   "admin-update-agent", "admin-update-running", "admin-update-rolled-back", "admin-update-failed",
   // The updater went away in the middle of a run; the updater refused the last request (an override file next to the compose file).
-  "admin-update-updater-missing", "admin-update-override", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
+  "admin-update-updater-missing", "admin-update-override",
+  // A request the updater has not taken up yet; a run that ended well a moment ago (what the sign-in after the switch leads back to).
+  "admin-update-pending", "admin-update-done", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
   // The setup finds the password gone at the server step; the login is accepted but its cookie is not kept.
   "setup-password-lost", "admin-cookie-dropped",
 ];
@@ -79,13 +81,15 @@ function updateRunFor(scenario, now) {
     "admin-update-rolled-back": runOf("rolled-back", now, { error: "Der neue Server wurde nicht gesund: Die Datenbank ließ sich nicht öffnen." }),
     "admin-update-failed": runOf("failed", now, { step: "data", error: "Die Kopie von Datenbank und state/ ließ sich nicht zurückspielen." }),
     "admin-update-updater-missing": runOf("switching", now),
+    "admin-update-done": runOf("done", now, { startedAt: iso(now - 4 * 60_000), updatedAt: iso(now - 90_000) }),
   }[scenario] ?? null;
   const missing = scenario === "admin-update-updater-missing";
   const rejected = scenario === "admin-update-override"
-    ? { reason: "Im Projektordner liegt compose.override.yml. Der Updater arbeitet nur mit compose.yml und würde ihren Inhalt weglassen: Übernimm ihn in die compose.yml oder entferne die Datei, dann geht das Update.", at: iso(now - 90_000) }
+    ? { runId: "b2".repeat(16), reason: "Im Projektordner liegt compose.override.yml. Der Updater arbeitet nur mit compose.yml und würde ihren Inhalt weglassen: Übernimm ihn in die compose.yml oder entferne die Datei, dann geht das Update.", at: iso(now - 90_000) }
     : null;
   const agent = scenario === "admin-update" || !scenario.startsWith("admin-update") ? null : missing ? { ...AGENT(now), at: iso(now - 20 * 60_000), alive: false } : AGENT(now);
-  return { enabled: true, agent, run, rejected, needsConfirmation: scenario === "admin-update-failed", updaterMissing: missing };
+  const pending = scenario === "admin-update-pending" ? { runId: "c3".repeat(16), version: "0.32.0", requestedAt: iso(now - 20_000) } : null;
+  return { enabled: true, agent, run, rejected, pending, needsConfirmation: scenario === "admin-update-failed", updaterMissing: missing };
 }
 
 export function createWorld(scenario) {
@@ -110,7 +114,7 @@ export function createWorld(scenario) {
     uploads: 0,
     // The search for newer releases: on in the scenario that shows one, off otherwise (as on a fresh server).
     updates: { check: searching, channel: "stable", lastCheck: searching ? { at: iso(now - 5 * HOUR), ok: true } : null, latest: searching ? FEED : null },
-    installed: "0.31.0",
+    installed: scenario === "admin-update-done" ? "0.32.0" : "0.31.0",
     updateRun: updateRunFor(scenario, now),
     // The run an install started: it moves one step with every look at it, as the updater's journal would.
     install: null,

@@ -7,7 +7,7 @@
   import { focusFirstInvalid } from "$lib/ui/field-a11y";
   import Input from "$lib/ui/Input.svelte";
   import { errorMessage } from "$lib/utils/error-message";
-  import { ApiError, LOGIN_FAILED_CODE } from "../api";
+  import { ApiError, LOGIN_FAILED_CODE, UPDATE_REJECTED_CODE } from "../api";
   import type { InstallAccepted } from "../contract";
   import Notice from "../ui/Notice.svelte";
   import { adminApi } from "./session.svelte";
@@ -20,8 +20,10 @@
     confirmFailed: boolean;
     /** The run is asked for; `requestedAt` was taken before the request left. */
     onStarted: (accepted: InstallAccepted, requestedAt: number) => void;
+    /** The updater's check refused the version (the feed offers another one by now): the page shows the version it offers now. */
+    onRefused: () => void;
   };
-  let { open = $bindable(false), version, confirmFailed, onStarted }: Props = $props();
+  let { open = $bindable(false), version, confirmFailed, onStarted, onRefused }: Props = $props();
 
   let password = $state("");
   let problem = $state<string | null>(null);
@@ -61,6 +63,7 @@
         return void focusFirstInvalid(form!);
       }
       failure = errorMessage(e);
+      if (e instanceof ApiError && e.code === UPDATE_REJECTED_CODE) onRefused();
     } finally {
       busy = false;
     }

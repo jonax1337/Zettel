@@ -30,9 +30,9 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function open(options: Pick<UpdateCheckOptions, "fetch"> & { version?: string; stored?: object } = {}) {
+function open(options: Pick<UpdateCheckOptions, "fetch"> & { version?: string; stored?: object; paused?: () => boolean } = {}) {
   if (options.stored) writeFileSync(path, JSON.stringify({ version: 1, ...options.stored }));
-  return UpdateChecker.open(path, { version: options.version ?? "0.31.0", log: (line) => logged.push(line), now: () => clock, fetch: options.fetch, publicKey: signer.publicKey });
+  return UpdateChecker.open(path, { version: options.version ?? "0.31.0", log: (line) => logged.push(line), now: () => clock, fetch: options.fetch, publicKey: signer.publicKey, paused: options.paused });
 }
 const enabled = (patch: object = {}) => ({ check: true, ...patch });
 const stored = () => JSON.parse(readFileSync(path, "utf8"));
@@ -230,6 +230,54 @@ describe("the feed for an install", () => {
     checker.configure({ channel: "beta" });
     expect((await checker.latest())?.json.toString("utf8")).toContain("0.33.0-rc.1");
     checker.configure({ check: false });
+    expect(await checker.latest()).toBeNull();
+  });
+});
+
+describe("the reason there is no feed", () => {
+  it("says the search is off, and what to switch on", () => {
+    const reason = open().unavailableReason();
+
+    expect(reason).toContain("Die Suche nach neuen Versionen ist aus");
+    expect(reason).toContain("Schalte unter Updates die Suche nach neuen Versionen ein");
+  });
+
+  it("says the search is on but found nothing, with the last error, and not the advice to switch it on", async () => {
+    const checker = open({ stored: enabled(), fetch: github({}).fetch });
+    await checker.checkNow();
+
+    const reason = checker.unavailableReason();
+
+    expect(reason).toContain("Die Suche ist an");
+    expect(reason).toContain("Letzter Fehler: GitHub antwortete mit HTTP 404.");
+    expect(reason).not.toContain("Schalte unter Updates");
+  });
+
+  it("leaves out the last error when there was none yet", () => {
+    expect(open({ stored: enabled() }).unavailableReason()).toBe(
+      "Die Suche ist an, aber der Server hat keinen geprüften Update-Feed: Er ließ sich nicht holen oder nicht prüfen. Versuche es unter Updates mit „Jetzt prüfen“ noch einmal oder gib dem Befehl mit --feed einen signierten Feed mit.",
+    );
+  });
+});
+
+describe("a check that fails while the search is switched off and on again", () => {
+  it("does not bring back the feed the switch dropped", async () => {
+    let files: Files = published(STABLE, release("0.32.0"));
+    let hold: Promise<void> = Promise.resolve();
+    const checker = open({ stored: enabled(), fetch: async (input, init) => (await hold, github(files).fetch(input, init)) });
+    await checker.checkNow();
+    expect(await checker.latest()).not.toBeNull();
+    files = {};
+    let letGo!: () => void;
+    hold = new Promise((resolve) => (letGo = resolve));
+    clock += 2 * 60_000;
+
+    const failing = checker.checkNow();
+    checker.configure({ check: false });
+    checker.configure({ check: true });
+    letGo();
+    await failing;
+
     expect(await checker.latest()).toBeNull();
   });
 });
@@ -443,6 +491,35 @@ describe("the schedule", () => {
     vi.useFakeTimers();
     return checker.schedule();
   };
+
+  it("asks nothing while an update holds state/, and goes on when it is over", async () => {
+    let paused = true;
+    const network = github(published(STABLE, release("0.32.0")));
+    const running = schedule(open({ stored: enabled({ lastCheck: { at: new Date(T0 - 21 * HOUR).toISOString(), ok: true } }), fetch: network.fetch, paused: () => paused }));
+
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_DELAY_MS + 1);
+    expect(network.calls).toHaveLength(0);
+    paused = false;
+    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS);
+    expect(network.calls).toHaveLength(2);
+    await running.stop();
+  });
+
+  it("writes nothing of a check that was under way when the update began", async () => {
+    let paused = false;
+    let letGo!: () => void;
+    const hold = new Promise<void>((resolve) => (letGo = resolve));
+    const checker = open({ stored: enabled(), fetch: async (input, init) => (await hold, github(published(STABLE, release("0.32.0"))).fetch(input, init)), paused: () => paused });
+    const before = readFileSync(path, "utf8");
+
+    const checking = checker.checkNow();
+    paused = true;
+    letGo();
+    await checking;
+
+    expect(readFileSync(path, "utf8")).toBe(before);
+    expect(checker.status().latest).toBeNull();
+  });
 
   it("asks nothing, at the start or later, while the search is off", async () => {
     const network = github({});

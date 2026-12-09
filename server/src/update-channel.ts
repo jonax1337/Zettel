@@ -10,6 +10,7 @@
  * - **Recording** what happened (completed, rolled back, failed) in the event log, once per run, and pruning the update backups.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic, writeJsonAtomic } from "./atomic-file";
 import { readStateFile } from "./admin-web/state-file";
@@ -17,7 +18,7 @@ import { recordEvent } from "./admin-web/audit";
 import type { ApiContext, Doer } from "./api-kit";
 import { error, HttpError } from "./reply";
 import { acceptFeed } from "./update-agent/feed";
-import { isActive, mayStartRun, readJournal, type Journal, type Run } from "./update-agent/journal";
+import { isActive, isHandled, mayStartRun, readJournal, type Journal, type Run } from "./update-agent/journal";
 import {
   ageMs, AGENT_FILE, COMPOSE_REVISION, FEED_FILE, HEARTBEAT_FRESH_MS, isRunId, parseAgentBeat, REQUEST_FILE, SERVER_STATUS_FILE, SIGNATURE_FILE, UPDATE_PROTOCOL, type AgentBeat,
 } from "./update-agent/protocol";
@@ -28,6 +29,8 @@ import { type UpdatePreparer } from "./update-prepare";
 
 /** How often the server looks at the journal: the updater waits for its answer while a run is draining. */
 export const CHANNEL_POLL_MS = 2_000;
+/** How long a request counts as waiting for the updater (it looks every few seconds); the page gives up on it at the same time (`PICKUP_TIMEOUT_MS`). */
+export const REQUEST_PICKUP_MS = 120_000;
 
 /** The control channel's doer: what the command line does is recorded as `cli`. */
 const UPDATER: Doer = { via: "cli", address: "127.0.0.1" };
@@ -57,7 +60,9 @@ export type UpdateRunSummary = {
   enabled: boolean;
   agent: (AgentBeat & { alive: boolean; compatible: boolean }) | null;
   run: Pick<Run, "runId" | "phase" | "from" | "to" | "step" | "error" | "startedAt" | "updatedAt"> | null;
-  rejected: { reason: string; at: string } | null;
+  rejected: { runId: string; reason: string; at: string } | null;
+  /** The request this server wrote and the updater has neither started nor refused yet: no other one is taken meanwhile. */
+  pending: { runId: string; version: string; requestedAt: string } | null;
   /** The last run failed and the next one waits for the admin to confirm it. */
   needsConfirmation: boolean;
   /** A run is going and the updater does not report: it stopped in the middle (start it again; its journal carries the run on). */
@@ -77,6 +82,10 @@ export class UpdateChannel {
   private held: string | null = null;
   private preparing = false;
   private complained: string | null = null;
+  /** One install at a time: the next waits for the one before it, then looks at the state it left. */
+  private installs: Promise<unknown> = Promise.resolve();
+  /** The request this server wrote last, for `describe` and to keep a second one from replacing it before the updater has read it. */
+  private requested: { runId: string; version: string; at: number } | null = null;
 
   constructor(
     private readonly ctx: ApiContext,
@@ -232,10 +241,19 @@ export class UpdateChannel {
       enabled: this.enabled,
       agent: beat && { ...beat, alive: ageMs(beat.at, this.ctx.now()) < HEARTBEAT_FRESH_MS, compatible: beat.protocol === UPDATE_PROTOCOL && beat.composeRevision === COMPOSE_REVISION },
       run: run && { runId: run.runId, phase: run.phase, from: run.from, to: run.to, step: run.step, error: run.error, startedAt: run.startedAt, updatedAt: run.updatedAt },
-      rejected: journal?.rejected ? { reason: journal.rejected.reason, at: journal.rejected.at } : null,
+      rejected: journal?.rejected ? { runId: journal.rejected.runId, reason: journal.rejected.reason, at: journal.rejected.at } : null,
+      pending: this.pendingRequest(journal),
       needsConfirmation: run?.phase === "failed",
       updaterMissing: run !== null && isActive(run.phase) && !(beat && ageMs(beat.at, this.ctx.now()) < HEARTBEAT_FRESH_MS),
     };
+  }
+
+  private pendingRequest(journal: Journal | null): UpdateRunSummary["pending"] {
+    const { requested } = this;
+    // The file is the request: when the volume was emptied, nothing waits for the updater any more.
+    if (requested === null || this.ctx.now() - requested.at >= REQUEST_PICKUP_MS || !existsSync(join(this.options.requestDir, REQUEST_FILE))) return null;
+    if (journal !== null && (journal.run?.runId === requested.runId || isHandled(journal, requested.runId))) return null;
+    return { runId: requested.runId, version: requested.version, requestedAt: new Date(requested.at).toISOString() };
   }
 
   /** The updater's heartbeat must be fresh and of a protocol and compose file this server knows. */
@@ -259,21 +277,37 @@ export class UpdateChannel {
     this.requireUpdater();
     const read = this.journal();
     if (!read.ok) throw refused(409, "JOURNAL_UNREADABLE", `Das Journal des Updaters ist nicht zu lesen: ${read.reason}`);
-    return read.value ?? { version: 1, run: null, runs: [], rejected: null };
+    const journal = read.value ?? { version: 1, run: null, runs: [], rejected: null };
+    if (this.pendingRequest(journal) !== null) throw refused(409, "UPDATE_RUNNING", "Ein Update ist schon angefordert: Der Updater nimmt es in wenigen Sekunden auf.");
+    return journal;
+  }
+
+  /** What has to hold for a request to be written; asked at the start and again after everything that was awaited. */
+  private admit(confirmFailed: boolean): string | null {
+    const journal = this.requirePossible();
+    const failed = journal.run?.phase === "failed" ? journal.run.runId : null;
+    const may = mayStartRun(journal, confirmFailed ? failed : null, this.ctx.now());
+    if (!may.ok) throw refused(409, "UPDATE_BLOCKED", may.reason);
+    return failed;
   }
 
   /** Asks the updater for the update to `version`; the updater checks everything once more and runs it. */
-  async install({ version, doer, confirmFailed = false, feed: given }: InstallRequest): Promise<InstallAccepted> {
+  install(request: InstallRequest): Promise<InstallAccepted> {
+    const turn = this.installs.then(() => this.requestInstall(request));
+    this.installs = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async requestInstall({ version, doer, confirmFailed = false, feed: given }: InstallRequest): Promise<InstallAccepted> {
     const { ctx } = this;
-    const journal = this.requirePossible();
-    const failed = journal.run?.phase === "failed" ? journal.run.runId : null;
-    const may = mayStartRun(journal, confirmFailed ? failed : null, ctx.now());
-    if (!may.ok) throw refused(409, "UPDATE_BLOCKED", may.reason);
+    this.admit(confirmFailed);
     const feed = given ?? (await this.options.feed.latest());
-    if (feed === null) throw refused(409, "FEED_UNAVAILABLE", "Der Server hat keinen geprüften Update-Feed. Schalte unter Updates die Suche nach neuen Versionen ein (dann holt und prüft er den Feed bei GitHub) oder gib dem Befehl mit --feed einen signierten Feed mit.");
+    if (feed === null) throw refused(409, "FEED_UNAVAILABLE", this.options.feed.unavailableReason());
     const accepted = acceptFeed({ json: feed.json, signature: feed.signature, runningVersion: this.version, composeRevision: COMPOSE_REVISION, trust: this.options.trust ?? builtInTrust(), requestedVersion: version });
     if (!accepted.ok) throw refused(409, "UPDATE_REJECTED", accepted.reason);
     await this.update!.checkRoom();
+    // The journal, the heartbeat and the maintenance can have changed while the feed and the room were awaited.
+    const failed = this.admit(confirmFailed);
 
     const runId = randomBytes(16).toString("hex");
     const { requestDir } = this.options;
@@ -281,6 +315,7 @@ export class UpdateChannel {
     writeFileAtomic(join(requestDir, FEED_FILE), feed.json);
     writeFileAtomic(join(requestDir, SIGNATURE_FILE), feed.signature);
     writeJsonAtomic(join(requestDir, REQUEST_FILE), { protocol: UPDATE_PROTOCOL, runId, version: accepted.value.version, feedSha256: sha256(feed.json), confirmFailed: confirmFailed ? failed : null });
+    this.requested = { runId, version: accepted.value.version, at: ctx.now() };
     recordEvent(ctx, { action: "update-requested", detail: { from: this.version, to: accepted.value.version }, ...doer });
     return { runId, from: this.version, to: accepted.value.version };
   }

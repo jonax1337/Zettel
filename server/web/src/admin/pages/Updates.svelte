@@ -17,10 +17,11 @@
   import LoadBoundary from "../../ui/LoadBoundary.svelte";
   import Notice from "../../ui/Notice.svelte";
   import {
-    isUpdateActive, releaseNotesLink, runProgress, UPDATE_CHANNELS, UPDATE_POLL_MS, UPDATE_SWITCH, updateCommands, updateNotice, updatePhaseStatus, updaterHint,
-    updaterState, UPDATER_MISSING_NOTICE, rejectionNotice, updateRows, updateRunNotice, updateRunRows, type TrackedRun,
+    isRecentSuccess, isUpdateActive, pollDelay, releaseNotesLink, runProgress, UPDATE_CHANNELS, UPDATE_SWITCH, updateCommands, updateNotice, updatePhaseStatus, updaterHint,
+    updaterState, UPDATER_MISSING_NOTICE, rejectionNotice, updateRows, updateRunNotice, updateRunRows, type RunProgress, type TrackedRun,
   } from "../admin-state";
   import { adminApi } from "../session.svelte";
+  import { noteUpdateRun } from "../update-memory";
   import UpdateInstallDialog from "../UpdateInstallDialog.svelte";
 
   const GUIDE = "https://jonax1337.github.io/Zettel/server/aktualisieren/";
@@ -46,15 +47,37 @@
   let finishedHere = $state(false);
   let outcome = $state<{ tone: "warning"; text: string } | null>(null);
   let asking = false;
+  /** Looks in a row that found nothing new (no answer, or the updater has not taken the request up): they spread out. */
+  let misses = 0;
+  /** A run was going the last time the page looked, so its end is news. */
+  let sawActive = false;
 
   const summary = $derived<UpdateRunSummary | null>(updateRun.data);
   const active = $derived(isUpdateActive(summary?.run ?? null));
-  const watching = $derived(tracked !== null || active);
+  const pending = $derived(summary?.pending ?? null);
+  const watching = $derived(tracked !== null || active || pending !== null);
+  /** A run that ended well a moment ago: the sign-in after the switch leads back to the page, which then says how it went. */
+  const recentSuccess = $derived(isRecentSuccess(summary?.run ?? null, Date.now()));
+  const waitingForUpdater = $derived(outcome === null && (pending !== null || (tracked !== null && summary?.run?.runId !== tracked.runId)));
+
+  $effect(() => noteUpdateRun(summary?.run ?? null));
 
   $effect(() => {
     if (!watching) return;
-    const timer = setInterval(() => void poll(), UPDATE_POLL_MS);
-    return () => clearInterval(timer);
+    misses = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const next = () => {
+      timer = setTimeout(async () => {
+        await poll();
+        if (!stopped) next();
+      }, pollDelay(misses));
+    };
+    next();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   });
 
   /** One look at the run, without the loading state of the page: the answer replaces what is shown, a missing one means the server restarts. */
@@ -68,24 +91,38 @@
       settle(answer);
     } catch {
       restarting = true;
+      misses += 1;
     } finally {
       asking = false;
     }
   }
 
+  function progressOf(answer: UpdateRunSummary): RunProgress | "idle" {
+    if (tracked !== null) return runProgress(answer, tracked, Date.now());
+    if (isUpdateActive(answer.run)) return "running";
+    if (answer.pending) return "waiting";
+    return sawActive ? "finished" : "idle";
+  }
+
   function settle(answer: UpdateRunSummary) {
-    const progress = tracked === null ? (isUpdateActive(answer.run) ? "running" : "finished") : runProgress(answer, tracked, Date.now());
-    if (progress === "running" || progress === "waiting") return;
-    if (progress === "rejected") outcome = { tone: "warning", text: `Der Updater hat das Update abgelehnt: ${answer.rejected?.reason}` };
+    const progress = progressOf(answer);
+    misses = progress === "lost" ? misses + 1 : 0;
+    if (progress === "idle" || progress === "waiting") return;
     if (progress === "lost") {
+      // The request stays tracked: the updater may still take it up (it was down, or busy), and then the page goes on from there.
       outcome = { tone: "warning", text: "Der Updater hat den Auftrag nicht aufgenommen. Läuft er? Mit docker compose logs selbst-update siehst du, warum nicht." };
+      return;
     }
+    outcome = null;
+    sawActive = progress === "running";
+    if (progress === "running") return;
+    // A refusal is shown by its own notice (`rejectionNotice`), from the same answer.
     if (progress === "finished") {
       finishedHere = true;
       if (answer.run?.phase === "done") toast.success("Update abgeschlossen", `Der Server läuft auf Version ${answer.run.to}.`);
     }
     tracked = null;
-    void updates.load();
+    void refreshVersion();
   }
 
   function started(accepted: InstallAccepted, requestedAt: number) {
@@ -93,6 +130,15 @@
     finishedHere = false;
     tracked = { runId: accepted.runId, requestedAt };
     void poll();
+  }
+
+  /** The feed offers another version than the one the page showed (a newer release, a check since): show the one it offers now. */
+  async function refreshVersion() {
+    try {
+      updates.data = await adminApi.updates();
+    } catch (e) {
+      toast.error("Die Version ließ sich nicht neu laden", errorMessage(e));
+    }
   }
 
   /** The check the owner asks for, also right after switching the search on: they just agreed to it. */
@@ -183,11 +229,11 @@
     {@const hint = summary ? updaterHint(summary) : null}
     <div class="max-w-[45rem]">
       {#if outcome}<Notice tone={outcome.tone} class="mb-5">{outcome.text}</Notice>{/if}
-      {#if tracked && run?.runId !== tracked.runId}
+      {#if waitingForUpdater}
         <Notice class="mb-5"><span class="flex items-center gap-2"><Loader2 class="size-4 animate-spin" />Der Auftrag liegt beim Updater. Er nimmt ihn in wenigen Sekunden auf.</span></Notice>
       {/if}
 
-      {#if notice && !active && !finishedHere}<Notice tone={notice.tone} class="mb-5">{notice.text}</Notice>{/if}
+      {#if notice && !active && !finishedHere && !recentSuccess}<Notice tone={notice.tone} class="mb-5">{notice.text}</Notice>{/if}
       {#if status.lastCheck && !status.lastCheck.ok}
         <Notice tone="bad" class="mb-5">
           <b>Die letzte Prüfung ist fehlgeschlagen.</b> {status.lastCheck.error}{#if latest} Angezeigt ist das Ergebnis der Prüfung davor.{/if}
@@ -208,7 +254,7 @@
         {@const runNotice = updateRunNotice(run, restarting)}
         {@const phase = updatePhaseStatus(run.phase)}
         <FormSection title={active ? "Laufendes Update" : "Letztes Update"}>
-          {#if (run.phase !== "done" || finishedHere) && !summary?.updaterMissing}
+          {#if (run.phase !== "done" || finishedHere || recentSuccess) && !summary?.updaterMissing}
             <Notice tone={runNotice.tone} class="mb-4"><b>{runNotice.title}.</b> {runNotice.text}</Notice>
           {/if}
           <div class="mb-3 flex items-center gap-2" role="status">
@@ -240,7 +286,7 @@
         </FormSection>
       {/if}
 
-      {#if status.available && latest && !active}
+      {#if status.available && latest && !active && !pending}
         {#if updater === "ready"}
           <FormSection
             title="Auf Version {latest.version} aktualisieren"
@@ -300,5 +346,5 @@
 </LoadBoundary>
 
 {#if updates.data?.latest}
-  <UpdateInstallDialog bind:open={installing} version={updates.data.latest.version} confirmFailed={summary?.needsConfirmation ?? false} onStarted={started} />
+  <UpdateInstallDialog bind:open={installing} version={updates.data.latest.version} confirmFailed={summary?.needsConfirmation ?? false} onStarted={started} onRefused={refreshVersion} />
 {/if}

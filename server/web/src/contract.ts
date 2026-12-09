@@ -137,8 +137,10 @@ export type UpdateRunSummary = {
   enabled: boolean;
   agent: UpdateAgent | null;
   run: UpdateRun | null;
-  /** The updater refused a request (it checks everything once more), with its reason. */
-  rejected: { reason: string; at: string } | null;
+  /** The updater refused a request (it checks everything once more), with its reason; `runId` names the request. */
+  rejected: { runId: string; reason: string; at: string } | null;
+  /** The request the server wrote that the updater has neither started nor refused yet (for two minutes at most): no second one is taken meanwhile. */
+  pending: { runId: string; version: string; requestedAt: string } | null;
   /** The last run failed and the next one waits for the admin to confirm it. */
   needsConfirmation: boolean;
   /** A run is under way and the updater does not beat: it has to be started again to finish or reverse the run. */

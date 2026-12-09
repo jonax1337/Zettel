@@ -242,7 +242,7 @@ export const UPDATE_CHANNELS: { value: UpdateChannel; label: string }[] = [
 
 /** The notes of a release as a link, when they are one: a page of this project's releases at GitHub. Anything else is shown as text. */
 const RELEASE_PAGE = /^https:\/\/github\.com\/jonax1337\/[Zz]ettel\/releases\/[\w./-]+$/;
-export const releaseNotesLink = (notes: string): string | null => (RELEASE_PAGE.test(notes) ? notes : null);
+export const releaseNotesLink = (notes: string): string | null => (RELEASE_PAGE.test(notes) && !notes.includes("..") ? notes : null);
 
 /** The steps of the manual update (website/src/content/docs/server/aktualisieren.md): the two lines of the `.env`, then Compose, for a feed the server has checked. */
 export const updateCommands = ({ version, digest }: Pick<UpdateFeed, "version" | "digest">): { label: string; command: string }[] => [
@@ -360,19 +360,39 @@ export function overviewUpdateNotice(update: Overview["update"], run: UpdateRun 
   return update ? `Version ${update.version} ist verfügbar, installiert ist ${installed}.` : null;
 }
 
-/** The request the page sent for a run, to tell its run from an older one in the journal. `requestedAt` is taken before the request is sent. */
+/** The request the page sent for a run, to tell its run from an older one in the journal. `requestedAt` is the browser's clock when the request left; only the time the updater has to take it up is measured with it. */
 export type TrackedRun = { runId: string; requestedAt: number };
 export type RunProgress = "waiting" | "running" | "finished" | "rejected" | "lost";
 /** How long the updater has to take a request up (it looks every few seconds). */
 export const PICKUP_TIMEOUT_MS = 120_000;
 export const UPDATE_POLL_MS = 3_000;
+/** The longest wait between two looks while the server does not answer or the updater has not taken the request up. */
+export const UPDATE_POLL_MAX_MS = 30_000;
+/** How often the overview looks at a running update: it only shows a line about it. */
+export const OVERVIEW_POLL_MS = 10_000;
 
-/** Where the run the page asked for stands. Until the updater writes it, the journal still holds the run before, which must not read as this one's result. */
+/** The wait before the next look at the run, after `misses` looks in a row that found nothing new: the normal rhythm, doubled each time, up to a ceiling. */
+export const pollDelay = (misses: number): number => Math.min(UPDATE_POLL_MS * 2 ** misses, UPDATE_POLL_MAX_MS);
+
+/**
+ * Where the run the page asked for stands. Until the updater writes it, the journal still holds the run before, which must not read as
+ * this one's result; a refusal is this one's only by its `runId`, not by a time (the server's clock and the browser's differ).
+ */
 export function runProgress(summary: Pick<UpdateRunSummary, "run" | "rejected">, tracked: TrackedRun, now: number): RunProgress {
   if (summary.run?.runId === tracked.runId) return isUpdateActive(summary.run) ? "running" : "finished";
-  if (summary.rejected && Date.parse(summary.rejected.at) >= tracked.requestedAt) return "rejected";
+  if (summary.rejected?.runId === tracked.runId) return "rejected";
   return now - tracked.requestedAt > PICKUP_TIMEOUT_MS ? "lost" : "waiting";
 }
+
+/** How long after its end a finished run still counts as the news of the page: the sign-in after the switch leads straight back to it. */
+export const RECENT_RUN_MS = 15 * 60_000;
+
+/** A run that ended with `done` a short while ago. The server's time against the browser's: a skew of up to the window either way is allowed for. */
+export const isRecentSuccess = (run: Pick<UpdateRun, "phase" | "updatedAt"> | null, now: number): boolean =>
+  run?.phase === "done" && Math.abs(now - Date.parse(run.updatedAt)) < RECENT_RUN_MS;
+
+/** What the login says when the page was signed out while a run was going: the switch ends every session, because they live in the old server's memory. */
+export const UPDATE_RESTART_NOTICE = "Der Server wurde für ein Update neu gestartet, dabei enden alle Sitzungen. Melde dich neu an: Auf der Seite Updates steht danach, wie es ausgegangen ist.";
 
 export const lastCheckText = (lastCheck: LastCheck | null, now: Date): string =>
   lastCheck === null ? "Noch nicht geprüft" : lastCheck.ok ? relativeTime(lastCheck.at, now) : `Fehlgeschlagen, ${relativeTime(lastCheck.at, now)}`;

@@ -10,8 +10,9 @@
   import DetailList from "../../ui/DetailList.svelte";
   import LoadBoundary from "../../ui/LoadBoundary.svelte";
   import Notice from "../../ui/Notice.svelte";
-  import { overviewStats, overviewUpdateNotice, serverDetails, storageDetails } from "../admin-state";
+  import { isUpdateActive, OVERVIEW_POLL_MS, overviewStats, overviewUpdateNotice, serverDetails, storageDetails } from "../admin-state";
   import { adminApi } from "../session.svelte";
+  import { noteUpdateRun } from "../update-memory";
 
   const overview = createLoader(adminApi.overview);
   // The banner shows a running update before an available one. Without an answer there is no run to show: the banner falls back to the notice.
@@ -22,6 +23,21 @@
   });
 
   const now = new Date();
+
+  const running = $derived(isUpdateActive(updateRun.data?.run ?? null));
+  $effect(() => noteUpdateRun(updateRun.data?.run ?? null));
+  // While a run is going the banner says how far it is; a look every few seconds would be as much traffic as the page of the run itself.
+  // A look that fails changes nothing (the server restarts): the banner keeps what it showed, the next look tries again.
+  $effect(() => {
+    if (!running) return;
+    const timer = setInterval(() => {
+      adminApi.updateRun().then(
+        (answer) => (updateRun.data = answer),
+        () => undefined,
+      );
+    }, OVERVIEW_POLL_MS);
+    return () => clearInterval(timer);
+  });
 </script>
 
 <AdminPageHeader title="Übersicht" subtitle={overview.data ? `${overview.data.name}, Version ${overview.data.version}` : "Dein Zettel Server auf einen Blick."}>

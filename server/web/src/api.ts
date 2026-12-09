@@ -17,6 +17,10 @@ export const NOT_FOUND_CODE = "NOT_FOUND";
 export const PASSWORD_MISSING_CODE = "ADMIN_PASSWORD_MISSING";
 /** The 401 of a wrong password at the login (plan 3.2) and, assumed, wherever a call asks for the password again: not a lost session. */
 export const LOGIN_FAILED_CODE = "LOGIN_FAILED";
+/** The 409 of an install whose version the feed does not offer (any more): `acceptFeed` in the server's update channel. */
+export const UPDATE_REJECTED_CODE = "UPDATE_REJECTED";
+/** How long a look at the run waits for the server. */
+export const UPDATE_RUN_TIMEOUT_MS = 8_000;
 const NETWORK_MESSAGE = "Der Server antwortet nicht. Läuft er noch, und ist die Adresse im Browser richtig?";
 
 /** A refusal of the server (or none at all: status 0). `message` is German text for the user. */
@@ -53,16 +57,17 @@ async function refusal(res: Response): Promise<ApiError> {
 }
 
 /** The JSON request every call goes through: the extra headers, the JSON body, the refusal as `ApiError`. 204 answers undefined. */
-export type Requester = <T>(method: string, path: string, body?: unknown, headers?: HeaderMap) => Promise<T>;
+export type Requester = <T>(method: string, path: string, body?: unknown, headers?: HeaderMap, signal?: AbortSignal) => Promise<T>;
 
 export function createRequester(headers: () => HeaderMap = () => ({}), fetchFn: Fetch = (...args) => fetch(...args)): Requester {
-  return async <T>(method: string, path: string, body?: unknown, extra: HeaderMap = {}): Promise<T> => {
+  return async <T>(method: string, path: string, body?: unknown, extra: HeaderMap = {}, signal?: AbortSignal): Promise<T> => {
     let res: Response;
     try {
       res = await fetchFn(path, {
         method,
         headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers(), ...extra },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
       });
     } catch {
       throw new ApiError(0, NETWORK_ERROR_CODE, NETWORK_MESSAGE);
@@ -140,9 +145,9 @@ export function createAdminApi(csrf: () => string | null, onSignedOut: () => voi
   const signOutOnLostSession = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401 && e.code !== LOGIN_FAILED_CODE) onSignedOut();
   };
-  const guarded: Requester = async (method, path, body, headers) => {
+  const guarded: Requester = async (method, path, body, headers, signal) => {
     try {
-      return await request(method, path, body, headers);
+      return await request(method, path, body, headers, signal);
     } catch (e) {
       signOutOnLostSession(e);
       throw e;
@@ -179,7 +184,8 @@ export function createAdminApi(csrf: () => string | null, onSignedOut: () => voi
     updates: () => guarded<UpdateStatus>("GET", "/api/admin/updates"),
     changeUpdateSettings: (change: { check?: boolean; channel?: UpdateChannel }) => guarded<UpdateStatus>("PUT", "/api/admin/updates/settings", change),
     checkUpdates: () => guarded<UpdateStatus>("POST", "/api/admin/updates/check", {}),
-    updateRun: () => guarded<UpdateRunSummary>("GET", "/api/admin/updates/run"),
+    /** Looked at again and again while a run is going, over a server that is being replaced: an answer that does not come in time counts as none. */
+    updateRun: () => guarded<UpdateRunSummary>("GET", "/api/admin/updates/run", undefined, undefined, AbortSignal.timeout(UPDATE_RUN_TIMEOUT_MS)),
     /** Asks the updater for the update; `adminPassword` is asked for again, as at the restore. */
     installUpdate: (request: { version: string; adminPassword: string; confirmFailed?: boolean }) => guarded<InstallAccepted>("POST", "/api/admin/updates/install", request),
     events: async (limit: number): Promise<EventRow[]> => (await guarded<EventsAnswer>("GET", `/api/admin/events?limit=${limit}`)).events,

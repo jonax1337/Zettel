@@ -8,6 +8,7 @@ import { testSigner } from "./testing/minisign-signer";
 import { TEST_OPEN_FLAGS } from "./testing/update-agent-fixture";
 import { emptyJournal, writeJournal, type Journal, type Run } from "./update-agent/journal";
 import { COMPOSE_REVISION, parseRequest, UPDATE_PROTOCOL } from "./update-agent/protocol";
+import { REQUEST_PICKUP_MS } from "./update-channel";
 import { RELEASE_REPOSITORY } from "./update-agent/update-trust";
 import { github, published, release, signer as searchSigner, STABLE, type Files } from "./testing/update-feed";
 import type { UpdateCheckOptions } from "./update-check";
@@ -35,10 +36,10 @@ function useUpdaterVolumes(prepareVolumes: (dirs: { requestDir: string; statusDi
   mkdirSync(requestDir);
   mkdirSync(statusDir);
   prepareVolumes({ requestDir, statusDir });
-  const source = { feed: null as SignedFeed | null };
+  const source = { feed: null as SignedFeed | null, during: null as (() => void) | null };
   const s = useServer({
     // With a search the feed comes from it, as in the running server; without, from the test.
-    selfUpdate: { requestDir, statusDir, trust: { ...trust, publicKey: search?.publicKey ?? trust.publicKey }, pollMs: 3_600_000, openFlags: TEST_OPEN_FLAGS, ...(search ? {} : { feed: { latest: async () => source.feed } }) },
+    selfUpdate: { requestDir, statusDir, trust: { ...trust, publicKey: search?.publicKey ?? trust.publicKey }, pollMs: 3_600_000, openFlags: TEST_OPEN_FLAGS, ...(search ? {} : { feed: { latest: async () => (source.during?.(), source.feed), unavailableReason: () => "kein Feed" } }) },
     ...(search ? { updates: search } : {}),
     freeBytes: async () => 100 * GB,
   });
@@ -66,6 +67,7 @@ describe("a request for an update", () => {
   beforeEach(async () => {
     v.clear();
     v.source.feed = null;
+    v.source.during = null;
     v.heartbeat();
     s.h.server.maintenance.leave();
     s.h.server.maintenance.confirm();
@@ -104,8 +106,16 @@ describe("a request for an update", () => {
       expect((await ask()).status).toBe(202);
     });
 
-    it("says there is no feed when there is none", async () => {
-      expect(await ask()).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE" } } });
+    it("says there is no feed when there is none, in the words of its source", async () => {
+      expect(await ask()).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE", message: "kein Feed" } } });
+    });
+
+    it("looks at the journal again after it has waited for the feed: a run that began meanwhile stops the request", async () => {
+      v.source.feed = signedFeed();
+      v.source.during = () => v.journal(v.run({ phase: "verifying" }));
+
+      expect(await ask()).toMatchObject({ status: 409, body: { error: { code: "UPDATE_BLOCKED" } } });
+      expect(existsSync(join(v.requestDir, "request.json"))).toBe(false);
     });
 
     it.each([
@@ -241,6 +251,41 @@ describe("the administration asking for an update", () => {
     });
   });
 
+  it("lets one of two requests at the same time through: the other finds the first one waiting and does not replace it", async () => {
+    const session = await s.signIn();
+    const ask = () => s.call("POST", "/api/admin/updates/install", { session, body: { version: TO, adminPassword: s.h.password } });
+    const requested = () => v.events().filter((event) => event.action === "update-requested").length;
+    const before = requested();
+
+    const answers = await Promise.all([ask(), ask()]);
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([202, 409]);
+    const accepted = answers.find((answer) => answer.status === 202)!;
+    expect(answers.find((answer) => answer.status === 409)!.body.error.code).toBe("UPDATE_RUNNING");
+    expect(parseRequest(readFileSync(join(v.requestDir, "request.json")))).toMatchObject({ ok: true, value: { runId: accepted.body.runId } });
+    expect(requested() - before).toBe(1);
+  });
+
+  it("shows the request as pending until the updater has started or refused it, or two minutes have passed", async () => {
+    const session = await s.signIn();
+    const summary = async () => (await s.call("GET", "/api/admin/updates/run", { session })).body;
+    const accepted = (await s.call("POST", "/api/admin/updates/install", { session, body: { version: TO, adminPassword: s.h.password } })).body;
+    expect(await summary()).toMatchObject({ pending: { runId: accepted.runId, version: TO, requestedAt: new Date(s.h.clock).toISOString() } });
+
+    v.journal(v.run({ runId: accepted.runId, phase: "requested", updatedAt: new Date(s.h.clock).toISOString() }));
+    expect(await summary()).toMatchObject({ pending: null, run: { runId: accepted.runId } });
+
+    v.journal(null, { rejected: { runId: accepted.runId, reason: "Im Projektordner liegt compose.override.yml.", at: new Date(s.h.clock).toISOString() } });
+    expect(await summary()).toMatchObject({ pending: null, rejected: { runId: accepted.runId, reason: "Im Projektordner liegt compose.override.yml." } });
+
+    v.journal(null);
+    expect(await summary()).toMatchObject({ pending: { runId: accepted.runId } });
+    s.h.clock += REQUEST_PICKUP_MS;
+    v.heartbeat();
+    expect(await summary()).toMatchObject({ pending: null });
+    expect((await s.call("POST", "/api/admin/updates/install", { session, body: { version: TO, adminPassword: s.h.password } })).status).toBe(202);
+  });
+
   it("says the updater is gone when its heartbeat is old, and that a failed run needs the admin", async () => {
     const session = await s.signIn();
     v.heartbeat({}, 10 * 60_000);
@@ -304,7 +349,7 @@ describe("the administration installing the feed of the update search", () => {
 
     const refused = await install(session);
 
-    expect(refused).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE", message: expect.stringContaining("Suche nach neuen Versionen ein") } } });
+    expect(refused).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE", message: expect.stringContaining("Die Suche nach neuen Versionen ist aus") } } });
     expect(asked).toBe(0);
     expect(existsSync(join(v.requestDir, "request.json"))).toBe(false);
   });
@@ -314,7 +359,10 @@ describe("the administration installing the feed of the update search", () => {
     await search(session, true);
     files = {};
 
-    expect(await install(session)).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE" } } });
+    const refused = await install(session);
+
+    expect(refused).toMatchObject({ status: 409, body: { error: { code: "FEED_UNAVAILABLE", message: expect.stringContaining("Die Suche ist an") } } });
+    expect(refused.body.error.message).toContain("Letzter Fehler: GitHub antwortete mit HTTP 404.");
   });
 
   it("hands the updater the bytes the search verified, and the password and the CSRF header are still asked", async () => {

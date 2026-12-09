@@ -9,16 +9,16 @@ import { checkPasswordPolicy, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from ".
 import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "../../src/backup-upload";
 import { ADMIN_API_HEADERS, ASSET_HEADERS, PAGE_HEADERS, CONTENT_SECURITY_POLICY } from "../../src/web-headers";
 import * as dev from "../dev/headers.mjs";
-import { CSRF_HEADER, createAdminApi, LOGIN_CSRF_VALUE, LOGIN_FAILED_CODE, NOT_FOUND_CODE, PASSWORD_MISSING_CODE } from "./api";
+import { CSRF_HEADER, createAdminApi, LOGIN_CSRF_VALUE, LOGIN_FAILED_CODE, NOT_FOUND_CODE, PASSWORD_MISSING_CODE, UPDATE_REJECTED_CODE } from "./api";
 import { EVENT_ACTION_LABEL, eventActionLabel, eventDetailText } from "./admin/admin-state";
 import type { EventAction, EventDetail, EventRow } from "./contract";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
 import { BACKUP_FREE_RESERVE_BYTES, BACKUP_MAX_BYTES, backupLimits } from "./setup/setup-flow";
 import type { UpdateStatus as ServerUpdateStatus } from "../../src/update-check";
-import type { InstallAccepted as ServerInstallAccepted, UpdateRunSummary as ServerUpdateRunSummary } from "../../src/update-channel";
+import { REQUEST_PICKUP_MS, type InstallAccepted as ServerInstallAccepted, type UpdateRunSummary as ServerUpdateRunSummary } from "../../src/update-channel";
 import { PHASES } from "../../src/update-agent/journal";
 import type { InstallAccepted, UpdateRunSummary, UpdateStatus } from "./contract";
-import { UPDATE_PHASE_LABEL } from "./admin/admin-state";
+import { PICKUP_TIMEOUT_MS, UPDATE_PHASE_LABEL } from "./admin/admin-state";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // Compile-time: the web's action list and event row are the server's, exactly.
@@ -60,6 +60,18 @@ describe("error codes", () => {
   // The answers carrying them are checked against the real routes in server/src/admin-contract.test.ts, which names the same three.
   it("are the ones the server answers with", () => {
     expect([NOT_FOUND_CODE, PASSWORD_MISSING_CODE, LOGIN_FAILED_CODE]).toEqual(["NOT_FOUND", "ADMIN_PASSWORD_MISSING", "LOGIN_FAILED"]);
+  });
+});
+
+describe("the request of an update", () => {
+  // The server keeps no second request while one waits this long; the page gives up on it at the same moment.
+  it("waits as long for the updater on the page as on the server", () => {
+    expect(PICKUP_TIMEOUT_MS).toBe(REQUEST_PICKUP_MS);
+  });
+
+  // update-channel.test.ts has the server answer a version the feed does not offer with this code.
+  it("is refused with UPDATE_REJECTED when the feed does not offer the version", () => {
+    expect(UPDATE_REJECTED_CODE).toBe("UPDATE_REJECTED");
   });
 });
 
