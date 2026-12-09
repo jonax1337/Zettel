@@ -33,6 +33,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The ordering of versions lives in one script, which server-image.yml uses for server.json too.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
       - name: Fetch candidate and current feed
         env:
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
@@ -52,25 +58,14 @@ jobs:
 
       - name: Decide whether the candidate is newer
         id: compare
-        shell: python
         run: |
-          import json, os, pathlib
-
-          def key(version):
-              core, _, pre = version.partition("-")
-              nums = tuple(int(p) for p in core.split("."))
-              if not pre:
-                  return nums, (1,)
-              ids = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
-              return nums, (0,) + ids
-
-          candidate = json.loads(pathlib.Path("candidate/latest.json").read_text())["version"]
-          current_file = pathlib.Path("current/latest.json")
-          current = json.loads(current_file.read_text())["version"] if current_file.exists() else None
-          newer = current is None or key(candidate) > key(current)
-          print(f"candidate={candidate} current={current} newer={newer}")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"newer={'true' if newer else 'false'}\n")
+          set -euo pipefail
+          candidate="$(jq -r .version candidate/latest.json)"
+          current=""
+          if [ -f current/latest.json ]; then current="$(jq -r .version current/latest.json)"; fi
+          newer="$(node .github/scripts/version-newer.mjs "$candidate" "$current")"
+          echo "candidate=$candidate current=${current:-none} newer=$newer"
+          echo "newer=$newer" >> "$GITHUB_OUTPUT"
 
       - name: Publish to beta feed
         if: steps.compare.outputs.newer == 'true'

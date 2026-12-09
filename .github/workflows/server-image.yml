@@ -3,6 +3,11 @@ name: Server image
 # Pushes the server's container image to GHCR once a release is published, the release gate: the
 # image is the docker-save archive the tag build put into the draft (server.yml), unchanged. Stable
 # releases also move :latest; pre-releases only get their version tag.
+#
+# Only after that push, the update feed: server.json names the version and the digest GHCR reported, signed with the
+# key of the app's updater (server.json.sig), so no server announces a version whose image is missing. It is attached to
+# the release (stable: releases/latest/download/server.json) and, if newer than what is there, to the rolling beta-feed
+# release, as update-feed.yml does for latest.json. Plan: docs/server-updates.md, 2.
 on:
   release:
     types: [published]
@@ -14,10 +19,8 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
-  GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
   TAG: ${{ inputs.tag || github.event.release.tag_name }}
 
@@ -26,6 +29,14 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name != 'beta-feed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    # The digest of the image as GHCR has it; empty for a release without an image.
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - name: Fetch the image archive
         id: fetch
@@ -41,6 +52,7 @@ jobs:
           echo "found=true" >> "$GITHUB_OUTPUT"
 
       - name: Push to GHCR
+        id: push
         if: steps.fetch.outputs.found == 'true'
         env:
           OWNER: ${{ github.repository_owner }}
@@ -57,4 +69,100 @@ jobs:
           if [ "$prerelease" = false ]; then
             docker tag "zettel-server:$version" "$image:latest"
             docker push "$image:latest"
+          fi
+          # What the registry took, not the local image id: the feed names the image a server pulls by this.
+          digest="$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$version" | sed -n "s|^$image@||p")"
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Kein Digest für $image:$version nach dem Push: '$digest'"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  feed:
+    needs: push
+    if: needs.push.outputs.digest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # Two releases published together must not move the beta feed at the same time. The group is not update-feed.yml's,
+    # whose feed is another file.
+    concurrency:
+      group: server-feed-beta
+      cancel-in-progress: false
+    env:
+      FEED_TAG: beta-feed
+    steps:
+      # No token left in the checkout, and the signing key is in the environment of one step only.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      # The feed scripts import minisign.ts as it is, which needs the Node the server is built with.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: server/.node-version
+          cache: pnpm
+
+      # The Tauri CLI as the lockfile pins it, like build.yml's; no script of a package runs, and no secret is in the environment yet.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build the feed
+        env:
+          DIGEST: ${{ needs.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir feed
+          node server/scripts/server-feed.mjs build --version "${TAG#v}" --digest "$DIGEST" \
+            --notes "https://github.com/$GH_REPO/releases/tag/$TAG" --out feed/server.json
+
+      # The same key as the app's updater, bound to the version of the feed (trusted comment: file and version).
+      - name: Sign the feed
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri signer sign --app-version "${TAG#v}" feed/server.json
+
+      # With the public key of the repository, as the server will: nothing goes out that the key in tauri.conf.json does not accept.
+      - name: Verify the signature
+        run: |
+          set -euo pipefail
+          node server/scripts/server-feed.mjs verify --pubkey "$(jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json)" \
+            --file feed/server.json --sig feed/server.json.sig
+
+      - name: Attach the feed to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" feed/server.json feed/server.json.sig --clobber
+
+      # Like update-feed.yml: only a missing release means "no feed yet", any other failure aborts, or a stale feed
+      # could overwrite a newer one. A stable release moves it as well (it is the newest published one then).
+      - name: Move the beta feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=""
+          if gh release view "$FEED_TAG" --json assets --jq '.assets[].name' > assets.txt 2> view.err; then
+            if grep -qx server.json assets.txt; then
+              gh release download "$FEED_TAG" --pattern server.json --dir current
+              current="$(jq -r .version current/server.json)"
+            fi
+          elif ! grep -qi "not found" view.err; then
+            cat view.err >&2
+            exit 1
+          fi
+          newer="$(node .github/scripts/version-newer.mjs "${TAG#v}" "$current")"
+          echo "candidate=${TAG#v} current=${current:-none} newer=$newer"
+          if [ "$newer" = true ]; then
+            # update-feed.yml creates the release as well, whichever run is first.
+            gh release view "$FEED_TAG" > /dev/null 2>&1 \
+              || gh release create "$FEED_TAG" --prerelease --latest=false --title "Beta update feed" \
+                --notes "Rolling updater feed for the in-app beta channel. Maintained by update-feed.yml and server-image.yml — do not delete." \
+              || gh release view "$FEED_TAG" > /dev/null
+            gh release upload "$FEED_TAG" feed/server.json feed/server.json.sig --clobber
           fi

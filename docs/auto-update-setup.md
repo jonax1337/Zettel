@@ -66,6 +66,7 @@ which is the endpoint configured in `tauri.conf.json`.
 4. **Verify.** Publishing triggers `update-feed.yml`; wait for the run to finish, then check:
    - `gh release view --json tagName` still names the newest *stable* release (an RC must never become "Latest").
    - `releases/download/beta-feed/latest.json` shows the new version (the feed only moves forward: a candidate that is not newer than the current feed is skipped).
+   - The server feed, once `server-image.yml` has run (it pushes the image to GHCR first, the feed comes last): the release carries `server.json` and `server.json.sig`, and `releases/download/beta-feed/server.json` names the new version unless a newer one is there. A release without a server image has neither, and that is fine.
 
 If a tag build fails during setup with a message like `configuration … not supported`, GitHub has retired the runner image named in the `build.yml` matrix (`runs-on`): bump it to the current image and re-run. The same applies to `ci.yml`.
 
@@ -88,6 +89,17 @@ The check runs through the Rust command `check_for_update(channel)` (`src-tauri/
 The choice lives in `localStorage` (`zettel.update_channel`). Without a stored choice, a pre-release install (`-rc.N`) defaults to beta. Leaving beta never downgrades: the app stays on the installed RC until a newer stable version exists (`0.23.0` > `0.23.0-rc.2`).
 
 `beta-feed` is a rolling pre-release that `.github/workflows/update-feed.yml` maintains: on every `release: published` it copies that release's `latest.json` into `beta-feed`, but only if its version is newer than the feed's. It is created on the first publish. To repair it by hand, run the workflow via `workflow_dispatch` with a tag. Do not delete the `beta-feed` release.
+
+## Server feed (server.json)
+
+The Zettel Server announces its updates with its own feed, `server.json` plus the minisign signature `server.json.sig` (design: `docs/server-updates.md`, 2). `.github/workflows/server-image.yml` writes it as its last job, only after the container image is pushed to GHCR, so a server never hears of a version whose image is missing: version, the image digest GHCR reported, the compose revision and the oldest server that may update itself. It is signed with **the key of the app updater** (the secrets of step 2, only in the environment of the signing step) and bound to its version (`tauri signer sign --app-version <version>`, which puts `file:server.json` and `version:<version>` into the signed trusted comment). The job verifies the signature against the public key in `tauri.conf.json` before anything is uploaded.
+
+| Channel | Feed |
+|---|---|
+| stable | `releases/latest/download/server.json` (the file on the newest non-pre-release) |
+| beta | `releases/download/beta-feed/server.json` (newest published release, pre-releases included, only moves forward) |
+
+The order of versions for both feeds comes from one script, `.github/scripts/version-newer.mjs` (also used by `update-feed.yml`). To repair a feed by hand, run `server-image.yml` with the tag via `workflow_dispatch` (it pushes the image again, which gives the same digest, and rebuilds the feed). The key must not be rotated without the transitional version described below, for the server's feed too: a server that knows key A rejects a feed signed with B.
 
 ## Release candidates
 

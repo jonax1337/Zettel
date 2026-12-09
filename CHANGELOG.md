@@ -6,6 +6,9 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Added
+- **Signierter Update-Feed für den Zettel Server (intern).** Nach dem Push des Images zu GHCR schreibt die Release-CI `server.json` (Version, Image-Digest) mit minisign-Signatur `server.json.sig` an das Release und in den Beta-Feed; Grundlage für den Update-Hinweis der Verwaltung, noch ohne sichtbare Wirkung.
+
 ## [0.31.0]
 
 ### Fixed
