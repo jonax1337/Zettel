@@ -42,7 +42,7 @@ export interface TaxRücklageResult {
   ustPaidCent: number;
   /** Noch offene Umsatzsteuer: ustOwedYtdCent − ustPaidCent, nicht unter 0. */
   ustSchuldYtdCent: number;
-  /** Sonstige Einkünfte/Jahr (z. B. Brutto-Lohn aus Anstellung), zvE in Cent. */
+  /** zvE der übrigen Einkünfte des Jahres (ohne den Gewinn aus der Selbstständigkeit), z. B. aus Anstellung, in Cent. */
   otherIncomeAnnualCent: number;
   /** ESt- und GewSt-Zahlungen für das Jahr, abzüglich Erstattungen (Vorgänge). */
   prepaymentsCent: number;

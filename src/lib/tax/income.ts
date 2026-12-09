@@ -205,7 +205,7 @@ export function estimateIncomeTax(
 
 /**
  * Marginale ESt-Last durch ein zusätzliches Selbst-Einkommen, wenn schon
- * `otherIncomeCent` aus anderer Quelle (Anstellung etc.) versteuert wird.
+ * `otherIncomeCent` (zvE der übrigen Einkünfte, nicht brutto, z. B. aus Anstellung) versteuert wird.
  *
  * = ESt(otherIncome + selbst) − ESt(otherIncome alleine)
  *
