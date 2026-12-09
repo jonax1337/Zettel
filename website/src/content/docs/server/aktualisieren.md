@@ -9,7 +9,7 @@ Zu jedem Release der Desktop-App gibt es den Zettel Server in derselben Version.
 
 ## Auf neue Versionen hinweisen lassen
 
-Der Server sucht von sich aus nicht nach Updates. Wenn du möchtest, schaltest du die Suche in der Verwaltung unter **Updates** ein (oder bei der Einrichtung mit „Nach neuen Versionen suchen“): Der Server holt dann einmal am Tag eine kleine, signierte Datei von GitHub und weist in der Übersicht und auf der Seite **Updates** auf eine neuere Version hin, dort stehen auch die Befehle unten zum Kopieren und der Knopf für das Backup. Den Kanal („Stabil“ oder „Beta“) stellst du dort ebenfalls ein. Der Server lädt und installiert selbst nichts; was genau abgerufen wird, steht im [Datenschutz](/Zettel/recht/datenschutz/#update-prüfung-des-zettel-servers). Verbundene Desktop-Apps bieten das passende Update danach selbst an.
+Der Server sucht von sich aus nicht nach Updates. Wenn du möchtest, schaltest du die Suche in der Verwaltung unter **Updates** ein (oder bei der Einrichtung mit „Nach neuen Versionen suchen“): Der Server holt dann einmal am Tag eine kleine, signierte Datei von GitHub und weist in der Übersicht und auf der Seite **Updates** auf eine neuere Version hin, dort stehen auch die Schritte von Hand zum Kopieren, der Knopf für das Backup und, wenn das Selbst-Update läuft, der Knopf **Jetzt aktualisieren**. Den Kanal („Stabil“ oder „Beta“) stellst du dort ebenfalls ein. Der Server lädt und installiert selbst nichts, außer du schaltest das Selbst-Update ein und stößt es an (unten); was genau abgerufen wird, steht im [Datenschutz](/Zettel/recht/datenschutz/#update-prüfung-des-zettel-servers). Verbundene Desktop-Apps bieten das passende Update danach selbst an.
 
 ## Server aktualisieren
 
@@ -20,8 +20,15 @@ Lege vorher ein Backup an (**Verwaltung → Backups** → „Backup jetzt erstel
 Aktualisiert wird mit Compose, im Ordner mit der `compose.yml`:
 
 1. Lege ein Backup an und lade es aus der Verwaltung herunter, oder nimm die Kommandozeile: `docker compose exec zettel zettel-server backup --data /data` nennt die Datei, `docker cp zettel-zettel-1:/data/documents/Backups/<Datei> .` kopiert sie heraus (der Containername steht in `docker compose ps`).
-2. Lade die Datei des neuen Release in denselben Ordner, wieder als `compose.yml` (sie ersetzt die alte): `curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v<neue Version>/zettel-server-<neue Version>-docker-compose.yml`. Hast du `command:` oder einen anderen Port in die Datei geschrieben, übernimmst du das in die neue. Gibt es neben ihr eine `.env` mit `ZETTEL_VERSION`, setzt du die Version dort (oder löschst die Zeile), sonst bleibt der Server bei der alten.
-3. `docker compose up -d` zieht das Image der neuen Version und ersetzt den Container; das Volume `zettel-daten` bleibt, der Server migriert beim Start. Einen Einrichtungslink gibt er nicht aus, weil die Einrichtung abgeschlossen ist; Passwort und Geräte bleiben.
+2. Nenne Compose die neue Version. Hat deine `compose.yml` die Zeile `x-zettel-compose: 2` oben, trägst du in der `.env` neben ihr die zwei Zeilen ein, die die Seite **Updates** der Verwaltung zum Kopieren zeigt:
+
+   ```
+   ZETTEL_VERSION=<neue Version>
+   ZETTEL_DIGEST=@sha256:<Digest der neuen Version>
+   ```
+
+   Der Digest steht am Release im Feed `server.json` und auf der Seite **Updates**. Er hält genau dieses Image fest; eine alte `ZETTEL_DIGEST`-Zeile passt nicht zur neuen Version und lässt den Start scheitern, also ersetze oder lösche sie immer mit. Ohne `x-zettel-compose: 2` (eine Datei aus einem älteren Release) lädst du die Datei des neuen Release einmal als `compose.yml`, sie ersetzt die alte: `curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v<neue Version>/zettel-server-<neue Version>-docker-compose.yml`. Hast du `command:` oder einen anderen Port in die Datei geschrieben, übernimmst du das in die neue; `ZETTEL_VERSION` und `ZETTEL_DIGEST` löschst du aus einer vorhandenen `.env`, sonst bleibt der Server bei der alten.
+3. `docker compose pull && docker compose up -d` zieht das Image der neuen Version und ersetzt den Container; das Volume `zettel-daten` bleibt, der Server migriert beim Start. Einen Einrichtungslink gibt er nicht aus, weil die Einrichtung abgeschlossen ist; Passwort und Geräte bleiben.
 
 Ohne Compose lädst du das Image der neuen Version (`docker pull` oder `docker load`) und legst den Container mit demselben Volume neu an.
 
@@ -46,7 +53,14 @@ Wer den Docker-Socket hat, kann auf dem Host alles, was Root kann. Der Updater i
    Läuft Docker mit einem anderen Socket (rootless: `/run/user/1000/docker.sock`), ergänzt du `DOCKER_SOCKET=<Pfad>`. Rootless Docker, Podman und der Container Manager von Synology sind nicht geprüft.
 3. `docker compose up -d` startet zusätzlich den Updater. Der Server erkennt ihn an seinem Herzschlag (alle 30 Sekunden); ist der älter als zwei Minuten, lehnt er ein Update ab.
 
-Das Update stößt du an, die Verwaltung zeigt dafür noch keine Seite. Auf dem Server selbst:
+**Aus der Verwaltung:** Schaltest du in der Verwaltung unter **Updates** die Suche nach neuen Versionen ein und gibt es eine neuere Version, steht dort **Jetzt aktualisieren**. Der Knopf erscheint nur, solange der Updater sich meldet; sonst steht dort, wie du das Profil einschaltest. Ein Klick öffnet die Frage nach dem Passwort der Verwaltung (wie beim Wiederherstellen), danach zeigt die Seite den Lauf mit seinen Schritten (Angefordert, Neue Version geladen, Server wird gesichert, Server wird ersetzt, Neue Version wird geprüft, Abgeschlossen), mit Version, Startzeit und der letzten Meldung des Updaters. Das Update legt sein eigenes Backup an, ein eigenes davor ist freiwillig. Wenn der Server neu startet, meldet die Seite „wird neu gestartet“ und fragt weiter; Sitzungen der Verwaltung gelten nur im Speicher des Servers, deshalb meldest du dich nach dem Wechsel neu an und siehst dann das Ergebnis. Der Feed kommt aus der Update-Suche: Der Server nimmt genau die Datei, die er bei GitHub geholt und geprüft hat. Ist die Suche aus, lehnt er das Update mit einem Hinweis ab; dann gibst du den Feed wie unten mit `--feed` selbst mit.
+
+- **Zurückgerollt:** Der Server läuft wieder auf der alten Version, Daten und `.env` sind wie vor dem Update; die Seite zeigt die Meldung des Updaters und verweist auf diese Anleitung.
+- **Fehlgeschlagen:** Auch das Zurückrollen ist gescheitert; der Updater startet nichts mehr, und der Server nimmt keine Geräte an, solange er die neue Version ist. Stelle den Zustand von Hand her (siehe unten). Danach bestätigst du den Fehler auf der Seite mit deinem Passwort, erst dann geht ein neuer Versuch.
+- **Abgelehnt:** Der Updater nennt den Grund, zum Beispiel eine `compose.override.yml` oder `COMPOSE_FILE` in der `.env` (siehe unten).
+- **Updater fehlt, Lauf unvollständig:** Die Seite zeigt den Befehl `docker compose up -d selbst-update` zum Kopieren (siehe unten).
+
+Auf dem Server selbst geht dasselbe von der Kommandozeile:
 
 ```
 docker compose exec zettel mkdir -p /tmp/feed

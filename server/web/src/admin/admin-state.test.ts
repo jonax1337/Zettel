@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import type { BackupInfo, DeviceInfo, Overview, UpdateFeed, UpdateRun, UpdateRunSummary, UpdateStatus } from "../contract";
-import { ADMIN_PAGES, autoBackupText, isUpdateActive, overviewUpdateNotice, PICKUP_TIMEOUT_MS, runProgress, updatePhaseStatus, updaterHint, updaterState, updateRunNotice, updateRunRows, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, COOKIE_NOT_KEPT, lastCheckText, loginProblem, overviewStats, releaseNotesLink, serverDetails, settingsChange, storageDetails, transportText, updateCommands, updateNotice, updateRows } from "./admin-state";
+import { ADMIN_PAGES, autoBackupText, isUpdateActive, rejectionNotice, UPDATER_MISSING_NOTICE, overviewUpdateNotice, PICKUP_TIMEOUT_MS, runProgress, updatePhaseStatus, updaterHint, updaterState, updateRunNotice, updateRunRows, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, COOKIE_NOT_KEPT, lastCheckText, loginProblem, overviewStats, releaseNotesLink, serverDetails, settingsChange, storageDetails, transportText, updateCommands, updateNotice, updateRows } from "./admin-state";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const GB = 1024 ** 3;
@@ -192,7 +192,7 @@ describe("the self-update", () => {
     runId: "a".repeat(32), phase: "switching", from: "0.31.0", to: "0.32.0", step: null, error: null, startedAt: "2026-12-09T11:50:00Z", updatedAt: "2026-12-09T11:52:00Z", ...patch,
   });
   const beat = { protocol: 1, composeRevision: 2, version: "0.31.0", at: "2026-12-09T11:59:00Z", alive: true, compatible: true };
-  const summary = (patch: Partial<UpdateRunSummary> = {}): UpdateRunSummary => ({ enabled: true, agent: beat, run: null, rejected: null, needsConfirmation: false, ...patch });
+  const summary = (patch: Partial<UpdateRunSummary> = {}): UpdateRunSummary => ({ enabled: true, agent: beat, run: null, rejected: null, needsConfirmation: false, updaterMissing: false, ...patch });
 
   it.each([
     ["an updater that beats and fits", summary(), "ready"],
@@ -251,6 +251,21 @@ describe("the self-update", () => {
     expect(overviewUpdateNotice(update, run({ phase: "done" }), "0.31.0")).toBe("Version 0.33.0 ist verfügbar, installiert ist 0.31.0.");
     expect(overviewUpdateNotice(update, null, "0.31.0")).toBe("Version 0.33.0 ist verfügbar, installiert ist 0.31.0.");
     expect(overviewUpdateNotice(null, run({ phase: "failed" }), "0.31.0")).toBeNull();
+  });
+
+  it("names the updater that went away in the middle of a run, with the command that brings it back and the warning not to switch the profile off", () => {
+    expect(UPDATER_MISSING_NOTICE.title).toBe("Updater fehlt, Lauf unvollständig");
+    expect(UPDATER_MISSING_NOTICE.command).toBe("docker compose up -d selbst-update");
+    expect(UPDATER_MISSING_NOTICE.text).toMatch(/Journal.*zu Ende oder zurück/);
+    expect(UPDATER_MISSING_NOTICE.text).toMatch(/nicht ab, solange ein Lauf aktiv ist/);
+  });
+
+  it("gives the reason of a refusal until a later run has started", () => {
+    const rejected = { reason: "Im Projektordner liegt compose.override.yml.", at: "2026-12-09T12:00:00Z" };
+    expect(rejectionNotice({ run: null, rejected })).toBe("Der Updater hat das letzte Update abgelehnt: Im Projektordner liegt compose.override.yml.");
+    expect(rejectionNotice({ run: run({ startedAt: "2026-12-09T11:00:00Z" }), rejected })).not.toBeNull();
+    expect(rejectionNotice({ run: run({ startedAt: "2026-12-09T12:05:00Z" }), rejected })).toBeNull();
+    expect(rejectionNotice({ run: null, rejected: null })).toBeNull();
   });
 
   describe("the run the page asked for", () => {

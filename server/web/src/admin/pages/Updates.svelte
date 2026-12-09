@@ -18,7 +18,7 @@
   import Notice from "../../ui/Notice.svelte";
   import {
     isUpdateActive, releaseNotesLink, runProgress, UPDATE_CHANNELS, UPDATE_POLL_MS, UPDATE_SWITCH, updateCommands, updateNotice, updatePhaseStatus, updaterHint,
-    updaterState, updateRows, updateRunNotice, updateRunRows, type TrackedRun,
+    updaterState, UPDATER_MISSING_NOTICE, rejectionNotice, updateRows, updateRunNotice, updateRunRows, type TrackedRun,
   } from "../admin-state";
   import { adminApi } from "../session.svelte";
   import UpdateInstallDialog from "../UpdateInstallDialog.svelte";
@@ -194,11 +194,21 @@
         </Notice>
       {/if}
 
+      {#if summary?.updaterMissing}
+        <Notice tone="bad" class="mb-5">
+          <b>{UPDATER_MISSING_NOTICE.title}.</b> {UPDATER_MISSING_NOTICE.text}
+          <span class="mt-3 block"><CodeBlock text={UPDATER_MISSING_NOTICE.command} ariaLabel="Befehl kopieren: Updater starten" /></span>
+          <a href={GUIDE} target="_blank" rel="noopener noreferrer" class="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Anleitung</a>
+        </Notice>
+      {/if}
+      {#if summary && rejectionNotice(summary)}
+        <Notice tone="warning" class="mb-5">{rejectionNotice(summary)} <a href={GUIDE} target="_blank" rel="noopener noreferrer" class="font-semibold underline underline-offset-4">Anleitung</a></Notice>
+      {/if}
       {#if run}
         {@const runNotice = updateRunNotice(run, restarting)}
         {@const phase = updatePhaseStatus(run.phase)}
         <FormSection title={active ? "Laufendes Update" : "Letztes Update"}>
-          {#if run.phase !== "done" || finishedHere}
+          {#if (run.phase !== "done" || finishedHere) && !summary?.updaterMissing}
             <Notice tone={runNotice.tone} class="mb-4"><b>{runNotice.title}.</b> {runNotice.text}</Notice>
           {/if}
           <div class="mb-3 flex items-center gap-2" role="status">

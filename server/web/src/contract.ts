@@ -141,6 +141,8 @@ export type UpdateRunSummary = {
   rejected: { reason: string; at: string } | null;
   /** The last run failed and the next one waits for the admin to confirm it. */
   needsConfirmation: boolean;
+  /** A run is under way and the updater does not beat: it has to be started again to finish or reverse the run. */
+  updaterMissing: boolean;
 };
 /** What `POST /api/admin/updates/install` answers (202): the run the updater is asked for. */
 export type InstallAccepted = { runId: string; from: string; to: string };

@@ -332,6 +332,19 @@ export function updateRunNotice(run: UpdateRun, restarting = false): RunNotice {
   }
 }
 
+/** The updater went away in the middle of a run: what the page says, and the command that brings it back (website/src/content/docs/server/aktualisieren.md). */
+export const UPDATER_MISSING_NOTICE = {
+  title: "Updater fehlt, Lauf unvollständig",
+  text: "Der Updater meldet sich nicht mehr, der Lauf ist nicht zu Ende. Starte ihn wieder: Er findet sein Journal und führt den Lauf zu Ende oder zurück. Schalte das Profil selbst-update nicht ab, solange ein Lauf aktiv ist, sonst bleibt der Server in Wartung.",
+  command: "docker compose up -d selbst-update",
+};
+
+/** Why the updater turned the last request away (a compose.override.yml, COMPOSE_FILE in the .env, a feed it does not accept), while no later run has started. */
+export function rejectionNotice({ rejected, run }: Pick<UpdateRunSummary, "rejected" | "run">): string | null {
+  if (rejected === null || (run !== null && Date.parse(run.startedAt) >= Date.parse(rejected.at))) return null;
+  return `Der Updater hat das letzte Update abgelehnt: ${rejected.reason}`;
+}
+
 export function updateRunRows(run: UpdateRun): DetailRow[] {
   const rows: DetailRow[] = [
     { label: "Version", value: `${run.from} auf ${run.to}` },

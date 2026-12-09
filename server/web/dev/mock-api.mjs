@@ -20,7 +20,9 @@ export const SCENARIOS = [
   "setup", "setup-password-set", "setup-paired", "setup-public-url", "setup-proxy", "setup-used", "setup-expired", "setup-closed",
   "admin", "admin-update", "admin-empty",
   // The self-update: the updater beats and an update is available; a run in progress; its end, rolled back; its end, failed.
-  "admin-update-agent", "admin-update-running", "admin-update-rolled-back", "admin-update-failed", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
+  "admin-update-agent", "admin-update-running", "admin-update-rolled-back", "admin-update-failed",
+  // The updater went away in the middle of a run; the updater refused the last request (an override file next to the compose file).
+  "admin-update-updater-missing", "admin-update-override", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
   // The setup finds the password gone at the server step; the login is accepted but its cookie is not kept.
   "setup-password-lost", "admin-cookie-dropped",
 ];
@@ -76,8 +78,14 @@ function updateRunFor(scenario, now) {
     "admin-update-running": runOf("switching", now),
     "admin-update-rolled-back": runOf("rolled-back", now, { error: "Der neue Server wurde nicht gesund: Die Datenbank ließ sich nicht öffnen." }),
     "admin-update-failed": runOf("failed", now, { step: "data", error: "Die Kopie von Datenbank und state/ ließ sich nicht zurückspielen." }),
+    "admin-update-updater-missing": runOf("switching", now),
   }[scenario] ?? null;
-  return { enabled: true, agent: scenario === "admin-update" || !scenario.startsWith("admin-update") ? null : AGENT(now), run, rejected: null, needsConfirmation: scenario === "admin-update-failed" };
+  const missing = scenario === "admin-update-updater-missing";
+  const rejected = scenario === "admin-update-override"
+    ? { reason: "Im Projektordner liegt compose.override.yml. Der Updater arbeitet nur mit compose.yml und würde ihren Inhalt weglassen: Übernimm ihn in die compose.yml oder entferne die Datei, dann geht das Update.", at: iso(now - 90_000) }
+    : null;
+  const agent = scenario === "admin-update" || !scenario.startsWith("admin-update") ? null : missing ? { ...AGENT(now), at: iso(now - 20 * 60_000), alive: false } : AGENT(now);
+  return { enabled: true, agent, run, rejected, needsConfirmation: scenario === "admin-update-failed", updaterMissing: missing };
 }
 
 export function createWorld(scenario) {
@@ -283,6 +291,7 @@ async function installUpdate(world, readBody) {
   const runId = randomBytes(16).toString("hex");
   world.install = { step: 0, runId, startedAt: iso(Date.now()) };
   world.updateRun.needsConfirmation = false;
+  world.updateRun.rejected = null;
   world.updateRun.run = runOf("requested", Date.now(), { runId, startedAt: world.install.startedAt, updatedAt: world.install.startedAt });
   return json(202, { runId, from: world.installed, to: version });
 }
