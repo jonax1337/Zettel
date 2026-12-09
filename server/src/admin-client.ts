@@ -1,15 +1,15 @@
 /**
- * The commands that ask the server running on a data directory, over its admin listener on 127.0.0.1
- * with the key from `state/admin.json`: `pair` and `devices`. They work wherever the server's
- * own machine is, also through `docker exec` into its container, whose admin page the host cannot reach.
+ * The commands that ask the server running on a data directory, over its control channel on 127.0.0.1
+ * with the key from `state/admin.json`: `pair`, `devices`, `backups`, `backup`, `restore` and `admin-password`. They work wherever the
+ * server's own machine is, also through `docker exec` into its container, whose loopback port the host cannot reach.
  */
 import { request } from "node:http";
 import { isAbsolute, resolve } from "node:path";
 import { renderUnicodeCompact } from "uqr";
 import { ADMIN_ADDRESS, ADMIN_HEADER, readAdminAccess } from "./admin";
-import { describeIntegrity, type BackupInfo, type RestoreReport } from "./backups";
+import type { BackupInfo, RestoreReport } from "./backups";
 import type { DeviceInfo, Role } from "./devices";
-import type { issueCode } from "./http";
+import type { issueCode } from "./api-kit";
 
 export type IssuedCode = ReturnType<typeof issueCode>;
 
@@ -21,7 +21,7 @@ function connectionError(e: NodeJS.ErrnoException, port: number): Error {
 }
 
 /**
- * One request to the admin listener, answered when the server is done. Over `node:http`, which sets no
+ * One request to the control channel, answered when the server is done. Over `node:http`, which sets no
  * time limit of its own, not `fetch`, whose undici client brings some (300 s for the answer's headers by
  * default): a restore or backup of a large data set can take longer, and an admin told the server does
  * not answer would restart one that is still at work.
@@ -59,6 +59,11 @@ export function requestPairingCode(stateDir: string, role: Role): Promise<Issued
   return adminRequest<IssuedCode>(stateDir, "POST", "/api/codes", { role });
 }
 
+/** A new password for the web administration, as the running server made it: shown once, never stored in plain text. */
+export async function resetAdminPassword(stateDir: string): Promise<string> {
+  return (await adminRequest<{ password: string }>(stateDir, "POST", "/api/admin-password/reset", {})).password;
+}
+
 export async function listDevices(stateDir: string): Promise<DeviceInfo[]> {
   return (await adminRequest<{ devices: DeviceInfo[] }>(stateDir, "GET", "/api/devices")).devices;
 }
@@ -84,6 +89,10 @@ export const backupFile = (file: string) => (/[\\/]/.test(file) && !isAbsolute(f
 export function restoreBackup(stateDir: string, file: string, password: string | null): Promise<RestoreReport> {
   return adminRequest<RestoreReport>(stateDir, "POST", "/api/restore", { file, password });
 }
+
+/** What `zettel-server admin-password` prints: the password in the groups it is shown in, and where to change it. */
+export const formatResetPassword = (password: string) =>
+  [`Neues Passwort der Verwaltung (wird nur jetzt angezeigt):`, "", `  ${password}`, "", "Alle Sitzungen sind beendet. Nach der Anmeldung unter Konto ändern."].join("\n");
 
 /** What `zettel-server pair` prints: the QR code to scan and the same as text to type. */
 export function formatPairing(issued: IssuedCode): string {
@@ -116,21 +125,6 @@ export function formatBackups(backups: BackupInfo[]): string {
   const rows = [["Datei", "Art", "Größe", "Stand"], ...backups.map((b) => [b.name, KIND_LABEL[b.kind], `${(b.size / 1_048_576).toFixed(1)} MB`, dateTime(b.modified)])];
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)));
   return rows.map((row) => row.map((cell, column) => cell.padEnd(widths[column])).join("  ").trimEnd()).join("\n");
-}
-
-const schemaLine = ({ backup, current }: RestoreReport["schema"]) =>
-  backup < current ? `Schema: Backup ${backup}, auf ${current} gebracht.` : `Schema: ${current}, aktuell.`;
-
-/** What `zettel-server restore` prints when it is done. */
-export function formatRestore({ restored, kept, safetyBackup, schema, warnings, integrity }: RestoreReport): string {
-  return [
-    `Wiederhergestellt: ${restored}`,
-    ...(kept === null ? [] : [`Im Backup-Ordner abgelegt als: ${kept}`]),
-    schemaLine(schema),
-    `Der Stand davor liegt als Backup bereit: ${safetyBackup}`,
-    ...warnings.map((w) => `Hinweis: ${w}`),
-    ...describeIntegrity(integrity),
-  ].join("\n");
 }
 
 /** What `zettel-server devices` prints: one line per device with the id `--lock` takes. */

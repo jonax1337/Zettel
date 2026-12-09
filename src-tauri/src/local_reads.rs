@@ -318,7 +318,6 @@ mod tests {
         ),
         ("pair_core_server", "link", TEXT),
         ("pair_core_server", "device_name", TEXT),
-        ("core_server_set_device_locked", "id", TEXT),
         ("download_server_file", "path", SERVER_PATH),
         ("download_server_preview", "path", SERVER_PATH),
         ("open_server_file", "path", SERVER_PATH),

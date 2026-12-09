@@ -1,0 +1,107 @@
+// The HTTP contract of the server's setup and admin pages (plan 3.2 and 3.6). Shapes the plan names are copied;
+// what it leaves open is marked "assumed" and is what the backend (WP4) has to match.
+
+export type Role = "phone" | "desktop";
+
+/** `{ error: { code, message } }` as every refusal of the server comes; `removed` is set by a failed restore that deleted the upload. */
+export type ErrorBody = { error: { code: string; message: string; removed?: boolean } };
+
+export type DeviceInfo = {
+  id: string;
+  name: string;
+  role: Role;
+  platform: string;
+  /** ISO time. */
+  created: string;
+  lastSeen: string | null;
+  locked: boolean;
+};
+
+export type BackupKind = "auto" | "manual" | "pre-restore" | "import" | "other";
+export type BackupInfo = { name: string; kind: BackupKind; size: number; modified: string };
+
+/** A pairing code with the link it stands for and the QR code of that link as SVG text. */
+export type IssuedCode = {
+  code: string;
+  role: Role;
+  expiresAt: string;
+  address: string;
+  fingerprint: string | null;
+  link: string;
+  qrSvg: string;
+};
+
+/** What a restore answers: the server's report plus the text it formats from it (`formatRestore`). */
+export type RestoreReport = {
+  restored: string;
+  kept: string | null;
+  safetyBackup: string;
+  schema: { backup: number; current: number };
+  warnings: string[];
+  text: string;
+};
+
+export type SetupState = "open" | "done";
+
+/** `describeSetup`: what admin and setup show of the setup. */
+export type SetupDescription = {
+  name: string;
+  address: string | null;
+  effectiveAddress: string;
+  addressOverridden: boolean;
+  state: SetupState;
+  setupLink: { import: boolean; address: boolean };
+};
+
+/** `GET /api/setup` (with `adminPasswordSet` as plan 3.6 adds it). */
+export type SetupInfo = SetupDescription & {
+  publicUrl: string | null;
+  fingerprint: string | null;
+  backupMaxBytes: number;
+  backupFitsBytes: number;
+  backupFreeBytes: number;
+  adminPasswordSet: boolean;
+  pairedDevices: number;
+};
+
+export type SetupSession = { sessionKey: string; expiresAt: string };
+
+export type AdminState = { passwordSet: boolean; signedIn: boolean; csrf?: string };
+
+export type Storage = { database: number; documents: number | null; backups: number; free: number };
+
+export type AutoBackup = { enabled: boolean; intervalDays: number };
+
+export type Overview = {
+  name: string;
+  version: string;
+  startedAt: string;
+  effectiveAddress: string;
+  address: string | null;
+  addressOverridden: boolean;
+  fingerprint: string | null;
+  transport: "tls" | "proxy";
+  companion: boolean;
+  setupState: SetupState;
+  devices: { phone: number; desktop: number; locked: number };
+  storage: Storage;
+  lastBackup: BackupInfo | null;
+  autoBackup: AutoBackup;
+};
+
+/** The closed list of actions in the protocol (plan 3.3); a test pins it to `ADMIN_ACTIONS` of the server. */
+export type EventAction =
+  | "login" | "login-failed" | "logout" | "sessions-revoked"
+  | "password-set" | "password-changed" | "password-reset"
+  | "device-renamed" | "device-locked" | "device-unlocked" | "device-removed"
+  | "code-issued" | "setup-changed" | "setup-done"
+  | "backup-created" | "backup-downloaded" | "backup-uploaded" | "restore";
+export type EventVia = "web" | "cli" | "setup";
+/** Flat, with the few fields each action may record (`DETAIL_FIELDS` of the server). */
+export type EventDetail = Readonly<Record<string, string | number | boolean | null>>;
+export type EventRow = { at: string; action: EventAction; detail: EventDetail; address: string; via: EventVia };
+
+/** Assumed: the list answers wrap their rows like `GET /api/v1/devices` and `GET /api/backups` do. */
+export type DevicesAnswer = { devices: DeviceInfo[] };
+export type BackupsAnswer = { backups: BackupInfo[] };
+export type EventsAnswer = { events: EventRow[] };

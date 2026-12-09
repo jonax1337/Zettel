@@ -20,7 +20,7 @@ async function testProjects() {
   const { coreTransportWrappers, transportTestFiles } = await import("./src/lib/testing/transport.ts");
   const { configDefaults } = await import("vitest/config");
   return [
-    { extends: true, test: { name: "unit", include: ["src/**/*.{test,spec}.ts", "mobile/src/**/*.{test,spec}.ts"] } },
+    { extends: true, test: { name: "unit", include: ["src/**/*.{test,spec}.ts", "mobile/src/**/*.{test,spec}.ts", "server/web/src/**/*.{test,spec}.ts"] } },
     {
       extends: true,
       plugins: [coreTransportWrappers(import.meta.dirname)],

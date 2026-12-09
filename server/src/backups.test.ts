@@ -7,9 +7,9 @@ import { decode, encode } from "$lib/core/codec";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
 import { backupTimestamp } from "$lib/utils/backup";
-import { INTEGRITY_FINDINGS_EXIT_CODE, RESTORE_REQUEST, restoreExitCode, type RestoreReport } from "./backups";
+import { formatRestore, INTEGRITY_FINDINGS_EXIT_CODE, RESTORE_REQUEST, restoreExitCode, type RestoreReport } from "./backups";
 import { fakeZettelHost } from "./testing/fake-host";
-import { backupFile, createBackup, formatBackups, formatRestore, listBackups, restoreBackup } from "./admin-client";
+import { backupFile, createBackup, formatBackups, listBackups, restoreBackup } from "./admin-client";
 import { useServerWithPhone } from "./testing/server-fixture";
 import { migrateDatabase } from "./zettel-host";
 

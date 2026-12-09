@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { writeJsonAtomic } from "./atomic-file";
 
 /** Plan, "Rechte": Desktop may do everything the app can, the phone only the Mobile API. */
 export const ROLES = ["desktop", "phone"] as const;
@@ -59,6 +60,10 @@ export class DeviceStore {
     return this.devices.map(info);
   }
 
+  hasRole(role: Role): boolean {
+    return this.devices.some((device) => device.role === role);
+  }
+
   byToken(token: string): Device | undefined {
     const hash = hashToken(token);
     return this.devices.find((device) => device.tokenHash === hash);
@@ -92,6 +97,33 @@ export class DeviceStore {
     return info(device);
   }
 
+  /** Renames a device; undefined for one that does not exist, and for a name with no characters left. */
+  rename(id: string, name: unknown): DeviceInfo | undefined {
+    const device = this.devices.find((d) => d.id === id);
+    const clean = cleanText(name, NAME_MAX_LENGTH);
+    if (!device || clean === null) return undefined;
+    if (device.name !== clean) {
+      device.name = clean;
+      this.save();
+    }
+    return info(device);
+  }
+
+  /** Removes a device for good: its token stops working at once. The device that was removed, or undefined for an unknown id. */
+  remove(id: string): DeviceInfo | undefined {
+    const at = this.devices.findIndex((d) => d.id === id);
+    if (at < 0) return undefined;
+    const [device] = this.devices.splice(at, 1);
+    try {
+      this.save();
+    } catch (e) {
+      // Memory and file stay what they were: a device the file still holds must not be gone for this run only.
+      this.devices.splice(at, 0, device);
+      throw e;
+    }
+    return info(device);
+  }
+
   seen(device: Device, now: number): void {
     if (device.lastSeen !== null && now - Date.parse(device.lastSeen) < LAST_SEEN_INTERVAL_MS) return;
     device.lastSeen = new Date(now).toISOString();
@@ -99,8 +131,6 @@ export class DeviceStore {
   }
 
   private save(): void {
-    const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ version: FILE_VERSION, devices: this.devices }, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, this.path);
+    writeJsonAtomic(this.path, { version: FILE_VERSION, devices: this.devices });
   }
 }

@@ -1,4 +1,20 @@
 /**
+ * The origin of an address devices are to use: https, no path. `what` names it in the messages (the option
+ * or the setting it came from). The apps put /api/v1/… right behind it; a path would silently be dropped.
+ */
+export function httpsOrigin(value: string, what: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Ungültige ${what}: ${value}`);
+  }
+  if (url.protocol !== "https:") throw new Error(`${what} muss mit https:// beginnen: ${value}`);
+  if (url.pathname !== "/" || url.search || url.hash) throw new Error(`${what} ohne Pfad angeben: ${value}`);
+  return url.origin;
+}
+
+/**
  * How likely an IPv4 address is the one devices reach the server on: home and office networks first,
  * link-local (169.254.x.x, a VPN adapter without DHCP, for instance) never.
  */

@@ -1,57 +1,25 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { MAX_CORE_BODY_BYTES } from "$lib/core/codec";
-import type { CallQueue } from "$lib/db/driver-node";
-import type { FailureLimiter } from "./attempts";
-import type { ChangeFeed } from "./changes";
+import { admit, adminAddress, isAdminPath } from "./admin-web/gate";
+import { ADMIN_ROUTES } from "./admin-web/routes";
+import { arrivalLimits, BACKUP_UPLOAD, continuations, finishSetupOrLog, isAdminAccess, isSetupAccess, refuseWhileImporting, tooManyAttempts, type ApiContext, type Call, type Route } from "./api-kit";
 import { coreCalls } from "./core-calls";
 import { coreFile } from "./core-files";
-import { uploadDesktopFile, type DesktopUploads } from "./desktop-upload";
-import { isRole, type Device, type DeviceStore, type Role } from "./devices";
+import { uploadDesktopFile } from "./desktop-upload";
+import type { Device, Role } from "./devices";
 import type { Log } from "./log";
 import { customer, customers, invoices, overview, projects, timeEntries, timer } from "./mobile-read";
-import { applyOp, isApplied, uploadReceipt, type ReceiptUploads } from "./mobile-write";
-import { displayCode, type PairingCodes } from "./pairing";
+import { applyOp, isApplied, uploadReceipt } from "./mobile-write";
 import { BUSY_MESSAGE, error, HttpError, isDatabaseBusy, type Reply, type ReplyFile } from "./reply";
+import { MAX_BODY_BYTES, readJson } from "./request-body";
+import { setupOpen, setupSessionRefused, SETUP_ROUTES } from "./setup-routes";
+import { ADMIN_API_HEADERS } from "./web-headers";
+
+export { MAX_BODY_BYTES };
 
 /** Mobile API versions this server speaks (plan: "Mobile-API v1"). */
 export const API_VERSIONS = [1] as const;
-/**
- * Largest JSON body the server reads; uploads get their own limit (3.5). An operation with a
- * description of 2000 characters takes up to 12 000 bytes as JSON (\u escapes take six).
- */
-export const MAX_BODY_BYTES = 16 * 1024;
-
-export type ApiContext = {
-  /** The core's database calls, one transaction each. */
-  core: CallQueue;
-  uploads: ReceiptUploads;
-  /** Files of a connected desktop app (plan 5.7). */
-  desktopUploads: DesktopUploads;
-  devices: DeviceStore;
-  codes: PairingCodes;
-  limiter: FailureLimiter;
-  now: () => number;
-  log: Log;
-  /** What meta tells a paired device; the core computes day boundaries in this time zone. */
-  server: { name: string; version: string; timeZone: string };
-  /** What goes into a pairing link: the address devices use and the certificate's fingerprint (null behind a proxy). */
-  pairing: { address: string; fingerprint: string | null };
-  /** The address failed attempts are counted against. */
-  clientAddress: (req: IncomingMessage) => string;
-  /** Companion mode (plan 3.6): the desktop app on this machine works on the database itself, so none connects. */
-  companion: boolean;
-  /** What changed, for the connected desktop apps (plan 5.10). */
-  changes: ChangeFeed;
-  /** How long a poll for changes waits when nothing changed. */
-  changeHoldMs: number;
-};
-
-/** "public" needs no token; otherwise the roles that may call. A route lists its roles or nobody may. */
-type Access = "public" | readonly Role[];
-type Call = { req: IncomingMessage; params: string[]; query: URLSearchParams; device: Device | null; ctx: ApiContext };
-type Route = { method: string; path: RegExp; access: Access; handle: (call: Call) => Reply | Promise<Reply> };
-
 const DESKTOP: readonly Role[] = ["desktop"];
 /** The Mobile API: for the phone, and a desktop app may read the same. */
 const MOBILE: readonly Role[] = ["phone", "desktop"];
@@ -59,72 +27,15 @@ const MOBILE: readonly Role[] = ["phone", "desktop"];
 const companionMode = () =>
   error(409, "COMPANION_MODE", "Im Begleitbetrieb arbeitet die Desktop-App direkt auf der Datenbank; verbinden kann sie sich nicht.");
 
-const tooManyAttempts = (wait: number) =>
-  error(429, "TOO_MANY_ATTEMPTS", "Zu viele Fehlversuche. Später erneut versuchen.", { "retry-after": String(wait) });
-
-/** A new pairing code with everything the terminal, the admin page and a desktop app show for it. */
-export function issueCode(ctx: ApiContext, role: Role) {
-  const { code, expiresAt } = ctx.codes.issue(role, ctx.now());
-  const { address, fingerprint } = ctx.pairing;
-  const link = `zettel://pair?u=${encodeURIComponent(address)}&c=${code}${fingerprint ? `&f=${fingerprint}` : ""}`;
-  return { code: displayCode(code), role, expiresAt: new Date(expiresAt).toISOString(), address, fingerprint, link };
-}
-
-export function setDeviceLocked(ctx: ApiContext, id: string, locked: boolean): Reply {
-  const device = ctx.devices.setLocked(id, locked);
-  if (!device) return error(404, "DEVICE_NOT_FOUND", "Dieses Gerät gibt es nicht.");
-  ctx.log(`Gerät ${locked ? "gesperrt" : "entsperrt"}: ${device.name} (${device.id})`);
-  return { status: 200, body: { device } };
-}
-
 /**
- * The body, at most `limit` bytes. Past the limit it stops reading (pauses, so that the 413 still
- * goes out; `connection: close` then ends the connection) instead of destroying the request.
+ * How long a request may take to arrive as a whole: Node's own default, which the server's `requestTimeout` no longer
+ * applies (see `NODE_REQUEST_TIMEOUT_OFF` in `server.ts`). An accepted backup upload has no such limit.
  */
-function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
-  const tooLarge = () => new HttpError(error(413, "PAYLOAD_TOO_LARGE", "Die Anfrage ist zu groß.", { connection: "close" }));
-  if (Number(req.headers["content-length"] ?? 0) > limit) {
-    req.pause();
-    return Promise.reject(tooLarge());
-  }
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    const onData = (chunk: Buffer) => {
-      size += chunk.length;
-      if (size <= limit) {
-        chunks.push(chunk);
-        return;
-      }
-      req.off("data", onData);
-      req.pause();
-      reject(tooLarge());
-    };
-    req.on("data", onData);
-    req.once("end", () => resolve(Buffer.concat(chunks)));
-    req.once("error", reject);
-  });
-}
-
-/** Reads a JSON object of at most `limit` bytes. */
-export async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
-  if (!/^application\/json\b/.test(req.headers["content-type"] ?? "")) {
-    throw new HttpError(error(415, "UNSUPPORTED_MEDIA_TYPE", "Erwartet wird JSON."));
-  }
-  const body = await readBody(req, limit);
-  let value: unknown;
-  try {
-    value = JSON.parse(body.toString("utf8"));
-  } catch {
-    value = null;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError(error(400, "BAD_REQUEST", "Erwartet wird ein JSON-Objekt."));
-  }
-  return value as Record<string, unknown>;
-}
+export const REQUEST_TIMEOUT_MS = 300_000;
 
 async function pair({ req, ctx }: Call): Promise<Reply> {
+  // Before the code is redeemed: the refusal must not use it up.
+  refuseWhileImporting(ctx, "Danach lässt sich das Gerät koppeln; der Code bleibt gültig.");
   // Checked here as well: a valid token passes the limit in authenticate(), and must not open unlimited code guessing.
   const address = ctx.clientAddress(req);
   const wait = ctx.limiter.retryAfter(address, ctx.now());
@@ -137,13 +48,8 @@ async function pair({ req, ctx }: Call): Promise<Reply> {
   }
   const { device, token } = ctx.devices.add({ name: body.deviceName, role, platform: body.platform }, ctx.now());
   ctx.log(`Gerät gekoppelt: ${device.name} (${device.role}, ${device.id})`);
+  if (role === "desktop") finishSetupOrLog(ctx, "die erste Desktop-App ist gekoppelt");
   return { status: 201, body: { token, deviceId: device.id, role } };
-}
-
-async function newCode({ req, ctx }: Call): Promise<Reply> {
-  const { role } = await readJson(req);
-  if (!isRole(role)) return error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.');
-  return { status: 201, body: issueCode(ctx, role) };
 }
 
 const ROUTES: Route[] = [
@@ -158,22 +64,12 @@ const ROUTES: Route[] = [
         ? companionMode()
         : {
             status: 200,
-            body: device ? { apiVersions: API_VERSIONS, ...ctx.server, role: device.role, deviceId: device.id } : { apiVersions: API_VERSIONS },
+            body: device
+              ? { apiVersions: API_VERSIONS, ...ctx.server, name: ctx.setup.name, role: device.role, deviceId: device.id }
+              : { apiVersions: API_VERSIONS },
           },
   },
   { method: "POST", path: /^\/api\/v1\/pair$/, access: "public", handle: pair },
-  { method: "GET", path: /^\/api\/v1\/devices$/, access: DESKTOP, handle: ({ ctx }) => ({ status: 200, body: { devices: ctx.devices.list() } }) },
-  {
-    method: "POST",
-    path: /^\/api\/v1\/devices\/([\w-]+)\/(lock|unlock)$/,
-    access: DESKTOP,
-    handle: ({ ctx, device, params: [id, action] }) =>
-      // Locked out of its own settings, a desktop app could not undo it; the admin page still can.
-      device!.id === id && action === "lock"
-        ? error(409, "OWN_DEVICE", "Das eigene Gerät lässt sich nicht sperren.")
-        : setDeviceLocked(ctx, id, action === "lock"),
-  },
-  { method: "POST", path: /^\/api\/v1\/pairing-codes$/, access: DESKTOP, handle: newCode },
   {
     method: "POST",
     path: /^\/api\/core\/calls$/,
@@ -222,6 +118,8 @@ const ROUTES: Route[] = [
       return reply;
     },
   },
+  ...SETUP_ROUTES,
+  ...ADMIN_ROUTES,
 ];
 
 /**
@@ -274,14 +172,38 @@ function authenticate(ctx: ApiContext, req: IncomingMessage): { device: Device |
   };
 }
 
+/** Until the first request knows its way, the setup of this server has no password: see `Route.beforePassword`. */
+const passwordMissing = () => error(409, "ADMIN_PASSWORD_MISSING", "Zuerst das Passwort der Verwaltung festlegen: ohne es geht in der Einrichtung nichts weiter.");
+
 async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, url: URL): Promise<Reply> {
   const path = url.pathname;
-  const onPath = ROUTES.filter((route) => route.path.test(path));
+  // The administration is looked at before any route is looked for: from an address it may not be reached from, even a path
+  // that does not exist and a wrong method answer the same 403 (plan 3.7).
+  let askedFrom: string | null = null;
+  if (isAdminPath(path)) {
+    const at = adminAddress(ctx, req);
+    if ("reply" in at) return at.reply;
+    askedFrom = at.address;
+  }
+  // A closed setup has no routes: not even a wrong method on one of them is answered differently from any other path.
+  const onPath = ROUTES.filter((route) => route.path.test(path) && (!isSetupAccess(route.access) || setupOpen(ctx)));
   if (onPath.length === 0) return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
   const route = onPath.find((r) => r.method === method);
   if (!route) {
     const allowed = onPath.map((r) => r.method).join(", ");
     return error(405, "METHOD_NOT_ALLOWED", `Erlaubt ist ${allowed}.`, { allow: allowed });
+  }
+  const params = route.path.exec(path)!.slice(1);
+  if (isSetupAccess(route.access)) {
+    const refused = route.access === "setup" ? (setupSessionRefused(ctx, req) ?? (route.beforePassword || ctx.admin.password.isSet ? null : passwordMissing())) : null;
+    return refused ?? route.handle({ req, params, query: url.searchParams, device: null, admin: null, ctx });
+  }
+  if (isAdminAccess(route.access)) {
+    // A route of the administration on a path outside it was never checked for its address: refused, not guessed at.
+    if (askedFrom === null) throw new Error(`Die Verwaltungsroute ${route.path.source} liegt nicht unter /admin oder /api/admin.`);
+    const admitted = admit(ctx, route, req, askedFrom);
+    if ("reply" in admitted) return admitted.reply;
+    return route.handle({ req, params, query: url.searchParams, device: null, admin: admitted.admin, ctx });
   }
   const auth = authenticate(ctx, req);
   if ("reply" in auth) return auth.reply;
@@ -291,7 +213,7 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, u
     if (!route.access.includes(device.role)) return error(403, "FORBIDDEN", "Das darf ein Gerät dieser Rolle nicht.");
   }
   if (device) ctx.devices.seen(device, ctx.now());
-  return route.handle({ req, params: route.path.exec(path)!.slice(1), query: url.searchParams, device, ctx });
+  return route.handle({ req, params, query: url.searchParams, device, admin: null, ctx });
 }
 
 /** The request target as URL, or null when it is none (`//`, `http://[`). */
@@ -308,14 +230,15 @@ export const requestPath = (target: string | undefined): string | null => reques
 export function send(res: ServerResponse, reply: Reply, fileIdleMs = FILE_IDLE_TIMEOUT_MS): void {
   const { file } = reply;
   res.writeHead(reply.status, {
-    "content-type": "application/json; charset=utf-8",
+    // A 204 has no body, so it names no type for one: a client that reads the type would parse an empty text.
+    ...(reply.status === 204 ? {} : { "content-type": "application/json; charset=utf-8" }),
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
-    ...(file ? { "content-length": String(file.size) } : {}),
+    ...(file ? { "content-length": String(file.size) } : reply.bytes ? { "content-length": String(reply.bytes.length) } : {}),
     ...reply.headers,
   });
   if (file) sendFile(res, file, fileIdleMs);
-  else res.end(JSON.stringify(reply.body));
+  else res.end(reply.bytes ?? reply.text ?? JSON.stringify(reply.body));
 }
 
 /** A file transfer that moves no byte for this long is cut: a client that stopped reading must not hold the handle for good. */
@@ -361,20 +284,53 @@ export function replyForError(e: unknown, log: Log, what: string): Reply {
   return error(500, "INTERNAL", "Interner Fehler des Servers.");
 }
 
+/**
+ * Cuts a request whose body has not arrived whole after `ms`, as Node's `requestTimeout` would, which is off for the
+ * whole server (see `REQUEST_TIMEOUT_MS`). It starts for every request, whatever its route or credentials, and ends
+ * with the request (complete or broken off), not with the reply: a refused request whose body goes on streaming is cut too.
+ */
+function limitArrival(req: IncomingMessage, ms: number): void {
+  const timer = setTimeout(() => {
+    if (!req.complete) req.destroy();
+  }, ms);
+  timer.unref();
+  const release = () => clearTimeout(timer);
+  req.once("close", release);
+  arrivalLimits.set(req, release);
+}
+
 /** The device API: answers each request as JSON and logs method, path, status and duration (never query, body or token). */
-export function createApi(ctx: ApiContext): (req: IncomingMessage, res: ServerResponse) => void {
-  return async (req, res) => {
+export function createApi(ctx: ApiContext): Api {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const started = performance.now();
     const method = req.method ?? "GET";
     const url = requestUrl(req.url);
     const path = url?.pathname ?? null;
+    limitArrival(req, ctx.requestTimeoutMs);
     let reply: Reply;
     try {
       reply = url === null ? error(400, "BAD_REQUEST", "Ungültiges Anfrageziel.") : await dispatch(ctx, req, method, url);
     } catch (e) {
       reply = replyForError(e, ctx.log, `${method} ${path}`);
     }
-    send(res, reply);
+    // One place for every answer of the administration, errors and refusals included (wiring note 8): under what a route sets itself.
+    if (path !== null && isAdminPath(path)) reply = { ...reply, headers: { ...ADMIN_API_HEADERS, ...reply.headers } };
+    // A reply before the body is in (a refusal from the headers) ends the connection: the rest is not worth reading.
+    send(res, req.complete ? reply : { ...reply, headers: { ...reply.headers, connection: "close" } });
     ctx.log(`${method} ${path ?? "(ungültiges Ziel)"} ${reply.status} ${Math.round(performance.now() - started)} ms`);
   };
+  /**
+   * `Expect: 100-continue`: without this Node sends the 100 before any handler runs, and the client sends the body of a
+   * request that is refused from its headers. The backup upload gets its 100 when it is accepted; any other route at once.
+   */
+  const checkContinue = (req: IncomingMessage, res: ServerResponse) => {
+    const path = requestPath(req.url);
+    if (path !== null && BACKUP_UPLOAD.test(path)) continuations.set(req, () => res.writeContinue());
+    else res.writeContinue();
+    void handle(req, res);
+  };
+  return Object.assign(handle, { checkContinue });
 }
+
+/** The request handler of the device API and the one for a request that waits for its 100 Continue. */
+export type Api = ((req: IncomingMessage, res: ServerResponse) => void) & { checkContinue: (req: IncomingMessage, res: ServerResponse) => void };

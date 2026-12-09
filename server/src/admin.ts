@@ -1,13 +1,15 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { renderSVG } from "uqr";
-import { ADMIN_CSS, ADMIN_JS, ADMIN_PAGE } from "./admin-page";
 import type { BackupService } from "./backups";
-import { isRole } from "./devices";
-import { issueCode, readJson, replyForError, requestPath, send, setDeviceLocked, type ApiContext } from "./http";
+import { digestOf, matchesDigest } from "./constant-time";
+import { recordEvent } from "./admin-web/audit";
+import { resetAdminPassword } from "./admin-web/reset";
+import { COMPANION_BACKUPS, finishSetupOrLog, issueCodeWithQr, requireRole, setDeviceLocked, type ApiContext, type Doer } from "./api-kit";
+import { replyForError, requestPath, send } from "./http";
+import { readJson } from "./request-body";
 import { error, type Reply } from "./reply";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
@@ -28,54 +30,53 @@ export function readAdminAccess(stateDir: string): AdminAccess {
   }
 }
 
-const digest = (value: string) => createHash("sha256").update(value).digest();
-
-const STATIC: Record<string, { type: string; body: string }> = {
-  "/": { type: "text/html; charset=utf-8", body: ADMIN_PAGE },
-  "/admin.js": { type: "text/javascript; charset=utf-8", body: ADMIN_JS },
-  "/admin.css": { type: "text/css; charset=utf-8", body: ADMIN_CSS },
-};
-
-const PAGE_HEADERS = {
-  "content-security-policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "x-frame-options": "DENY",
-  "referrer-policy": "no-referrer",
-  "x-content-type-options": "nosniff",
-  "cache-control": "no-store",
-};
-
-const COMPANION_BACKUPS = "Im Begleitbetrieb gehören Datenbank und Dokumente der Desktop-App; Backups macht und stellt die App wieder her.";
+/** What the control channel records: the command line, at the machine of the server. */
+const CLI: Doer = { via: "cli", address: ADMIN_ADDRESS };
 
 /** Backups and restore (plan 5.6): the list, a backup now, and a full restore from one. */
-async function backupCall(backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
+async function backupCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply | null> {
   if (path !== "/api/backups" && path !== "/api/restore") return null;
   if (backups === null) return error(409, "COMPANION", COMPANION_BACKUPS);
   if (method === "GET" && path === "/api/backups") return { status: 200, body: { backups: backups.list() } };
-  if (method === "POST" && path === "/api/backups") return { status: 201, body: { backup: await backups.create() } };
+  if (method === "POST" && path === "/api/backups") {
+    const backup = await backups.create();
+    recordEvent(ctx, { action: "backup-created", detail: { name: backup.name }, ...CLI });
+    return { status: 201, body: { backup } };
+  }
   if (method === "POST" && path === "/api/restore") {
     const { file, password } = await readJson(req);
     if (typeof file !== "string" || file === "") return error(400, "BAD_REQUEST", "file fehlt: der Name eines Backups aus dem Backup-Ordner oder ein absoluter Pfad.");
     if (password !== undefined && password !== null && typeof password !== "string") return error(400, "BAD_REQUEST", "password muss Text sein.");
-    return { status: 200, body: await backups.restore(file, password ?? null) };
+    const report = await backups.restore(file, password ?? null).catch((e: unknown) => {
+      recordEvent(ctx, { action: "restore", detail: { result: "error", name: file }, ...CLI });
+      throw e;
+    });
+    recordEvent(ctx, { action: "restore", detail: { result: "ok", name: file }, ...CLI });
+    // A server that was filled from a backup is set up: the link of its start must not stay a way to a second restore.
+    finishSetupOrLog(ctx, "ein Backup wurde über die Verwaltung wiederhergestellt");
+    return { status: 200, body: report };
   }
   return null;
 }
 
 async function adminCall(ctx: ApiContext, backups: BackupService | null, req: IncomingMessage, method: string, path: string): Promise<Reply> {
-  const backupReply = await backupCall(backups, req, method, path);
+  const backupReply = await backupCall(ctx, backups, req, method, path);
   if (backupReply) return backupReply;
   if (method === "GET" && path === "/api/devices") return { status: 200, body: { devices: ctx.devices.list() } };
   const lock = /^\/api\/devices\/([\w-]+)\/(lock|unlock)$/.exec(path);
   if (method === "POST" && lock) {
     await readJson(req);
-    return setDeviceLocked(ctx, lock[1], lock[2] === "lock");
+    return setDeviceLocked(ctx, lock[1], lock[2] === "lock", CLI);
   }
   if (method === "POST" && path === "/api/codes") {
-    const { role } = await readJson(req);
-    if (!isRole(role)) return error(400, "BAD_REQUEST", 'Die Rolle muss "desktop" oder "phone" sein.');
-    const issued = issueCode(ctx, role);
-    return { status: 201, body: { ...issued, qrSvg: renderSVG(issued.link, { ecc: "M", border: 2 }) } };
+    const role = requireRole((await readJson(req)).role);
+    const issued = issueCodeWithQr(ctx, role);
+    recordEvent(ctx, { action: "code-issued", detail: { role }, ...CLI });
+    return { status: 201, body: issued };
+  }
+  if (method === "POST" && path === "/api/admin-password/reset") {
+    await readJson(req);
+    return { status: 200, body: { password: await resetAdminPassword(ctx, ADMIN_ADDRESS) } };
   }
   return error(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
 }
@@ -83,14 +84,15 @@ async function adminCall(ctx: ApiContext, backups: BackupService | null, req: In
 export type RunningAdmin = { port: number; close(): Promise<void> };
 
 /**
- * The admin page and its API on `127.0.0.1`: devices, locking and pairing codes, the same as
- * `zettel-server pair`, and the backups of the data set (`zettel-server backups`, `backup`, `restore`). Loopback alone is no login (another local user, a web page doing DNS
- * rebinding): the Host header must name this listener and the API wants the key from
- * `state/admin.json`, new on every start, in its own header.
+ * The control channel of the exec CLI on `127.0.0.1`, API only: devices, locking and pairing codes, the same as
+ * `zettel-server pair`, the backups of the data set (`zettel-server backups`, `backup`, `restore`) and the new
+ * password of the web administration (`zettel-server admin-password`). What it does the event log records as `cli`. Loopback
+ * alone is no login (another local user, a web page doing DNS rebinding): the Host header must name this listener
+ * and the API wants the key from `state/admin.json`, new on every start, in its own header.
  */
 export async function startAdmin(ctx: ApiContext, backups: BackupService | null, port: number, stateDir: string): Promise<RunningAdmin> {
   const key = randomBytes(32).toString("base64url");
-  const expected = digest(key);
+  const expected = digestOf(key);
   let hosts: string[] = [];
 
   const server: Server = createServer(async (req, res) => {
@@ -100,14 +102,8 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
       send(res, error(403, "WRONG_HOST", "Die Verwaltung ist nur über 127.0.0.1 erreichbar."));
       return;
     }
-    const page = path !== null && method === "GET" ? STATIC[path] : undefined;
-    if (page) {
-      res.writeHead(200, { "content-type": page.type, ...PAGE_HEADERS });
-      res.end(page.body);
-      return;
-    }
     const given = req.headers[ADMIN_HEADER];
-    if (typeof given !== "string" || !timingSafeEqual(digest(given), expected)) {
+    if (typeof given !== "string" || !matchesDigest(given, expected)) {
       send(res, error(401, "UNAUTHORIZED", "Der Verwaltungsschlüssel fehlt oder ist falsch."));
       return;
     }
@@ -136,6 +132,3 @@ export async function startAdmin(ctx: ApiContext, backups: BackupService | null,
     },
   };
 }
-
-/** The admin page's address with the key in the fragment, which the browser never sends. */
-export const adminPageUrl = (access: AdminAccess) => `http://${ADMIN_ADDRESS}:${access.port}/#key=${access.key}`;

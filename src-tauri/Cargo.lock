@@ -7107,7 +7107,7 @@ dependencies = [
 
 [[package]]
 name = "zettel"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "keyring",
  "libloading 0.9.1",
@@ -7140,7 +7140,7 @@ dependencies = [
 
 [[package]]
 name = "zettel-client"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "hex",
  "rcgen",
@@ -7152,7 +7152,7 @@ dependencies = [
 
 [[package]]
 name = "zettel-core"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -7173,7 +7173,7 @@ dependencies = [
 
 [[package]]
 name = "zettel-host"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "rcgen",
  "serde",

@@ -158,10 +158,9 @@ describe("change events", () => {
 
   it("tell a device locked while its poll waited that it is locked", async () => {
     const office = await desktop();
-    const laptop = await desktop();
     const poll = office.poll(await cursorOf(office));
 
-    expect((await api.call("POST", `/api/v1/devices/${office.id}/lock`, { token: laptop.token })).status).toBe(200);
+    expect((await api.admin("POST", `/api/devices/${office.id}/lock`, {})).status).toBe(200);
 
     expect(await poll).toMatchObject({ status: 401, body: { error: { code: "DEVICE_LOCKED" } } });
   });

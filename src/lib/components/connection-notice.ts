@@ -39,7 +39,7 @@ export function connectionNotice(view: ConnectionView): ConnectionNotice | null 
       return {
         title: "Diese Desktop-App ist gesperrt",
         message: view.message,
-        hint: "Am Server oder auf einem anderen gekoppelten Rechner lässt sie sich entsperren. Mit einem neuen Code kann sie auch neu koppeln.",
+        hint: "Entsperren lässt sie sich in der Verwaltung des Servers im Browser (Geräte) oder am Server mit „zettel-server devices --unlock“. Mit einem neuen Code kann sie auch neu koppeln.",
         pairing: true,
         retry: "Erneut prüfen",
       };

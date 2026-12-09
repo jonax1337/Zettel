@@ -7,6 +7,10 @@ export type DangerAction =
   | { kind: "wipeTables"; tables: WipeableTable[] }
   | { kind: "resetCounters" };
 
+/** What "Alle Geschäftsdaten löschen" removes; mirrors ALL_BUSINESS_TABLES in $lib/db/danger. */
+export const WIPE_ALL_SCOPE =
+  "Rechnungen, Angebote, Mahnungen, Ausgaben (auch wiederkehrende), Kunden, Lieferanten, wiederkehrende Rechnungen, Vorgänge (auch Steuerzahlungen), Pauschalen, Anlagegüter, Kontoumsätze und Bankkonten, Projekte und Zeiteinträge";
+
 export function isDangerConfirmed(typed: string): boolean {
   return typed.trim() === DANGER_CONFIRM_WORD;
 }
@@ -32,7 +36,7 @@ export function dangerActionDescription(
 ): string {
   switch (action.kind) {
     case "wipeAll":
-      return "Rechnungen, Angebote, Mahnungen, Ausgaben, Kunden, Lieferanten, wiederkehrende Rechnungen, Vorgänge (auch Steuerzahlungen) und Pauschalen werden gelöscht. Einstellungen (Firma, Steuerprofil, Logo, Zählerstand) bleiben.";
+      return `${WIPE_ALL_SCOPE} werden gelöscht. Einstellungen (Firma, Steuerprofil, Logo, Zählerstand) bleiben.`;
     case "resetCounters":
       return "Zähler für Rechnungs-/Angebots-/Ausgaben-/Mahnungs-/Lieferanten-Nummern springen auf 0. Bestehende Datensätze bleiben unangetastet — passt nur zum Stand wenn du vorher die Tabellen geleert hast.";
     case "wipeTables":

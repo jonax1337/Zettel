@@ -14,5 +14,6 @@
 - [ ] Manuell getestet (mind. Happy-Path)
 - [ ] Falls Sidecar/ZUGFeRD betroffen: Beispiel-Rechnung gegen einen Validator geprüft
 - [ ] Falls UI-Änderung: keine Regression bei Light/Dark-Theme
-- [ ] CLAUDE.md angepasst, falls Konventionen geändert wurden
+- [ ] Falls sich Verhalten für Anwender ändert: Handbuch unter `website/` nachgezogen
+- [ ] Falls Konventionen geändert wurden: `CLAUDE.md` bzw. Bereichs-`CLAUDE.md` und `docs/` nachgezogen
 - [ ] CHANGELOG.md (Unreleased-Block) ergänzt

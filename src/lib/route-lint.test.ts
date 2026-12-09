@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import appSource from "../App.svelte?raw";
-import { CREATE_ACTIONS, NAV_GROUPS, REPORT_PAGES, SETTINGS_NAV_ITEM, SETTINGS_PAGES } from "./navigation";
+import { CREATE_ACTIONS, NAV_GROUPS, PALETTE_DESTINATIONS, REPORT_PAGES, SETTINGS_NAV_ITEM, SETTINGS_PAGES } from "./navigation";
 
 // Every file that can send the user somewhere, apart from tests and migrations.
 const SOURCES = import.meta.glob<string>(
@@ -62,6 +62,7 @@ describe("route table", () => {
       ...SETTINGS_PAGES.map((page) => page.href),
       ...REPORT_PAGES.map((page) => page.href),
       ...CREATE_ACTIONS.map((action) => action.href),
+      ...PALETTE_DESTINATIONS.map((page) => page.href),
     ];
     const dead = hrefs.filter((href) => !resolves(normalise(href).path));
     expect(dead).toEqual([]);

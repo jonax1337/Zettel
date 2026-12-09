@@ -1,0 +1,27 @@
+# Zettel Server im Container. Am Release heißt diese Datei zettel-server-<version>-docker-compose.yml:
+# Lege einen eigenen Ordner an (zum Beispiel ~/zettel) und speichere sie dort als compose.yml, dann gelten
+# in diesem Ordner die kurzen Befehle. `docker compose up -d` startet den Server, danach steht der Link zur
+# Einrichtung im Protokoll (`docker compose logs`). Er nennt die Adresse des Containers; im Browser stehen an
+# ihrer Stelle Adresse und Port des Hosts. Beschrieben ist alles in der Zettel-Doku, Abschnitt "Container":
+# https://jonax1337.github.io/Zettel/server/installieren/#container
+#
+# Das Image ist in der Version dieses Releases; die Datei im Repository trägt statt ihrer den Platzhalter
+# VERSION, die Datei am Release ist die zum Benutzen.
+#
+# Port: "8420:8420" lässt Docker den Port auf allen Netzwerkkarten des Hosts veröffentlichen, auf einem
+# gemieteten Server also im Internet, und das umgeht ufw und firewalld. Im Heimnetz die Adresse des Hosts
+# davorsetzen ("192.168.1.10:8420:8420").
+name: zettel
+
+services:
+  zettel:
+    image: ghcr.io/jonax1337/zettel-server:VERSION
+    ports:
+      - "8420:8420"
+    volumes:
+      - zettel-daten:/data
+    restart: unless-stopped
+
+volumes:
+  zettel-daten:
+    name: zettel-daten

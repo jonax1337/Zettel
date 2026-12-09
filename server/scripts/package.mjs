@@ -1,38 +1,39 @@
 // node server/scripts/package.mjs --zettel-host <path> --sidecar <dir> --validator <dir> --jre <dir> [--out <dir>]
-// The server as a release archive: one executable (Node single executable application with the
-// bundle inside), zettel-host next to it, where the server looks for it, and beside zettel-host, where
-// it looks for them, the frozen Python sidecar (`sidecar/dist/zettel-sidecar`, built by
-// sidecar/build.py) as `sidecar/`, the KoSIT validator (`tools/kosit-validator`,
-// tools/download-validator.sh) as `kosit-validator/` and the jlink JRE that runs it (`tools/jre`,
-// tools/build-jre.sh) as `jre/`. Runs with the Node that is shipped (server/.node-version); the
-// executable is a copy of it.
-//   Windows  zettel-server-<version>-windows-x86_64.zip
-//   macOS    zettel-server-<version>-macos-arm64.tar.gz
-//   Linux    zettel-server-<version>-linux-x86_64.tar.gz
+// The folder the container image is built from (server/Dockerfile), and the compose file of the release. The folder holds one
+// executable (Node single executable application with the bundle inside), zettel-host next to it, where the server looks for
+// it, and beside zettel-host, where it looks for them, the frozen Python sidecar (`sidecar/dist/zettel-sidecar`, built by
+// sidecar/build.py) as `sidecar/`, the KoSIT validator (`tools/kosit-validator`, tools/download-validator.sh) as
+// `kosit-validator/` and the jlink JRE that runs it (`tools/jre`, tools/build-jre.sh) as `jre/`, and `LICENSE.node` (the
+// licence of the Node the executable is a copy of: the file of the Node installation, else the one of the node repository
+// at that version with a pinned checksum), and the licences of the fonts the web interface embeds (Nunito and Nunito Sans,
+// OFL-1.1, from src/assets/fonts). The web interface is built first (`pnpm --filter zettel-server build:web`): the
+// executable embeds it and is not built without it. Runs with the Node that is shipped (server/.node-version); the executable is a
+// copy of it.
+// Linux only: the image is the one way the server is shipped. Output in --out (default server/release):
+//   zettel-server-<version>-linux-x86_64/         the folder for `docker build -f server/Dockerfile`
+//   zettel-server-<version>-docker-compose.yml    server/docker-compose.yml with the version in place of its VERSION
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { inject } from "postject";
-import { build } from "vite";
-import { BUNDLE_NAME, serverBuildConfig } from "../vite.config.ts";
+import { writeNodeLicense } from "./node-license.ts";
+import { buildServerExecutable, requireShippedNode } from "./server-executable.mjs";
 
-const here = import.meta.dirname;
-const serverDir = resolve(here, "..");
-const { values } = parseArgs({ options: { "zettel-host": { type: "string" }, sidecar: { type: "string" }, validator: { type: "string" }, jre: { type: "string" }, out: { type: "string" } } });
-if (!values["zettel-host"] || !values.sidecar || !values.validator || !values.jre) {
-  throw new Error("Aufruf: node server/scripts/package.mjs --zettel-host <Pfad> --sidecar <sidecar/dist/zettel-sidecar> --validator <tools/kosit-validator> --jre <tools/jre> [--out <Verzeichnis>]");
-}
-
-const shippedNode = readFileSync(join(serverDir, ".node-version"), "utf8").trim();
-if (process.version !== `v${shippedNode}`) {
-  throw new Error(`Gebaut wird mit Node ${shippedNode} (server/.node-version), nicht ${process.version}: die Datei ist eine Kopie dieses Node.`);
-}
+const serverDir = resolve(import.meta.dirname, "..");
+const { values } = parseArgs({
+  options: { "zettel-host": { type: "string" }, sidecar: { type: "string" }, validator: { type: "string" }, jre: { type: "string" }, out: { type: "string" } },
+});
+const USAGE =
+  "Aufruf: node server/scripts/package.mjs --zettel-host <Pfad> --sidecar <sidecar/dist/zettel-sidecar> --validator <tools/kosit-validator> --jre <tools/jre> [--out <Verzeichnis>]";
+if (process.platform !== "linux") throw new Error("Das Image wird unter Linux gebaut.");
+if (!values["zettel-host"] || !values.sidecar || !values.validator || !values.jre) throw new Error(USAGE);
+requireShippedNode();
 
 const EUPL_TEXT = "EUPL-1.2.txt";
-const PLATFORMS = { win32: "windows", darwin: "macos", linux: "linux" };
+/** The licences of the fonts in the built pages (the pages carry the fonts as assets); they travel with the executable. */
+const FONT_LICENSES = ["Nunito-OFL.txt", "NunitoSans-OFL.txt"];
 const ARCHS = { x64: "x86_64", arm64: "arm64" };
-const exe = (name) => (process.platform === "win32" ? `${name}.exe` : name);
+const COMPOSE_IMAGE = "ghcr.io/jonax1337/zettel-server:VERSION";
 
 /** The real folder of a --option (a link to it is followed), which must hold each of `markers`; `hint` says how to make it. */
 function bundledFolder(option, markers, hint) {
@@ -44,60 +45,26 @@ function bundledFolder(option, markers, hint) {
   return folder;
 }
 
-// The PyInstaller folder as it is: on macOS and Linux it holds symbolic links that must stay links
-// (relative ones, so that they still point into the copy).
-const sidecarFolder = bundledFolder("sidecar", [exe("zettel-sidecar")], "den Ordner sidecar/dist/zettel-sidecar angeben (python sidecar/build.py)");
+// The PyInstaller folder as it is: it holds symbolic links that must stay links (relative ones, so that they
+// still point into the copy).
+const sidecarFolder = bundledFolder("sidecar", ["zettel-sidecar"], "den Ordner sidecar/dist/zettel-sidecar angeben (python sidecar/build.py)");
 const validatorFolder = bundledFolder("validator", ["validator.jar", "scenarios.xml"], "den Ordner tools/kosit-validator angeben (tools/download-validator.sh)");
-const jreFolder = bundledFolder("jre", [join("bin", exe("java"))], "den Ordner tools/jre angeben (tools/build-jre.sh)");
+const jreFolder = bundledFolder("jre", [join("bin", "java")], "den Ordner tools/jre angeben (tools/build-jre.sh)");
 
 const { version } = JSON.parse(readFileSync(join(serverDir, "package.json"), "utf8"));
-const name = `zettel-server-${version}-${PLATFORMS[process.platform]}-${ARCHS[process.arch]}`;
+const name = `zettel-server-${version}-linux-${ARCHS[process.arch]}`;
 const out = resolve(values.out ?? join(serverDir, "release"));
-const work = join(out, "work");
 const stage = join(out, name);
-rmSync(work, { recursive: true, force: true });
 rmSync(stage, { recursive: true, force: true });
-mkdirSync(work, { recursive: true });
 mkdirSync(stage, { recursive: true });
 
-const run = (command, args) => execFileSync(command, args, { stdio: "inherit" });
+// The executable embeds the built pages (`virtual:zettel-web`); a stale or missing build is built here, not assumed.
+execFileSync("pnpm", ["--filter", "zettel-server", "build:web"], { cwd: resolve(serverDir, ".."), stdio: "inherit" });
 
-/** signtool of the newest Windows SDK; null when none is installed. */
-function signtool() {
-  const kits = "C:\\Program Files (x86)\\Windows Kits\\10\\bin";
-  if (!existsSync(kits)) return null;
-  const versions = readdirSync(kits).filter((d) => /^10\./.test(d)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  return [...versions.reverse(), ""].map((v) => join(kits, v, "x64", "signtool.exe")).find(existsSync) ?? null;
-}
+const server = join(stage, "zettel-server");
+await buildServerExecutable({ work: join(out, "work"), target: server });
 
-await build(serverBuildConfig(join(work, "bundle")));
-const blob = join(work, "sea-prep.blob");
-const seaConfig = join(work, "sea-config.json");
-writeFileSync(
-  seaConfig,
-  JSON.stringify({ main: join(work, "bundle", BUNDLE_NAME), output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }),
-);
-run(process.execPath, ["--experimental-sea-config", seaConfig]);
-
-const server = join(stage, exe("zettel-server"));
-copyFileSync(process.execPath, server);
-chmodSync(server, 0o755);
-// Node's own signature would no longer match after the injection (spike S4).
-if (process.platform === "darwin") run("codesign", ["--remove-signature", server]);
-if (process.platform === "win32") {
-  const tool = signtool();
-  if (tool) run(tool, ["remove", "/s", server]);
-  else console.warn("signtool fehlt (Windows SDK): die Datei behält die nun ungültige Signatur von Node.");
-}
-await inject(server, "NODE_SEA_BLOB", readFileSync(blob), {
-  sentinelFuse: "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
-  machoSegmentName: process.platform === "darwin" ? "NODE_SEA" : undefined,
-  overwrite: true,
-});
-// Apple silicon runs no unsigned code; an ad hoc signature until there is a Developer ID.
-if (process.platform === "darwin") run("codesign", ["--sign", "-", server]);
-
-const zettelHost = join(stage, exe("zettel-host"));
+const zettelHost = join(stage, "zettel-host");
 copyFileSync(resolve(values["zettel-host"]), zettelHost);
 chmodSync(zettelHost, 0o755);
 
@@ -106,14 +73,13 @@ for (const [folder, name] of [[sidecarFolder, "sidecar"], [validatorFolder, "kos
 }
 // The EN 16931 Schematron inside the validator configuration is EUPL-1.2 licensed; its text travels with it.
 copyFileSync(resolve(serverDir, "..", "tools", "licenses", EUPL_TEXT), join(stage, "kosit-validator", EUPL_TEXT));
-copyFileSync(join(here, "LIESMICH.txt"), join(stage, "LIESMICH.txt"));
+await writeNodeLicense(stage, process.version.slice(1));
+for (const licence of FONT_LICENSES) copyFileSync(resolve(serverDir, "..", "src", "assets", "fonts", licence), join(stage, licence));
 copyFileSync(resolve(serverDir, "..", "LICENSE"), join(stage, "LICENSE"));
 copyFileSync(resolve(serverDir, "..", "THIRD_PARTY_LICENSES.md"), join(stage, "THIRD_PARTY_LICENSES.md"));
 
-// bsdtar writes zip on Windows; a GNU tar from Git Bash earlier on the PATH does not.
-const archive = join(out, process.platform === "win32" ? `${name}.zip` : `${name}.tar.gz`);
-rmSync(archive, { force: true });
-const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
-run(tar, process.platform === "win32" ? ["-a", "-c", "-f", archive, "-C", out, name] : ["-c", "-z", "-f", archive, "-C", out, name]);
-rmSync(work, { recursive: true, force: true });
-console.log(JSON.stringify({ archive, executable: server }));
+const template = readFileSync(join(serverDir, "docker-compose.yml"), "utf8");
+if (template.split(COMPOSE_IMAGE).length !== 2) throw new Error(`server/docker-compose.yml muss genau einmal ${COMPOSE_IMAGE} nennen.`);
+const compose = join(out, `zettel-server-${version}-docker-compose.yml`);
+writeFileSync(compose, template.replace(COMPOSE_IMAGE, () => COMPOSE_IMAGE.replace("VERSION", version)));
+console.log(JSON.stringify({ stage, executable: server, compose }));

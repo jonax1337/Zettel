@@ -98,7 +98,7 @@ Zettel encrypts only the TLS connection to the user's own Zettel Server (rustls)
 
 ## App Store information
 
-- **App Privacy:** "Data Not Collected". The app sends data only to the Zettel Server the user pairs it with and runs themselves. The developer receives nothing, and there is no analytics, crash reporting, advertising or tracking (`PRIVACY.md`).
+- **App Privacy:** "Data Not Collected". The app sends data only to the Zettel Server the user pairs it with and runs themselves. The developer receives nothing, and there is no analytics, crash reporting, advertising or tracking (https://jonax1337.github.io/Zettel/recht/datenschutz/).
 - **Tracking:** none, so the App Tracking Transparency prompt is not needed.
 - **Camera:** the purpose string in `mobile/src-tauri/Info.ios.plist` names both uses, the pairing QR code and receipt photos.
 - **Sign-in:** not required. The review needs no account or server.

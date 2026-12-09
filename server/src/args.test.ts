@@ -3,7 +3,7 @@ import { DEFAULT_ADMIN_PORT } from "./admin";
 import { DEFAULT_LISTEN, DEFAULT_PORT, parseCommand, USAGE } from "./args";
 
 describe("parseCommand", () => {
-  it("serves HTTPS on all interfaces, port 8420 and the admin page on 8421 by default", () => {
+  it("serves HTTPS on all interfaces, port 8420 and the control channel on 8421 by default", () => {
     expect(parseCommand(["serve", "--data", "/srv/zettel"])).toEqual({
       command: "serve",
       dataDir: "/srv/zettel",
@@ -14,6 +14,7 @@ describe("parseCommand", () => {
       zettelHost: undefined,
       desktop: undefined,
       autoBackup: true,
+      adminFromAnywhere: false,
     });
     expect([DEFAULT_PORT, DEFAULT_ADMIN_PORT, DEFAULT_LISTEN]).toEqual([8420, 8421, "0.0.0.0"]);
   });
@@ -30,6 +31,7 @@ describe("parseCommand", () => {
       zettelHost: "/opt/zh",
       desktop: undefined,
       autoBackup: true,
+      adminFromAnywhere: false,
     });
   });
 
@@ -49,11 +51,10 @@ describe("parseCommand", () => {
     );
   });
 
-  it("pairs a phone unless told otherwise and opens the admin page", () => {
+  it("pairs a phone unless told otherwise", () => {
     expect(parseCommand(["pair", "--data", "d"])).toEqual({ command: "pair", dataDir: "d", role: "phone" });
     expect(parseCommand(["pair", "--data", "d", "--role", "desktop"])).toEqual({ command: "pair", dataDir: "d", role: "desktop" });
     expect(() => parseCommand(["pair", "--data", "d", "--role", "admin"])).toThrow("Unbekannte Rolle: admin");
-    expect(parseCommand(["admin", "--data", "d"])).toEqual({ command: "admin", dataDir: "d" });
   });
 
   it("lists devices, or locks or unlocks one first", () => {
@@ -68,6 +69,17 @@ describe("parseCommand", () => {
     expect(parseCommand(["serve", "--data", "d", "--no-auto-backup"])).toMatchObject({ autoBackup: false });
   });
 
+  it("lifts the address restriction of the administration only when told to", () => {
+    expect(parseCommand(["serve", "--data", "d", "--admin-from-anywhere"])).toMatchObject({ adminFromAnywhere: true });
+    expect(USAGE).toContain("--admin-from-anywhere");
+  });
+
+  it("sets the password of the administration for a data directory, and needs one", () => {
+    expect(parseCommand(["admin-password", "--data", "d"])).toEqual({ command: "admin-password", dataDir: "d" });
+    expect(() => parseCommand(["admin-password"])).toThrow(USAGE);
+    expect(USAGE).toContain("zettel-server admin-password --data");
+  });
+
   it("lists, makes and restores backups; a restore names its backup", () => {
     expect(parseCommand(["backups", "--data", "d"])).toEqual({ command: "backups", dataDir: "d" });
     expect(parseCommand(["backup", "--data", "d"])).toEqual({ command: "backup", dataDir: "d" });
@@ -77,7 +89,21 @@ describe("parseCommand", () => {
 
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
-    expect(() => parseCommand(["start", "--data", "d"])).toThrow(USAGE);
+    expect(() => parseCommand(["launch", "--data", "d"])).toThrow(USAGE);
     expect(() => parseCommand(["serve", "--data", "d", "--port", "70000"])).toThrow("Ungültiger Port: 70000");
+  });
+});
+
+describe("what only the Windows path used", () => {
+  it("is gone from the commands and from the usage text", () => {
+    for (const command of ["stop", "start", "admin"]) {
+      expect(() => parseCommand([command, "--data", "d"])).toThrow(USAGE);
+      expect(USAGE).not.toMatch(new RegExp(`zettel-server ${command}(?![-\\w])`));
+    }
+    const removedOptions = ["setup", "log"].map((kind) => `--${kind}-file`).concat("--resources");
+    for (const option of removedOptions) {
+      expect(() => parseCommand(["serve", "--data", "d", option, "x"])).toThrow(option);
+      expect(USAGE).not.toContain(option);
+    }
   });
 });

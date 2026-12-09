@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { addDaysUnix, nowUnix, startOfDayUnix, toIsoDate } from "$lib/utils/date";
-import { drain, MAX_DESCRIPTION_LENGTH, MAX_RECEIPT_BYTES, receiveFile } from "./mobile-write";
+import { drain, MAX_DESCRIPTION_LENGTH, MAX_RECEIPT_BYTES, receiveFile, sizeText } from "./mobile-write";
 import { LOOPBACK } from "./server";
 import { useServerWithPhone } from "./testing/server-fixture";
 
@@ -242,14 +242,23 @@ describe("a receipt body", () => {
     const req = new IncomingMessage(new Socket());
     req.destroy();
 
-    await expect(receiveFile(req, join(state.dataDir, "never"))).rejects.toThrow("aborted");
+    await expect(receiveFile(req, join(state.dataDir, "never"), MAX_RECEIPT_BYTES)).rejects.toThrow("aborted");
     expect(await drain(req)).toBe(false);
   });
 
   it("is not taken when its file cannot be written", async () => {
     const body = Object.assign(Readable.from([JPEG]), { headers: {}, complete: true }) as unknown as IncomingMessage;
 
-    await expect(receiveFile(body, join(state.dataDir, "missing-dir", "upload"))).rejects.toThrow("ENOENT");
+    await expect(receiveFile(body, join(state.dataDir, "missing-dir", "upload"), MAX_RECEIPT_BYTES)).rejects.toThrow("ENOENT");
+  });
+
+  it("is received up to the limit the caller names, and names it in the 413", async () => {
+    const file = join(state.dataDir, "limited");
+    const body = (chunks: Buffer[]) => Object.assign(Readable.from(chunks), { headers: {}, complete: true }) as unknown as IncomingMessage;
+
+    expect(await receiveFile(body([Buffer.alloc(10)]), file, 10)).toMatchObject({ size: 10 });
+    await expect(receiveFile(body([Buffer.alloc(11)]), file, 10)).rejects.toMatchObject({ reply: { status: 413 } });
+    expect([42_199, 10 * 1024 * 1024, 8 * 1024 ** 3, 1.5 * 1024 ** 3].map(sizeText)).toEqual(["41 KB", "10 MB", "8 GB", "1.5 GB"]);
   });
 
   it("is drained only up to the limit", async () => {

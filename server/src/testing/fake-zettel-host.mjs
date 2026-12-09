@@ -22,7 +22,8 @@
 // database while a validation runs.
 // The backup commands (snapshot_db_path, auto_backup_target, bundle_backup, stage_restore,
 // discard_pending_restore) and apply-restore work on a "backup" that is the database file itself,
-// with a line "FAKE-ENC:<password>" in front when one was given: no ZIP, no PDFs, no cipher (the real
+// with a line "FAKE-ENC:<password>" in front when one was given: no ZIP, no PDFs, no cipher (stage_restore also takes the
+// four bytes "PK\x03\x04" in front of all that, which the setup import wants as the signature of a backup; the real
 // ones are tested in src-tauri/core/src/backup/portable_tests.rs and server/src/restore-real-host.test.ts).
 // apply-restore in mode "slow-restore" waits until <data>/state/continue-restore exists; migrate in mode
 // "slow-migrate" waits, for a staged database (in <data>/state/pending_restore), until <data>/state/continue-migrate exists.
@@ -31,6 +32,7 @@
 // serve refuses, as the real one does (path_rules.rs), a path into <data>/state/uploads and a backup written over in
 // <documents>/Backups unless the request is the server's own (caller "server"), and with FAKE_HOST_CALLS=<file> set
 // notes each request there as { command, caller }.
+// serve with FAKE_HOST_PID=<file> set writes its process id there, for the test that the server's end takes it along.
 // tls-cert copies the test-only certificate from tls-test-only/ (made once by the real zettel-host) and,
 // like zettel-host, fails without touching anything when cert.pem or key.pem exists.
 // The real zettel-host pins the same output in src-tauri/host/src/main.rs.
@@ -124,8 +126,11 @@ function bundleBackup(_documents, { snapshotPath, targetZip, password }) {
   return null;
 }
 
+const ZIP_MAGIC = "PK\x03\x04";
+
 function stageRestore(data, { sourceZip, password }) {
   let content = readFileSync(sourceZip);
+  if (content.subarray(0, ZIP_MAGIC.length).toString("latin1") === ZIP_MAGIC) content = content.subarray(ZIP_MAGIC.length);
   if (content.subarray(0, ENC_PREFIX.length).toString() === ENC_PREFIX) {
     if (!password) throw new Error("Dieses Backup ist verschlüsselt. Bitte das Passwort angeben.");
     const end = content.indexOf("\n");
@@ -218,6 +223,7 @@ const textsOf = (value) =>
   typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
 
 function serve(documents, data) {
+  if (process.env.FAKE_HOST_PID) writeFileSync(process.env.FAKE_HOST_PID, String(process.pid));
   const pending = pendingHostCommands();
   // One answer after the other, in the order of the requests, also when one of them takes a while.
   let answered = Promise.resolve();

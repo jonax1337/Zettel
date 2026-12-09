@@ -4,7 +4,6 @@
   import { Button, ConfirmDialog, Field, FormSection, Segmented, toast } from "$lib/ui";
   import PairingForm from "$lib/components/PairingForm.svelte";
   import SettingsShell from "./SettingsShell.svelte";
-  import ServerDevices from "./ServerDevices.svelte";
   import { connectionWatch } from "$lib/device/connection-watch.svelte";
   import { relaunchApp } from "$lib/device/relaunch";
   import { isConnected } from "$lib/core/transport";
@@ -122,7 +121,7 @@
       address = null;
       info = null;
       section = unpaired(section);
-      toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Geräteverwaltung sperren.");
+      toast.success("Kopplung entfernt", "Am Server lässt sich das Gerät in der Verwaltung des Servers im Browser sperren.");
     } catch (e) {
       toast.error("Kopplung konnte nicht entfernt werden", errorMessage(e));
       // Rust makes the next start local before it removes the pairing: that may have happened.
@@ -179,7 +178,7 @@
   <FormSection
     level={3}
     title="Lokal oder verbunden"
-    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung im Abschnitt Umzug von docs/server-betrieb.md)."
+    description="Lokal liegen die Daten auf diesem Rechner. Verbunden liegen sie auf dem Zettel Server, und dieser Rechner legt keine Kopie des Datenbestands an; Mandanten und Sandbox gibt es dann nicht, und der Server sichert selbst. Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurückwechseln wieder. Beide Bestände gleichen sich nicht ab; ein Datenbestand zieht per Backup um (Anleitung: Zettel-Doku, Zettel Server → Backup und Umzug, https://jonax1337.github.io/Zettel/server/backup-und-umzug/#umzug)."
   >
     <div class="space-y-2">
       <Field label="Betriebsart" hint={modeHint}>
@@ -194,16 +193,12 @@
       {/if}
     </div>
   </FormSection>
-
-  {#if section.paired && info}
-    <ServerDevices ownId={info.deviceId} />
-  {/if}
 </SettingsShell>
 
 <ConfirmDialog
   bind:open={section.unpairOpen}
   title="Kopplung entfernen?"
-  description={`Dieser Rechner vergisst die Kopplung mit ${address ?? "dem Zettel Server"}. Um wieder zu koppeln, brauchst du einen neuen Kopplungscode vom Server. Dort bleibt das Gerät eingetragen, bis du es in der Geräteverwaltung sperrst.${connected ? " Danach fragt Zettel nach dem Neustart, ab dem es wieder mit den Daten auf diesem Rechner arbeitet." : ""}`}
+  description={`Dieser Rechner vergisst die Kopplung mit ${address ?? "dem Zettel Server"}. Um wieder zu koppeln, brauchst du einen neuen Kopplungscode vom Server. Dort bleibt das Gerät eingetragen, bis du es in der Verwaltung des Servers im Browser sperrst.${connected ? " Danach fragt Zettel nach dem Neustart, ab dem es wieder mit den Daten auf diesem Rechner arbeitet." : ""}`}
   confirmLabel="Kopplung entfernen"
   cancelLabel="Abbrechen"
   destructive

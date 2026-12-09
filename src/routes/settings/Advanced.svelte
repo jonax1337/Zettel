@@ -11,6 +11,7 @@
   import { runDangerAction } from "./danger-run";
   import {
     DANGER_CONFIRM_WORD,
+    WIPE_ALL_SCOPE,
     dangerActionDescription,
     dangerActionLabel,
     displayTableLabels,
@@ -111,7 +112,7 @@
   <p class="mb-5 text-[13px] text-muted-foreground">
     {#if connected}
       Das unverschlüsselte Backup <code>pre-wipe-…zip</code> legt der Zettel Server in seinem Backup-Ordner an
-      (<code>documents/Backups/</code> in seinem Datenverzeichnis, aufgelistet von <code>zettel-server backups</code>).
+      (<code>documents/Backups/</code> in seinem Datenverzeichnis, einsehbar in der Verwaltung des Servers im Browser unter Backups oder mit <code>zettel-server backups</code>).
     {:else}
       Das unverschlüsselte Backup <code>pre-wipe-…zip</code> landet im Backup-Ordner der aktiven Datenbank
       (zum Beispiel <code>Dokumente/Zettel/Backups/</code>).
@@ -123,8 +124,7 @@
 
   <DangerSection title="Alle Geschäftsdaten löschen">
     {#snippet description()}
-      Rechnungen, Angebote, Mahnungen, Ausgaben, Kunden, Lieferanten, wiederkehrende Rechnungen,
-      Vorgänge (auch Steuerzahlungen), Projekte und Zeiteinträge. Einstellungen (Firma, Steuerprofil, Logo) bleiben.
+      {WIPE_ALL_SCOPE}. Einstellungen (Firma, Steuerprofil, Logo) bleiben.
     {/snippet}
     <Button
       type="button"

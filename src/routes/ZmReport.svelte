@@ -40,6 +40,7 @@
   import FilingDialog from "./parts/reports/FilingDialog.svelte";
   import EricSendDialog from "./parts/reports/EricSendDialog.svelte";
   import { openFilingProtocol } from "./parts/reports/filing-protocol";
+  import { ZM_SETTINGS_LINKS } from "./parts/reports/report-notes";
   import { intQueryParam } from "./invoice/route-query";
 
   const SELECTABLE_YEARS = 3;
@@ -280,8 +281,10 @@
           </div>
           {#if canSend && (!isCorrection || correction) && sendProblems.length > 0}
             <Notice>
-              Nicht übermittelbar: {sendProblems.join(" ")} USt-IdNr. und Anschrift stehen unter
-              <a href="/settings/company" use:link class="underline underline-offset-2 hover:text-foreground">Einstellungen › Unternehmen</a>.
+              Nicht übermittelbar: {sendProblems.join(" ")} Die USt-IdNr. steht unter
+              <a href={ZM_SETTINGS_LINKS.vatId.href} use:link class="underline underline-offset-2 hover:text-foreground">{ZM_SETTINGS_LINKS.vatId.label}</a>,
+              Name und Anschrift unter
+              <a href={ZM_SETTINGS_LINKS.company.href} use:link class="underline underline-offset-2 hover:text-foreground">{ZM_SETTINGS_LINKS.company.label}</a>.
             </Notice>
           {/if}
           {#if correction && lastFiling}

@@ -29,6 +29,13 @@ describe("connectionNotice", () => {
     }
   });
 
+  it("points a locked device to the server's administration, not to another paired computer", () => {
+    const hint = connectionNotice(problem("locked"))?.hint;
+    expect(hint).not.toContain("anderen gekoppelten Rechner");
+    expect(hint).toContain("Verwaltung des Servers");
+    expect(hint).toContain("zettel-server devices --unlock");
+  });
+
   it("offers no retry where asking again could only be turned away", () => {
     expect(connectionNotice(problem("unpaired"))?.retry).toBeNull();
     expect(connectionNotice(problem("locked"))?.retry).toBe("Erneut prüfen");

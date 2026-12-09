@@ -60,7 +60,7 @@ which is the endpoint configured in `tauri.conf.json`.
 
 `build.yml` always creates a **draft**, so nothing reaches clients until you publish it by hand. Check the draft first:
 
-1. **Assets.** The desktop app: `Zettel_<v>_x64_en-US.msi` + `.sig`, `Zettel_<v>_x64-setup.exe` + `.sig`, `Zettel_<v>_aarch64.dmg`, `Zettel.app.tar.gz` + `.sig`, `Zettel_<v>_amd64.deb`, `latest.json`; a release candidate has no MSI and no MSI `.sig` (WiX cannot build `-rc` versions). The server: three `zettel-server-<v>-…` archives (Windows, macOS, Linux) and `zettel-server-<v>-image-linux-x86_64.tar.gz`. The phone app: `Zettel_<v>_android.apk` (only with the Android key, `docs/mobile-release.md`).
+1. **Assets.** The desktop app: `Zettel_<v>_x64_en-US.msi` + `.sig`, `Zettel_<v>_x64-setup.exe` + `.sig`, `Zettel_<v>_aarch64.dmg`, `Zettel.app.tar.gz` + `.sig`, `Zettel_<v>_amd64.deb`, `latest.json`; a release candidate has no MSI and no MSI `.sig` (WiX cannot build `-rc` versions). No installer carries the server. The server is only the container: `zettel-server-<v>-image-linux-x86_64.tar.gz` (for `docker load`) and `zettel-server-<v>-docker-compose.yml` (the compose file, with the image in this version); there are no server archives. The phone app: `Zettel_<v>_android.apk` (only with the Android key, `docs/mobile-release.md`).
 2. **`latest.json`.** `version` equals the tag without the `v`; `platforms` contains `windows-x86_64` and `darwin-aarch64`, each with a non-empty `signature` and a `url` pointing at this release. There is no `linux-x86_64` entry: Linux builds only a `.deb`, which has no updater artifact.
 3. **Publish.** Stable: `gh release edit vX.Y.Z --draft=false`. Release candidate: `gh release edit vX.Y.Z-rc.N --draft=false --prerelease --latest=false` (the draft already carries the pre-release flag; this keeps it that way).
 4. **Verify.** Publishing triggers `update-feed.yml`; wait for the run to finish, then check:
@@ -93,7 +93,7 @@ The choice lives in `localStorage` (`zettel.update_channel`). Without a stored c
 
 1. On `release/vX.Y`: `pnpm version:set X.Y.0-rc.N`, commit, push.
 2. Tag the commit: `git tag vX.Y.0-rc.N && git push origin vX.Y.0-rc.N`.
-3. `build.yml` checks that the tag matches all manifests and lies on `release/vX.Y`, builds (Windows: NSIS only — WiX/MSI rejects non-numeric pre-release versions) and creates a **draft pre-release** that is never marked "latest".
+3. `build.yml` checks that the tag matches all manifests and lies on `release/vX.Y`, builds (Windows: NSIS only — WiX/MSI rejects non-numeric pre-release versions; a stable tag builds NSIS and MSI) and creates a **draft pre-release** that is never marked "latest".
 4. Publish the draft → `update-feed.yml` moves the beta feed → beta users get the RC.
 
 Stable tags must sit on `main`. As a second line of defence, the stable channel ignores any feed entry with a pre-release version, so an RC draft published without the pre-release flag still never reaches stable installs.

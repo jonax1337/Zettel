@@ -32,7 +32,31 @@ Sollte eine Lizenz hier fehlerhaft oder veraltet sein: bitte ein Issue öffnen o
 
 | Paket | Version | Lizenz | Verwendung |
 |---|---|---|---|
-| `uqr` | 0.1.3 | MIT | QR-Code zum Koppeln (Terminal und Verwaltungsseite) |
+| `uqr` | 0.1.3 | MIT | QR-Code zum Koppeln (Terminal und Weboberfläche) |
+
+Die Weboberfläche des Servers (`server/web/`: Einrichtung und Verwaltung im Browser) bettet ihren gebauten Code in die Server-Datei ein. Sie nutzt dieselben Bausteine wie die Desktop-App (`src/lib/ui`, `src/app.css`); in ihrem Bundle stecken deshalb `svelte`, `bits-ui`, `clsx`, `tailwind-merge`, `tailwind-variants` und deren Laufzeit-Abhängigkeiten, nicht aber Tauri-Pakete. Aus den Importen der beiden Einstiege (`setup`, `admin`) und den `package.json`- und Lizenzdateien in `node_modules` ergibt sich (installierte Versionen, ohne Build geprüft):
+
+| Paket | Version | Lizenz |
+|---|---|---|
+| `svelte` | 5.59.2 | MIT |
+| `bits-ui` | 2.22.0 | MIT |
+| `svelte-spa-router` (mit `regexparam` 2.0.2) | 5.1.1 | MIT |
+| `clsx` | 2.1.1 | MIT |
+| `tailwind-merge` | 3.7.1 | MIT |
+| `tailwind-variants` | 4.0.2 | MIT |
+| `@floating-ui/core`, `@floating-ui/dom` | 1.8.0 | MIT |
+| `@floating-ui/utils` | 0.2.12 | MIT |
+| `esm-env` | 1.2.2 | MIT |
+| `runed` | 0.35.1 | MIT |
+| `dequal` | 2.0.3 | MIT |
+| `lz-string` | 1.5.0 | MIT |
+| `tabbable` | 6.5.2 | MIT |
+| `style-to-object` / `inline-style-parser` | 1.0.14 / 0.2.7 | MIT |
+| `svelte-toolbelt` | 0.10.7 | MIT (Lizenzdatei; `package.json` nennt keine Lizenz) |
+| `@internationalized/date` | 3.12.4 | Apache-2.0 |
+| `@swc/helpers` | 0.5.24 | Apache-2.0 |
+
+Die Versionen weichen teils von den Tabellen oben ab, weil hier die installierten gelten. Nicht geprüft: der gebaute Server-Bundle selbst.
 
 ### Build und Entwicklung
 
@@ -107,7 +131,7 @@ Diese Libraries werden zur **Laufzeit** dynamisch geladen, sind nicht statisch g
 
 WeasyPrint nutzt diese Libraries über die Python-Bindings `cffi` / `pycairo` / `pangocairo`. Die GTK-Lizenz (LGPL) bleibt unverletzt, weil die Bibliotheken **dynamisch** gelinkt werden — Nutzer können sie ohne unsere Mitwirkung gegen kompatible Versionen austauschen.
 
-**Windows-Build:** Der Sidecar-Build-Prozess (`sidecar/build.py`) kopiert die `.dll`s aus dem GTK3-Runtime-Verzeichnis neben die PyInstaller-Exe. Diese Kopie ist eine reine Distribution unveränderter LGPL-Binaries — die Original-Lizenzen liegen unter `C:\Program Files\GTK3-Runtime Win64\share\doc\` bzw. werden ungeändert mit dem Installer ausgeliefert. Dasselbe gilt für das Server-Archiv für Windows (`server/scripts/package.mjs`), das den Sidecar-Ordner samt dieser `.dll`s enthält, und für Linux-Archiv und Image mit den Python-Bibliotheken des Sidecars (Pango, Cairo und gdk-pixbuf kommen dort aus den Paketen des Systems, im Image aus Debian).
+**Windows-Build:** Der Sidecar-Build-Prozess (`sidecar/build.py`) kopiert die `.dll`s aus dem GTK3-Runtime-Verzeichnis neben die PyInstaller-Exe. Diese Kopie ist eine reine Distribution unveränderter LGPL-Binaries — die Original-Lizenzen liegen unter `C:\Program Files\GTK3-Runtime Win64\share\doc\` bzw. werden ungeändert mit dem Installer ausgeliefert. Das Container-Image des Servers enthält den Linux-Sidecar mit seinen Python-Bibliotheken; Pango, Cairo und gdk-pixbuf kommen dort aus den Paketen von Debian.
 
 ## Gebündelte Tools (Release-Build)
 
@@ -115,17 +139,18 @@ WeasyPrint nutzt diese Libraries über die Python-Bindings `cffi` / `pycairo` / 
 |---|---|---|---|
 | [**KoSIT-Validator**](https://github.com/itplr-kosit/validator) (`validator.jar`, standalone) | 1.6.3 (`tools/download-validator.sh`) | Apache-2.0 (Lizenztext `LICENSE.validator` im Jar) | Validierung der erzeugten E-Rechnungs-XML |
 | [**XRechnung-Prüfkonfiguration**](https://github.com/itplr-kosit/validator-configuration-xrechnung) (Scenarios, Schematron, XSD) | Konfiguration 2026-08-31, XRechnung 3.0.2 | Apache-2.0 (Lizenzangabe des Upstream-Repositorys bei GitHub, am 2026-12-06 abgefragt; das entpackte Paket enthält keine Lizenzdatei). Darin das Schematron der EN 16931 (`EN16931-CII-validation.xsl`, `EN16931-UBL-validation.xsl`): EUPL-1.2, Text `tools/licenses/EUPL-1.2.txt`, im Ordner `kosit-validator/` als `EUPL-1.2.txt` mitgeliefert | Prüfregeln für KoSIT |
+| [**Node.js**](https://nodejs.org) (`zettel-server` ist eine Kopie von `node` mit dem Server darin, `server/scripts/package.mjs`) | 24.23.0 (`server/.node-version`) | MIT (die `LICENSE` von Node nennt dazu die Lizenzen der Teile, die Node enthält) | Laufzeit des Zettel Servers; die Lizenz liegt als `LICENSE.node` neben `zettel-server` (im Image unter `/opt/zettel/`) |
 | **Java-Runtime** (per `jlink` minimiert, `tools/build-jre.sh`) | Java 17 (CI: `actions/setup-java`, Distribution Temurin) | GPL-2.0 mit Classpath-Exception (Lizenztexte in `jre/legal/`) | Laufzeit für den KoSIT-Validator, unter `jre/` mit Release-Builds gebündelt |
 
 Die gebündelte JRE wird unverändert verteilt; die Classpath-Exception erlaubt das Bundling mit Software unter beliebiger Lizenz.
 
-Die Prüfkonfiguration bringt Drittartefakte mit, die ihr README nennt: das Schematron der EN 16931, das Schematron von CIUS und Extension XRechnung sowie die XML-Schemas von UBL 2.1 und UN/CEFACT (16B). Das Schematron der EN 16931 steht unter der EUPL-1.2: Die `LICENSE.txt` seines Repositorys ([ConnectingEurope/eInvoicing-EN16931](https://github.com/ConnectingEurope/eInvoicing-EN16931), am 2026-12-06 über die GitHub-Schnittstelle abgerufen) beginnt mit „Licensed under European Union Public Licence (EUPL) version 1.2“; GitHub erkennt sie nicht als Lizenz (`NOASSERTION`), deshalb steht sie hier. Der Wortlaut liegt unverändert als `tools/licenses/EUPL-1.2.txt` im Repository; `tools/download-validator.sh` legt ihn in `tools/kosit-validator/` und damit in die Installer, `server/scripts/package.mjs` in den Ordner `kosit-validator/` des Server-Archivs und des Images. Die Lizenztexte der übrigen Drittartefakte wurden hier nicht einzeln geprüft.
+Die Prüfkonfiguration bringt Drittartefakte mit, die ihr README nennt: das Schematron der EN 16931, das Schematron von CIUS und Extension XRechnung sowie die XML-Schemas von UBL 2.1 und UN/CEFACT (16B). Das Schematron der EN 16931 steht unter der EUPL-1.2: Die `LICENSE.txt` seines Repositorys ([ConnectingEurope/eInvoicing-EN16931](https://github.com/ConnectingEurope/eInvoicing-EN16931), am 2026-12-06 über die GitHub-Schnittstelle abgerufen) beginnt mit „Licensed under European Union Public Licence (EUPL) version 1.2“; GitHub erkennt sie nicht als Lizenz (`NOASSERTION`), deshalb steht sie hier. Der Wortlaut liegt unverändert als `tools/licenses/EUPL-1.2.txt` im Repository; `tools/download-validator.sh` legt ihn in `tools/kosit-validator/` und damit in die Installer, `server/scripts/package.mjs` in den Ordner `kosit-validator/` des Images. Die Lizenztexte der übrigen Drittartefakte wurden hier nicht einzeln geprüft.
 
-**Server-Bündel:** Die Archive des Zettel Servers (Windows, macOS, Linux) und das Container-Image enthalten dieselben unveränderten Teile als `kosit-validator/` und `jre/` neben `zettel-host` (`server/scripts/package.mjs`, `server/Dockerfile`); Archiv und Image enthalten dazu diese Datei und die Lizenz des Projekts (`THIRD_PARTY_LICENSES.md`, `LICENSE`, im Image unter `/opt/zettel/`) und die EUPL-1.2 im Ordner `kosit-validator/`. Die der JRE stehen unter `jre/legal/`, der des Validators als `LICENSE.validator` im Jar. Das Image bringt kein Java außer dieser JRE mit.
+**Server-Bündel:** Das Container-Image des Zettel Servers enthält die unveränderten Teile als `kosit-validator/` und `jre/` neben `zettel-host` (`server/scripts/package.mjs`, `server/Dockerfile`); es enthält dazu diese Datei, die Lizenz des Projekts und die von Node (`THIRD_PARTY_LICENSES.md`, `LICENSE`, `LICENSE.node`, im Image unter `/opt/zettel/`, dort auch `Nunito-OFL.txt` und `NunitoSans-OFL.txt`, die Lizenzen der Schriften der Weboberfläche) und die EUPL-1.2 im Ordner `kosit-validator/`. Die der JRE stehen unter `jre/legal/`, der des Validators als `LICENSE.validator` im Jar. Das Image bringt kein Java außer dieser JRE mit.
 
 ## Fonts
 
-- **Nunito & Nunito Sans** — SIL Open Font License 1.1. Variable Schriftdateien liegen in der App unter `src/assets/fonts/` (lokal gebundelt, keine externe Anfrage zur Laufzeit) und für das Bürofreund-Design-Kit unter `branding/buerofreund/fonts/`; die vollständigen Lizenzen liegen dort als [Nunito-OFL.txt](src/assets/fonts/Nunito-OFL.txt) und [NunitoSans-OFL.txt](src/assets/fonts/NunitoSans-OFL.txt) (Kopien im Design Kit: [Nunito-OFL.txt](branding/buerofreund/fonts/Nunito-OFL.txt), [NunitoSans-OFL.txt](branding/buerofreund/fonts/NunitoSans-OFL.txt)).
+- **Nunito & Nunito Sans** — SIL Open Font License 1.1. Variable Schriftdateien liegen in der App und in der Weboberfläche des Servers (sie baut aus `src/app.css`, die Dateien stecken im Bundle des Servers und werden von ihm selbst ausgeliefert, nie von einem fremden Host) unter `src/assets/fonts/` (lokal gebundelt, keine externe Anfrage zur Laufzeit) und für das Bürofreund-Design-Kit unter `branding/buerofreund/fonts/`; die vollständigen Lizenzen liegen dort als [Nunito-OFL.txt](src/assets/fonts/Nunito-OFL.txt) und [NunitoSans-OFL.txt](src/assets/fonts/NunitoSans-OFL.txt) (Kopien im Design Kit: [Nunito-OFL.txt](branding/buerofreund/fonts/Nunito-OFL.txt), [NunitoSans-OFL.txt](branding/buerofreund/fonts/NunitoSans-OFL.txt)).
 
 ## Icons
 

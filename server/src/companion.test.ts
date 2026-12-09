@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,6 +9,7 @@ import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { LOOPBACK, startServer, type RunningServer } from "./server";
 import { apiClient } from "./testing/api-client";
 import { fakeZettelHost } from "./testing/fake-host";
+import { SetupStore } from "./setup";
 import { migrateDatabase } from "./zettel-host";
 
 /** Companion mode: the server on the database and documents folder of a desktop app (plan 3.6). */
@@ -81,6 +82,17 @@ describe("companion mode", () => {
     expect(files).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE" } } });
   });
 
+  it("gives no setup link and no setup page, even where the data directory says its setup is open", async () => {
+    mkdirSync(join(dataDir, "state"), { recursive: true });
+    writeFileSync(join(dataDir, "state", "setup.json"), JSON.stringify({ version: 1, name: "Alt", address: null, state: "open" }));
+
+    server = await start();
+
+    expect(logged.filter((line) => line.startsWith("Einrichtung im Browser"))).toEqual([]);
+    expect((await client.call("GET", "/setup")).status).toBe(404);
+    expect((await client.call("GET", "/api/setup")).status).toBe(404);
+  });
+
   it("tells a desktop app why its link does not work instead of describing the server, and still describes it to a phone", async () => {
     server = await start();
     const desktopToken = (await client.pairDevice("desktop")).token;
@@ -93,6 +105,23 @@ describe("companion mode", () => {
     expect(forDesktop).toMatchObject({ status: 409, body: { error: { code: "COMPANION_MODE", message: expect.stringContaining("verbinden kann sie sich nicht") } } });
     expect(forPhone).toMatchObject({ status: 200, body: { role: "phone" } });
     expect(unnamed).toMatchObject({ status: 200, body: { apiVersions: expect.any(Array) } });
+  });
+
+  it("keeps no setup.json, and a restart reads the setup as done even with a paired desktop app", async () => {
+    server = await start();
+    await client.pairDevice("desktop");
+
+    const setupFile = join(dataDir, "state", "setup.json");
+    expect(existsSync(setupFile)).toBe(false);
+    expect(SetupStore.open(setupFile).state).toBe("done");
+  });
+
+  it("writes no setup.json when the desktop app's database is missing and the start fails", async () => {
+    rmSync(desktop.database);
+
+    await expect(start()).rejects.toThrow("Begleitbetrieb: Die Datenbank");
+
+    expect(existsSync(join(dataDir, "state", "setup.json"))).toBe(false);
   });
 
   it("makes and restores no backups: the desktop app does, on its own files", async () => {
