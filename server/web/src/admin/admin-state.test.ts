@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
-import type { BackupInfo, DeviceInfo, Overview, UpdateFeed, UpdateStatus } from "../contract";
-import { ADMIN_PAGES, autoBackupText, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, COOKIE_NOT_KEPT, lastCheckText, loginProblem, overviewStats, releaseNotesLink, serverDetails, settingsChange, storageDetails, transportText, updateCommands, updateNotice, updateRows } from "./admin-state";
+import type { BackupInfo, DeviceInfo, Overview, UpdateFeed, UpdateRun, UpdateRunSummary, UpdateStatus } from "../contract";
+import { ADMIN_PAGES, autoBackupText, isUpdateActive, overviewUpdateNotice, PICKUP_TIMEOUT_MS, runProgress, updatePhaseStatus, updaterHint, updaterState, updateRunNotice, updateRunRows, deviceRows, deviceSummary, eventActionLabel, eventDetailText, lastBackupText, COOKIE_NOT_KEPT, lastCheckText, loginProblem, overviewStats, releaseNotesLink, serverDetails, settingsChange, storageDetails, transportText, updateCommands, updateNotice, updateRows } from "./admin-state";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const GB = 1024 ** 3;
@@ -173,15 +173,111 @@ describe("updates", () => {
     }
   });
 
-  it("gives the commands of the manual update for the version", () => {
-    expect(updateCommands("0.32.0").map((c) => c.command)).toEqual([
-      "curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v0.32.0/zettel-server-0.32.0-docker-compose.yml",
-      "docker compose up -d",
+  it("gives the steps of the manual update: the two lines of the .env, which pin the image the feed names, then Compose", () => {
+    expect(updateCommands(feed).map((c) => c.command)).toEqual([
+      "ZETTEL_VERSION=0.32.0",
+      "ZETTEL_DIGEST=@sha256:" + "ab".repeat(32),
+      "docker compose pull && docker compose up -d",
     ]);
   });
 
   it("words the changed settings of the search", () => {
     expect(eventDetailText({ action: "update-settings-changed", detail: { fields: "check,channel" } })).toBe("Suche, Kanal");
     expect(eventDetailText({ action: "update-settings-changed", detail: {} })).toBe("");
+  });
+});
+
+describe("the self-update", () => {
+  const run = (patch: Partial<UpdateRun> = {}): UpdateRun => ({
+    runId: "a".repeat(32), phase: "switching", from: "0.31.0", to: "0.32.0", step: null, error: null, startedAt: "2026-12-09T11:50:00Z", updatedAt: "2026-12-09T11:52:00Z", ...patch,
+  });
+  const beat = { protocol: 1, composeRevision: 2, version: "0.31.0", at: "2026-12-09T11:59:00Z", alive: true, compatible: true };
+  const summary = (patch: Partial<UpdateRunSummary> = {}): UpdateRunSummary => ({ enabled: true, agent: beat, run: null, rejected: null, needsConfirmation: false, ...patch });
+
+  it.each([
+    ["an updater that beats and fits", summary(), "ready"],
+    ["an updater that beats and does not fit", summary({ agent: { ...beat, compatible: false } }), "outdated"],
+    ["an updater that has been silent", summary({ agent: { ...beat, alive: false } }), "missing"],
+    ["no updater", summary({ agent: null }), "missing"],
+    ["a server without a data set of its own", summary({ enabled: false, agent: null }), "off"],
+  ])("tells %s", (_what, answer, state) => expect(updaterState(answer)).toBe(state));
+
+  it("says how to switch the updater on when there is none, why it is silent when it was there, and nothing for the others", () => {
+    expect(updaterHint(summary({ agent: null }))).toMatch(/COMPOSE_PROFILES=selbst-update/);
+    expect(updaterHint(summary({ agent: { ...beat, alive: false } }))).toMatch(/docker compose logs selbst-update/);
+    expect(updaterHint(summary({ agent: { ...beat, compatible: false } }))).toMatch(/compose\.yml des Releases/);
+    expect([updaterHint(summary()), updaterHint(summary({ enabled: false, agent: null }))]).toEqual([null, null]);
+  });
+
+  it("names every step of a run, and a step it does not know as such without calling it active", () => {
+    expect(updatePhaseStatus("rolled-back")).toEqual({ label: "Zurückgerollt", variant: "open" });
+    expect(updatePhaseStatus("done").variant).toBe("paid");
+    expect(updatePhaseStatus("failed").variant).toBe("late");
+    expect(updatePhaseStatus("paused")).toEqual({ label: "Unbekannter Schritt", variant: "draft" });
+    expect(updatePhaseStatus("toString").label).toBe("Unbekannter Schritt");
+    expect(["requested", "pulled", "draining", "switching", "verifying", "rolling-back"].every((phase) => isUpdateActive({ phase } as UpdateRun))).toBe(true);
+    expect(["done", "rolled-back", "failed", "aborted", "paused"].some((phase) => isUpdateActive({ phase } as UpdateRun))).toBe(false);
+    expect(isUpdateActive(null)).toBe(false);
+  });
+
+  it.each([
+    ["switching", "info", "Update auf 0.32.0 läuft"],
+    ["done", "ok", "Update auf 0.32.0 abgeschlossen"],
+    ["rolled-back", "warning", "Update auf 0.32.0 zurückgerollt"],
+    ["rolling-back", "warning", "Update auf 0.32.0 wird zurückgerollt"],
+    ["failed", "bad", "Update auf 0.32.0 fehlgeschlagen"],
+    ["aborted", "info", "Update auf 0.32.0 abgebrochen"],
+  ] as const)("words a run in %s", (phase, tone, title) => expect(updateRunNotice(run({ phase }))).toMatchObject({ tone, title }));
+
+  it("says that the data are as before a rolled-back update, and that a failed one locks the next", () => {
+    expect(updateRunNotice(run({ phase: "rolled-back" })).text).toMatch(/läuft wieder auf 0\.31\.0, Daten und Einstellungen sind so wie vor dem Update/);
+    expect(updateRunNotice(run({ phase: "failed" })).text).toMatch(/kein weiteres Update, bis du diesen Fehler bestätigst/);
+  });
+
+  it("says the server does not answer while it restarts, only for a run that is going on", () => {
+    expect(updateRunNotice(run(), true).text).toMatch(/antwortet gerade nicht/);
+    expect(updateRunNotice(run(), false).text).not.toMatch(/antwortet gerade nicht/);
+    expect(updateRunNotice(run({ phase: "done" }), true).text).not.toMatch(/antwortet/);
+  });
+
+  it("lists the run with its versions and start, and the updater's own text only when it has one", () => {
+    expect(updateRunRows(run()).map((r) => r.label)).toEqual(["Version", "Gestartet"]);
+    expect(updateRunRows(run({ phase: "rolled-back", error: "unhealthy" })).at(-1)).toEqual({ label: "Meldung des Updaters", value: "unhealthy" });
+  });
+
+  it("puts a running update in the banner of the overview before an available one, and nothing for a finished one", () => {
+    const update = { available: true, version: "0.33.0" };
+    expect(overviewUpdateNotice(update, run({ phase: "draining" }), "0.31.0")).toBe("Update auf 0.32.0 läuft: Server wird gesichert.");
+    expect(overviewUpdateNotice(update, run({ phase: "done" }), "0.31.0")).toBe("Version 0.33.0 ist verfügbar, installiert ist 0.31.0.");
+    expect(overviewUpdateNotice(update, null, "0.31.0")).toBe("Version 0.33.0 ist verfügbar, installiert ist 0.31.0.");
+    expect(overviewUpdateNotice(null, run({ phase: "failed" }), "0.31.0")).toBeNull();
+  });
+
+  describe("the run the page asked for", () => {
+    const tracked = { runId: "b".repeat(32), requestedAt: Date.parse("2026-12-09T12:00:00Z") };
+    const at = (seconds: number) => tracked.requestedAt + seconds * 1000;
+    const before = run({ phase: "done", runId: "c".repeat(32) });
+
+    it("is not the run before it: an earlier success does not read as this run's", () => {
+      expect(runProgress({ run: before, rejected: null }, tracked, at(5))).toBe("waiting");
+      expect(runProgress({ run: null, rejected: null }, tracked, at(5))).toBe("waiting");
+    });
+
+    it("runs while the updater has it in a step, and is over in any other", () => {
+      expect(runProgress({ run: run({ runId: tracked.runId, phase: "pulled" }), rejected: null }, tracked, at(5))).toBe("running");
+      for (const phase of ["done", "rolled-back", "failed", "aborted"] as const) {
+        expect(runProgress({ run: run({ runId: tracked.runId, phase }), rejected: null }, tracked, at(60)), phase).toBe("finished");
+      }
+    });
+
+    it("is refused when the updater wrote a refusal after the request, not for one from before", () => {
+      expect(runProgress({ run: before, rejected: { reason: "Version zu alt", at: "2026-12-09T12:00:03Z" } }, tracked, at(5))).toBe("rejected");
+      expect(runProgress({ run: before, rejected: { reason: "alt", at: "2026-12-09T11:00:00Z" } }, tracked, at(5))).toBe("waiting");
+    });
+
+    it("is lost when the updater has not taken it up in time", () => {
+      expect(runProgress({ run: before, rejected: null }, tracked, tracked.requestedAt + PICKUP_TIMEOUT_MS)).toBe("waiting");
+      expect(runProgress({ run: before, rejected: null }, tracked, tracked.requestedAt + PICKUP_TIMEOUT_MS + 1)).toBe("lost");
+    });
   });
 });

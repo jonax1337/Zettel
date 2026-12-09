@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { Loader2, RefreshCw } from "$lib/brand-icons";
+  import Badge from "$lib/ui/Badge.svelte";
   import Button from "$lib/ui/Button.svelte";
   import Field from "$lib/ui/Field.svelte";
   import FormSection from "$lib/ui/FormSection.svelte";
   import Segmented from "$lib/ui/Segmented.svelte";
   import { toast } from "$lib/ui/toast.svelte";
   import { errorMessage } from "$lib/utils/error-message";
-  import type { UpdateChannel } from "../../contract";
+  import type { InstallAccepted, UpdateChannel, UpdateFeed, UpdateRunSummary } from "../../contract";
   import { formatBytes } from "../../format";
   import { createLoader } from "../../loader.svelte";
   import AdminPageHeader from "../../ui/AdminPageHeader.svelte";
@@ -15,19 +16,84 @@
   import DetailList from "../../ui/DetailList.svelte";
   import LoadBoundary from "../../ui/LoadBoundary.svelte";
   import Notice from "../../ui/Notice.svelte";
-  import { releaseNotesLink, UPDATE_CHANNELS, UPDATE_SWITCH, updateCommands, updateNotice, updateRows } from "../admin-state";
+  import {
+    isUpdateActive, releaseNotesLink, runProgress, UPDATE_CHANNELS, UPDATE_POLL_MS, UPDATE_SWITCH, updateCommands, updateNotice, updatePhaseStatus, updaterHint,
+    updaterState, updateRows, updateRunNotice, updateRunRows, type TrackedRun,
+  } from "../admin-state";
   import { adminApi } from "../session.svelte";
+  import UpdateInstallDialog from "../UpdateInstallDialog.svelte";
 
-  const MANUAL_UPDATE_DOCS = "https://jonax1337.github.io/Zettel/server/aktualisieren/";
+  const GUIDE = "https://jonax1337.github.io/Zettel/server/aktualisieren/";
 
   const updates = createLoader(adminApi.updates);
-  onMount(updates.load);
+  const updateRun = createLoader(adminApi.updateRun);
+  onMount(() => {
+    void updates.load();
+    void updateRun.load();
+  });
 
   let now = $state(new Date());
   let checking = $state(false);
   let saving = $state(false);
   let backingUp = $state(false);
   let backupNote = $state<string | null>(null);
+  let installing = $state(false);
+
+  /** The run this page asked for, until its end is known; the page also watches a run it did not start. */
+  let tracked = $state<TrackedRun | null>(null);
+  /** The server did not answer: it is being replaced, or it is gone. */
+  let restarting = $state(false);
+  let finishedHere = $state(false);
+  let outcome = $state<{ tone: "warning"; text: string } | null>(null);
+  let asking = false;
+
+  const summary = $derived<UpdateRunSummary | null>(updateRun.data);
+  const active = $derived(isUpdateActive(summary?.run ?? null));
+  const watching = $derived(tracked !== null || active);
+
+  $effect(() => {
+    if (!watching) return;
+    const timer = setInterval(() => void poll(), UPDATE_POLL_MS);
+    return () => clearInterval(timer);
+  });
+
+  /** One look at the run, without the loading state of the page: the answer replaces what is shown, a missing one means the server restarts. */
+  async function poll() {
+    if (asking) return;
+    asking = true;
+    try {
+      const answer = await adminApi.updateRun();
+      updateRun.data = answer;
+      restarting = false;
+      settle(answer);
+    } catch {
+      restarting = true;
+    } finally {
+      asking = false;
+    }
+  }
+
+  function settle(answer: UpdateRunSummary) {
+    const progress = tracked === null ? (isUpdateActive(answer.run) ? "running" : "finished") : runProgress(answer, tracked, Date.now());
+    if (progress === "running" || progress === "waiting") return;
+    if (progress === "rejected") outcome = { tone: "warning", text: `Der Updater hat das Update abgelehnt: ${answer.rejected?.reason}` };
+    if (progress === "lost") {
+      outcome = { tone: "warning", text: "Der Updater hat den Auftrag nicht aufgenommen. Läuft er? Mit docker compose logs selbst-update siehst du, warum nicht." };
+    }
+    if (progress === "finished") {
+      finishedHere = true;
+      if (answer.run?.phase === "done") toast.success("Update abgeschlossen", `Der Server läuft auf Version ${answer.run.to}.`);
+    }
+    tracked = null;
+    void updates.load();
+  }
+
+  function started(accepted: InstallAccepted, requestedAt: number) {
+    outcome = null;
+    finishedHere = false;
+    tracked = { runId: accepted.runId, requestedAt };
+    void poll();
+  }
 
   /** The check the owner asks for, also right after switching the search on: they just agreed to it. */
   async function checkNow() {
@@ -70,6 +136,34 @@
   }
 </script>
 
+{#snippet backupButton(variant: "default" | "outline")}
+  <Button {variant} disabled={backingUp} onclick={backUp}>
+    {#if backingUp}<Loader2 class="size-4 animate-spin" />Erstelle…{:else}Backup jetzt erstellen{/if}
+  </Button>
+  {#if backupNote}<p role="status" class="text-[13px] text-muted-foreground">Erstellt: {backupNote}</p>{/if}
+{/snippet}
+
+{#snippet manualSteps(feed: UpdateFeed, backupVariant: "default" | "outline")}
+  <ol class="space-y-5 text-sm">
+    <li class="space-y-2">
+      <p class="font-semibold">Backup anlegen</p>
+      <p class="text-[13px] text-muted-foreground">Ein älterer Server startet nicht auf einer Datenbank, die ein neuerer migriert hat.</p>
+      {@render backupButton(backupVariant)}
+    </li>
+    {#each updateCommands(feed) as step (step.command)}
+      <li class="space-y-2">
+        <p class="font-semibold">{step.label}</p>
+        <CodeBlock text={step.command} ariaLabel="Befehl kopieren: {step.label}" />
+      </li>
+    {/each}
+  </ol>
+  <p class="mt-4 text-[13px] text-muted-foreground">
+    Die Befehle gelten im Ordner mit der compose.yml, die ab Version 0.32 mit der Zeile x-zettel-compose: 2 beginnt; eine ältere tauschst du einmal von Hand aus.
+    Verbundene Desktop-Apps bieten das passende Update danach selbst an.
+    <a href={GUIDE} target="_blank" rel="noopener noreferrer" class="font-semibold text-primary underline underline-offset-4">Ausführlich in der Anleitung</a>
+  </p>
+{/snippet}
+
 <AdminPageHeader title="Updates" subtitle="Neue Versionen des Zettel Servers.">
   {#snippet actions()}
     {#if updates.data?.check}
@@ -84,12 +178,40 @@
   {#snippet children(status)}
     {@const notice = updateNotice(status)}
     {@const latest = status.latest}
+    {@const run = summary?.run ?? null}
+    {@const updater = summary ? updaterState(summary) : "off"}
+    {@const hint = summary ? updaterHint(summary) : null}
     <div class="max-w-[45rem]">
-      {#if notice}<Notice tone={notice.tone} class="mb-5">{notice.text}</Notice>{/if}
+      {#if outcome}<Notice tone={outcome.tone} class="mb-5">{outcome.text}</Notice>{/if}
+      {#if tracked && run?.runId !== tracked.runId}
+        <Notice class="mb-5"><span class="flex items-center gap-2"><Loader2 class="size-4 animate-spin" />Der Auftrag liegt beim Updater. Er nimmt ihn in wenigen Sekunden auf.</span></Notice>
+      {/if}
+
+      {#if notice && !active && !finishedHere}<Notice tone={notice.tone} class="mb-5">{notice.text}</Notice>{/if}
       {#if status.lastCheck && !status.lastCheck.ok}
         <Notice tone="bad" class="mb-5">
           <b>Die letzte Prüfung ist fehlgeschlagen.</b> {status.lastCheck.error}{#if latest} Angezeigt ist das Ergebnis der Prüfung davor.{/if}
         </Notice>
+      {/if}
+
+      {#if run}
+        {@const runNotice = updateRunNotice(run, restarting)}
+        {@const phase = updatePhaseStatus(run.phase)}
+        <FormSection title={active ? "Laufendes Update" : "Letztes Update"}>
+          {#if run.phase !== "done" || finishedHere}
+            <Notice tone={runNotice.tone} class="mb-4"><b>{runNotice.title}.</b> {runNotice.text}</Notice>
+          {/if}
+          <div class="mb-3 flex items-center gap-2" role="status">
+            <Badge variant={phase.variant}>{phase.label}</Badge>
+            {#if active}<Loader2 class="size-4 animate-spin text-muted-foreground" aria-hidden="true" />{/if}
+          </div>
+          <DetailList rows={updateRunRows(run)} />
+          {#if run.phase === "rolled-back" || run.phase === "failed"}
+            <p class="mt-1 text-[13px] text-muted-foreground">
+              <a href={GUIDE} target="_blank" rel="noopener noreferrer" class="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">Was bei einem zurückgerollten oder fehlgeschlagenen Update zu tun ist, steht in der Anleitung</a>
+            </p>
+          {/if}
+        </FormSection>
       {/if}
 
       {#if status.check}
@@ -97,9 +219,9 @@
           <DetailList rows={updateRows(status, now)} />
           {#if latest}
             {@const link = releaseNotesLink(latest.notes)}
-            <p class="mt-3 text-sm [overflow-wrap:anywhere]">
+            <p class="mt-1 text-sm [overflow-wrap:anywhere]">
               {#if link}
-                <a href={link} target="_blank" rel="noopener noreferrer" class="font-semibold text-primary underline underline-offset-4">Änderungen in Version {latest.version} ansehen</a>
+                <a href={link} target="_blank" rel="noopener noreferrer" class="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4">Änderungen in Version {latest.version} ansehen</a>
               {:else}
                 {latest.notes}
               {/if}
@@ -108,33 +230,38 @@
         </FormSection>
       {/if}
 
-      {#if status.available && latest}
-        <FormSection
-          title="Auf Version {latest.version} aktualisieren"
-          description="Der Server aktualisiert sich nicht selbst: Du holst die neue Compose-Datei und startest den Container neu. Daten und Passwort bleiben im Volume."
-        >
-          <ol class="space-y-5 text-sm">
-            <li class="space-y-2">
-              <p class="font-semibold">Backup anlegen</p>
-              <p class="text-[13px] text-muted-foreground">Ein älterer Server startet nicht auf einer Datenbank, die ein neuerer migriert hat.</p>
-              <Button disabled={backingUp} onclick={backUp}>
-                {#if backingUp}<Loader2 class="size-4 animate-spin" />Erstelle…{:else}Backup jetzt erstellen{/if}
-              </Button>
-              {#if backupNote}<p role="status" class="text-[13px] text-muted-foreground">Erstellt: {backupNote}</p>{/if}
-            </li>
-            {#each updateCommands(latest.version) as step (step.command)}
-              <li class="space-y-2">
-                <p class="font-semibold">{step.label}</p>
-                <CodeBlock text={step.command} ariaLabel="Befehl kopieren: {step.label}" />
-              </li>
-            {/each}
-          </ol>
-          <p class="mt-4 text-[13px] text-muted-foreground">
-            Die Befehle gelten im Ordner mit der compose.yml. Hast du dort command: oder einen anderen Port eingetragen, übernimm das in die neue Datei.
-            Verbundene Desktop-Apps bieten das passende Update danach selbst an.
-            <a href={MANUAL_UPDATE_DOCS} target="_blank" rel="noopener noreferrer" class="font-semibold text-primary underline underline-offset-4">Ausführlich in der Anleitung</a>
-          </p>
-        </FormSection>
+      {#if status.available && latest && !active}
+        {#if updater === "ready"}
+          <FormSection
+            title="Auf Version {latest.version} aktualisieren"
+            description="Der Updater sichert den Server, tauscht das Image und rollt zurück, wenn die neue Version nicht gesund startet. Daten und Passwort bleiben im Volume."
+          >
+            <div class="space-y-4">
+              {#if summary?.needsConfirmation}
+                <Notice tone="warning">Das letzte Update ist fehlgeschlagen. Ein neuer Versuch geht erst, wenn du diesen Fehler mit deinem Passwort bestätigst.</Notice>
+              {/if}
+              <div>
+                <Button onclick={() => (installing = true)}>{summary?.needsConfirmation ? "Fehler bestätigen und aktualisieren" : "Jetzt aktualisieren"}</Button>
+                <p class="mt-2 text-[13px] text-muted-foreground">Das Update legt vor dem Umschalten selbst ein Backup an (pre-update-…). Ein eigenes davor ist freiwillig.</p>
+              </div>
+              <div class="space-y-2">
+                {@render backupButton("outline")}
+              </div>
+              <details class="text-sm">
+                <summary class="cursor-pointer py-3 font-semibold">Von Hand aktualisieren</summary>
+                <div class="pt-2">{@render manualSteps(latest, "outline")}</div>
+              </details>
+            </div>
+          </FormSection>
+        {:else}
+          <FormSection
+            title="Auf Version {latest.version} aktualisieren"
+            description="Der Server aktualisiert sich nicht selbst: Du setzt die neue Version in die .env und startest den Container neu. Daten und Passwort bleiben im Volume."
+          >
+            {#if hint}<p class="mb-4 text-[13px] text-muted-foreground">{hint} <a href={GUIDE} target="_blank" rel="noopener noreferrer" class="font-semibold text-primary underline underline-offset-4">Anleitung</a></p>{/if}
+            {@render manualSteps(latest, "default")}
+          </FormSection>
+        {/if}
       {/if}
 
       <FormSection
@@ -161,3 +288,7 @@
     </div>
   {/snippet}
 </LoadBoundary>
+
+{#if updates.data?.latest}
+  <UpdateInstallDialog bind:open={installing} version={updates.data.latest.version} confirmFailed={summary?.needsConfirmation ?? false} onStarted={started} />
+{/if}

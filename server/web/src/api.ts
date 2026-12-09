@@ -1,6 +1,6 @@
 import type {
   AdminState, BackupInfo, BackupsAnswer, DeviceInfo, DevicesAnswer, ErrorBody, EventRow, EventsAnswer, IssuedCode, Overview,
-  RestoreReport, Role, SetupDescription, SetupInfo, SetupSession, UpdateChannel, UpdateStatus,
+  InstallAccepted, RestoreReport, Role, SetupDescription, SetupInfo, SetupSession, UpdateChannel, UpdateRunSummary, UpdateStatus,
 } from "./contract";
 
 export const SETUP_TOKEN_HEADER = "x-zettel-setup";
@@ -179,6 +179,9 @@ export function createAdminApi(csrf: () => string | null, onSignedOut: () => voi
     updates: () => guarded<UpdateStatus>("GET", "/api/admin/updates"),
     changeUpdateSettings: (change: { check?: boolean; channel?: UpdateChannel }) => guarded<UpdateStatus>("PUT", "/api/admin/updates/settings", change),
     checkUpdates: () => guarded<UpdateStatus>("POST", "/api/admin/updates/check", {}),
+    updateRun: () => guarded<UpdateRunSummary>("GET", "/api/admin/updates/run"),
+    /** Asks the updater for the update; `adminPassword` is asked for again, as at the restore. */
+    installUpdate: (request: { version: string; adminPassword: string; confirmFailed?: boolean }) => guarded<InstallAccepted>("POST", "/api/admin/updates/install", request),
     events: async (limit: number): Promise<EventRow[]> => (await guarded<EventsAnswer>("GET", `/api/admin/events?limit=${limit}`)).events,
   };
 }

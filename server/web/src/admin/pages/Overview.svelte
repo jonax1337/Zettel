@@ -10,11 +10,16 @@
   import DetailList from "../../ui/DetailList.svelte";
   import LoadBoundary from "../../ui/LoadBoundary.svelte";
   import Notice from "../../ui/Notice.svelte";
-  import { overviewStats, serverDetails, storageDetails } from "../admin-state";
+  import { overviewStats, overviewUpdateNotice, serverDetails, storageDetails } from "../admin-state";
   import { adminApi } from "../session.svelte";
 
   const overview = createLoader(adminApi.overview);
-  onMount(overview.load);
+  // The banner shows a running update before an available one. Without an answer there is no run to show: the banner falls back to the notice.
+  const updateRun = createLoader(() => adminApi.updateRun());
+  onMount(() => {
+    void overview.load();
+    void updateRun.load();
+  });
 
   const now = new Date();
 </script>
@@ -32,8 +37,9 @@
       <Notice tone="warning" class="mb-5">Die Einrichtung ist noch offen. Solange sie offen ist, lässt der Einrichtungslink aus dem Protokoll noch Änderungen zu: schließe sie mit „Fertig“ ab.</Notice>
     {/if}
 
-    {#if data.update}
-      <Notice class="mb-5">Version <b>{data.update.version}</b> ist verfügbar, installiert ist {data.version}. <a href="/updates" use:link class="font-semibold underline underline-offset-4">Zu den Updates</a></Notice>
+    {@const banner = overviewUpdateNotice(data.update, updateRun.data?.run ?? null, data.version)}
+    {#if banner}
+      <Notice class="mb-5">{banner} <a href="/updates" use:link class="font-semibold underline underline-offset-4">Zu den Updates</a></Notice>
     {/if}
 
     <div class="hidden min-[560px]:block">

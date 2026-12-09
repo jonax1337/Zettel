@@ -1,7 +1,8 @@
+import type { BadgeVariant } from "$lib/ui/Badge.svelte";
 import type { StatusTable } from "$lib/ui/status-meta";
 import { errorMessage } from "$lib/utils/error-message";
 import { ApiError, LOGIN_FAILED_CODE } from "../api";
-import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventAction, EventRow, EventVia, LastCheck, Overview, Role, UpdateChannel, UpdateStatus } from "../contract";
+import type { AutoBackup, BackupInfo, BackupKind, DeviceInfo, EventAction, EventRow, EventVia, LastCheck, Overview, Role, UpdateChannel, UpdateFeed, UpdatePhase, UpdateRun, UpdateRunSummary, UpdateStatus } from "../contract";
 import { durationText, formatBytes, formatDateTime, formatTime, relativeTime, uptimeText } from "../format";
 
 export const ADMIN_PAGES = [
@@ -243,14 +244,122 @@ export const UPDATE_CHANNELS: { value: UpdateChannel; label: string }[] = [
 const RELEASE_PAGE = /^https:\/\/github\.com\/jonax1337\/[Zz]ettel\/releases\/[\w./-]+$/;
 export const releaseNotesLink = (notes: string): string | null => (RELEASE_PAGE.test(notes) ? notes : null);
 
-/** The two commands of the manual update (website/src/content/docs/server/aktualisieren.md), for a version the server has checked. */
-export const updateCommands = (version: string): { label: string; command: string }[] => [
-  {
-    label: "Compose-Datei der neuen Version laden (sie ersetzt die alte)",
-    command: `curl -L -o compose.yml https://github.com/jonax1337/Zettel/releases/download/v${version}/zettel-server-${version}-docker-compose.yml`,
-  },
-  { label: "Container mit der neuen Version starten", command: "docker compose up -d" },
+/** The steps of the manual update (website/src/content/docs/server/aktualisieren.md): the two lines of the `.env`, then Compose, for a feed the server has checked. */
+export const updateCommands = ({ version, digest }: Pick<UpdateFeed, "version" | "digest">): { label: string; command: string }[] => [
+  { label: "In der .env neben der compose.yml: die Version", command: `ZETTEL_VERSION=${version}` },
+  { label: "In der .env: der Digest, der genau dieses Image festhält", command: `ZETTEL_DIGEST=@${digest}` },
+  { label: "Neues Image holen und den Container ersetzen", command: "docker compose pull && docker compose up -d" },
 ];
+
+// ---- the self-update: the updater, its run and what the page says of both ---------------------------------------------------
+
+export const UPDATE_PHASE_LABEL: Record<UpdatePhase, string> = {
+  requested: "Angefordert",
+  pulled: "Neue Version geladen",
+  draining: "Server wird gesichert",
+  switching: "Server wird ersetzt",
+  verifying: "Neue Version wird geprüft",
+  done: "Abgeschlossen",
+  "rolling-back": "Wird zurückgerollt",
+  "rolled-back": "Zurückgerollt",
+  failed: "Fehlgeschlagen",
+  aborted: "Abgebrochen",
+};
+const UNKNOWN_PHASE_LABEL = "Unbekannter Schritt";
+const UPDATE_PHASE_VARIANT: Record<UpdatePhase, BadgeVariant> = {
+  requested: "calm", pulled: "calm", draining: "calm", switching: "calm", verifying: "calm", done: "paid", "rolling-back": "open", "rolled-back": "open", failed: "late", aborted: "draft",
+};
+const ACTIVE_UPDATE_PHASES: readonly string[] = ["requested", "pulled", "draining", "switching", "verifying", "rolling-back"];
+
+/** A page loaded from one version may read the journal of the next: a phase it does not know is named so, and does not keep the page waiting. */
+export const updatePhaseStatus = (phase: string): { label: string; variant: BadgeVariant } =>
+  Object.hasOwn(UPDATE_PHASE_LABEL, phase) ? { label: UPDATE_PHASE_LABEL[phase as UpdatePhase], variant: UPDATE_PHASE_VARIANT[phase as UpdatePhase] } : { label: UNKNOWN_PHASE_LABEL, variant: "draft" };
+
+export const isUpdateActive = (run: Pick<UpdateRun, "phase"> | null): boolean => run !== null && ACTIVE_UPDATE_PHASES.includes(run.phase);
+
+export type UpdaterState = "off" | "ready" | "missing" | "outdated";
+
+/** Whether an update can be started from here: the updater has to beat, and to speak this server's protocol and compose file. */
+export function updaterState({ enabled, agent }: Pick<UpdateRunSummary, "enabled" | "agent">): UpdaterState {
+  if (!enabled) return "off";
+  if (agent === null || !agent.alive) return "missing";
+  return agent.compatible ? "ready" : "outdated";
+}
+
+/** The hint under the manual update, when the updater cannot take the request: how to switch it on, or why it does not answer. */
+export function updaterHint(summary: Pick<UpdateRunSummary, "enabled" | "agent">): string | null {
+  switch (updaterState(summary)) {
+    case "off": return null;
+    case "ready": return null;
+    case "outdated": return "Der Updater passt nicht zu diesem Server: Setze die compose.yml des Releases ein, dann aktualisiert sich der Server wieder selbst.";
+    case "missing":
+      return summary.agent === null
+        ? "Das Selbst-Update ist nicht eingeschaltet. Mit COMPOSE_PROFILES=selbst-update in der .env und docker compose up -d startet der Updater, danach steht hier der Knopf „Jetzt aktualisieren“."
+        : "Der Updater meldet sich seit über zwei Minuten nicht mehr. Sieh mit docker compose logs selbst-update nach, warum.";
+  }
+}
+
+export type RunNotice = { tone: "info" | "ok" | "warning" | "bad"; title: string; text: string };
+
+/** What a run says to the admin, by where it stands. `restarting`: the server did not answer, as while it is replaced. */
+export function updateRunNotice(run: UpdateRun, restarting = false): RunNotice {
+  const { from, to } = run;
+  switch (run.phase) {
+    case "done":
+      return { tone: "ok", title: `Update auf ${to} abgeschlossen`, text: `Der Server läuft von ${from} auf ${to}. Geräte können wieder arbeiten.` };
+    case "rolled-back":
+      return {
+        tone: "warning",
+        title: `Update auf ${to} zurückgerollt`,
+        text: `Die neue Version wurde nicht gesund. Der Server läuft wieder auf ${from}, Daten und Einstellungen sind so wie vor dem Update. Der Grund steht im Protokoll des Updaters.`,
+      };
+    case "failed":
+      return {
+        tone: "bad",
+        title: `Update auf ${to} fehlgeschlagen`,
+        text: "Auch das Zurückrollen ist gescheitert. Der Updater startet kein weiteres Update, bis du diesen Fehler bestätigst. Sieh vorher nach, was passiert ist: Die Anleitung nennt die Schritte.",
+      };
+    case "aborted":
+      return { tone: "info", title: `Update auf ${to} abgebrochen`, text: `Der Server wurde nicht verändert und läuft unverändert auf ${from}.` };
+    case "rolling-back":
+      return { tone: "warning", title: `Update auf ${to} wird zurückgerollt`, text: `Die neue Version wurde nicht gesund. Der Updater stellt den Stand vor dem Update wieder her. Lass diese Seite offen.` };
+    default:
+      return {
+        tone: "info",
+        title: `Update auf ${to} läuft`,
+        text: `${updatePhaseStatus(run.phase).label}. Währenddessen geht der Server in Wartung (Geräte sehen „Update läuft“) und startet neu${restarting ? ", er antwortet gerade nicht" : ""}; danach musst du dich vielleicht neu anmelden. Lass diese Seite offen.`,
+      };
+  }
+}
+
+export function updateRunRows(run: UpdateRun): DetailRow[] {
+  const rows: DetailRow[] = [
+    { label: "Version", value: `${run.from} auf ${run.to}` },
+    { label: "Gestartet", value: formatDateTime(run.startedAt) },
+  ];
+  if (run.error) rows.push({ label: "Meldung des Updaters", value: run.error });
+  return rows;
+}
+
+/** The text of the banner of the overview: a running update before one that is available. */
+export function overviewUpdateNotice(update: Overview["update"], run: UpdateRun | null, installed: string): string | null {
+  if (run !== null && isUpdateActive(run)) return `Update auf ${run.to} läuft: ${updatePhaseStatus(run.phase).label}.`;
+  return update ? `Version ${update.version} ist verfügbar, installiert ist ${installed}.` : null;
+}
+
+/** The request the page sent for a run, to tell its run from an older one in the journal. `requestedAt` is taken before the request is sent. */
+export type TrackedRun = { runId: string; requestedAt: number };
+export type RunProgress = "waiting" | "running" | "finished" | "rejected" | "lost";
+/** How long the updater has to take a request up (it looks every few seconds). */
+export const PICKUP_TIMEOUT_MS = 120_000;
+export const UPDATE_POLL_MS = 3_000;
+
+/** Where the run the page asked for stands. Until the updater writes it, the journal still holds the run before, which must not read as this one's result. */
+export function runProgress(summary: Pick<UpdateRunSummary, "run" | "rejected">, tracked: TrackedRun, now: number): RunProgress {
+  if (summary.run?.runId === tracked.runId) return isUpdateActive(summary.run) ? "running" : "finished";
+  if (summary.rejected && Date.parse(summary.rejected.at) >= tracked.requestedAt) return "rejected";
+  return now - tracked.requestedAt > PICKUP_TIMEOUT_MS ? "lost" : "waiting";
+}
 
 export const lastCheckText = (lastCheck: LastCheck | null, now: Date): string =>
   lastCheck === null ? "Noch nicht geprüft" : lastCheck.ok ? relativeTime(lastCheck.at, now) : `Fehlgeschlagen, ${relativeTime(lastCheck.at, now)}`;

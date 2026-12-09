@@ -15,13 +15,18 @@ import type { EventAction, EventDetail, EventRow } from "./contract";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
 import { BACKUP_FREE_RESERVE_BYTES, BACKUP_MAX_BYTES, backupLimits } from "./setup/setup-flow";
 import type { UpdateStatus as ServerUpdateStatus } from "../../src/update-check";
-import type { UpdateStatus } from "./contract";
+import type { InstallAccepted as ServerInstallAccepted, UpdateRunSummary as ServerUpdateRunSummary } from "../../src/update-channel";
+import { PHASES } from "../../src/update-agent/journal";
+import type { InstallAccepted, UpdateRunSummary, UpdateStatus } from "./contract";
+import { UPDATE_PHASE_LABEL } from "./admin/admin-state";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // Compile-time: the web's action list and event row are the server's, exactly.
 const sameActions: Same<EventAction, AdminAction> = true;
 const sameRow: Same<EventRow, AdminEvent> = true;
 const sameUpdateStatus: Same<UpdateStatus, ServerUpdateStatus> = true;
+const sameRunSummary: Same<UpdateRunSummary, ServerUpdateRunSummary> = true;
+const sameAccepted: Same<InstallAccepted, ServerInstallAccepted> = true;
 
 const sentHeaders = async (call: (api: ReturnType<typeof createAdminApi>) => Promise<unknown>): Promise<Record<string, string>> => {
   let sent: Record<string, string> = {};
@@ -153,5 +158,7 @@ describe("protocol", () => {
     expect(eventDetailText({ action: "restore", detail: { result: "error", name: "a.zip" } })).toBe("Fehlgeschlagen · „a.zip“");
   });
 
-  it("types agree", () => expect([sameActions, sameRow, sameUpdateStatus]).toEqual([true, true, true]));
+  it("types agree", () => expect([sameActions, sameRow, sameUpdateStatus, sameRunSummary, sameAccepted]).toEqual([true, true, true, true, true]));
+
+  it("names every step the updater's journal can be in", () => expect(Object.keys(UPDATE_PHASE_LABEL).sort()).toEqual([...PHASES].sort()));
 });

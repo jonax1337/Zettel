@@ -116,6 +116,35 @@ export type UpdateStatus = {
   available: boolean;
 };
 
+/** The steps of an update run, as the updater's journal has them (`PHASES` of the server); a test pins the list. */
+export type UpdatePhase = "requested" | "pulled" | "draining" | "switching" | "verifying" | "done" | "rolling-back" | "rolled-back" | "failed" | "aborted";
+/** The updater's heartbeat with what the server made of it. */
+export type UpdateAgent = { protocol: number; composeRevision: number; version: string; at: string; alive: boolean; compatible: boolean };
+export type UpdateRun = {
+  runId: string;
+  phase: UpdatePhase;
+  from: string;
+  to: string;
+  step: "stopped" | "env" | "data" | null;
+  /** The updater's own text; shown as text, never as markup. */
+  error: string | null;
+  startedAt: string;
+  updatedAt: string;
+};
+/** `GET /api/admin/updates/run`: the updater and the last run it knows. */
+export type UpdateRunSummary = {
+  /** False in the companion mode, which has no data set of its own to update. */
+  enabled: boolean;
+  agent: UpdateAgent | null;
+  run: UpdateRun | null;
+  /** The updater refused a request (it checks everything once more), with its reason. */
+  rejected: { reason: string; at: string } | null;
+  /** The last run failed and the next one waits for the admin to confirm it. */
+  needsConfirmation: boolean;
+};
+/** What `POST /api/admin/updates/install` answers (202): the run the updater is asked for. */
+export type InstallAccepted = { runId: string; from: string; to: string };
+
 /** The closed list of actions in the protocol (plan 3.3); a test pins it to `ADMIN_ACTIONS` of the server. */
 export type EventAction =
   | "login" | "login-failed" | "logout" | "sessions-revoked"

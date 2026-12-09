@@ -18,7 +18,9 @@ const FINGERPRINT = "9F:3A:1C:77:D2:48:AB:06:5E:91:C3:D4:7B:E0:28:6F:B1:55:0A:93
 
 export const SCENARIOS = [
   "setup", "setup-password-set", "setup-paired", "setup-public-url", "setup-proxy", "setup-used", "setup-expired", "setup-closed",
-  "admin", "admin-update", "admin-empty", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
+  "admin", "admin-update", "admin-empty",
+  // The self-update: the updater beats and an update is available; a run in progress; its end, rolled back; its end, failed.
+  "admin-update-agent", "admin-update-running", "admin-update-rolled-back", "admin-update-failed", "admin-no-password", "admin-blocked", "admin-rate-limited", "admin-error",
   // The setup finds the password gone at the server step; the login is accepted but its cookie is not kept.
   "setup-password-lost", "admin-cookie-dropped",
 ];
@@ -62,10 +64,27 @@ function events(now) {
   return rows.map(([action, detail, address, via, ago]) => ({ at: iso(now - ago), action, detail, address, via }));
 }
 
+const AGENT = (now) => ({ protocol: 1, composeRevision: 2, version: "0.31.0", at: iso(now - 12_000), alive: true, compatible: true });
+const runOf = (phase, now, patch = {}) => ({
+  runId: "a1".repeat(16), phase, from: "0.31.0", to: "0.32.0", step: null, error: null, startedAt: iso(now - 6 * 60_000), updatedAt: iso(now - 20_000), ...patch,
+});
+const RUN_STEPS = ["requested", "pulled", "draining", "switching", "verifying", "done"];
+
+/** The updater and its run per scenario: "admin-update" has none (the self-update is off), the others have a heartbeat. */
+function updateRunFor(scenario, now) {
+  const run = {
+    "admin-update-running": runOf("switching", now),
+    "admin-update-rolled-back": runOf("rolled-back", now, { error: "Der neue Server wurde nicht gesund: Die Datenbank ließ sich nicht öffnen." }),
+    "admin-update-failed": runOf("failed", now, { step: "data", error: "Die Kopie von Datenbank und state/ ließ sich nicht zurückspielen." }),
+  }[scenario] ?? null;
+  return { enabled: true, agent: scenario === "admin-update" || !scenario.startsWith("admin-update") ? null : AGENT(now), run, rejected: null, needsConfirmation: scenario === "admin-update-failed" };
+}
+
 export function createWorld(scenario) {
   const now = Date.now();
   const admin = scenario.startsWith("admin");
   const empty = scenario === "admin-empty";
+  const searching = scenario.startsWith("admin-update");
   const world = {
     scenario, now, latency: 120, fails: new Map(), sessions: new Map(), failedLogins: 0,
     password: scenario === "setup" || scenario === "admin-no-password" ? null : PASSWORD,
@@ -82,7 +101,11 @@ export function createWorld(scenario) {
     started: now - (3 * DAY + 4 * HOUR + 12 * 60_000),
     uploads: 0,
     // The search for newer releases: on in the scenario that shows one, off otherwise (as on a fresh server).
-    updates: { check: scenario === "admin-update", channel: "stable", lastCheck: scenario === "admin-update" ? { at: iso(now - 5 * HOUR), ok: true } : null, latest: scenario === "admin-update" ? FEED : null },
+    updates: { check: searching, channel: "stable", lastCheck: searching ? { at: iso(now - 5 * HOUR), ok: true } : null, latest: searching ? FEED : null },
+    installed: "0.31.0",
+    updateRun: updateRunFor(scenario, now),
+    // The run an install started: it moves one step with every look at it, as the updater's journal would.
+    install: null,
   };
   if (scenario === "admin-no-password") world.name = "NAS im Keller";
   return world;
@@ -236,13 +259,39 @@ const FEED = {
   notes: "https://github.com/jonax1337/zettel/releases/tag/v0.32.0", pubDate: "2026-12-09T09:00:00.000Z",
 };
 
-const updateStatus = (world) => ({ installed: "0.31.0", ...world.updates, available: world.updates.latest !== null && world.updates.latest.version !== "0.31.0" });
+const updateStatus = (world) => ({ installed: world.installed, ...world.updates, available: world.updates.latest !== null && world.updates.latest.version !== world.installed });
+
+/** Each look at a run that an install started takes it one step on; a step later it is done and the server runs the new version. */
+function lookAtRun(world) {
+  const { install } = world;
+  if (install !== null && install.step < RUN_STEPS.length - 1) {
+    install.step += 1;
+    world.updateRun.run = runOf(RUN_STEPS[install.step], Date.now(), { runId: install.runId, startedAt: install.startedAt });
+    if (RUN_STEPS[install.step] === "done") world.installed = world.updateRun.run.to;
+  }
+  return world.updateRun;
+}
+
+async function installUpdate(world, readBody) {
+  const { version, adminPassword, confirmFailed } = await readBody();
+  if (adminPassword !== world.password) return err(401, "LOGIN_FAILED", "Das Passwort der Verwaltung stimmt nicht.");
+  const { agent, run, needsConfirmation } = world.updateRun;
+  if (agent === null) return err(409, "UPDATER_MISSING", "Der Updater läuft nicht (kein aktueller Herzschlag).");
+  if (run && !["done", "rolled-back", "failed", "aborted"].includes(run.phase)) return err(409, "UPDATE_RUNNING", "Der Server ist schon für ein Update vorbereitet oder wartet auf dessen Abschluss.");
+  if (needsConfirmation && confirmFailed !== true) return err(409, "UPDATE_BLOCKED", "Das letzte Update ist fehlgeschlagen: Es muss erst bestätigt werden.");
+  if (version !== world.updates.latest?.version) return err(409, "UPDATE_REJECTED", "Die Version stimmt nicht mit dem Feed überein.");
+  const runId = randomBytes(16).toString("hex");
+  world.install = { step: 0, runId, startedAt: iso(Date.now()) };
+  world.updateRun.needsConfirmation = false;
+  world.updateRun.run = runOf("requested", Date.now(), { runId, startedAt: world.install.startedAt, updatedAt: world.install.startedAt });
+  return json(202, { runId, from: world.installed, to: version });
+}
 
 function overview(world) {
   const dev = world.devices;
   const last = [...world.backups].sort((a, b) => b.modified.localeCompare(a.modified))[0] ?? null;
   return {
-    name: world.name, version: "0.31.0", startedAt: iso(world.started), effectiveAddress: world.publicUrl ?? world.address ?? "https://192.168.1.10:8420",
+    name: world.name, version: world.installed, startedAt: iso(world.started), effectiveAddress: world.publicUrl ?? world.address ?? "https://192.168.1.10:8420",
     address: world.address, addressOverridden: false, fingerprint: world.proxy ? null : FINGERPRINT, transport: world.proxy ? "proxy" : "tls", companion: false,
     setupState: "done",
     devices: { phone: dev.filter((d) => d.role === "phone").length, desktop: dev.filter((d) => d.role === "desktop").length, locked: dev.filter((d) => d.locked).length },
@@ -323,6 +372,8 @@ async function signedIn(world, req, url, route, readBody, current) {
       Object.assign(world.updates, { lastCheck: { at: iso(Date.now()), ok: true }, latest: FEED });
       return json(200, updateStatus(world));
     }
+    case "GET /api/admin/updates/run": return json(200, lookAtRun(world));
+    case "POST /api/admin/updates/install": return installUpdate(world, readBody);
     case "GET /api/admin/events": return json(200, { events: world.events });
     default: return err(404, "NOT_FOUND", "Diesen Endpunkt gibt es nicht.");
   }
