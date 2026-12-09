@@ -294,11 +294,11 @@ Q1, Q3 und Q4: keine Meldung, weil keine meldepflichtigen Umsätze ausgeführt w
 | B-09 | 16.06.2025 | Visitenkarten und Flyer | Druckerei Weber | 150,00 | 19 % | 28,50 | 178,50 | 16.06.2025 | EÜR-Zeile 54 (Kz 224) |
 | B-10 | 10.07.2025 | Zahlung der Voranmeldung Q2/2025 | Finanzamt | | | | 45,60 | 10.07.2025 | Vorgang Steuerzahlung, USt, 2025 Q2 |
 | B-11 | 30.06.2025 | Privatentnahme | – | | | | 1.000,00 | 30.06.2025 | Vorgang Privatentnahme, Bank |
-| B-12 | 31.12.2025 | Private Nutzung des Notebooks B-07 zu 20 % (Nutzungsentnahme) | – | | | | 80,00 | – | keine passende Eingabe in Zettel gefunden (siehe unten) |
+| B-12 | 31.12.2025 | Private Nutzung des Notebooks B-07 zu 20 % (Nutzungsentnahme) | – | | | | 80,00 | – | Pauschale „Anlagegut: private Nutzung“, Notebook aus B-07, 20 %, ohne Umsatzsteuer |
 
 B-12 ist eine Nutzungsentnahme: Das Notebook gehört zu 80 % betrieblich genutzt ganz zum Betriebsvermögen, der private Anteil wird mit den Selbstkosten bewertet ([EÜR] Zeile 21: „Bei Aufwandsentnahmen sind die entstandenen Selbstkosten (Gesamtaufwendungen) anzusetzen“). Selbstkosten 2025 sind die AfA von 400,00 € (weitere Kosten fallen nicht an), privat 20 % = 80,00 €. Umsatzsteuerlich ist die Nutzung nicht steuerbar: § 3 Abs. 9a Nr. 1 UStG erfasst nur die Verwendung eines Gegenstands, „der zum vollen oder teilweisen Vorsteuerabzug berechtigt hat“, und als Kleinunternehmerin hatte B keinen Vorsteuerabzug. Deshalb gehört B-12 weder zum Gesamtumsatz noch in Kz 236, und es fällt keine Umsatzsteuer an (Zeile 17 bleibt leer). Die Geldentnahme B-11 ist ebenfalls kein Umsatz.
 
-In Zettel fand sich dafür keine Eingabe: `schema.ts` kennt Nutzungsentnahmen nur für den Firmenwagen (`flat_rates.type = company_car_private_use`), Anlagegüter haben kein Feld für einen privaten Anteil. Der Abgleich zeigt hier also eine Lücke, keinen Rechenfehler.
+In Zettel erfasst B den Vorgang seit 0.29 als Pauschale „Anlagegut: private Nutzung (Nutzungsentnahme)“ mit dem Notebook und 20 %. Zettel bewertet sie mit dem privaten Anteil an der AfA des Jahres; das Häkchen „Umsatzsteuer auf die private Nutzung“ ist aus, weil die Anschaffungskosten die nicht abziehbare Umsatzsteuer enthalten.
 
 ### Gesamtumsatz nach § 19 Abs. 2 UStG
 
@@ -416,6 +416,6 @@ Ein Feld, das die Referenz nicht nennt, muss in Zettel leer sein. Zettels Berich
 Abweichungen sind im Test benannt; wer eine schließt, muss den Eintrag entfernen, sonst schlägt der Test fehl:
 
 - **Gegenposition übernommen:** A4 (Zettel bucht jede privat getragene Pauschale als Einlage, Kz 123 = 2.096,00). Der Test nimmt den Wert aus `alternatives`.
-- **Lücken** (`KNOWN_GAPS`): B-12, die Nutzungsentnahme des Notebooks, lässt sich nicht erfassen (Nutzungsentnahmen kennt Zettel nur für den Firmenwagen); Kz 108, 159, 290, 293, 219 und 122 liegen genau um 80,00 unter der Referenz. Kz 48 der Voranmeldung Q2 und Kz 236 der Umsatzsteuererklärung (die Umsätze nach § 19 Abs. 1 UStG) füllt Zettel bei Mandant B nicht aus; UStVA und Erklärung sagen das und verweisen auf die Eingabe in Mein ELSTER.
-- **Nicht verglichen:** die Steuer zu Kz 81 und 86 (ELSTER rechnet sie, Zettel hat dafür kein Feld; verglichen wird Zeile 37), Zeile 116 der Erklärung (Zettel zeigt Zeile 111 und Kz 816) und Zeile 37 der Voranmeldung von Mandant B (Zettel zeigt einem Kleinunternehmer nur die Zahllast). Für Zeile 116 und Zeile 37 prüft der Test, dass Zettel sie nicht zeigt.
+- **Lücken** (`KNOWN_GAPS`): keine. Seit 0.29 erfasst Zettel auch B-12, die Nutzungsentnahme des Notebooks, und füllt Kz 48 und Kz 236.
+- **Nicht verglichen:** die Steuer zu Kz 81 und 86 (ELSTER rechnet sie, Zettel hat dafür kein Feld; verglichen wird Zeile 37), und Zeile 37 der Voranmeldung von Mandant B (Zettel zeigt einem Kleinunternehmer nur die Zahllast). Für Zeile 37 prüft der Test, dass Zettel sie nicht zeigt.
 - **Zweifel an der Referenz, geklärt:** Zeile 48 (Kz 410) der AVEÜR. Die Referenz trug dort die Anschaffungskosten der 2025 gekauften Notebooks ein; nach der Anleitung zur Anlage AVEÜR gehören in diese Zeile nur die Wirtschaftsgüter, die zu Beginn des Jahres vorhanden waren. Die Referenz ist korrigiert, Kz 410 bleibt bei beiden Mandanten leer, wie in Zettel.

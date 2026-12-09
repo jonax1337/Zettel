@@ -1,6 +1,6 @@
 [package]
 name = "zettel"
-version = "0.28.0"
+version = "0.29.0"
 description = "Zettel — Offline-first invoice generator"
 authors = ["Jonas Laux"]
 edition = "2021"
@@ -33,6 +33,7 @@ argon2 = "0.6"
 rand = "0.10"
 zeroize = "1.7"
 ureq = "3"
+libloading = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 # Text recognition for receipts (Windows.Media.Ocr); the version Tauri already uses.
@@ -41,6 +42,7 @@ windows = { version = "0.62", features = [
   "Foundation",
   "Foundation_Collections",
   "Globalization",
+  "Win32_Globalization",
   "Graphics_Imaging",
   "Media_Ocr",
   "Storage",

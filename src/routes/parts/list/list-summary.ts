@@ -142,14 +142,18 @@ export function transactionSummary(rows: TransactionSummaryRow[]): SummarySegmen
 
 export type FlatRateSummaryRow = Pick<FlatRate, "type" | "amountCent">;
 
-/** Pauschalen lower the profit, the private use of the company car raises it; each is summed on its own. */
+/**
+ * Pauschalen lower the profit, the private use of the company car and of other assets raises it; each is summed on
+ * its own. The 0,03 % reduction of the company car is neither.
+ */
 export function flatRateSummary(rows: FlatRateSummaryRow[]): SummarySegment[] {
   const amount = (r: FlatRateSummaryRow): MoneyAmount => ({ currency: "EUR", cents: r.amountCent });
-  const isCompanyCar = (r: FlatRateSummaryRow) => r.type === "company_car_private_use" || r.type === "company_car_commute";
+  const isPrivateUse = (r: FlatRateSummaryRow) => r.type === "company_car_private_use" || r.type === "asset_private_use";
+  const isExpense = (r: FlatRateSummaryRow) => !isPrivateUse(r) && r.type !== "company_car_commute";
   return [
     { label: count(rows.length, "Pauschale", "Pauschalen") },
-    { label: "Pauschalen", value: money(rows.filter((r) => !isCompanyCar(r)).map(amount)) },
-    { label: "private Kfz-Nutzung", value: money(rows.filter((r) => r.type === "company_car_private_use").map(amount)) },
+    { label: "Pauschalen", value: money(rows.filter(isExpense).map(amount)) },
+    { label: "private Nutzung", value: money(rows.filter(isPrivateUse).map(amount)) },
   ];
 }
 

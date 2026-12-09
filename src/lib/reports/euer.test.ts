@@ -572,6 +572,7 @@ describe("Pauschalen und Firmenwagen", () => {
     quantity: 1,
     listPriceCent: null,
     listPricePercent: null,
+    vatBaseCent: null,
     isKleinunternehmer: false,
     ...overrides,
   });
@@ -732,6 +733,7 @@ describe("composeEuerReport Kostendeckelung", () => {
     quantity: 12,
     listPriceCent: null,
     listPricePercent: null,
+    vatBaseCent: null,
     isKleinunternehmer: true,
   });
   const carCosts = (lineTotal: number) =>

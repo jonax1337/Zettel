@@ -354,7 +354,8 @@
         {accounts.discountReceivedNoInputVat} (ohne Vorsteuer), zum Tag des Skontos. Pauschalen: Homeoffice {accounts.homeOfficeDay}, Arbeitszimmer
         {accounts.study}, Verpflegung {accounts.meals}, Privatwagen {accounts.privateCarTrips}, Entfernungspauschale
         {accounts.commuteAllowance}; Firmenwagen: private Nutzung {accounts.privateCarUse19} und
-        {accounts.privateCarUseNoVat}, Wege {accounts.commuteNondeductible} an {accounts.commuteCredit}.
+        {accounts.privateCarUseNoVat}, Wege {accounts.commuteNondeductible} an {accounts.commuteCredit}; private Nutzung
+        anderer Anlagegüter {accounts.assetPrivateUse19} und {accounts.assetPrivateUseNoVat}.
       </p>
       <p>
         Anlagevermögen: AfA zum 31.12. oder zum Abgang auf die AfA-Konten (z. B. {accounts.assets.afa.other} sonstige,

@@ -549,6 +549,7 @@ describe("buildDatevCsv (Pauschalen und Firmenwagen)", () => {
         quantity: 1,
         listPriceCent: null,
         listPricePercent: null,
+        vatBaseCent: null,
         isKleinunternehmer: false,
         description: "Mai",
         ...o,
@@ -586,6 +587,22 @@ describe("buildDatevCsv (Pauschalen und Firmenwagen)", () => {
       ["380,80", '"S"', "1800", "8921"],
       ["120,00", '"H"', "1800", "8924"],
     ]);
+  });
+
+  it("books the private use of an asset: the VAT base with VAT, the rest of the value without", () => {
+    // Value 111,11 €, VAT base 66,67 € + 12,67 € VAT
+    expect(booked(entries({ type: "asset_private_use", amountCent: 11_111, vatBaseCent: 6_667 })).map((r) => [r[0], r[1], r[2], r[3]])).toEqual([
+      ['79,34', '"S"', "1800", "8920"],
+      ["44,44", '"S"', "1800", "8906"],
+    ]);
+    // A base above the value (long useful life) takes the difference back
+    expect(booked(entries({ type: "asset_private_use", amountCent: 5_000, vatBaseCent: 8_000 }), SKR04).map((r) => [r[0], r[1], r[2], r[3]])).toEqual([
+      ["95,20", '"S"', "2100", "4640"],
+      ["30,00", '"H"', "2100", "4637"],
+    ]);
+    expect(
+      booked(entries({ type: "asset_private_use", amountCent: 8_000, vatBaseCent: 6_667, isKleinunternehmer: true })).map((r) => [r[0], r[3]]),
+    ).toEqual([["80,00", "8906"]]);
   });
 
   it("books the trips with the company car net of the Entfernungspauschale, reversed when the allowance is higher", () => {

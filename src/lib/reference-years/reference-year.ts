@@ -3,7 +3,7 @@
  * then every Geschäftsvorfall through the same db layer the screens use, with the dates of the JSON.
  * The amounts come from the JSON only; `reference-years.test.ts` compares the reports with `expected`.
  */
-import { createAsset } from "$lib/db/assets";
+import { createAsset, getAsset } from "$lib/db/assets";
 import { createCategory, listCategories } from "$lib/db/expense-categories";
 import { addExpenseDiscount, getExpenseDiscount } from "$lib/db/expense-discounts";
 import { addExpensePayment } from "$lib/db/expense-payments";
@@ -15,6 +15,7 @@ import { setInitialKleinunternehmerStatus } from "$lib/db/kleinunternehmer";
 import { createCustomer, createVendor, loadSettings, saveSettings } from "$lib/db/queries";
 import type { AssetGroup, AssetMethod, FlatRateType, Settings, TaxType, TransactionKind } from "$lib/db/schema";
 import { createTransaction } from "$lib/db/transactions";
+import { hadInputVatDeduction } from "$lib/flat-rates/asset-private-use";
 import { FIXED_ASSET_KZ } from "$lib/reports/euer-form";
 import type { ReverseChargeRate } from "$lib/tax/reverse-charge";
 import { toUnix } from "$lib/utils/date";
@@ -82,8 +83,15 @@ export type TransactionEvent = {
 
 export type FlatRateEvent = { id: string; kind: "flat_rate"; type: FlatRateType; entryDate: string; quantity: number; amountCent: number };
 
-/** A Nutzungsentnahme of a fixed asset (B-12); Zettel has no input for it. */
-export type PrivateUseEvent = { id: string; kind: "private_use"; entryDate: string; amountCent: number };
+/** A Nutzungsentnahme of the asset bought with the expense `assetEventId` (B-12). */
+export type PrivateUseEvent = {
+  id: string;
+  kind: "private_use";
+  entryDate: string;
+  assetEventId: string;
+  privateSharePercent: number;
+  amountCent: number;
+};
 
 export type ReferenceEvent = InvoiceEvent | CreditNoteEvent | ExpenseEvent | TransactionEvent | FlatRateEvent | PrivateUseEvent;
 
@@ -124,27 +132,7 @@ export type KnownGap =
   | { mandant: Mandant; eventId: string; reason: string; lowers: string[] }
   | { mandant: Mandant; field: string; reason: string };
 
-export const KNOWN_GAPS: KnownGap[] = [
-  {
-    mandant: "B",
-    eventId: "B-12",
-    reason:
-      "Nutzungsentnahme eines Anlageguts (20 % private Nutzung des Notebooks): Zettel kennt Nutzungsentnahmen nur für den Firmenwagen (Pauschale company_car_private_use), Anlagegüter haben kein Feld für einen privaten Anteil, und Kz 108 fehlt in der Anlage EÜR.",
-    lowers: ["euer.108", "euer.159", "euer.290", "euer.293", "euer.219", "euer.122"],
-  },
-  {
-    mandant: "B",
-    field: "ustva.Q2.48",
-    reason:
-      "Zettel füllt Kz 48 (Umsätze nach § 19 Abs. 1 UStG) in der Voranmeldung eines Kleinunternehmers nicht aus, auch wenn er sie wegen § 13b abgeben muss (§ 18 Abs. 4a UStG); die UStVA sagt das und verweist auf Mein ELSTER.",
-  },
-  {
-    mandant: "B",
-    field: "vatReturn.236",
-    reason:
-      "Zettel trägt die steuerfreien Umsätze nach § 19 Abs. 1 UStG (Kz 236, Zeile 48) nicht in die Umsatzsteuererklärung ein, weder im Wechseljahr noch in einem Jahr ganz unter § 19, für das die Erklärung wegen § 13b fällig ist; die Erklärung sagt das in beiden Fällen als Hinweis.",
-  },
-];
+export const KNOWN_GAPS: KnownGap[] = [];
 
 const day = (isoDate: string): number => {
   const [year, month, date] = isoDate.split("-").map(Number);
@@ -289,7 +277,12 @@ async function enterInvoicePayments(invoiceId: number, payments: Payment[]): Pro
  * An asset is entered for the category "Anlagegut" only. A GWG with its own category (A-18, Kz 132) is
  * written off through that category; an asset for it as well would count the purchase twice.
  */
-async function enterExpense(event: ExpenseEvent, parties: Parties, stored: StoredTotals): Promise<void> {
+async function enterExpense(
+  event: ExpenseEvent,
+  parties: Parties,
+  stored: StoredTotals,
+  assetIds: Map<string, number>,
+): Promise<void> {
   const items: ExpenseItemInput[] = [];
   for (const item of event.items) {
     const category = await categoryFor(item.euerKz);
@@ -321,7 +314,7 @@ async function enterExpense(event: ExpenseEvent, parties: Parties, stored: Store
   storeTotals(stored, event.id, created.expense);
 
   if (event.asset && event.items.some((item) => item.euerKz === FIXED_ASSET_KZ)) {
-    await createAsset({
+    const assetId = await createAsset({
       name: event.asset.name,
       group: event.asset.group,
       method: event.asset.method,
@@ -340,6 +333,7 @@ async function enterExpense(event: ExpenseEvent, parties: Parties, stored: Store
       disposalVatRate: null,
       notes: null,
     });
+    assetIds.set(event.id, assetId);
   }
   for (const payment of event.payments) {
     await addExpensePayment({ expenseId: id, paidAt: day(payment.date), amountCent: payment.amountCent });
@@ -404,6 +398,29 @@ async function enterFlatRate(event: FlatRateEvent, stored: StoredTotals): Promis
     listPriceCent: null,
     listPricePercent: null,
     workDays: null,
+    assetId: null,
+    vatOnPrivateUse: false,
+    description: event.id,
+    notes: null,
+  });
+  stored[`${event.id}.amount`] = (await getFlatRate(id))?.amountCent ?? 0;
+}
+
+/** Entered as the editor does it, with its default for the VAT on the use. */
+async function enterPrivateUse(event: PrivateUseEvent, assetIds: Map<string, number>, stored: StoredTotals): Promise<void> {
+  const assetId = assetIds.get(event.assetEventId);
+  const asset = assetId === undefined ? null : await getAsset(assetId);
+  if (assetId === undefined || !asset) throw new Error(`${event.id} nutzt das Anlagegut aus ${event.assetEventId}, das vorher nicht erfasst wurde.`);
+  const id = await createFlatRate({
+    type: "asset_private_use",
+    entryDate: day(event.entryDate),
+    quantity: event.privateSharePercent,
+    distanceKm: null,
+    listPriceCent: null,
+    listPricePercent: null,
+    workDays: null,
+    assetId,
+    vatOnPrivateUse: hadInputVatDeduction(asset),
     description: event.id,
     notes: null,
   });
@@ -416,9 +433,6 @@ function originalOf(event: CreditNoteEvent, invoiceIds: Map<string, number>): nu
   return id;
 }
 
-function isKnownGap(mandant: Mandant, eventId: string): boolean {
-  return KNOWN_GAPS.some((gap) => gap.mandant === mandant && "eventId" in gap && gap.eventId === eventId);
-}
 
 /**
  * Applies the settings and enters every event in the order of the JSON. Returns the totals Zettel stored
@@ -429,6 +443,7 @@ export async function seedReferenceYear(reference: ReferenceYear): Promise<Store
   if (reference.settings.kleinunternehmer) await enterPreviousYearTurnover(reference);
   const parties = new Parties();
   const invoiceIds = new Map<string, number>();
+  const assetIds = new Map<string, number>();
   const stored: StoredTotals = {};
 
   for (const event of reference.events) {
@@ -447,7 +462,7 @@ export async function seedReferenceYear(reference: ReferenceYear): Promise<Store
         break;
       }
       case "expense":
-        await enterExpense(event, parties, stored);
+        await enterExpense(event, parties, stored, assetIds);
         break;
       case "transaction":
         await enterTransaction(event);
@@ -455,8 +470,9 @@ export async function seedReferenceYear(reference: ReferenceYear): Promise<Store
       case "flat_rate":
         await enterFlatRate(event, stored);
         break;
-      default:
-        if (!isKnownGap(reference.mandant, event.id)) throw new Error(`${event.id}: Ereignisart ${event.kind} lässt sich nicht erfassen.`);
+      case "private_use":
+        await enterPrivateUse(event, assetIds, stored);
+        break;
     }
   }
   return stored;

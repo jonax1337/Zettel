@@ -155,18 +155,19 @@ describe("reminderSummary", () => {
 });
 
 describe("flatRateSummary", () => {
-  it("sums the Pauschalen and the private use of the company car on their own", () => {
+  it("sums the Pauschalen and the private use of the company car and of assets on their own", () => {
     const summary = flatRateSummary([
       { type: "home_office_day", amountCent: 6_000 },
       { type: "commute", amountCent: 4_000 },
       { type: "company_car_private_use", amountCent: 48_000 },
       { type: "company_car_commute", amountCent: 21_600 },
+      { type: "asset_private_use", amountCent: 6_347 },
     ]);
 
     expect(summary.map((s) => [s.label, plain(s.value)])).toEqual([
-      ["4 Pauschalen", undefined],
+      ["5 Pauschalen", undefined],
       ["Pauschalen", "100,00 €"],
-      ["private Kfz-Nutzung", "480,00 €"],
+      ["private Nutzung", "543,47 €"],
     ]);
   });
 });

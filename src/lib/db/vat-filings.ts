@@ -2,14 +2,22 @@ import type { UstvaFiledValues } from "$lib/elster/ustva-xml";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
 import { insert, select } from "./client";
 
-/** How the Voranmeldung reached the Finanzamt. ERiC will add its own channel. */
-export type VatFilingChannel = "elster_upload" | "elster_form" | "tax_advisor" | "other";
+/** How the Voranmeldung reached the Finanzamt; `eric` is a send from Zettel, never chosen by hand. */
+export type VatFilingChannel = "eric" | "elster_upload" | "elster_form" | "tax_advisor" | "other";
 
-export const VAT_FILING_CHANNEL_LABELS: Record<VatFilingChannel, string> = {
+export type ManualVatFilingChannel = Exclude<VatFilingChannel, "eric">;
+
+/** The ways a filing can be recorded by hand. */
+export const MANUAL_VAT_FILING_CHANNEL_LABELS: Record<ManualVatFilingChannel, string> = {
   elster_upload: "Mein ELSTER, XML-Datei hochgeladen",
   elster_form: "Mein ELSTER, Formular ausgefüllt",
   tax_advisor: "über die Steuerberatung",
   other: "anders",
+};
+
+export const VAT_FILING_CHANNEL_LABELS: Record<VatFilingChannel, string> = {
+  eric: "aus Zettel an ELSTER gesendet",
+  ...MANUAL_VAT_FILING_CHANNEL_LABELS,
 };
 
 /** A filed Voranmeldung, as recorded; rows never change (`vat_filings` is append-only). */

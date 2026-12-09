@@ -38,6 +38,20 @@ function seedInvoice(issuedAt: number, rate: number, net: number): void {
     .run(Number(lastInsertRowid), rate, net);
 }
 
+/** An invoice issued as Kleinunternehmer, without VAT; `creditNote` stores it as a Stornorechnung. */
+function seedSmallBusinessInvoice(issuedAt: number, net: number, creditNote = false): void {
+  const { lastInsertRowid } = db()
+    .prepare(
+      `INSERT INTO invoices (number, customer_id, customer_snapshot, issue_date, due_date, status, subtotal, vat_amount, total,
+                             is_kleinunternehmer, is_credit_note)
+       VALUES ('RE-' || (SELECT COUNT(*) + 1 FROM invoices), 1, '{"name":"Acme GmbH"}', ?, ?, 'sent', ?, 0, ?, 1, ?)`,
+    )
+    .run(issuedAt, issuedAt, net, creditNote ? -net : net, creditNote ? 1 : 0);
+  db()
+    .prepare("INSERT INTO invoice_items (invoice_id, position, description, vat_rate, line_total) VALUES (?, 0, 'Leistung', 0, ?)")
+    .run(Number(lastInsertRowid), net);
+}
+
 function seedExpense(
   issuedAt: number,
   net: number,
@@ -215,15 +229,18 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
   });
 
   it.each([
-    [2025, "Kennzahl 236 (Zeile 48)"],
-    [2026, "Kennzahl 236 (Zeile 53)"],
-  ])("tells a Kleinunternehmer filing for %i to enter the § 19 Umsätze by hand", async (year, field) => {
+    [2025, 48],
+    [2026, 53],
+  ])("declares the § 19 Umsätze of a Kleinunternehmer filing for %i in Kennzahl 236 on Zeile %i", async (year, line) => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
     seedExpense(at(4, 1, year), 50_000, 0, "intra_eu");
+    seedSmallBusinessInvoice(at(5, 1, year), 123_456);
+    seedSmallBusinessInvoice(at(6, 1, year), 3_000, true);
     const ret = await loadVatAnnualReturn(year);
     if (ret.kind !== "return") throw new Error("expected a return");
-    expect(ret.hints.join(" ")).toContain(`gehören in ${field}`);
-    expect(ret.hints.join(" ")).toContain("Mein ELSTER von Hand");
+
+    expect(lineOf(ret, "236")).toMatchObject({ line, baseCent: 120_400, amountCent: null });
+    expect(ret.hints).toEqual([]);
   });
 
   it("names no Kennzahl 236 for a year whose form Zettel does not know", async () => {
@@ -266,16 +283,26 @@ describe("loadVatAnnualReturn for Kleinunternehmer", () => {
     seedInvoice(at(8, 1), 19, 100_000);
     const ret = await loadVatAnnualReturn(YEAR);
     expect(lineOf(ret, "136")).toMatchObject({ line: 16, text: "1.7.2025" });
-    expect(ret.kind === "return" && ret.hints.join(" ")).toContain("Kennzahl 236 (Zeile 48)");
   });
 
-  it("names Zeile 53 for the Wechseljahr 2026", async () => {
+  it.each([
+    [2025, 48],
+    [2026, 53],
+  ])("declares the Umsätze from the time as Kleinunternehmer in the Wechseljahr %i on Zeile %i", async (year, line) => {
     db().exec("UPDATE kleinunternehmer_periods SET is_kleinunternehmer = 1");
-    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(2026, 6, 1))}, 0)`);
-    seedInvoice(at(8, 1, 2026), 19, 100_000);
-    const ret = await loadVatAnnualReturn(2026);
+    db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${toUnix(new Date(year, 6, 1))}, 0)`);
+    seedSmallBusinessInvoice(at(3, 1, year), 50_050);
+    seedInvoice(at(8, 1, year), 19, 100_000);
+    const ret = await loadVatAnnualReturn(year);
 
-    expect(ret.kind === "return" && ret.hints.join(" ")).toContain("Die Umsätze aus der Zeit als Kleinunternehmer:in sind nach § 19 Abs. 1 UStG steuerfrei und gehören in Kennzahl 236 (Zeile 53)");
+    expect(lineOf(ret, "236")).toMatchObject({ line, baseCent: 50_000 });
+    expect(lineOf(ret, "177").baseCent).toBe(100_000);
+    expect(ret.kind === "return" && ret.hints).toEqual([]);
+  });
+
+  it("leaves Kennzahl 236 empty under Regelbesteuerung", async () => {
+    seedInvoice(at(2, 1), 19, 100_000);
+    expect(lineOf(await loadVatAnnualReturn(YEAR), "236").baseCent).toBe(0);
   });
 });
 

@@ -63,6 +63,21 @@ describe("aveurSections", () => {
     });
   });
 
+  it("keeps the book value at the end at 0 when an asset left, as ELSTER wants it beside the disposal", () => {
+    const land = asset({
+      group: "land",
+      method: "none",
+      usefulLifeYears: null,
+      acquiredOn: day(2020, 5, 1),
+      costCent: 5_000_000,
+      disposedOn: day(2026, 9, 1),
+      disposalKind: "sale",
+      disposalProceedsCent: 6_000_000,
+      disposalVatRate: 0,
+    });
+    expect(rows(aveurSections([land], 2026))).toMatchObject({ "101": 5_000_000, "105": 5_000_000, "106": 0 });
+  });
+
   it("answers Kz 407 for an electric or plug-in car", () => {
     const car = asset({ group: "vehicle", drive: "hybrid", costCent: 4_000_000, usefulLifeYears: 6 });
     expect(rows(aveurSections([car], 2026))["407"]).toBe("1 = Ja");

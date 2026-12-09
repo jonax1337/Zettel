@@ -1,5 +1,6 @@
 /**
- * Umsatzsteuer-Voranmeldung als XML-Datei für den Import in Mein ELSTER.
+ * Umsatzsteuer-Voranmeldung als XML-Datei für den Import in Mein ELSTER und als Nutzdaten für den
+ * Versand über ERiC (`eric.ts`).
  *
  * Mein ELSTER nimmt beim Hochladen von Formulardaten nur den Nutzdatenteil ab
  * `<Anmeldungssteuern>`, im Zeichensatz ISO-8859-15, und übernimmt alles unter `Steuerfall`
@@ -10,8 +11,10 @@
  * Zettel weg; die Hausnummer müsste dort getrennt und rein numerisch stehen.
  */
 import type { Settings } from "$lib/db/schema";
-import { remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
+import { KZ_SMALL_BUSINESS_SUPPLIES, remainingPayableCent, type UstvaReport, type UstvaSummary } from "$lib/reports/ustva";
 import { elsterZeitraum, type VatPeriod } from "$lib/reports/vat-period";
+import { economicIdBase } from "./company";
+import { ELSTER_TEXT, escapeXml } from "./elster-xml";
 import { toElsterTaxNumber } from "./tax-number";
 
 /** Years whose UStVA schema Zettel writes, the years the report offers (the current and two before). */
@@ -24,7 +27,7 @@ export const USTVA_XML_YEARS: readonly number[] = [2024, 2025, 2026];
 const PORTAL_IGNORED_MANUFACTURER_ID = "74931";
 
 /** The Kennzahlen Zettel fills, in the order of the schema (identical for 2024 to 2026). */
-const KZ_ORDER = ["21", "39", "41", "43", "45", "46", "47", "61", "66", "67", "81", "83", "84", "85", "86", "89", "93"] as const;
+const KZ_ORDER = ["21", "39", "41", "43", "45", "46", "47", "48", "61", "66", "67", "81", "83", "84", "85", "86", "89", "93"] as const;
 /** Base and tax that ELSTER only accepts together. */
 const KZ_PAIRS: [base: string, tax: string][] = [
   ["46", "47"],
@@ -38,17 +41,13 @@ const KZ_PAIRS: [base: string, tax: string][] = [
 const KZ_ACQUISITIONS = ["89", "93"];
 const KZ_ACQUISITION_INPUT_VAT = "61";
 const KZ_PAYABLE = "83";
+/** The schema has a field for the Wirtschafts-Identifikationsnummer from 2025 on. */
+const FIRST_YEAR_WITH_ECONOMIC_ID = 2025;
 
 /** Field lengths of the DatenLieferant (Jahresdokumentation UStVA, sheet „Felder“). */
 const SUPPLIER_LIMITS = { name: 45, street: 30, postalCode: 12, city: 30, phone: 20, email: 70 } as const;
 
 const CENTS_PER_EURO = 100;
-
-/**
- * Characters ELSTER accepts (Zeichensatz Standard_E_V2, from the schema): printable ASCII and
- * ISO-8859-15 without control characters, line breaks or the few unassigned signs.
- */
-const ELSTER_TEXT = /^[\x20-\x7e\xa1-\xa3\xa5\xa7\xaa-\xac\xae-\xb3\xb5\xb9-\xbb\xbf-\xff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u20ac]+$/;
 
 /** ISO-8859-15 differs from Latin-1 in eight positions. */
 const LATIN9_REPLACEMENTS: Record<string, number> = {
@@ -78,6 +77,11 @@ export type UstvaXmlInput = {
   createdOn: Date;
 };
 
+/** The supplier's name as the data supplier of an ERiC transmission. */
+export function ustvaSupplierName(settings: Settings): string {
+  return supplierOf(settings).name;
+}
+
 /** The values a Voranmeldung of this report declares, or null when there is nothing to file. */
 export function ustvaFiledValues(report: UstvaReport, summary: UstvaSummary): UstvaFiledValues | null {
   if (summary.kind === "kleinunternehmer") return null;
@@ -94,9 +98,14 @@ export function ustvaFiledValues(report: UstvaReport, summary: UstvaSummary): Us
   return { kennzahlen, payableCent: remainingPayableCent(report, summary) };
 }
 
-export function sameFiledValues(a: UstvaFiledValues, b: UstvaFiledValues): boolean {
-  const keys = new Set([...Object.keys(a.kennzahlen), ...Object.keys(b.kennzahlen)]);
-  return a.payableCent === b.payableCent && [...keys].every((kz) => a.kennzahlen[kz] === b.kennzahlen[kz]);
+/**
+ * Whether `current` still declares what `filed` recorded. A filing from before Zettel filled Kennzahl 48 does not
+ * carry it, because the user entered it in Mein ELSTER; the Kennzahl then does not count as changed.
+ */
+export function sameFiledValues(filed: UstvaFiledValues, current: UstvaFiledValues): boolean {
+  const keys = new Set([...Object.keys(filed.kennzahlen), ...Object.keys(current.kennzahlen)]);
+  if (!(KZ_SMALL_BUSINESS_SUPPLIES in filed.kennzahlen)) keys.delete(KZ_SMALL_BUSINESS_SUPPLIES);
+  return filed.payableCent === current.payableCent && [...keys].every((kz) => filed.kennzahlen[kz] === current.kennzahlen[kz]);
 }
 
 function supplierOf(settings: Settings): Supplier {
@@ -139,11 +148,6 @@ function supplierProblems(supplier: Supplier): string[] {
 /** Why no XML file can be written for this report; empty when it can. */
 export function ustvaXmlProblems(report: UstvaReport, summary: UstvaSummary, settings: Settings): string[] {
   if (summary.kind === "kleinunternehmer") return ["Als Kleinunternehmer gibst du für diesen Zeitraum keine Voranmeldung ab."];
-  if (summary.kind === "kleinunternehmerOwing") {
-    return [
-      "Für Kleinunternehmer mit Bezügen nach § 13b UStG, innergemeinschaftlichem Erwerb oder einer Vorsteuer-Korrektur aus Skonto schreibt Zettel noch keine XML-Datei; trag die Werte in Mein ELSTER ein.",
-    ];
-  }
   const problems: string[] = [];
   if (!USTVA_XML_YEARS.includes(report.period.year)) {
     problems.push(`Für ${report.period.year} kennt Zettel das Formular der Voranmeldung nicht.`);
@@ -151,15 +155,6 @@ export function ustvaXmlProblems(report: UstvaReport, summary: UstvaSummary, set
   const taxNumber = toElsterTaxNumber(settings.taxNumber, settings.taxOfficeState);
   if (!taxNumber.ok) problems.push(taxNumber.reason);
   return [...problems, ...supplierProblems(supplierOf(settings))];
-}
-
-function escapeXml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 }
 
 function wholeEuros(cents: number): string {
@@ -202,8 +197,20 @@ function kennzahlLines(report: UstvaReport, values: UstvaFiledValues, indent: nu
   });
 }
 
-/** The `<Anmeldungssteuern>` document as text; call `ustvaXmlProblems` first. */
-export function buildUstvaXml({ report, summary, settings, isCorrection, createdOn }: UstvaXmlInput): string {
+/** The `<Anmeldungssteuern>` document as text, for the upload in Mein ELSTER; call `ustvaXmlProblems` first. */
+export function buildUstvaXml(input: UstvaXmlInput): string {
+  return [`<?xml version="1.0" encoding="ISO-8859-15" standalone="no"?>`, ...anmeldungLines(input, PORTAL_IGNORED_MANUFACTURER_ID)].join("\n");
+}
+
+/**
+ * The `<Anmeldungssteuern>` element without XML declaration, as the Nutzdaten of an ERiC transmission;
+ * there Kennzahl 09 must name Zettel's own Hersteller-ID.
+ */
+export function buildUstvaPayload(input: UstvaXmlInput, manufacturerId: string): string {
+  return anmeldungLines(input, manufacturerId).join("\n");
+}
+
+function anmeldungLines({ report, summary, settings, isCorrection, createdOn }: UstvaXmlInput, manufacturerId: string): string[] {
   const problems = ustvaXmlProblems(report, summary, settings);
   const values = ustvaFiledValues(report, summary);
   const taxNumber = toElsterTaxNumber(settings.taxNumber, settings.taxOfficeState);
@@ -212,7 +219,6 @@ export function buildUstvaXml({ report, summary, settings, isCorrection, created
   }
   const { year } = report.period;
   return [
-    `<?xml version="1.0" encoding="ISO-8859-15" standalone="no"?>`,
     `<Anmeldungssteuern xmlns="http://finkonsens.de/elster/elsteranmeldung/ustva/v${year}" version="${year}">`,
     element(1, "Erstellungsdatum", yyyymmdd(createdOn)),
     "  <DatenLieferant>",
@@ -223,14 +229,15 @@ export function buildUstvaXml({ report, summary, settings, isCorrection, created
     element(3, "Jahr", String(year)),
     element(3, "Zeitraum", elsterZeitraum(report.period)),
     element(3, "Steuernummer", taxNumber.value),
-    element(3, "Kz09", PORTAL_IGNORED_MANUFACTURER_ID),
+    ...(year >= FIRST_YEAR_WITH_ECONOMIC_ID && settings.economicId ? [element(3, "WIdNr", economicIdBase(settings))] : []),
+    element(3, "Kz09", manufacturerId),
     ...(isCorrection ? [element(3, "Kz10", "1")] : []),
     ...kennzahlLines(report, values, 3),
     "    </Umsatzsteuervoranmeldung>",
     "  </Steuerfall>",
     "</Anmeldungssteuern>",
     "",
-  ].join("\n");
+  ];
 }
 
 /** Encodes text as ISO-8859-15; throws on a character the charset lacks. */

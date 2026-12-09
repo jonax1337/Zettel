@@ -3,6 +3,7 @@ import { kleinunternehmerAtSql } from "./kleinunternehmer";
 import type { AssetGroup, AssetMethod, DisposalKind, VehicleDrive } from "./schema";
 import type { ReportAsset } from "$lib/assets/aveur";
 import { assetErrors, normalizeAssetInput, type AssetInput, type SpecialDepreciation } from "$lib/assets/rules";
+import { computeFlatRateAmounts, flatRateErrors, flatRateReference, type FlatRateInput } from "$lib/flat-rates/rules";
 
 type AssetRow = {
   id: number;
@@ -126,15 +127,59 @@ export async function createAsset(input: AssetInput): Promise<number> {
   return insert(`INSERT INTO assets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, columnValues(input));
 }
 
+/** Its saved private use follows a change of the asset, as saving each entry again would. */
 export async function updateAsset(id: number, input: AssetInput): Promise<void> {
+  const values = columnValues(input);
+  const privateUse = await privateUseAfterChange(id, normalizeAssetInput(input));
   const assignments = COLUMNS.split(",")
     .map((c) => `${c.trim()} = ?`)
     .join(", ");
-  await execute(`UPDATE assets SET ${assignments}, updated_at = unixepoch() WHERE id = ?`, [...columnValues(input), id]);
+  await execute(`UPDATE assets SET ${assignments}, updated_at = unixepoch() WHERE id = ?`, [...values, id]);
+  for (const use of privateUse) {
+    await execute(
+      `UPDATE flat_rates SET amount_cent = ?, vat_base_cent = ?, updated_at = unixepoch()
+       WHERE id = ? AND (amount_cent <> ? OR vat_base_cent <> ?)`,
+      [use.amountCent, use.vatBaseCent, use.id, use.amountCent, use.vatBaseCent],
+    );
+  }
+}
+
+type PrivateUseRow = { id: number; entry_date: number; quantity: number; vat_on_use: number };
+
+/** The amounts of the asset's private use with the changed asset; refuses a change an entry no longer fits. */
+async function privateUseAfterChange(id: number, asset: AssetInput) {
+  const rows = await select<PrivateUseRow>(
+    "SELECT id, entry_date, quantity, vat_on_use FROM flat_rates WHERE asset_id = ? ORDER BY id",
+    [id],
+  );
+  return rows.map((r) => {
+    const entry: FlatRateInput = {
+      type: "asset_private_use",
+      entryDate: r.entry_date,
+      quantity: r.quantity,
+      distanceKm: null,
+      listPriceCent: null,
+      listPricePercent: null,
+      workDays: null,
+      assetId: id,
+      vatOnPrivateUse: r.vat_on_use === 1,
+      description: null,
+      notes: null,
+    };
+    const [error] = Object.values(flatRateErrors(entry, asset));
+    if (error) throw new Error(`Die Pauschale ${flatRateReference(r.id)} passt dann nicht mehr: ${error}`);
+    const { amountCent, vatBaseCent } = computeFlatRateAmounts(entry, asset);
+    return { id: r.id, amountCent, vatBaseCent };
+  });
 }
 
 /** Deleting is logged like every change; a sold asset is recorded as a disposal instead. */
+/** Refuses while a Pauschale records the asset's private use, which would lose its asset. */
 export async function deleteAsset(id: number): Promise<void> {
+  const [use] = await select<{ id: number }>("SELECT id FROM flat_rates WHERE asset_id = ? LIMIT 1", [id]);
+  if (use) {
+    throw new Error(`Die Pauschale ${flatRateReference(use.id)} erfasst die private Nutzung dieses Anlageguts; lösch sie zuerst.`);
+  }
   await execute("DELETE FROM assets WHERE id = ?", [id]);
 }
 

@@ -48,7 +48,7 @@ const GROUP_KZ: Record<AssetGroup, GroupKz> = {
 };
 
 /** Line numbers of the Anlage AVEÜR, unchanged from 2025 to 2026. */
-const AVEUR_LINES: Record<string, string> = {
+export const AVEUR_LINES: Record<string, string> = {
   "100": "4", "101": "5", "102": "6", "105": "7", "106": "8",
   "110": "9", "111": "10", "112": "11", "114": "13", "115": "14", "116": "15",
   "190": "22",
@@ -89,6 +89,11 @@ function rowOf(kz: string, label: string, cents: number): AveurRow {
   return { kz, line: AVEUR_LINES[kz], label, amountCent: cents === 0 ? null : cents };
 }
 
+/** The book value at the end stays filled at 0: ELSTER wants it whenever its block has an amount. */
+function endRowOf(kz: string, label: string, cents: number): AveurRow {
+  return { kz, line: AVEUR_LINES[kz], label, amountCent: cents };
+}
+
 function sumOf(held: Held[], pick: (y: AssetYear) => number): number {
   return held.reduce((total, h) => total + pick(h.year), 0);
 }
@@ -119,7 +124,9 @@ function groupSection(group: AssetGroup, held: Held[]): AveurSection {
   const kz = GROUP_KZ[group];
   const rows = ROW_ORDER.flatMap((field) => {
     const code = kz[field];
-    return code ? [rowOf(code, ROW_LABELS[field], sumOf(held, AVEUR_FIELD[field]))] : [];
+    if (!code) return [];
+    const toRow = field === "end" ? endRowOf : rowOf;
+    return [toRow(code, ROW_LABELS[field], sumOf(held, AVEUR_FIELD[field]))];
   });
   if (group === "vehicle") {
     const plugIn = held.some((h) => h.asset.drive === "electric" || h.asset.drive === "hybrid");
@@ -153,7 +160,7 @@ function poolSections(held: Held[], year: number): AveurSection[] {
     if (slot.cost) rows.push(rowOf(slot.cost, "Anschaffungs-/Herstellungskosten/Einlagewert", sumOf(pool, (y) => y.costCent)));
     if (slot.start) rows.push(rowOf(slot.start, "Buchwert zu Beginn des Gewinnermittlungszeitraums", sumOf(pool, (y) => y.startBookCent)));
     rows.push(rowOf(slot.dissolution, "Auflösungsbetrag", sumOf(pool, (y) => y.afaCent)));
-    if (slot.end) rows.push(rowOf(slot.end, "Buchwert am Ende des Gewinnermittlungszeitraums", sumOf(pool, (y) => y.endBookCent)));
+    if (slot.end) rows.push(endRowOf(slot.end, "Buchwert am Ende des Gewinnermittlungszeitraums", sumOf(pool, (y) => y.endBookCent)));
     return [{ title: `Sammelposten aus ${year - offset}`, rows }];
   });
 }

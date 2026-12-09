@@ -28,6 +28,8 @@ const input = (overrides: Partial<FlatRateInput> = {}): FlatRateInput => ({
   listPriceCent: null,
   listPricePercent: null,
   workDays: null,
+  assetId: null,
+  vatOnPrivateUse: false,
   description: "März",
   notes: null,
   ...overrides,

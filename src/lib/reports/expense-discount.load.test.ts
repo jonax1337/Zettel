@@ -17,7 +17,6 @@ import { EUER_KZ } from "./euer-form";
 import { loadUstvaPeriod } from "./ustva";
 import { loadVatAnnualReturn } from "./vat-annual";
 import { loadVatReturnStatusOfYears } from "./vat-return-status";
-import { manualEntryHint } from "../../routes/parts/reports/ustva-view";
 import type { VatPeriod } from "./vat-period";
 
 const YEAR = 2026;
@@ -51,6 +50,12 @@ async function discountAfterSwitchToKleinunternehmer(): Promise<void> {
   db().exec(`INSERT INTO kleinunternehmer_periods (valid_from, is_kleinunternehmer) VALUES (${day(1, 1)}, 1)`);
   const id = await partlyPaidExpense(toUnix(new Date(YEAR - 1, 11, 10)), toUnix(new Date(YEAR - 1, 11, 20)));
   await addExpenseDiscount(id, day(1, 15));
+  db().exec(`INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')`);
+  db().exec(
+    `INSERT INTO invoices (number, customer_id, customer_snapshot, issue_date, due_date, status, subtotal, vat_amount, total, is_kleinunternehmer)
+     VALUES ('RE-2026-0001', 1, '{"name":"Acme GmbH"}', ${day(1, 20)}, ${day(1, 20)}, 'sent', 50000, 0, 50000, 1)`,
+  );
+  db().exec("INSERT INTO invoice_items (invoice_id, position, description, vat_rate, line_total) VALUES (1, 0, 'Leistung', 0, 50000)");
 }
 
 async function kz66(period: VatPeriod): Promise<number> {
@@ -135,8 +140,8 @@ describe("a Skonto after the switch to the Kleinunternehmer rule", () => {
     expect(annual).toMatchObject({ kleinunternehmerOnly: true, remainingCent: 38, prepaymentsCent: 38, balanceCent: 0 });
     expect(annual.sections.flatMap((s) => s.lines).find((line) => line.kz === "320")!.amountCent).toBe(-38);
     // § 18 Abs. 4a UStG asks for the § 19 Umsätze only in a return for tax on purchases.
-    expect(annual.hints.filter((hint) => hint.includes("Kleinunternehmer:in"))).toEqual([]);
-    expect(manualEntryHint(await loadUstvaPeriod(month(1)))).toBeNull();
+    expect(annual.sections.flatMap((s) => s.lines).find((line) => line.kz === "236")!.baseCent).toBe(0);
+    expect((await loadUstvaPeriod(month(1))).report.rows.find((row) => row.kz === "48")!.amount).toBe(0);
   });
 
   it("files nothing for the year without the discount", async () => {
