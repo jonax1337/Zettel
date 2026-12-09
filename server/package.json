@@ -1,6 +1,6 @@
 {
   "name": "zettel-server",
-  "version": "0.31.0-rc.3",
+  "version": "0.31.0",
   "private": true,
   "description": "Zettel Server: the data set on a machine of your own, for the mobile app and (later) the desktop app.",
   "type": "module",
