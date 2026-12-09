@@ -84,7 +84,8 @@ export function parseRequest(bytes: Buffer): Result<UpdateRequest> {
 export type ServerStatus = { runId: string; held: boolean; from: string | null; snapshot: string | null; error: string | null; at: string };
 
 const MAX_TEXT = 500;
-const plain = (value: unknown): string | null => (typeof value === "string" ? value.replace(/[^\P{C}\t]/gu, " ").slice(0, MAX_TEXT) : null);
+/** Text of another party for a log line, the journal or a screen: control characters gone, at most `MAX_TEXT` long; null for anything but a string. */
+export const plain = (value: unknown): string | null => (typeof value === "string" ? value.replace(/[^\P{C}\t]/gu, " ").slice(0, MAX_TEXT) : null);
 
 export function parseServerStatus(bytes: Buffer): Result<ServerStatus> {
   const parsed = parseObject(bytes, SERVER_STATUS_FILE);

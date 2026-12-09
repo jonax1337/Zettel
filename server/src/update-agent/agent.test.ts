@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentFixture, DIGEST, ENV_BEFORE, FROM, imageOf, TO, type AgentFixture } from "../testing/update-agent-fixture";
+import { RELEASE_REPOSITORY } from "./update-trust";
 import { testSigner } from "../testing/minisign-signer";
 import { emptyJournal, writeJournal, type Journal, type Run } from "./journal";
 import { AGENT_FILE, COMPOSE_REVISION, DAY_MS, UPDATE_PROTOCOL } from "./protocol";
@@ -23,7 +24,7 @@ const wayBack = { version: FROM, digest: null };
 const COMMANDS_THAT_CHANGE_THINGS = /^(pull|restart|compose (up|stop|run))/;
 const changing = () => fx.docker.lines.filter((line) => COMMANDS_THAT_CHANGE_THINGS.test(line));
 const UP = "compose up -d --no-deps --pull never --wait --wait-timeout 900 zettel";
-const ROLLBACK = "compose run --rm --no-deps -T --user 10001 zettel update-rollback --data /data";
+const ROLLBACK = "compose run --rm --no-deps -T --user 10001 --name zettel-update-rollback zettel update-rollback --data /data";
 const HANDOFF = "compose run -d --rm --no-deps --name zettel-update-handoff selbst-update update-agent handoff";
 
 describe("a request that is accepted", () => {
@@ -76,16 +77,54 @@ describe("a request that is accepted", () => {
     expect(seen).toMatchObject({ phase: "switching", previous: wayBack });
   });
 
-  it("remembers the digest the project had, as the way back", async () => {
+  it("remembers the digest of the image the server runs, as the way back", async () => {
     start();
     const earlier = `sha256:${"01".repeat(32)}`;
-    writeFileSync(join(fx.projectDir, ".env"), `${ENV_BEFORE}ZETTEL_DIGEST=@${earlier}\n`);
+    fx.docker.server.repoDigests = [`registry.example/other/zettel@sha256:${"02".repeat(32)}`, `${RELEASE_REPOSITORY}@${earlier}`];
     const runId = fx.request();
     fx.whileWaiting.act = () => fx.serverHeld(runId);
 
     await fx.agent().tick();
 
     expect(fx.run().previous).toEqual({ version: FROM, digest: earlier });
+  });
+
+  it("does not take the way back from .env: a digest line there may name an image the server does not run", async () => {
+    start();
+    writeFileSync(join(fx.projectDir, ".env"), `${ENV_BEFORE}ZETTEL_DIGEST=@sha256:${"01".repeat(32)}\n`);
+    const runId = fx.request();
+    fx.whileWaiting.act = () => fx.serverHeld(runId);
+
+    await fx.agent().tick();
+
+    expect(fx.run().previous).toEqual({ version: FROM, digest: null });
+  });
+
+  it("finds the server among a one-off container of the same service", async () => {
+    start();
+    fx.docker.oneOffs.push("feedfacefeed");
+    const runId = fx.request();
+    fx.whileWaiting.act = () => fx.serverHeld(runId);
+
+    await fx.agent().tick();
+
+    expect(fx.run()).toMatchObject({ phase: "done" });
+  });
+
+  it("gives .env back to the owner it had: the new file is handed over on the open file, with the old mode", async () => {
+    start();
+    const envPath = join(fx.projectDir, ".env");
+    chmodSync(envPath, 0o640);
+    const { uid, gid, mode } = statSync(envPath);
+    const chown = vi.fn();
+    const runId = fx.request();
+    fx.whileWaiting.act = () => fx.serverHeld(runId);
+
+    await fx.agent({ chown }).tick();
+
+    expect(chown).toHaveBeenCalledWith(expect.any(Number), uid, gid);
+    expect(chown).toHaveBeenCalledTimes(1);
+    if (process.platform !== "win32") expect(statSync(envPath).mode & 0o777).toBe(mode & 0o777);
   });
 
   it("starts no second run for a request it has handled", async () => {
@@ -101,6 +140,17 @@ describe("a request that is accepted", () => {
 
     expect(fx.docker.commands.length).toBe(commands);
     expect(fx.journal().runs).toHaveLength(1);
+  });
+
+  it("does not hand over when the running updater is newer than the new server", async () => {
+    fx = agentFixture({ ownVersion: "0.34.0" });
+    const runId = fx.request();
+    fx.whileWaiting.act = () => fx.serverHeld(runId);
+
+    await fx.agent().tick();
+
+    expect(fx.run()).toMatchObject({ phase: "done", handoff: "none" });
+    expect(changing()).not.toContain(HANDOFF);
   });
 
   it("does not hand over when the running updater is already of the new version", async () => {
@@ -168,6 +218,27 @@ describe("a request that is turned away", () => {
     await fx.agent().tick();
 
     turnedAway(reason);
+  });
+
+  it.each(["compose.override.yml", "compose.override.yaml", "docker-compose.override.yml", "docker-compose.override.yaml"])("a project folder with %s, which the updater would leave out", async (name) => {
+    start();
+    writeFileSync(join(fx.projectDir, name), "services: {}\n");
+    fx.request();
+
+    await fx.agent().tick();
+
+    turnedAway(new RegExp(`liegt ${name.replace(/\./g, "\\.")}`));
+  });
+
+  it.each(["COMPOSE_FILE=compose.yml:extra.yml", "export COMPOSE_FILE = a.yml"])("an .env that says %s, which the updater would leave out", async (line) => {
+    start();
+    writeFileSync(join(fx.projectDir, ".env"), `${ENV_BEFORE}${line}\n`);
+    fx.request();
+
+    await fx.agent().tick();
+
+    expect(fx.journal().rejected?.reason).toMatch(/setzt COMPOSE_FILE/);
+    expect(changing()).toEqual([]);
   });
 
   it("does not look at a request again once it was turned away", async () => {
@@ -398,6 +469,62 @@ describe("when the new server does not come up", () => {
     expect(fx.run()).toMatchObject({ phase: "failed", step: "env", error: expect.stringContaining("Das Zurückrollen ist gescheitert") });
     expect(fx.docker.server.running).toBe(false);
     expect(fx.run().error).toContain("kein Snapshot");
+  });
+
+  it("tries a step of the way back again before it gives up", async () => {
+    ready();
+    fx.docker.behaviour.set(TO, "unhealthy");
+    fx.docker.flaky.set("compose stop", { message: "Cannot connect to the Docker daemon", times: 2 });
+
+    await fx.agent().tick();
+
+    expect(fx.run()).toMatchObject({ phase: "rolled-back", step: "data" });
+    expect(changing().filter((line) => line === "compose stop zettel")).toHaveLength(3);
+    expect(fx.logged.join("\n")).toContain("Neuer Versuch");
+  });
+
+  it("fails only when every attempt of a step has failed", async () => {
+    ready();
+    fx.docker.behaviour.set(TO, "unhealthy");
+    fx.docker.flaky.set("compose stop", { message: "Cannot connect to the Docker daemon", times: 3 });
+
+    await fx.agent().tick();
+
+    expect(fx.run()).toMatchObject({ phase: "failed", step: null, error: expect.stringContaining("Cannot connect") });
+  });
+
+  it("does not start a second rollback container next to one an earlier updater left running", async () => {
+    ready();
+    fx.docker.behaviour.set(TO, "unhealthy");
+    fx.docker.rollbackLeftover = { exitCode: 0 };
+
+    await fx.agent().tick();
+
+    expect(fx.run()).toMatchObject({ phase: "rolled-back", step: "data" });
+    expect(fx.docker.rollbackRuns).toBe(0);
+  });
+
+  it("runs the rollback again when the one left behind ended with an error", async () => {
+    ready();
+    fx.docker.behaviour.set(TO, "unhealthy");
+    fx.docker.rollbackLeftover = { exitCode: 1 };
+
+    await fx.agent().tick();
+
+    expect(fx.run()).toMatchObject({ phase: "rolled-back", step: "data" });
+    expect(fx.docker.rollbackRuns).toBe(1);
+  });
+
+  it("keeps what a registry or Docker says out of the journal as plain, bounded text", async () => {
+    start();
+    fx.docker.failing.set("pull", `denied\u001b[31m${"x".repeat(2000)}`);
+    fx.request();
+
+    await fx.agent().tick();
+
+    const { error } = fx.run();
+    expect(error).not.toContain("\u001b");
+    expect(error!.length).toBeLessThanOrEqual(500);
   });
 
   it("fails when the old server does not start again", async () => {

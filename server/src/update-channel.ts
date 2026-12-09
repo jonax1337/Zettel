@@ -33,7 +33,8 @@ export const CHANNEL_POLL_MS = 2_000;
 const UPDATER: Doer = { via: "cli", address: "127.0.0.1" };
 const RUNS_FILE = "update-runs.json";
 /** Phases of a run towards this version in which it is not yet confirmed. */
-const UNCONFIRMED_PHASES = ["switching", "verifying", "rolling-back"];
+/** The phases of a run in which the new server is not to serve devices: the updater has not confirmed it, or has given up and left the state to the admin (`failed`). */
+const UNCONFIRMED_PHASES = ["switching", "verifying", "rolling-back", "failed"];
 
 export type UpdateChannelOptions = {
   requestDir: string;
@@ -59,6 +60,8 @@ export type UpdateRunSummary = {
   rejected: { reason: string; at: string } | null;
   /** The last run failed and the next one waits for the admin to confirm it. */
   needsConfirmation: boolean;
+  /** A run is going and the updater does not report: it stopped in the middle (start it again; its journal carries the run on). */
+  updaterMissing: boolean;
 };
 
 const refused = (status: number, code: string, message: string) => new HttpError(error(status, code, message));
@@ -106,7 +109,8 @@ export class UpdateChannel {
     const journal = this.journal();
     if (journal.ok && this.awaitsConfirmation(journal.value?.run)) {
       this.ctx.maintenance.holdUntilConfirmed();
-      this.ctx.log(`Das Update auf ${this.version} ist noch nicht bestätigt: Geräte warten, bis der Updater es abschließt.`);
+      const failed = journal.value?.run?.phase === "failed";
+      this.ctx.log(failed ? `Das Update auf ${this.version} ist fehlgeschlagen und das Zurückrollen auch: Geräte bleiben draußen, bis der Zustand von Hand geklärt ist.` : `Das Update auf ${this.version} ist noch nicht bestätigt: Geräte warten, bis der Updater es abschließt.`);
     }
   }
 
@@ -151,7 +155,7 @@ export class UpdateChannel {
     const { maintenance } = this.ctx;
     if (maintenance.awaitsConfirmation && !this.awaitsConfirmation(run)) {
       maintenance.confirm();
-      this.ctx.log(`Das Update auf ${this.version} ist bestätigt: Geräte werden wieder bedient.`);
+      this.ctx.log(`Das Update auf ${this.version} ist abgeschlossen oder abgelöst: Geräte werden wieder bedient.`);
     }
   }
 
@@ -230,6 +234,7 @@ export class UpdateChannel {
       run: run && { runId: run.runId, phase: run.phase, from: run.from, to: run.to, step: run.step, error: run.error, startedAt: run.startedAt, updatedAt: run.updatedAt },
       rejected: journal?.rejected ? { reason: journal.rejected.reason, at: journal.rejected.at } : null,
       needsConfirmation: run?.phase === "failed",
+      updaterMissing: run !== null && isActive(run.phase) && !(beat && ageMs(beat.at, this.ctx.now()) < HEARTBEAT_FRESH_MS),
     };
   }
 

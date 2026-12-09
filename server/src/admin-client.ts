@@ -105,11 +105,12 @@ export const formatUpdateRequested = ({ from, to, runId }: InstallAccepted) =>
   [`Update von ${from} auf ${to} angefordert (Lauf ${runId}).`, "Der Updater prüft die Anfrage noch einmal, sichert die Daten und tauscht den Server aus; der Stand steht mit zettel-server update-status."].join("\n");
 
 /** What `zettel-server update-status` prints. */
-export function formatUpdateRun({ agent, run, rejected, needsConfirmation }: UpdateRunSummary): string {
+export function formatUpdateRun({ agent, run, rejected, needsConfirmation, updaterMissing }: UpdateRunSummary): string {
   const lines = [
     agent === null ? "Updater: noch nie gemeldet (das Compose-Profil selbst-update läuft nicht)" : `Updater: Version ${agent.version}, ${agent.alive ? "meldet sich" : "meldet sich nicht mehr"} (zuletzt ${agent.at})${agent.compatible ? "" : ", passt nicht zu diesem Server"}`,
     run === null ? "Update: noch keins" : `Update ${run.from} auf ${run.to}: ${run.phase}${run.error ? ` (${run.error})` : ""}, Stand ${run.updatedAt}`,
   ];
+  if (updaterMissing) lines.push("Updater fehlt, Lauf unvollständig: den Updater wieder starten (docker compose up -d selbst-update), er macht den Lauf aus seinem Journal fertig. Das Profil selbst-update währenddessen nicht abschalten.");
   if (rejected) lines.push(`Zuletzt abgelehnt (${rejected.at}): ${rejected.reason}`);
   if (needsConfirmation) lines.push("Das letzte Update ist fehlgeschlagen: Der Zustand des Servers ist zu prüfen; ein neues Update braucht --confirm-failed.");
   return lines.join("\n");
