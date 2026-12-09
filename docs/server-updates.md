@@ -67,6 +67,15 @@ services:
 - **Geräte:** Desktop sieht 503 als „nicht erreichbar“, danach `versionMismatch` mit neuerem Server und bietet genau dieses Update an (Teil 1); die Handy-App versucht es mit Backoff erneut.
 - **Projektordner** für Compose im Container: Quelle des `/projekt`-Mounts aus `docker inspect` als `--project-directory`, dazu `-f /projekt/compose.yml --env-file /projekt/.env`.
 
+## Umsetzung von PR 5: Abweichungen vom Plan
+Stand 2026-12-09, Zweig `feat/self-update` (gebaut auf den Grundlagen und dem Feed). Wo die Umsetzung vom Text oben abweicht:
+- **Wartung über die Volumes statt über den Steuerkanal.** Der Updater hat `network_mode: none` und erreicht `127.0.0.1:8421` des Servers nicht. Statt `GET /api/update/status` zu fragen, schreibt er `draining` ins Journal; der Server liest es (alle 2 s), führt sein `update-prepare` aus und antwortet mit `server-status.json` im Auftrags-Volume (`runId`, `held`, `from`, `snapshot`, `error`, `at`, alle 4 s erneuert). Der Updater schaltet nur auf eine Antwort um, die zu seinem Lauf gehört und höchstens 20 s alt ist; bleibt sie aus, kommt ein Fehler oder ist sie veraltet, wird der Lauf `aborted` und der Server mit `docker restart` wieder geöffnet. Ein neu gestarteter Updater in `draining` bricht genauso ab.
+- **Gesund, aber gesperrt.** `Maintenance` kennt zwei Gründe: `preparing` (Server wird ersetzt, `health` ungesund) und `unconfirmed` (neue Version wartet auf `done`, Geräte 503 `UPDATING`, `health` gesund, weil der Updater genau darauf wartet). Ein Restore und ein neuer Update-Auftrag sind während `unconfirmed` gesperrt (`changesState`, `STATE_WRITES`).
+- **`confirmFailed` ist die Kennung des fehlgeschlagenen Laufs**, nicht ein Wahrheitswert: Der Server schreibt sie aus dem Journal in den Auftrag, der Updater akzeptiert nur genau diese. Die Kommandozeile und die Verwaltungsroute nehmen `--confirm-failed` bzw. `confirmFailed: true`.
+- **Der Feed kommt vom Aufrufer, solange es `update-check.ts` auf dem Zweig nicht gibt.** `FeedSource` (`update-feed-source.ts`) ist die Naht; bis der Update-Hinweis (PR 3) gemerged ist, liefert sie nichts, und `zettel-server update --to X --feed server.json` (Signatur daneben als `server.json.sig`) ist der Weg. Die Verwaltungsroute antwortet ohne Feed mit 409 `FEED_UNAVAILABLE`.
+- **Schlüssel und Repository sind beim Bau einkompiliert** (`__ZETTEL_UPDATE_TRUST__`); der End-to-End-Test baut Images mit einem Wegwerfschlüssel und der lokalen Registry (`package.mjs --update-trust`, nur mit `ZETTEL_TEST_TRUST=1`). Damit ist es kein Release-Weg, und der Schlüssel des Updaters ist nicht per Umgebung oder Datei zu überschreiben.
+- **E2E-Job `self-update-e2e`** nutzt für Sidecar, Validator und JRE Attrappen (das Update braucht sie nicht, sie bauen am längsten), Versionen `0.99.x` im Runner-Checkout und prüft zusätzlich Obergrenze (3 Läufe) und Rechte frischer Volumes. Er ist geschrieben und mit actionlint geprüft, aber noch nie gelaufen.
+
 ## PRs auf `release/v0.32`
 1. Update-Sperre in der App.
 2. Feed `server.json` in der Release-CI (Signatur, Prüfskript, Versionsvergleich).

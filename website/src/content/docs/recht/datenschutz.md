@@ -199,6 +199,8 @@ Im Begleitbetrieb (Vorschau) nutzt er stattdessen Datenbank und Dokumente-Ordner
 
 Außer dem EZB-Wechselkurs auf Klick (siehe [EZB-Wechselkurs](#ezb-wechselkurs)) hat der Server keine Ziele: Er sendet keine Telemetrie, sucht nicht nach Updates und gibt nichts an den Hersteller.
 
+Wenn du das [Selbst-Update](/Zettel/server/aktualisieren/#selbst-update-compose-einschaltbar) einschaltest, ändert sich das für den Server nicht: Auch dann lädt er nichts und sendet nichts. Der Updater hat kein Netzwerk. Das neue Image zieht der Docker-Dienst deines Hosts aus `ghcr.io` (GitHub Container Registry), und zwar erst, wenn du ein Update anforderst; dabei sieht GitHub die Adresse deines Hosts und welche Version er lädt, wie bei jedem `docker compose pull` von Hand. Der Feed, der eine Version beschreibt, kommt von dir (Datei am Release) und nicht vom Server.
+
 ### Auf dem Handy
 
 Die Handy-App hält Adresse des Servers, Fingerabdruck seines Zertifikats und das Geräte-Token im Schlüsselspeicher des Telefons (Android Keystore, iOS-Schlüsselbund), nur für dieses Gerät. Die Kamera liest den QR-Code zum Koppeln (ein Bild davon wird nicht gespeichert) und fotografiert Belege.
