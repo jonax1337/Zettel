@@ -143,7 +143,13 @@ async function pollChanges(ctx: ApiContext, req: IncomingMessage, device: Device
 
 /** Who may call what, for the test that keeps the phone inside the Mobile API. */
 export const routeAccess = () =>
-  ROUTES.map(({ method, path, access, staysOpenInMaintenance }) => ({ method, path: path.source, access, staysOpenInMaintenance: staysOpenInMaintenance === true }));
+  ROUTES.map(({ method, path, access, staysOpenInMaintenance, changesState }) => ({
+    method,
+    path: path.source,
+    access,
+    staysOpenInMaintenance: staysOpenInMaintenance === true,
+    changesState: changesState === true,
+  }));
 
 const deviceLocked = () => error(401, "DEVICE_LOCKED", "Dieses Gerät ist gesperrt.");
 
@@ -206,6 +212,7 @@ async function dispatch(ctx: ApiContext, req: IncomingMessage, method: string, u
     if (askedFrom === null) throw new Error(`Die Verwaltungsroute ${route.path.source} liegt nicht unter /admin oder /api/admin.`);
     const admitted = admit(ctx, route, req, askedFrom);
     if ("reply" in admitted) return admitted.reply;
+    if (route.changesState && ctx.maintenance.active) return updatingReply();
     return route.handle({ req, params, query: url.searchParams, device: null, admin: admitted.admin, ctx });
   }
   // Every route a device may use, the public ones included (a pairing writes state/ after the update's snapshot), whoever asks.

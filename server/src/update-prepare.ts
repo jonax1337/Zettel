@@ -61,10 +61,16 @@ export type UpdatePreparerDeps = {
   database: ServerDatabase;
   dir: DataDir;
   measure: () => Promise<SpaceMeasure>;
+  /** How long to wait for requests of devices that are still running; `DRAIN_TIMEOUT_MS`, the tests shorten it. */
+  drainTimeoutMs?: number;
 };
+
+/** Whether the server is held for an update, and for which: what the updater asks for before it stops the server. */
+export type UpdateStatus = { held: true; from: string; to: string; snapshot: string } | { held: false; from: null; to: null; snapshot: null };
 
 export class UpdatePreparer {
   private preparing = false;
+  private prepared: UpdatePrepared | null = null;
 
   constructor(
     private readonly ctx: ApiContext,
@@ -83,6 +89,11 @@ export class UpdatePreparer {
     }
   }
 
+  /** Held after a successful `prepare`, until the process ends: the maintenance mode is not left on its own. */
+  status(): UpdateStatus {
+    return this.prepared === null ? { held: false, from: null, to: null, snapshot: null } : { held: true, from: this.prepared.from, to: this.prepared.to, snapshot: this.prepared.snapshot };
+  }
+
   /** The backup service, once nothing speaks against an update. */
   private checkPreconditions(): BackupService {
     const { ctx } = this;
@@ -92,10 +103,14 @@ export class UpdatePreparer {
       throw refused(409, "COMPANION", "Im Begleitbetrieb gehören Datenbank und Dokumente der Desktop-App; der Server aktualisiert sich dort nicht selbst.");
     }
     if (ctx.setup.state !== "done") throw refused(409, "SETUP_OPEN", "Die Einrichtung ist noch nicht abgeschlossen. Danach lässt sich der Server aktualisieren.");
-    if (ctx.backupUpload?.busy || backups.restoring) {
+    this.checkNoImport(backups);
+    return backups;
+  }
+
+  private checkNoImport(backups: BackupService): void {
+    if (this.ctx.backupUpload?.busy || backups.restoring) {
       throw refused(409, "IMPORT_BUSY", "Ein Backup wird gerade hochgeladen, eingespielt oder wiederhergestellt. Danach lässt sich der Server aktualisieren.");
     }
-    return backups;
   }
 
   private async checkRoom(): Promise<void> {
@@ -111,11 +126,13 @@ export class UpdatePreparer {
     const { database, dir } = this.deps;
     const from = ctx.server.version;
     let phase: UpdatePhase = "drain";
+    // The room check above waited: a restore or an upload may have started meanwhile, and would be answered 503 RESTORING by `retire`.
+    this.checkNoImport(backups);
     ctx.maintenance.enter();
     recordEvent(ctx, { action: "update-requested", detail: { from, to }, ...doer });
     try {
       const retired = database.retire(async () => {
-        if (!(await ctx.maintenance.drained(DRAIN_TIMEOUT_MS))) {
+        if (!(await ctx.maintenance.drained(this.deps.drainTimeoutMs ?? DRAIN_TIMEOUT_MS))) {
           throw refused(409, "DEVICES_BUSY", "Geräte haben noch Anfragen offen, etwa einen Upload. Das Update lässt sich gleich noch einmal vorbereiten.");
         }
         phase = "backup";
@@ -129,6 +146,7 @@ export class UpdatePreparer {
       // After the hold is set, which `retire` does at once: a poll that is waiting should not hold its device for its whole time.
       ctx.changes.interrupt();
       const prepared = await retired;
+      this.prepared = prepared;
       ctx.log(`Update auf ${to} vorbereitet: Backup ${prepared.backup.name}, Kopie in ${prepared.snapshot}. Der Server nimmt keine Anfragen von Geräten mehr an.`);
       return prepared;
     } catch (e) {

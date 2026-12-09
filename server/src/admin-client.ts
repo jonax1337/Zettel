@@ -92,15 +92,45 @@ export function prepareUpdate(stateDir: string, to: string): Promise<UpdatePrepa
 /** How long `zettel-server health` waits: less than the 10 seconds the container's HEALTHCHECK gives it. */
 export const HEALTH_TIMEOUT_MS = 8000;
 
-/** Resolves when the running server listens, has its database open and `zettel-host` answers; rejects with the reason otherwise. */
+/** Resolves when the running server listens and has its database open (or being replaced); rejects with the reason otherwise. Never waits behind a backup. */
 export async function checkHealth(stateDir: string): Promise<void> {
   await adminRequest<{ ok: true }>(stateDir, "GET", "/api/health", undefined, HEALTH_TIMEOUT_MS);
+}
+
+/** How long `assertNoServerRunning` waits for an answer before it takes the server for a running one. */
+const PROBE_TIMEOUT_MS = 3000;
+
+/**
+ * Throws when a server runs on this data directory: `state/admin.json` names its control channel and something answers
+ * there. No file, or nobody listening (`ECONNREFUSED`: a server that did not end cleanly leaves the file), means none runs.
+ * A rollback while one does would pull the files away from under it.
+ */
+export async function assertNoServerRunning(stateDir: string): Promise<void> {
+  let access;
+  try {
+    access = readAdminAccess(stateDir);
+  } catch {
+    return;
+  }
+  const answers = await new Promise<boolean>((resolveProbe) => {
+    const req = request({ host: ADMIN_ADDRESS, port: access.port, method: "GET", path: "/api/update/status", headers: { [ADMIN_HEADER]: access.key } }, (res) => {
+      res.resume();
+      resolveProbe(true);
+    });
+    req.on("error", (e: NodeJS.ErrnoException) => resolveProbe(e.code !== "ECONNREFUSED"));
+    req.setTimeout(PROBE_TIMEOUT_MS, () => req.destroy(new Error("keine Antwort")));
+    req.end();
+  });
+  if (answers) {
+    throw new Error(`Auf diesem Datenverzeichnis läuft ein Server (Steuerkanal ${ADMIN_ADDRESS}:${access.port}). Zurückrollen geht nur bei gestopptem Server: erst den Server beenden, dann noch einmal versuchen.`);
+  }
 }
 
 /** What `zettel-server update-prepare` prints. */
 export const formatUpdatePrepared = ({ from, to, backup, snapshot }: UpdatePrepared) =>
   [
-    `Update von ${from} auf ${to} vorbereitet. Der Server nimmt keine Anfragen von Geräten mehr an und ist bereit, ersetzt zu werden.`,
+    `Update von ${from} auf ${to} vorbereitet. Der Server nimmt keine Anfragen von Geräten mehr an und bleibt so, bis er ersetzt oder neu gestartet wird.`,
+    "Ein Neustart des Servers bricht das Update ab: Er läuft danach wie zuvor, die Kopie unten gilt dann nicht mehr.",
     `Backup davor: ${backup.name}`,
     `Kopie der Datenbank und von state/: ${snapshot}`,
   ].join("\n");

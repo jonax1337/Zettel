@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dataDirAt, type DataDir } from "./data-dir";
 import { fillDataDir, writeFileIn } from "./testing/update-fixture";
-import { DATABASE_FILES, snapshotName, takeSnapshot } from "./update-snapshot";
+import { DATABASE_FILES, retireSnapshot, snapshotName, takeSnapshot } from "./update-snapshot";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 
@@ -68,5 +68,37 @@ describe("takeSnapshot", () => {
 
     expect(statSync(dir.updateSnapshots).mode & 0o777).toBe(0o700);
     expect(statSync(join(dir.updateSnapshots, "pre-0.32.0")).mode & 0o077).toBe(0);
+  });
+});
+
+describe("retireSnapshot", () => {
+  it("renames the snapshot of the version to stale-pre-<version>-<time>, with its content", () => {
+    takeSnapshot(dir, { from: "0.32.0", to: "0.33.0" }, NOW);
+
+    const stale = retireSnapshot(dir, "0.32.0", NOW);
+
+    expect(stale).toBe(join(dir.updateSnapshots, "stale-pre-0.32.0-2026-12-09_10-00-00"));
+    expect(readdirSync(dir.updateSnapshots)).toEqual(["stale-pre-0.32.0-2026-12-09_10-00-00"]);
+    expect(read(stale!, "zettel.db")).toBe("datenbank");
+  });
+
+  it("keeps one stale snapshot at most: the newer replaces the older", () => {
+    takeSnapshot(dir, { from: "0.32.0", to: "0.33.0" }, NOW);
+    retireSnapshot(dir, "0.32.0", NOW);
+    takeSnapshot(dir, { from: "0.32.0", to: "0.33.1" }, NOW);
+
+    retireSnapshot(dir, "0.32.0", new Date("2026-12-10T08:30:00.000Z"));
+
+    expect(readdirSync(dir.updateSnapshots)).toEqual(["stale-pre-0.32.0-2026-12-10_08-30-00"]);
+  });
+
+  it("does nothing without a snapshot of that version, and leaves other folders alone", () => {
+    takeSnapshot(dir, { from: "0.31.0", to: "0.32.0" }, NOW);
+    mkdirSync(join(dir.updateSnapshots, "failed-2026-12-01_10-00-00"));
+
+    expect(retireSnapshot(dir, "0.32.0", NOW)).toBeNull();
+    expect(retireSnapshot({ ...dir, updateSnapshots: join(dir.root, "nirgends") }, "0.32.0", NOW)).toBeNull();
+
+    expect(readdirSync(dir.updateSnapshots).sort()).toEqual(["failed-2026-12-01_10-00-00", "pre-0.31.0"]);
   });
 });

@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { version } from "../package.json";
+import { assertNoServerRunning } from "./admin-client";
 import { dataDirAt, type DataDir } from "./data-dir";
 import { startServer, type RunningServer } from "./server";
 import { apiClient } from "./testing/api-client";
@@ -228,5 +229,55 @@ describe("a server's update and its way back", () => {
     const again = apiClient(() => server, () => dir.state);
     expect((await again.call("GET", "/api/v1/customers", { token: desktop.token })).body.customers.map((c: { name: string }) => c.name)).toEqual(["Acme GmbH"]);
     expect(failedFolders()).toHaveLength(1);
+    // The old version runs again: the snapshot it took is of no use any more.
+    expect(names(dir.updateSnapshots).filter((name) => name.startsWith("pre-"))).toEqual([]);
+    expect(names(dir.updateSnapshots).filter((name) => name.startsWith("stale-pre-"))).toHaveLength(1);
+  });
+
+  it("is not rolled back to when the old container was simply started again (the way to abort an update), because that start retires the snapshot", async () => {
+    rmSync(dir.root, { recursive: true });
+    server = await start();
+    await apiClient(() => server, () => dir.state).pairDevice("desktop");
+    expect((await apiClient(() => server, () => dir.state).admin("POST", "/api/update/prepare", { to: "0.33.0" })).status).toBe(200);
+    expect(names(dir.updateSnapshots)).toEqual([`pre-${version}`]);
+    await server.close();
+
+    server = await start();
+
+    expect(names(dir.updateSnapshots)).toEqual([expect.stringMatching(new RegExp(`^stale-pre-${version.replaceAll(".", "\\.")}-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}$`))]);
+    expect(() => rollbackUpdate(dir, version, new Date())).toThrow(/keinen vollständigen Snapshot/);
+  });
+
+  it("does not retire a snapshot of another version, which a server of this one never took", async () => {
+    rmSync(dir.root, { recursive: true });
+    await (await start()).close();
+    takeSnapshot(dir, { from: "0.1.0", to: "0.2.0" }, NOW);
+
+    server = await start();
+
+    expect(names(dir.updateSnapshots)).toEqual(["pre-0.1.0"]);
+  });
+
+  describe("the command that rolls back", () => {
+    it("refuses while a server runs on the directory, and says what to do", async () => {
+      rmSync(dir.root, { recursive: true });
+      server = await start();
+
+      await expect(assertNoServerRunning(dir.state)).rejects.toThrow(/läuft ein Server \(Steuerkanal 127\.0\.0\.1:\d+\).*gestopptem Server.*beenden/);
+    });
+
+    it("goes ahead without a state/admin.json, and with one that nothing answers (a server that did not end cleanly)", async () => {
+      rmSync(dir.root, { recursive: true });
+      server = await start();
+      const access = readFileSync(join(dir.state, "admin.json"), "utf8");
+      await server.close();
+      expect(existsSync(join(dir.state, "admin.json"))).toBe(false);
+
+      await expect(assertNoServerRunning(dir.state)).resolves.toBeUndefined();
+      writeFileSync(join(dir.state, "admin.json"), access);
+      await expect(assertNoServerRunning(dir.state)).resolves.toBeUndefined();
+
+      server = await start();
+    });
   });
 });

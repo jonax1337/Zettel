@@ -54,6 +54,16 @@ export class ServerDatabase {
     },
   };
 
+  /** Whether a connection is open; false between the close and the opening again of a replacement, and for good after an update's. */
+  get isOpen(): boolean {
+    return this.db !== null;
+  }
+
+  /** The reason new calls are refused right now, if they are. */
+  get halt(): Halt | null {
+    return this.halted;
+  }
+
   /** Opens the database; the first start and after a replacement. */
   connect(): NodeDatabase {
     this.db = this.open();

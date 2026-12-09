@@ -1,10 +1,12 @@
 import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { version } from "../package.json";
 import { checkHealth } from "./admin-client";
 import { UPDATE_BACKUP_PREFIX } from "./backups";
+import { LOOPBACK } from "./server";
 import { useServerWithPhone } from "./testing/server-fixture";
 import { isVersion, requiredUpdateBytes, UPDATE_RESERVE_BYTES } from "./update-prepare";
 
@@ -15,6 +17,42 @@ const TO = "0.33.0";
 
 /** One customer, which the copy of the database must have. */
 const seed = (db: DatabaseSync) => db.exec("INSERT INTO customers (id, customer_number, name) VALUES (1, 'K-0001', 'Acme GmbH')");
+
+const PDF = Buffer.from("%PDF-1.7\n%\u00e2\u00e3\n1 0 obj\n");
+
+/** The preparation through the control channel. The test's own connection is closed meanwhile, so that no reader holds the WAL, and opened again (the server closed its own). */
+function preparingThrough(api: ReturnType<typeof useServerWithPhone>) {
+  return async (body: object = { to: TO }) => {
+    api.state.db.close();
+    try {
+      return await api.admin("POST", "/api/update/prepare", body);
+    } finally {
+      api.state.db = new DatabaseSync(join(api.state.dataDir, "zettel.db"));
+    }
+  };
+}
+
+/** An upload of a desktop app that has sent its first bytes and waits to send the rest: a request of a device that is still running. */
+function startedUpload(port: number, token: string) {
+  const first = 8;
+  const req = request({
+    host: LOOPBACK,
+    port,
+    method: "POST",
+    path: "/api/desktop/uploads?purpose=document&name=a.pdf",
+    headers: { authorization: `Bearer ${token}`, "content-length": String(PDF.length) },
+  });
+  const status = new Promise<number>((resolve, reject) => {
+    req.on("response", (res) => {
+      res.resume();
+      resolve(res.statusCode!);
+    });
+    req.on("error", reject);
+  });
+  status.catch(() => {});
+  req.write(PDF.subarray(0, first));
+  return { status, finish: () => req.end(PDF.subarray(first)), cut: () => req.destroy() };
+}
 
 describe("requiredUpdateBytes", () => {
   it("is the backup (the data plus a tenth), the copy of the database and the reserve", () => {
@@ -44,15 +82,7 @@ describe("preparing the server for an update", () => {
   const server = () => api.state.server;
   const customers = async () => (await api.get("/api/v1/customers")).body.customers?.map((c: { name: string }) => c.name);
 
-  /** The test's own connection is closed meanwhile, so that no reader holds the WAL, and opened again (the server closed its own). */
-  async function prepare(body: object = { to: TO }) {
-    api.state.db.close();
-    try {
-      return await api.admin("POST", "/api/update/prepare", body);
-    } finally {
-      api.state.db = new DatabaseSync(dataFile("zettel.db"));
-    }
-  }
+  const prepare = preparingThrough(api);
 
   /** The events of the update the log has, from the file. */
   const events = () =>
@@ -217,6 +247,42 @@ describe("preparing the server for an update", () => {
       expect(server().maintenance.active).toBe(false);
       expect(events()).toEqual([]);
     });
+
+    it("when a restore begins while the room is measured, and answers IMPORT_BUSY, not RESTORING", async () => {
+      await finishSetup();
+      // False for the first look (the preconditions), true for the second, right before the maintenance mode: the restore began in between.
+      vi.spyOn(server().backups!, "restoring", "get").mockReturnValueOnce(false).mockReturnValue(true);
+
+      expect(await prepare()).toMatchObject({ status: 409, body: { error: { code: "IMPORT_BUSY" } } });
+
+      expect(server().maintenance.active).toBe(false);
+      expect(events()).toEqual([]);
+    });
+  });
+
+  describe("tells the updater whether the server is held", () => {
+    const status = () => api.admin("GET", "/api/update/status");
+
+    it("is not before, and not after a preparation that failed", async () => {
+      await finishSetup();
+      expect(await status()).toEqual({ status: 200, body: { held: false, from: null, to: null, snapshot: null } });
+      vi.spyOn(server().backups!, "writeUpdateBackup").mockRejectedValueOnce(new Error("Platte voll"));
+
+      expect((await prepare()).status).toBe(500);
+
+      expect((await status()).body.held).toBe(false);
+    });
+
+    it("is once it is prepared, with the versions and the snapshot, and stays so while it runs", async () => {
+      await finishSetup();
+
+      await prepare();
+
+      const held = { held: true, from: version, to: TO, snapshot: dataFile("update-snapshots", `pre-${version}`) };
+      expect(await status()).toEqual({ status: 200, body: held });
+      expect((await prepare()).status).toBe(409);
+      expect((await status()).body).toEqual(held);
+    });
   });
 
   it("is healthy before, and unhealthy while it is held in maintenance", async () => {
@@ -228,6 +294,14 @@ describe("preparing the server for an update", () => {
 
     expect(await api.admin("GET", "/api/health")).toMatchObject({ status: 503, body: { error: { code: "UNHEALTHY", message: expect.stringContaining("aktualisiert") } } });
     await expect(checkHealth(dataFile("state"))).rejects.toThrow(/aktualisiert/);
+  });
+
+  it("is unhealthy when the database stays closed and nothing explains it", async () => {
+    await finishSetup();
+    await prepare();
+    server().maintenance.leave();
+
+    expect(await api.admin("GET", "/api/health")).toMatchObject({ status: 503, body: { error: { code: "UNHEALTHY", message: expect.stringContaining("nicht geöffnet") } } });
   });
 
   it("keeps the two newest backups of updates when it prunes, and no other kind", async () => {
@@ -270,3 +344,63 @@ describe("a server without room", () => {
   });
 });
 
+
+describe("an update that waits for the requests of devices", () => {
+  const api = useServerWithPhone(seed, { freeBytes: async () => 100 * GB });
+  const prepare = preparingThrough(api);
+  const uploads = () => join(api.state.dataDir, "cache", "uploads");
+  const running = async () => !(await api.state.server.maintenance.drained(1));
+  const startUpload = async () => {
+    const { token } = await api.pairDevice("desktop");
+    const upload = startedUpload(api.state.server.port, token);
+    await vi.waitFor(async () => expect(await running()).toBe(true));
+    return { token, upload };
+  };
+
+  it("goes on when the request ends meanwhile: the device is answered, nothing of the upload is left half-written, and the server is prepared", async () => {
+    const { upload } = await startUpload();
+    let prepared: Awaited<ReturnType<typeof prepare>> | undefined;
+    const preparing = prepare().then((reply) => (prepared = reply));
+    await vi.waitFor(() => expect(api.state.server.maintenance.active).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(prepared).toBeUndefined();
+
+    upload.finish();
+
+    expect(await upload.status).toBe(201);
+    expect((await preparing).status).toBe(200);
+    const [folder, ...others] = readdirSync(uploads());
+    expect(others).toEqual([]);
+    expect(readdirSync(join(uploads(), folder))).toEqual([expect.stringMatching(/\.pdf$/)]);
+    expect(api.state.server.maintenance.active).toBe(true);
+    expect(existsSync(join(api.state.dataDir, "update-snapshots", `pre-${version}`))).toBe(true);
+  });
+});
+
+describe("an update whose devices do not let go", () => {
+  const api = useServerWithPhone(seed, { freeBytes: async () => 100 * GB, updateDrainMs: 300 });
+  const prepare = preparingThrough(api);
+  const uploads = () => join(api.state.dataDir, "cache", "uploads");
+
+  it("is refused with DEVICES_BUSY once the time is up, and the server serves as before, for the next try too", async () => {
+    const { token } = await api.pairDevice("desktop");
+    const upload = startedUpload(api.state.server.port, token);
+    await vi.waitFor(async () => expect(await api.state.server.maintenance.drained(1)).toBe(false));
+
+    const refused = await prepare();
+
+    expect(refused).toMatchObject({ status: 409, body: { error: { code: "DEVICES_BUSY", message: expect.stringContaining("Upload") } } });
+    expect(api.state.server.maintenance.active).toBe(false);
+    expect(existsSync(join(api.state.dataDir, "update-snapshots"))).toBe(false);
+    expect((await api.call("GET", "/api/v1/customers", { token: api.state.token })).status).toBe(200);
+    const events = (JSON.parse(readFileSync(join(api.state.dataDir, "state", "admin-events.json"), "utf8")).events as { action: string; detail: unknown }[]).filter(({ action }) => action.startsWith("update"));
+    expect(events).toEqual([
+      { action: "update-requested", detail: { from: version, to: TO }, at: expect.any(String), address: expect.any(String), via: "cli" },
+      { action: "update-failed", detail: { from: version, to: TO, phase: "drain" }, at: expect.any(String), address: expect.any(String), via: "cli" },
+    ]);
+
+    upload.cut();
+    await vi.waitFor(() => expect(readdirSync(uploads())).toEqual([]));
+    expect((await prepare()).status).toBe(200);
+  });
+});

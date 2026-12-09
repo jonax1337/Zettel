@@ -99,6 +99,8 @@ export type Route = {
   body?: BodyKind;
   /** A route of the device API that the maintenance mode of an update leaves up: the assets of the setup and administration pages, which a browser loads. */
   staysOpenInMaintenance?: true;
+  /** An administration route that writes `state/` (devices, password, setup): refused in the maintenance mode, because a rollback would take the change back unseen. */
+  changesState?: true;
   handle: (call: Call) => Reply | Promise<Reply>;
 };
 

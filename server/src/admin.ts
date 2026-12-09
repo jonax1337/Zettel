@@ -11,6 +11,7 @@ import { COMPANION_BACKUPS, finishSetupOrLog, issueCodeWithQr, requireRole, setD
 import { replyForError, requestPath, send } from "./http";
 import { readJson } from "./request-body";
 import { error, type Reply } from "./reply";
+import { updatingReply } from "./database";
 import { isVersion, type UpdatePreparer } from "./update-prepare";
 
 /** Loopback only: the admin listener is never reachable from the network, and a proxy must not forward its port. */
@@ -60,12 +61,22 @@ async function backupCall(ctx: ApiContext, backups: BackupService | null, req: I
   return null;
 }
 
+/**
+ * The control channel's routes that write `state/`. They are refused in the maintenance mode of an update, like their
+ * twins in the web administration (`Route.changesState`): a rollback puts `state/` back as the update's snapshot had it
+ * and would take a lock or a new password back unseen.
+ */
+export const STATE_WRITES: readonly { method: string; path: RegExp }[] = [
+  { method: "POST", path: /^\/api\/devices\/[\w-]+\/(?:lock|unlock)$/ },
+  { method: "POST", path: /^\/api\/admin-password\/reset$/ },
+];
+
 /** What the control channel needs of the running server beyond its context. */
 export type AdminServices = {
   backups: BackupService | null;
   update: UpdatePreparer;
-  /** Resolves when the server listens, its database is open and `zettel-host` answers; rejects with the reason otherwise. */
-  health: () => Promise<void>;
+  /** Resolves when the server listens and its database is open (or is being replaced); rejects with the reason otherwise. */
+  health: () => void;
 };
 
 /** Prepares the server for the update to the version in the body (`zettel-server update-prepare`). */
@@ -75,9 +86,9 @@ async function prepareUpdate(update: UpdatePreparer, req: IncomingMessage): Prom
   return { status: 200, body: await update.prepare(to, CLI) };
 }
 
-async function checkHealth(health: () => Promise<void>): Promise<Reply> {
+function checkHealth(health: () => void): Reply {
   try {
-    await health();
+    health();
   } catch (e) {
     return error(503, "UNHEALTHY", e instanceof Error ? e.message : String(e));
   }
@@ -85,9 +96,11 @@ async function checkHealth(health: () => Promise<void>): Promise<Reply> {
 }
 
 async function adminCall(ctx: ApiContext, services: AdminServices, req: IncomingMessage, method: string, path: string): Promise<Reply> {
+  if (ctx.maintenance.active && STATE_WRITES.some((write) => write.method === method && write.path.test(path))) return updatingReply();
   const backupReply = await backupCall(ctx, services.backups, req, method, path);
   if (backupReply) return backupReply;
   if (method === "POST" && path === "/api/update/prepare") return prepareUpdate(services.update, req);
+  if (method === "GET" && path === "/api/update/status") return { status: 200, body: services.update.status() };
   if (method === "GET" && path === "/api/health") return checkHealth(services.health);
   if (method === "GET" && path === "/api/devices") return { status: 200, body: { devices: ctx.devices.list() } };
   const lock = /^\/api\/devices\/([\w-]+)\/(lock|unlock)$/.exec(path);
@@ -114,7 +127,7 @@ export type RunningAdmin = { port: number; close(): Promise<void> };
  * The control channel of the exec CLI on `127.0.0.1`, API only: devices, locking and pairing codes, the same as
  * `zettel-server pair`, the backups of the data set (`zettel-server backups`, `backup`, `restore`), the new
  * password of the web administration (`zettel-server admin-password`), the preparation for an update
- * (`update-prepare`) and the health check of the container (`health`). What it does the event log records as `cli`. Loopback
+ * (`update-prepare`, and `GET /api/update/status` for the updater, which asks whether the server is still held before it stops it) and the health check of the container (`health`). What it does the event log records as `cli`. Loopback
  * alone is no login (another local user, a web page doing DNS rebinding): the Host header must name this listener
  * and the API wants the key from `state/admin.json`, new on every start, in its own header.
  */

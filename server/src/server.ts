@@ -4,7 +4,7 @@ import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { select, setDbDriver } from "$lib/db/client";
+import { setDbDriver } from "$lib/db/client";
 import { createCallQueue, nodeDriver, openNodeDatabase, YIELD_PAUSE_MS, type CallQueue, type CallRunner, type NodeDatabase } from "$lib/db/driver-node";
 import { CURRENT_DB_SCHEMA_VERSION } from "$lib/utils/schema-version";
 import { version } from "../package.json";
@@ -43,6 +43,7 @@ import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
 import { SetupLink, setupLinkLines } from "./setup-link";
 import { UpdatePreparer } from "./update-prepare";
+import { retireSnapshot } from "./update-snapshot";
 import { loadCertificate } from "./tls";
 import { EMPTY_WEB_ASSETS, type WebAssets } from "./web-assets";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
@@ -94,6 +95,8 @@ export type ServerOptions = {
   freeBytes?: FreeBytes;
   /** How long a request may take to arrive, except the backup upload (`REQUEST_TIMEOUT_MS`); the tests shorten it. */
   requestTimeoutMs?: number;
+  /** How long an update waits for requests of devices that are still running (`DRAIN_TIMEOUT_MS`); the tests shorten it. */
+  updateDrainMs?: number;
   /** How long a backup upload may move no byte (`UPLOAD_IDLE_TIMEOUT_MS`); the tests shorten it. */
   uploadIdleMs?: number;
   /** `--admin-from-anywhere`: the administration answers clients of any address, not only of the own network (plan 3.7). */
@@ -368,6 +371,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   );
   const db = database.connect();
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
+  // Started normally, this version is the one that runs: the snapshot it took before an update is out of date from here on.
+  const outdated = desktop === undefined ? retireSnapshot(dir, version, new Date(now())) : null;
+  if (outdated) log(`Der Snapshot vor einem Update, der nicht stattfand oder zurückgerollt wurde, ist veraltet und liegt nun in ${outdated}.`);
   setDbDriver(nodeDriver(database.connection));
   if (stagedRestore === "applied") for (const line of describeIntegrity(await checkIntegrity(database.core))) log(line);
   const closeDatabase = () => {
@@ -456,6 +462,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const update = new UpdatePreparer(ctx, {
       database,
       dir,
+      drainTimeoutMs: options.updateDrainMs,
       measure: async () => {
         const sizes = await ctx.admin.storage();
         // The probe sums the documents in the background and may not have the number yet; an update needs the real one.
@@ -463,11 +470,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return { database: sizes.database, documents, free: sizes.free };
       },
     });
-    // The container's health check: the process listens, the database answers and zettel-host answers.
-    const health = async () => {
+    // The container's health check. It must not queue behind a core call (a backup holds the queue for minutes) or a call of
+    // zettel-host (it answers one request at a time, so a long render would hold it): a server busy is still a server alive.
+    const health = () => {
       if (!server.listening) throw new Error("Der Server nimmt keine Verbindungen an.");
-      await database.core.read(() => select("SELECT 1"));
-      await running.call("get_documents_root", {}, "server");
+      if (ctx.maintenance.active) throw new Error("Der Server wird gerade aktualisiert und nimmt keine Anfragen von Geräten an.");
+      // A restore closes the database for a moment and opens it again: that is healthy.
+      if (!database.isOpen && database.halt !== "RESTORING") throw new Error("Die Datenbank des Servers ist nicht geöffnet.");
     };
     const admin = await startAdmin(ctx, { backups, update, health }, options.adminPort, dir.state).catch(async (e: unknown) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));

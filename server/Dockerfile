@@ -49,7 +49,7 @@ ENV XDG_CACHE_HOME=/tmp/cache
 USER zettel
 VOLUME /data
 EXPOSE 8420
-# Ready means: the server listens, its database is open and zettel-host answers (the control channel on 127.0.0.1 tells).
+# Ready means: the server listens and its database is open (the control channel on 127.0.0.1 tells); it never waits in line behind a backup.
 # The long start period covers the migration of a large database, which the first start does before it listens.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15m CMD ["zettel-server", "health", "--data", "/data"]
 ENTRYPOINT ["zettel-server"]

@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { parseCommand } from "./args";
 import { dataDirAt } from "./data-dir";
 import { stdoutLog } from "./log";
-import { backupFile, changeDeviceLock, checkHealth, createBackup, formatBackups, formatDevices, formatPairing, formatResetPassword, formatUpdatePrepared, listBackups, listDevices, prepareUpdate, requestPairingCode, resetAdminPassword, restoreBackup } from "./admin-client";
+import { assertNoServerRunning, backupFile, changeDeviceLock, checkHealth, createBackup, formatBackups, formatDevices, formatPairing, formatResetPassword, formatUpdatePrepared, listBackups, listDevices, prepareUpdate, requestPairingCode, resetAdminPassword, restoreBackup } from "./admin-client";
 import { formatRestore, restoreExitCode } from "./backups";
 import { serve } from "./serve";
 import { formatRollback, rollbackUpdate } from "./update-snapshot";
@@ -27,8 +27,11 @@ async function main(): Promise<void> {
   const args = parseCommand(process.argv.slice(2));
   if (args.command === "serve") return serve(args, { command: args.zettelHost ?? defaultZettelHost() }, web);
   const dirs = dataDirAt(args.dataDir);
-  // Runs while the server is stopped (the old image, by `docker compose run`): no control channel to ask.
-  if (args.command === "update-rollback") return console.log(formatRollback(rollbackUpdate(dirs, version, new Date())));
+  // Runs while the server is stopped (the old image, by `docker compose run`): it only checks that none runs.
+  if (args.command === "update-rollback") {
+    await assertNoServerRunning(dirs.state);
+    return console.log(formatRollback(rollbackUpdate(dirs, version, new Date())));
+  }
   // Only asks the running server, which prepared the directory; creates nothing (no documents/ in companion mode).
   const { state } = dirs;
   if (args.command === "pair") console.log(formatPairing(await requestPairingCode(state, args.role)));

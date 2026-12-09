@@ -6,11 +6,11 @@
  * folder is as private as `state/` is.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, cpSync, existsSync, fsyncSync, copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { backupTimestamp } from "$lib/utils/backup";
 import { adminAccessFile } from "./admin";
-import { writeJsonAtomic } from "./atomic-file";
+import { syncDirectory, writeJsonAtomic } from "./atomic-file";
 import { makePrivateDir, type DataDir } from "./data-dir";
 
 /** The files that make up the database; `zettel.db.bak` of a restore is not one of them. */
@@ -20,6 +20,7 @@ const STATE_FOLDER = "state";
 const MANIFEST = "snapshot.json";
 const ROLLBACK_MARKER = "rollback.json";
 const SNAPSHOT_PREFIX = "pre-";
+const STALE_PREFIX = "stale-";
 const TEMPORARY_PREFIX = ".tmp-";
 
 export type SnapshotManifest = { version: 1; from: string; to: string; createdAt: string };
@@ -32,10 +33,8 @@ export const snapshotName = (from: string) => `${SNAPSHOT_PREFIX}${from}`;
 /** What `state/` keeps only for the process that runs: its admin key (new at every start) and half-written files. */
 const isRestorable = (state: string, path: string) => path !== adminAccessFile(state) && !path.endsWith(".tmp");
 
-/** A copy that is on the disk, not only in its cache, when the call returns. */
-function copyDurably(source: string, target: string): void {
-  copyFileSync(source, target);
-  const fd = openSync(target, "r+");
+function syncFile(path: string): void {
+  const fd = openSync(path, "r+");
   try {
     fsyncSync(fd);
   } finally {
@@ -43,8 +42,21 @@ function copyDurably(source: string, target: string): void {
   }
 }
 
+/** Flushes a file, or a folder with everything below it and the entries of each folder: a copy made by `cpSync` is on the disk afterwards. */
+function syncTree(path: string): void {
+  if (!statSync(path).isDirectory()) return syncFile(path);
+  for (const entry of readdirSync(path)) syncTree(join(path, entry));
+  syncDirectory(path);
+}
+
+/** A copy that is on the disk, not only in its cache, when the call returns. */
+function copyDurably(source: string, target: string): void {
+  copyFileSync(source, target);
+  syncFile(target);
+}
+
 function copyDatabaseFiles(from: string, to: string): void {
-  for (const name of DATABASE_FILES) if (existsSync(join(from, name))) copyDurably(join(from, name), join(to, name));
+  for (const name of DATABASE_FILES) if (existsSync(join(from, name))) copyFileSync(join(from, name), join(to, name));
 }
 
 function copyState(state: string, to: string): void {
@@ -67,6 +79,7 @@ export function takeSnapshot(dirs: SnapshotDirs, manifest: Omit<SnapshotManifest
     copyDatabaseFiles(root, temporary);
     copyState(state, join(temporary, STATE_FOLDER));
     writeJsonAtomic(join(temporary, MANIFEST), { version: 1, ...manifest, createdAt: now.toISOString() } satisfies SnapshotManifest);
+    syncTree(temporary);
   } catch (e) {
     rmSync(temporary, { recursive: true, force: true });
     throw e;
@@ -76,7 +89,27 @@ export function takeSnapshot(dirs: SnapshotDirs, manifest: Omit<SnapshotManifest
   }
   const snapshot = join(updateSnapshots, snapshotName(manifest.from));
   renameSync(temporary, snapshot);
+  syncDirectory(updateSnapshots);
   return snapshot;
+}
+
+/**
+ * A server that starts normally has no use for the snapshot of its own version: it was taken for an update that did not
+ * happen (the old container was started again) or that was rolled back, and a later `update-rollback` must not jump back to
+ * data that is out of date. The folder is renamed to `stale-pre-<version>-<time>` instead of removed, and only the newest of
+ * these is kept. Returns the new folder, or null when there was no snapshot.
+ */
+export function retireSnapshot(dirs: SnapshotDirs, version: string, now: Date): string | null {
+  const { updateSnapshots } = dirs;
+  const snapshot = join(updateSnapshots, snapshotName(version));
+  if (!existsSync(snapshot)) return null;
+  for (const entry of readdirSync(updateSnapshots)) {
+    if (entry.startsWith(STALE_PREFIX)) rmSync(join(updateSnapshots, entry), { recursive: true, force: true });
+  }
+  const stale = join(updateSnapshots, `${STALE_PREFIX}${snapshotName(version)}-${backupTimestamp(now)}`);
+  renameSync(snapshot, stale);
+  syncDirectory(updateSnapshots);
+  return stale;
 }
 
 function readManifest(snapshot: string): SnapshotManifest | null {
@@ -145,9 +178,12 @@ function restoreItem(snapshot: string, root: string, item: string): void {
   if (!existsSync(source) || existsSync(target)) return;
   const copy = `${target}.restoring`;
   rmSync(copy, { recursive: true, force: true });
-  if (item === STATE_FOLDER) cpSync(source, copy, { recursive: true });
-  else copyDurably(source, copy);
+  if (item === STATE_FOLDER) {
+    cpSync(source, copy, { recursive: true });
+    syncTree(copy);
+  } else copyDurably(source, copy);
   renameSync(copy, target);
+  syncDirectory(root);
 }
 
 /**
@@ -165,6 +201,8 @@ export function rollbackUpdate(dirs: SnapshotDirs, version: string, now: Date): 
   if (!marker.moved) {
     mkdirSync(failed, { recursive: true, mode: 0o700 });
     for (const item of items) if (existsSync(join(root, item))) renameSync(join(root, item), join(failed, item));
+    syncDirectory(failed);
+    syncDirectory(root);
     writeJsonAtomic(markerFile(updateSnapshots), { ...marker, moved: true } satisfies RollbackMarker);
   }
   for (const item of items) restoreItem(snapshot, root, item);

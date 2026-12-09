@@ -2,10 +2,10 @@ import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 
-/** Flushes the directory entry of a renamed file; Windows cannot open a directory, and NTFS needs no flush for it. */
-function syncDirectory(path: string): void {
+/** Flushes the entries of a directory (a file renamed or created in it); Windows cannot open a directory, and NTFS needs no flush for it. */
+export function syncDirectory(directory: string): void {
   if (process.platform === "win32") return;
-  const fd = openSync(dirname(path), "r");
+  const fd = openSync(directory, "r");
   try {
     fsyncSync(fd);
   } finally {
@@ -33,5 +33,5 @@ export function writeJsonAtomic(path: string, value: unknown): void {
     rmSync(temporary, { force: true });
     throw error;
   }
-  syncDirectory(path);
+  syncDirectory(dirname(path));
 }
