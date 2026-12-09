@@ -13,17 +13,20 @@ export function syncDirectory(directory: string): void {
   }
 }
 
+/** Owner only: what the server keeps in `state/`. A file another user has to read (the updater's journal) names a wider mode. */
+const OWNER_ONLY = 0o600;
+
 /**
- * Writes `value` as JSON to `path` as a whole: a new temporary file next to it (unique name, created with "wx" so an
- * existing file or a link under that name is never followed, readable by the owner only), flushed to disk, then renamed
- * over the target and the directory flushed. A crash leaves the old or the new file, never half of one.
+ * Writes `text` (or the bytes of a file) to `path` as a whole: a new temporary file next to it (unique name, created with "wx" so an existing file
+ * or a link under that name is never followed, readable by the owner only unless `mode` says otherwise), flushed to disk,
+ * then renamed over the target and the directory flushed. A crash leaves the old or the new file, never half of one.
  */
-export function writeJsonAtomic(path: string, value: unknown): void {
+export function writeFileAtomic(path: string, text: string | Uint8Array, mode = OWNER_ONLY): void {
   const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  const fd = openSync(temporary, "wx", 0o600);
+  const fd = openSync(temporary, "wx", mode);
   try {
     try {
-      writeSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+      writeSync(fd, typeof text === "string" ? Buffer.from(text, "utf8") : text);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -35,3 +38,6 @@ export function writeJsonAtomic(path: string, value: unknown): void {
   }
   syncDirectory(dirname(path));
 }
+
+/** `writeFileAtomic` for a value as JSON. */
+export const writeJsonAtomic = (path: string, value: unknown, mode?: number): void => writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`, mode);
