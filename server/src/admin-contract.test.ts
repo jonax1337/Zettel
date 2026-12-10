@@ -168,7 +168,7 @@ describe("what the page of the updates reads of the answers", () => {
     expect(read.body).toMatchObject({ check: false, lastCheck: null, latest: null, available: false });
     expect((await s.call("GET", "/api/admin/overview", { session })).body.update).toBeNull();
 
-    const changed = await s.call("PUT", "/api/admin/updates/settings", { session, body: { check: true } });
+    const changed = await s.call("PUT", "/api/admin/updates/settings", { session, body: { check: true, channel: "stable" } });
     expect([changed.status, sorted(changed.body)]).toEqual([200, UPDATES]);
     const checked = await s.call("POST", "/api/admin/updates/check", { session, body: {} });
     expect([checked.status, sorted(checked.body), sorted(checked.body.latest), sorted(checked.body.lastCheck)]).toEqual([200, UPDATES, FEED, LAST_CHECK.filter((key) => key !== "error")]);

@@ -59,6 +59,7 @@ describe("resolveUpdateChannel", () => {
 
 describe("checkForUpdate", () => {
   const found = (version: string) => ({ rid: 1, currentVersion: appVersion, version, body: "Notes", rawJson: {} });
+  const channel = resolveUpdateChannel(null, appVersion);
 
   beforeEach(() => {
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
@@ -72,7 +73,7 @@ describe("checkForUpdate", () => {
 
     const result = await checkForUpdate({ kind: "feed" });
 
-    expect(mocks.call).toHaveBeenCalledWith("check_for_update", { channel: "stable", version: null });
+    expect(mocks.call).toHaveBeenCalledWith("check_for_update", { channel, version: null });
     expect(result).toMatchObject({ available: true, version: "9.9.9", notes: "Notes", notice: null });
     await (result as { install: () => Promise<void> }).install();
     expect(mocks.downloadAndInstall).toHaveBeenCalledOnce();
@@ -84,7 +85,7 @@ describe("checkForUpdate", () => {
 
     const result = await checkForUpdate({ kind: "exact", version: "9.9.9-rc.1" });
 
-    expect(mocks.call).toHaveBeenCalledWith("check_for_update", { channel: "stable", version: "9.9.9-rc.1" });
+    expect(mocks.call).toHaveBeenCalledWith("check_for_update", { channel, version: "9.9.9-rc.1" });
     expect(result).toMatchObject({ available: true, version: "9.9.9-rc.1", notice: null });
     expect((result as { install: unknown }).install).toBeTypeOf("function");
   });
@@ -105,7 +106,7 @@ describe("checkForUpdate", () => {
 
     const result = await checkForUpdate({ kind: "inform", reason: "Erst den Server aktualisieren." });
 
-    expect(mocks.call).toHaveBeenCalledWith("check_for_update", { channel: "stable", version: null });
+    expect(mocks.call).toHaveBeenCalledWith("check_for_update", { channel, version: null });
     expect(result).toMatchObject({ available: true, version: "9.9.9", install: null, notice: "Erst den Server aktualisieren." });
   });
 
