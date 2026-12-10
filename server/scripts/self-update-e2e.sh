@@ -48,7 +48,9 @@ first_server_ready() { docker logs zettel-first 2>&1 | grep -qF "Bereit auf"; }
 updater_version_is() { test "$(running_version selbst-update)" = "$1"; }
 handoff_gone() { ! docker ps -a --format '{{.Names}}' | grep -qx zettel-update-handoff; }
 env_stat() { stat -c '%u:%g %a' "$PROJECT/.env"; }
-updater_running() { test "$(docker inspect -f '{{.State.Running}}' "$(compose ps -aq selbst-update)")" = true; }
+updater_restarted() { # <container> <restart count before>
+  [ "$(docker inspect -f '{{.RestartCount}}' "$1")" -gt "$2" ] && [ "$(docker inspect -f '{{.State.Running}}' "$1")" = true ]
+}
 journal_value() { journal | jq -r "$1"; }
 wait_for() { # <seconds> <what> <jq expression that is true when it is there>
   local deadline=$((SECONDS + $1))
@@ -219,10 +221,16 @@ install() { # <version> <feed dir> -> through the command line, as an administra
   compose exec -T zettel zettel-server update --data /data --to "$1" --feed /tmp/feed/server.json
 }
 
-kill_updater() { # the restart policy brings it back; if it does not, the test says so and starts it
-  docker kill "$(compose ps -q selbst-update)" > /dev/null
-  ready 60 updater_running \
-    || { echo "::warning::Der Updater wurde nach docker kill nicht von der Neustart-Richtlinie gestartet."; compose start selbst-update; }
+# A crash of the updater: its process is killed from the host's process namespace, and the restart policy must bring it back.
+# Not docker kill: the daemon counts that as a stop by hand, and unless-stopped then leaves the container down.
+kill_updater() {
+  local container pid restarts
+  container="$(compose ps -q selbst-update)"
+  pid="$(docker inspect -f '{{.State.Pid}}' "$container")"
+  restarts="$(docker inspect -f '{{.RestartCount}}' "$container")"
+  [ "$pid" -gt 0 ] || fail "Der Updater läuft nicht."
+  docker run --rm --pid=host --user 0 --entrypoint sh "$(image_of "$V1")" -c "kill -9 $pid"
+  ready 60 updater_restarted "$container" "$restarts" || fail "Die Neustart-Richtlinie startet den abgestürzten Updater nicht."
 }
 
 # The journal as if the 24 hours of the limit were over: the starts of the runs go back two days. It is read whole before it is
