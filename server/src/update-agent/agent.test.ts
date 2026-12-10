@@ -496,7 +496,7 @@ describe("when the new server does not come up", () => {
   it("does not start a second rollback container next to one an earlier updater left running", async () => {
     ready();
     fx.docker.behaviour.set(TO, "unhealthy");
-    fx.docker.rollbackLeftover = { exitCode: 0 };
+    fx.docker.rollbackLeftover = { status: "running", exitCode: 0 };
 
     await fx.agent().tick();
 
@@ -504,10 +504,21 @@ describe("when the new server does not come up", () => {
     expect(fx.docker.rollbackRuns).toBe(0);
   });
 
+  it("runs the rollback when the one left behind never started, though docker wait answers 0 for it", async () => {
+    ready();
+    fx.docker.behaviour.set(TO, "unhealthy");
+    fx.docker.rollbackLeftover = { status: "created", exitCode: 0 };
+
+    await fx.agent().tick();
+
+    expect(fx.run()).toMatchObject({ phase: "rolled-back", step: "data" });
+    expect(fx.docker.rollbackRuns).toBe(1);
+  });
+
   it("runs the rollback again when the one left behind ended with an error", async () => {
     ready();
     fx.docker.behaviour.set(TO, "unhealthy");
-    fx.docker.rollbackLeftover = { exitCode: 1 };
+    fx.docker.rollbackLeftover = { status: "running", exitCode: 1 };
 
     await fx.agent().tick();
 

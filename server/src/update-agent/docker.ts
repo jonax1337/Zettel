@@ -121,12 +121,19 @@ export class Docker {
    */
   async rollbackData(): Promise<void> {
     const earlier = (await this.exec(DOCKER, ["ps", "-a", "-q", "--filter", `name=^${ROLLBACK_NAME}$`])).trim();
-    if (earlier !== "") {
-      const exitCode = (await this.exec(DOCKER, ["wait", ROLLBACK_NAME]).catch(() => "")).trim();
-      await this.exec(DOCKER, ["rm", "-f", ROLLBACK_NAME]).catch(() => undefined);
-      if (exitCode === "0") return;
-    }
+    if (earlier !== "" && (await this.earlierRollbackSucceeded())) return;
     await this.compose(["run", "--rm", "--no-deps", "-T", "--user", SERVER_UID, "--name", ROLLBACK_NAME, ZETTEL_SERVICE, "update-rollback", "--data", "/data"]);
+  }
+
+  /**
+   * Waits for the rollback container an earlier updater left behind, removes it and tells whether it ran to exit code 0. One that never
+   * started (the updater died between Compose's create and start) did nothing, though `docker wait` answers 0 for it at once.
+   */
+  private async earlierRollbackSucceeded(): Promise<boolean> {
+    const status = (await this.exec(DOCKER, ["inspect", "--type", "container", "--format", "{{ .State.Status }}", ROLLBACK_NAME]).catch(() => "")).trim();
+    const exitCode = status === "created" ? "" : (await this.exec(DOCKER, ["wait", ROLLBACK_NAME]).catch(() => "")).trim();
+    await this.exec(DOCKER, ["rm", "-f", ROLLBACK_NAME]).catch(() => undefined);
+    return exitCode === "0";
   }
 
   /** The abort of a held server: it starts again, in the version it is, and its snapshot goes stale. */

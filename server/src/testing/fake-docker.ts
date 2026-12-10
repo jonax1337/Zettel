@@ -6,6 +6,7 @@ import { IMAGE_VERSION_LABEL } from "../update-agent/protocol";
 /** How an image behaves once the fake daemon starts a container from it. */
 export type ImageBehaviour = "healthy" | "unhealthy" | "exits";
 
+const ROLLBACK_NAME = "zettel-update-rollback";
 const COMPOSE_PREFIX_LENGTH = 7; // compose, --project-directory <dir>, -f <file>, --env-file <file>
 
 /**
@@ -37,8 +38,8 @@ export class FakeDocker {
   };
   /** Containers of the same service that `compose run` made: they show in an unfiltered `ps`, and they are not the server. */
   readonly oneOffs: string[] = [];
-  /** A rollback container an earlier updater left behind: the exit code it ends with, null for none. */
-  rollbackLeftover: { exitCode: number } | null = null;
+  /** A rollback container an earlier updater left behind (created and never started, or started), the exit code it ends with; null for none. */
+  rollbackLeftover: { status: "created" | "running"; exitCode: number } | null = null;
   restarts = 0;
   /** How often a rollback container was started. */
   rollbackRuns = 0;
@@ -70,18 +71,23 @@ export class FakeDocker {
     const [command, ...rest] = args;
     if (command === "inspect") {
       if (rest[0] !== "--type" || rest[1] !== "container") throw new Error(`docker inspect ohne --type container: ${args.join(" ")}`);
+      if (rest[2] === "--format" && rest[4] === ROLLBACK_NAME) {
+        if (!this.rollbackLeftover) throw new Error(`Kein Container ${ROLLBACK_NAME}`);
+        return `${this.rollbackLeftover.status}\n`;
+      }
       if (rest[2] === "--format") return this.hostProject;
       if (rest[2] !== this.server.id) throw new Error(`Kein Container ${rest[2]}`);
       const { version, running, health, imageId } = this.server;
       return JSON.stringify([{ Image: imageId, State: { Running: running, Health: health === null ? undefined : { Status: health } }, Config: { Labels: { [IMAGE_VERSION_LABEL]: version } } }]);
     }
     if (command === "ps") {
-      const name = rest.find((part) => part.startsWith("name=^zettel-update-rollback"));
+      const name = rest.find((part) => part.startsWith(`name=^${ROLLBACK_NAME}`));
       if (name) return this.rollbackLeftover ? "feedfacefeed\n" : "";
       const filtered = rest.includes("label=com.docker.compose.oneoff=False");
       return [this.server.id, ...(filtered ? [] : this.oneOffs)].join("\n") + "\n";
     }
-    if (command === "wait") return `${this.rollbackLeftover?.exitCode ?? 0}\n`;
+    // Like Docker: a container that never started is not running, so the wait is over at once, with 0.
+    if (command === "wait") return `${this.rollbackLeftover?.status === "running" ? this.rollbackLeftover.exitCode : 0}\n`;
     if (command === "pull") {
       if (!this.registry.has(rest[0])) throw new Error(`manifest for ${rest[0]} not found`);
       this.pulled.add(rest[0]);
