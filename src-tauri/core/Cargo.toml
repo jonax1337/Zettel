@@ -1,6 +1,6 @@
 [package]
 name = "zettel-core"
-version = "0.32.0-rc.1"
+version = "0.32.0-rc.2"
 description = "Zettel's host logic without Tauri: files of the data set, shared by the desktop app and zettel-host"
 authors = ["Jonas Laux"]
 edition = "2021"

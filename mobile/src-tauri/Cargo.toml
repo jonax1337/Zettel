@@ -1,6 +1,6 @@
 [package]
 name = "zettel-mobile"
-version = "0.32.0-rc.1"
+version = "0.32.0-rc.2"
 description = "Zettel for Android and iOS"
 authors = ["Jonas Laux"]
 edition = "2021"
