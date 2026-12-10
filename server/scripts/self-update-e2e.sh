@@ -151,7 +151,9 @@ prepare() {
   docker cp "zettel-first:/data/documents/Backups/$backup" "$E2E/backup.zip"
   docker rm -f zettel-first > /dev/null
 
-  compose up -d --wait --wait-timeout 300 zettel selbst-update
+  compose up -d --wait --wait-timeout 300 zettel
+  # The updater has no health check (healthcheck: disable), and Compose on the runner refuses --wait for such a service, so it starts without it.
+  compose up -d --no-deps selbst-update
   # Fresh volumes: the server's user may write what it asks for, and not what the updater answers with.
   compose exec -T zettel sh -c 'test -w /update/request && test ! -w /update/status && test -w /data' || fail "Die Rechte der frischen Volumes stimmen nicht."
   compose exec -T selbst-update sh -c 'test -w /update/status && ! touch /update/request/x 2>/dev/null' || fail "Der Updater darf das Auftrags-Volume nicht schreiben und das Stand-Volume schreiben."
