@@ -17,7 +17,7 @@ const FEED_FILE = "server.json";
 /** The shape of the compose file (`x-zettel-compose`) that the self-update of this feed's version works with. */
 const COMPOSE_REVISION = 2;
 /** The oldest server that updates itself to this feed's version; older ones need the new compose file by hand first. */
-const MIN_SELF_UPDATE_FROM = "0.32.0";
+const MIN_SELF_UPDATE_FROM = "0.32.0-rc.1";
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const IMAGE = /^ghcr\.io\/[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._/-]*$/;
 /** A release URL is the usual note; the feed stays far below what the server reads of it (16 KB). */

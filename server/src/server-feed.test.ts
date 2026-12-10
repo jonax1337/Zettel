@@ -42,7 +42,7 @@ describe("server-feed.mjs build", () => {
       image,
       digest,
       composeRevision: 2,
-      minSelfUpdateFrom: "0.32.0",
+      minSelfUpdateFrom: "0.32.0-rc.1",
       notes: "https://github.com/jonax1337/zettel/releases/tag/v0.32.0",
     });
     expect(new Date(feed.pubDate).toISOString()).toBe(feed.pubDate);
