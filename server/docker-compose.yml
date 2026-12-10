@@ -43,6 +43,9 @@ services:
       - zettel-update-auftrag:/update/request:ro
       - zettel-update-stand:/update/status
       - ./:/projekt
+    # Das Image deklariert VOLUME /data; der Updater braucht keine Daten, ein tmpfs hält Docker davon ab, je Container ein anonymes Volume anzulegen.
+    tmpfs:
+      - /data:size=1m,mode=0700
     restart: unless-stopped
     # Das HEALTHCHECK des Images fragt den Server, den es hier nicht gibt.
     healthcheck:

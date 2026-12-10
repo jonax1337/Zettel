@@ -85,6 +85,10 @@ describe("the self-update in the compose file", () => {
     expect(updater()).toEqual(expect.arrayContaining(["healthcheck:", "disable: true"]));
   });
 
+  it("mounts a tmpfs at /data of the updater, so that the image's VOLUME /data creates no anonymous volume per container", () => {
+    expect(updater()).toEqual(expect.arrayContaining(["tmpfs:", "- /data:size=1m,mode=0700"]));
+  });
+
   it("runs the updater as the subcommand update-agent on the project folder", () => {
     expect(updater()).toContain('command: ["update-agent", "--project", "/projekt"]');
   });
