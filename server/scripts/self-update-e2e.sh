@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The self-update against a real Docker daemon (server.yml, job "self-update-e2e"; docs/server-updates.md, 3). It never runs outside CI:
-# it takes the daemon of the machine, the ports 5000 and 8420 and the volumes zettel-daten, zettel-update-auftrag and zettel-update-stand.
+# The self-update against a real Docker daemon (server.yml, job "self-update-e2e"; docs/server-updates.md, 3). It takes the daemon of the
+# machine, the ports 5000 and 8420, the compose project zettel and the volumes zettel-daten, zettel-update-auftrag and zettel-update-stand:
+# run it in CI, or locally only in a Linux container on a daemon where nothing else uses them (docs/server-updates.md, E2E-Job).
 #
 #   self-update-e2e.sh prepare   builds and pushes the images, starts the project with the updater, sets the server up
 #   self-update-e2e.sh run       the scenarios: update and handoff, rejections, broken update with a kill of the updater in the way back,
