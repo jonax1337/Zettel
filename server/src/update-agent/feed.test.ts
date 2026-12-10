@@ -20,6 +20,10 @@ describe("acceptFeed", () => {
     expect(check()).toEqual({ ok: true, value: { version: "0.33.0", digest: DIGEST, reference: `${RELEASE_REPOSITORY}:0.33.0@${DIGEST}`, notes: "Hinweis" } });
   });
 
+  it("lets a release candidate of the first self-updating line update itself", () => {
+    expect(check(signedFeed({ version: "0.32.0", minSelfUpdateFrom: "0.32.0-rc.1" }), "0.32.0-rc.1").ok).toBe(true);
+  });
+
   it("takes a pre-release as newer than an older release, and a release as newer than its pre-release", () => {
     expect(check(signedFeed({ version: "0.33.0-rc.1" }), "0.32.0").ok).toBe(true);
     expect(check(signedFeed({ version: "0.33.0" }), "0.33.0-rc.2").ok).toBe(true);
