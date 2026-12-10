@@ -325,11 +325,9 @@ jobs:
   # throwaway key and a local registry as the only thing they trust (package.mjs --update-trust, which needs ZETTEL_TEST_TRUST=1).
   # The sidecar, validator and JRE are stubs; nothing of the update uses them. Scenarios and their checks: server/scripts/self-update-e2e.sh.
   #
-  # It runs on pull requests and by hand, not on a tag: a release does not wait for it, and it has run green only locally (Docker Desktop),
-  # not yet on a GitHub runner (server/CLAUDE.md). A skipped job leaves this workflow's result at success, so the gate of build.yml (needs.server.result) stands.
+  # It runs wherever this workflow runs, including the release build from build.yml, so a release waits for it.
   self-update-e2e:
     name: Self-update (end to end)
-    if: github.ref_type != 'tag' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
