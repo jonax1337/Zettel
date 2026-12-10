@@ -5,7 +5,7 @@ One-time setup and release steps for the phone app (`mobile/`, plan `docs/server
 ## TL;DR
 
 1. Create the Android release key and add it as three GitHub secrets.
-2. Create the app in App Store Connect and an App Store Connect API key, then add four GitHub secrets.
+2. Register the bundle ID, create the app in App Store Connect and an App Store Connect API key, then add four GitHub secrets.
 3. Tag a release as usual (`docs/auto-update-setup.md`). The draft release gets `Zettel_<version>_android.apk`, and the iOS build goes to TestFlight.
 
 Without the secrets a tag still builds the desktop release. The `prepare` job then warns that the APK and the TestFlight upload are missing.
@@ -70,8 +70,9 @@ The app has no updater. A new APK installs over the old one and keeps the pairin
 ### Accounts
 
 1. Join the Apple Developer Program.
-2. In App Store Connect, create the app (Apps → +) with the bundle ID `digital.laux.zettel.mobile`. The record has to exist before the first upload. Automatic signing registers the bundle ID in the developer account.
-3. Under Users and Access → Integrations → App Store Connect API, create a team key with the Admin role, which automatic signing needs for certificates and profiles. Download the `.p8` file; it can be downloaded only once.
+2. Under Certificates, Identifiers & Profiles → Identifiers, register an App ID (type App, explicit) with the bundle ID `digital.laux.zettel.mobile`. No capabilities are needed. App Store Connect offers only registered bundle IDs when you create an app.
+3. In App Store Connect, create the app (Apps → +) with that bundle ID. The record has to exist before the first upload. App Store Connect refuses new apps until the account holder has accepted the current Paid Applications agreement and, for the EU, entered the DAC7 information (both under Business). The name "Zettel" is taken in the App Store, so the record is called "Zettel – Rechnungen".
+4. Under Users and Access → Integrations → App Store Connect API, create a team key with the Admin role, which automatic signing needs for certificates and profiles. Download the `.p8` file; it can be downloaded only once.
 
 ### GitHub secrets
 
