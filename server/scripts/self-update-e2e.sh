@@ -225,10 +225,15 @@ kill_updater() { # the restart policy brings it back; if it does not, the test s
     || { echo "::warning::Der Updater wurde nach docker kill nicht von der Neustart-Richtlinie gestartet."; compose start selbst-update; }
 }
 
-# The journal as if the 24 hours of the limit were over: the starts of the runs go back two days.
+# The journal as if the 24 hours of the limit were over: the starts of the runs go back two days. It is read whole before it is
+# written: in one pipeline the writing container may truncate the file before the reading one has read it. The new one is renamed
+# into place, so that the updater and the server never read half of it.
 age_runs() {
-  status_file journal.json | jq '.runs |= map(.startedAt = "2020-01-01T00:00:00.000Z")' \
-    | docker run -i --rm --user 0 --entrypoint sh -v zettel-update-stand:/s "$(image_of "$V1")" -c 'cat > /s/journal.json'
+  local aged
+  aged="$(status_file journal.json | jq '.runs |= map(.startedAt = "2020-01-01T00:00:00.000Z")')"
+  test -n "$aged" || fail "Das Journal ist leer."
+  printf '%s\n' "$aged" \
+    | docker run -i --rm --user 0 --entrypoint sh -v zettel-update-stand:/s "$(image_of "$V1")" -c 'cat > /s/journal.json.tmp && mv /s/journal.json.tmp /s/journal.json'
 }
 
 # --- the scenarios ---------------------------------------------------------------------------------------------------------------
