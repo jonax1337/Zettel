@@ -1,6 +1,6 @@
 [package]
 name = "zettel-client"
-version = "0.31.0"
+version = "0.32.0-rc.1"
 description = "What the apps that talk to a Zettel Server share: TLS with the pairing's pinned certificate, and the pairing's address and fingerprint"
 authors = ["Jonas Laux"]
 edition = "2021"
