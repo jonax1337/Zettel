@@ -6,6 +6,10 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Fixed
+- **Die verbundene Desktop-App installiert kein Update mehr, das die Verbindung zum Zettel Server trennt.** Der Server nimmt nur Aufrufe der App mit genau seiner Version an; die Update-Meldung bot trotzdem blind die neueste Version an, und wer sie installierte, verlor den Server. Jetzt gilt verbunden: Ist der Server neuer, installiert Zettel genau seine Version (auch eine Vorabversion, dann steht „Vorabversion“ dabei); haben beide dieselbe Version, meldet Zettel eine neuere nur und sagt, dass zuerst der Server zu aktualisieren ist; ist der Server älter oder seine Version unbekannt, installiert Zettel nichts. Unter Einstellungen › Updates steht die Version des Zettel Servers mit dem Grund.
+- **Eine andere Version des Servers hat einen eigenen Zustand.** Die Seitenleiste zeigt „Andere Version“ statt „Gestört“, der Hinweis über den Seiten bietet bei neuerem Server **Auf v… aktualisieren** an und verweist bei älterem Server auf die Anleitung zum Server-Update, und Zettel prüft jede Minute von selbst, ob Server und App wieder zusammenpassen (vorher nie).
+
 ## [0.31.0]
 
 ### Fixed

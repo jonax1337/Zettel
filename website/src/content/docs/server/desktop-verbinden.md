@@ -9,7 +9,7 @@ Die Desktop-App kann mit den Daten eines Zettel Servers arbeiten, den du selbst 
 
 ![Die Einstellungen im Bereich Zettel Server mit der Kopplung und der Betriebsart Lokal oder Verbunden.](../../../assets/screenshots/settings-server.png)
 
-Voraussetzung ist ein laufender, [eingerichteter](/Zettel/server/einrichten/) Zettel Server. Server und Desktop-App müssen aus demselben Release stammen.
+Voraussetzung ist ein laufender, [eingerichteter](/Zettel/server/einrichten/) Zettel Server. Server und Desktop-App müssen aus demselben Release stammen. Deshalb bietet die verbundene App nur Updates auf die Version des Servers an ([Updates](/Zettel/start/updates/#mit-dem-zettel-server-verbunden)).
 
 ## Die App koppeln
 
@@ -47,7 +47,7 @@ Die Daten auf diesem Rechner bleiben unverändert und erscheinen nach dem Zurüc
 
 Verbunden sieht die App fast aus wie sonst. Das ändert sich:
 
-- **Seitenleiste:** Statt des Mandantenwechsels steht dort der Server mit seinem Zustand. Ein Klick öffnet **Einstellungen → Zettel Server**. Die Zustände heißen „Prüfe…“, „Verbunden“, „Nicht erreichbar“, „Gestört“, „Gesperrt“ und „Nicht gekoppelt“ (siehe [Wenn die Verbindung nicht steht](/Zettel/server/desktop-verbinden/#wenn-die-verbindung-nicht-steht)).
+- **Seitenleiste:** Statt des Mandantenwechsels steht dort der Server mit seinem Zustand. Ein Klick öffnet **Einstellungen → Zettel Server**. Die Zustände heißen „Prüfe…“, „Verbunden“, „Nicht erreichbar“, „Gestört“, „Andere Version“, „Gesperrt“ und „Nicht gekoppelt“ (siehe [Wenn die Verbindung nicht steht](/Zettel/server/desktop-verbinden/#wenn-die-verbindung-nicht-steht)).
 - **Mehrere Geräte:** Ändert ein anderes Gerät etwas, zum Beispiel ein Beleg vom Handy im Eingang, laden offene Listen neu. Dazu fragt die App den Server, welche Bereiche sich geändert haben. Das nennt nur Bereiche wie Rechnungen, Zeiten oder Eingang, keine Inhalte.
 - **Dateien:** Wählst du eine Datei oder legst sie ab (Beleg, Kontoauszug, Abgabeprotokoll, Logo, Datei zum Prüfen), liest die App sie und lädt sie auf deinen Server hoch. Die Texterkennung eines Belegs läuft weiter auf deinem Rechner. Eine Datei darf bis 25 MB groß sein.
 - **E-Rechnung prüfen:** Die Prüfung läuft auf dem Server, die Datei geht dorthin ([E-Rechnung prüfen](/Zettel/export/e-rechnung-pruefen/)).
@@ -69,6 +69,7 @@ Ist die Verbindung nicht brauchbar, schickt Zettel nichts an den Server und legt
 |---|---|---|
 | Nicht erreichbar | „Keine Verbindung zum Zettel Server“ | Zettel versucht es alle paar Sekunden von selbst. „Jetzt versuchen“ fragt sofort. |
 | Gestört | „Der Zettel Server antwortet nicht wie erwartet“ | Zettel fragt nicht von selbst nach. „Erneut prüfen“ fragt einmal. |
+| Andere Version | „Zettel muss auf die Version des Servers aktualisiert werden“ oder „Der Zettel Server muss aktualisiert werden“ | Zettel fragt jede Minute von selbst nach, ob beide wieder zusammenpassen. Ist der Server neuer, installiert **Auf v… aktualisieren** genau seine Version und startet Zettel neu. Ist der Server älter, aktualisierst du ihn ([Zettel Server aktualisieren](/Zettel/server/aktualisieren/)); die Schaltfläche **Anleitung: Zettel Server aktualisieren** öffnet die Anleitung. |
 | Gesperrt | „Diese Desktop-App ist gesperrt“ | Siehe „Gesperrte Desktop-App“ unter der Tabelle. Darunter steht das Formular zum neuen Koppeln. |
 | Nicht gekoppelt | „Zettel muss neu koppeln“ | Der Server kennt das Gerät nicht (mehr). Darunter steht das Formular zum Koppeln; einen Kopplungscode erzeugt `zettel-server pair --role desktop` am Server oder die Verwaltung im Browser. |
 

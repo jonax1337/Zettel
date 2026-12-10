@@ -82,10 +82,10 @@ Der Umbau besteht darin, drei Grenzen zu ziehen, die es heute nicht gibt. Heute 
 | Für | Desktop-App | Handy-App |
 | Umfang | alle Kern-Funktionen | Belege hochladen, Zeit, Projekte, Übersicht, Kunden und Rechnungen lesen |
 | Entsteht | erzeugt aus der Kern-Liste | von Hand entworfen, auf dem Kern aufgebaut |
-| Stabilität | App und Server müssen dieselbe Version sein (Fingerabdruck aus Funktionsliste und Schema) | bleibt über Versionen kompatibel, weil die App-Stores Updates verzögern |
+| Stabilität | App und Server müssen dieselbe Version sein (genau gleiche Versionsnummer) | bleibt über Versionen kompatibel, weil die App-Stores Updates verzögern |
 | Rechte | Rolle „Desktop“: alles, was die App heute kann | Rolle „Handy“: nichts ausstellen, nichts löschen außer nicht abgerechneten Zeiteinträgen, keine Einstellungen |
 
-Passt die Version nicht, sagt die Desktop-App, welche Seite zu aktualisieren ist. Die Reihenfolge ist: erst Server, dann App.
+Passt die Version nicht, sagt die Desktop-App, welche Seite zu aktualisieren ist. Die Reihenfolge ist: erst Server, dann App. Verbunden bietet die App deshalb nur die Version des Servers als Update an (`src/lib/device/update-gate.ts`): ist der Server neuer, genau diese Version über die `latest.json` ihres Releases (`updates.rs`, `check_for_update` mit `version`); sind beide gleich, meldet sie eine neuere Version nur und installiert nichts; ist der Server älter oder seine Version unbekannt, installiert sie nichts. Ein Server mit anderer Version ist der Zustand `versionMismatch` der Verbindung (Rust `ConnectionState`), den die App jede Minute neu prüft.
 
 ## Was das Handy kann
 
@@ -253,7 +253,7 @@ Der Cargo-Workspace liegt in `src-tauri/`, damit `Cargo.lock` bleibt, wo `script
 - Kodierung mit `devalue` (geprüft mit 6.0.4 in S2): erhält `undefined` (auch als ausgelassenes Argument, das dann den Vorgabewert der Funktion bekommt), `Map`, `Set`, `Date`, `BigInt` und Zeilen ohne Prototyp aus `node:sqlite`; Klasseninstanzen und Funktionen lehnt es ab, Fehler reisen deshalb als Text. Geldbeträge sind ohnehin ganze Cent.
 - Fehler: Der Kern wirft heute nur `Error` mit deutschem Text, keine eigenen Klassen. Der Text reist mit, und `errorMessage()` zeigt ihn wie bisher.
 - Aufrufe eines Bündels laufen in ihrer Reihenfolge, jeder in eigener Transaktion.
-- **Fingerabdruck:** Hash aus sortierter Funktionsliste, Schema-Version und Versionsnummer. Ungleich heißt: Antwort 409 mit beiden Versionen, die App nennt die zu aktualisierende Seite.
+- **Version:** Jede Anfrage trägt die Versionsnummer der App; der Server vergleicht sie mit seiner eigenen, und nur gleiche Nummern laufen. Ungleich heißt: Antwort 409 `VERSION_MISMATCH` mit beiden Versionen, die App nennt die zu aktualisierende Seite.
 - **Dateien:** `POST /uploads` nimmt eine Datei an und gibt eine kurzlebige Kennung zurück, die Kern-Funktionen anstelle eines Pfads annehmen. `GET /files/…` liefert ein Dokument zu Beleg und Art (PDF, XML, Version n, Beleg einer Ausgabe, Protokoll einer Meldung, Logo, Export). Der Server löst das über die Datenbank auf; ein Pfad kommt in keiner Anfrage vor.
 - **Ereignisse:** `GET /api/core/events` als Long Polling (5.10): Mit dem Cursor ihrer letzten Antwort bekommt die App die Themen, die sich seitdem geändert haben, oder wartet bis zu 25 s auf die nächste Änderung. Themen sind grobe Bereiche wie Rechnungen, Zeiten oder Eingang (`src/lib/core/change-topics.ts`), nie ein Datensatz. Die Quelle ist der Server selbst: Er weiß nach jedem Aufruf, welche Tabellen er geschrieben hat.
 
