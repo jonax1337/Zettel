@@ -79,7 +79,7 @@ If a tag build fails during setup with a message like `configuration … not sup
 
 ## Channels (stable / beta)
 
-The check runs through the Rust command `check_for_update(channel)` (`src-tauri/src/updates.rs`), because the plugin's JS `check()` cannot switch endpoints. The frontend wraps the result in the plugin's `Update` class, so download and install use the regular plugin commands.
+The check runs through the Rust command `check_for_update(channel, version)` (`src-tauri/src/updates.rs`), because the plugin's JS `check()` cannot switch endpoints. The frontend wraps the result in the plugin's `Update` class, so download and install use the regular plugin commands.
 
 | Channel | Feed | Contains |
 |---|---|---|
@@ -89,6 +89,10 @@ The check runs through the Rust command `check_for_update(channel)` (`src-tauri/
 The choice lives in `localStorage` (`zettel.update_channel`). Without a stored choice, a pre-release install (`-rc.N`) defaults to beta. Leaving beta never downgrades: the app stays on the installed RC until a newer stable version exists (`0.23.0` > `0.23.0-rc.2`).
 
 `beta-feed` is a rolling pre-release that `.github/workflows/update-feed.yml` maintains: on every `release: published` it copies that release's `latest.json` into `beta-feed`, but only if its version is newer than the feed's. It is created on the first publish. To repair it by hand, run the workflow via `workflow_dispatch` with a tag. Do not delete the `beta-feed` release.
+
+## Connected to a Zettel Server
+
+A connected app (mode "Verbunden") never installs an update that would break the link: the server runs core calls only for the exact version of the app (`server/src/core-calls.ts`, 409 `VERSION_MISMATCH`). `src/lib/device/update-gate.ts` turns the connection state into the update the app may take: the feed as above when local, exactly the server's version when the server is newer, only a notice when both run the same version, nothing when the server is older or its version unknown. For the exact case `check_for_update` gets `version` and reads `releases/download/v<version>/latest.json` (every release carries its own, `build.yml`) instead of a channel feed; the check accepts only that version, and only if it is newer than the installed one, so a server cannot make the app go back. It can still steer the app to any newer, published and signed version, a pre-release included (the pinned check skips the stable channel's pre-release guard): the server is the operator's own, and the app has to follow its version to keep the link. The signature check is the same.
 
 ## Server feed (server.json)
 

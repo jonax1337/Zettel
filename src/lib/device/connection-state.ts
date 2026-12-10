@@ -21,7 +21,7 @@ export type ConnectionStatus = {
 /** Said first when a call stays home, so nobody takes it for a write that failed on the way. */
 export const NOTHING_SENT = "Es wurde nichts an den Zettel Server gesendet.";
 
-const PROBE_DELAY_MS = { connected: 30_000, unreachable: 5_000 } as const;
+const PROBE_DELAY_MS: Partial<Record<ConnectionView["state"], number>> = { connected: 30_000, unreachable: 5_000, versionMismatch: 60_000 };
 
 /** Why calls stay home, or null while they may go (connected, or not known yet). */
 export function blockedReason(view: ConnectionView): string | null {
@@ -31,9 +31,11 @@ export function blockedReason(view: ConnectionView): string | null {
 /**
  * When the state is asked again by itself. A locked or unknown device is turned away, and counted
  * against the address's failed attempts, each time it asks; those and a refusal wait for the user.
+ * Another version is no failed attempt (the token is fine) and ends once the server or this app is
+ * updated, which nobody tells the app, so it asks now and then.
  */
 export function nextProbeDelay(view: ConnectionView): number | null {
-  return view.state === "connected" || view.state === "unreachable" ? PROBE_DELAY_MS[view.state] : null;
+  return PROBE_DELAY_MS[view.state] ?? null;
 }
 
 /**

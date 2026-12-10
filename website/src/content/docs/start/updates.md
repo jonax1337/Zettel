@@ -48,7 +48,18 @@ Den Kanal wählst du unter **Einstellungen → Updates** mit dem Häkchen **Beta
 - Hast du eine Vorab-Version installiert und noch nie einen Kanal gewählt, steht Zettel automatisch im Beta-Kanal.
 - Die Wahl gilt für diesen Rechner.
 
-Stabile Installationen bekommen Vorab-Versionen nie angeboten.
+Stabile Installationen bekommen Vorab-Versionen nie angeboten. Die Ausnahme ist die Verbindung zu einem Zettel Server, der selbst eine Vorab-Version betreibt: Dann bietet Zettel genau diese Version an, damit die Verbindung bestehen bleibt (siehe unten, [Mit dem Zettel Server verbunden](#mit-dem-zettel-server-verbunden)).
+
+## Mit dem Zettel Server verbunden
+
+Ist die Desktop-App mit einem [Zettel Server](/Zettel/server/desktop-verbinden/) verbunden, müssen App und Server genau dieselbe Version haben. Deshalb installiert Zettel dann nur ein Update, das zur Version des Servers passt, und der gewählte Kanal spielt keine Rolle:
+
+- **Der Server ist neuer als die App:** Zettel meldet „Server läuft mit v…: Zettel aktualisieren“ und lädt mit **Installieren** genau die Version des Servers. Ist es eine Vorab-Version, steht „Vorabversion“ dabei. Dasselbe bietet der Hinweis über den Seiten („Zettel muss auf die Version des Servers aktualisiert werden“) mit der Schaltfläche **Auf v… aktualisieren** an.
+- **App und Server haben dieselbe Version:** Gibt es eine neuere Version, nennt Zettel sie nur („zuerst den Zettel Server aktualisieren“) und bietet nichts zum Installieren an. Aktualisiere erst den Server ([Zettel Server aktualisieren](/Zettel/server/aktualisieren/)); danach bietet die App die neue Version an.
+- **Der Server ist älter als die App:** Zettel installiert nichts und sagt, auf welche Version du den Server aktualisieren musst.
+- **Die Version des Servers ist unbekannt** (zum Beispiel, weil er gerade nicht antwortet): Zettel installiert nichts, damit die Verbindung nicht abreißt.
+
+Unter **Einstellungen → Updates** steht dann zusätzlich die Version des Zettel Servers, darunter der Grund, falls Zettel nichts installiert.
 
 ## Besonderheiten je Betriebssystem
 
