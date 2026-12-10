@@ -10,6 +10,11 @@ import { TEST_PASSWORD_PARAMS, TEST_WEB } from "./web-fixture";
 
 export const T0 = Date.UTC(2026, 11, 8, 12);
 
+/** No test reaches GitHub: a search for updates that a test did not give a network of its own fails here, as an offline server would. */
+const NO_NETWORK: typeof fetch = async () => {
+  throw new TypeError("fetch failed");
+};
+
 export type Harness = {
   root: string;
   dataDir: string;
@@ -41,6 +46,7 @@ export function useServer(options: Partial<ServerOptions> = {}, { reset = true, 
       now: () => h.clock,
       web: TEST_WEB,
       passwordParams: TEST_PASSWORD_PARAMS,
+      updates: { fetch: NO_NETWORK },
       ...options,
     });
     if (reset) h.password = await resetPassword();

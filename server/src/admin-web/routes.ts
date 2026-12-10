@@ -1,9 +1,12 @@
 import { DEFAULT_AUTO_BACKUP_DAYS, formatRestore } from "../backups";
 import { loadSettings } from "$lib/db/queries";
+import { isVersion } from "../update-prepare";
+import type { UpdateChannel } from "../update-channel";
 import { changeSetup, COMPANION_BACKUPS, describedSetup, finishSetupOrLog, issueCodeWithQr, requireRole, setDeviceLocked, uploadAccepted, type ApiContext, type Call, type Doer, type Route } from "../api-kit";
 import type { BackupService } from "../backups";
 import { error, HttpError, type Reply } from "../reply";
 import { readJson } from "../request-body";
+import { parseUpdateSettings } from "../update-check";
 import { recordEvent } from "./audit";
 import { AUTH_ROUTES, judgePassword } from "./auth-routes";
 import { MAX_EVENTS } from "./events";
@@ -21,6 +24,9 @@ function backupsOf(ctx: ApiContext): BackupService {
   return ctx.backups;
 }
 
+/** The self-update of this server; wired right after the context, so a request never meets none. */
+const updatesOf = (ctx: ApiContext): UpdateChannel => ctx.updates!;
+
 const decodeName = (raw: string): string | null => {
   try {
     return decodeURIComponent(raw);
@@ -34,6 +40,7 @@ async function overview(ctx: ApiContext): Promise<Reply> {
   const { addressOverridden } = describedSetup(ctx);
   const all = devices.list();
   const { autoBackupIntervalDays } = await ctx.core.read(() => loadSettings());
+  const { available, latest } = ctx.updateCheck.status();
   return {
     status: 200,
     body: {
@@ -51,6 +58,7 @@ async function overview(ctx: ApiContext): Promise<Reply> {
       storage: await admin.storage(),
       lastBackup: backups?.list()[0] ?? null,
       autoBackup: { enabled: admin.autoBackup, intervalDays: autoBackupIntervalDays || DEFAULT_AUTO_BACKUP_DAYS },
+      update: available ? { available, version: latest!.version } : null,
     },
   };
 }
@@ -88,6 +96,13 @@ async function changeServerSetup(call: Call): Promise<Reply> {
   const fields = changeSetup(call.ctx, await readJson(call.req));
   recordEvent(call.ctx, { action: "setup-changed", detail: { fields }, ...doer(call) });
   return { status: 200, body: describedSetup(call.ctx) };
+}
+
+async function changeUpdateSettings(call: Call): Promise<Reply> {
+  const change = parseUpdateSettings(await readJson(call.req));
+  call.ctx.updateCheck.configure(change);
+  recordEvent(call.ctx, { action: "update-settings-changed", detail: { fields: Object.keys(change).join(",") }, ...doer(call) });
+  return { status: 200, body: call.ctx.updateCheck.status() };
 }
 
 async function createBackup(call: Call): Promise<Reply> {
@@ -142,6 +157,18 @@ async function restoreBackup(call: Call): Promise<Reply> {
   return reply;
 }
 
+/** Asks the updater for the update to a version: it replaces the server, so the password of the administration is asked for again, as for a restore. */
+async function installUpdate(call: Call): Promise<Reply> {
+  const { ctx, req } = call;
+  const { version, adminPassword, confirmFailed } = await readJson(req);
+  if (!isVersion(version)) return badRequest("version fehlt: die Version, auf die aktualisiert wird, etwa 0.33.0.");
+  if (typeof adminPassword !== "string") return badRequest("adminPassword fehlt: das Passwort der Verwaltung.");
+  if (confirmFailed !== undefined && typeof confirmFailed !== "boolean") return badRequest("confirmFailed muss wahr oder falsch sein.");
+  const refused = await judgePassword(ctx, doer(call).address, adminPassword);
+  if (refused) return refused;
+  return { status: 202, body: await updatesOf(ctx).install({ version, doer: doer(call), confirmFailed }) };
+}
+
 function events({ ctx, query }: Call): Reply {
   const asked = query.get("limit");
   const limit = asked !== null && /^\d+$/.test(asked) ? Math.min(Math.max(Number(asked), 1), MAX_EVENTS) : MAX_EVENTS;
@@ -150,21 +177,26 @@ function events({ ctx, query }: Call): Reply {
 
 export const ADMIN_ROUTES: Route[] = [
   { method: "GET", path: /^\/admin$/, access: "admin-entry", handle: ({ ctx }) => ctx.web.page("/admin") },
-  { method: "GET", path: /^\/assets\/([\w.-]+)$/, access: "public", handle: ({ ctx, params: [name] }) => ctx.web.asset(name) },
+  { method: "GET", path: /^\/assets\/([\w.-]+)$/, access: "public", staysOpenInMaintenance: true, handle: ({ ctx, params: [name] }) => ctx.web.asset(name) },
   ...AUTH_ROUTES,
   { method: "GET", path: /^\/api\/admin\/overview$/, access: "admin", handle: ({ ctx }) => overview(ctx) },
   { method: "GET", path: /^\/api\/admin\/devices$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: { devices: ctx.devices.list() } }) },
-  { method: "PATCH", path: /^\/api\/admin\/devices\/([\w-]+)$/, access: "admin", handle: renameDevice },
-  { method: "DELETE", path: /^\/api\/admin\/devices\/([\w-]+)$/, access: "admin", handle: removeDevice },
-  { method: "POST", path: /^\/api\/admin\/devices\/([\w-]+)\/lock$/, access: "admin", handle: (call) => lockDevice(call, true) },
-  { method: "POST", path: /^\/api\/admin\/devices\/([\w-]+)\/unlock$/, access: "admin", handle: (call) => lockDevice(call, false) },
+  { method: "PATCH", path: /^\/api\/admin\/devices\/([\w-]+)$/, access: "admin", changesState: true, handle: renameDevice },
+  { method: "DELETE", path: /^\/api\/admin\/devices\/([\w-]+)$/, access: "admin", changesState: true, handle: removeDevice },
+  { method: "POST", path: /^\/api\/admin\/devices\/([\w-]+)\/lock$/, access: "admin", changesState: true, handle: (call) => lockDevice(call, true) },
+  { method: "POST", path: /^\/api\/admin\/devices\/([\w-]+)\/unlock$/, access: "admin", changesState: true, handle: (call) => lockDevice(call, false) },
   { method: "POST", path: /^\/api\/admin\/codes$/, access: "admin", handle: issueCode },
   { method: "GET", path: /^\/api\/admin\/setup$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: describedSetup(ctx) }) },
-  { method: "PUT", path: /^\/api\/admin\/setup$/, access: "admin", handle: changeServerSetup },
+  { method: "PUT", path: /^\/api\/admin\/setup$/, access: "admin", changesState: true, handle: changeServerSetup },
   { method: "GET", path: /^\/api\/admin\/backups$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: { backups: backupsOf(ctx).list() } }) },
   { method: "POST", path: /^\/api\/admin\/backups$/, access: "admin", handle: createBackup },
   { method: "GET", path: /^\/api\/admin\/backups\/([^/]+)\/download$/, access: "admin", handle: downloadBackup },
   { method: "POST", path: /^\/api\/admin\/backups\/upload$/, access: "admin", body: "zip", handle: uploadBackup },
-  { method: "POST", path: /^\/api\/admin\/restore$/, access: "admin", judgesPassword: true, handle: restoreBackup },
+  { method: "POST", path: /^\/api\/admin\/restore$/, access: "admin", judgesPassword: true, changesState: true, handle: restoreBackup },
+  { method: "POST", path: /^\/api\/admin\/updates\/install$/, access: "admin", judgesPassword: true, changesState: true, handle: installUpdate },
+  { method: "GET", path: /^\/api\/admin\/updates\/run$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: updatesOf(ctx).describe() }) },
+  { method: "GET", path: /^\/api\/admin\/updates$/, access: "admin", handle: ({ ctx }) => ({ status: 200, body: ctx.updateCheck.status() }) },
+  { method: "PUT", path: /^\/api\/admin\/updates\/settings$/, access: "admin", changesState: true, handle: changeUpdateSettings },
+  { method: "POST", path: /^\/api\/admin\/updates\/check$/, access: "admin", changesState: true, handle: async ({ ctx }) => ({ status: 200, body: await ctx.updateCheck.checkNow() }) },
   { method: "GET", path: /^\/api\/admin\/events$/, access: "admin", handle: events },
 ];

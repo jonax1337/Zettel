@@ -6,22 +6,55 @@
 # https://jonax1337.github.io/Zettel/server/installieren/#container
 #
 # Das Image ist in der Version dieses Releases; die Datei im Repository trägt statt ihrer den Platzhalter
-# VERSION, die Datei am Release ist die zum Benutzen.
+# VERSION, die Datei am Release ist die zum Benutzen. Eine Datei .env im selben Ordner kann sie mit
+# ZETTEL_VERSION (und ZETTEL_DIGEST=@sha256:…) überstimmen; das tut der Selbst-Update, sonst nichts.
 #
 # Port: "8420:8420" lässt Docker den Port auf allen Netzwerkkarten des Hosts veröffentlichen, auf einem
 # gemieteten Server also im Internet, und das umgeht ufw und firewalld. Im Heimnetz die Adresse des Hosts
 # davorsetzen ("192.168.1.10:8420:8420").
+#
+# Selbst-Update (Aufbau und Ablauf in der Doku, Abschnitt "Aktualisieren"): Der Dienst selbst-update läuft nur
+# mit dem Profil selbst-update (COMPOSE_PROFILES=selbst-update in der .env). Er bekommt den Docker-Socket des
+# Hosts, was Root auf dem Host heißt, hat aber kein Netzwerk; der Server selbst bekommt keinen Socket.
+# x-zettel-compose nennt die Form dieser Datei, die der Updater kennt; ändere die Zahl nicht von Hand.
 name: zettel
+x-zettel-compose: 2
+x-image: &image ghcr.io/jonax1337/zettel-server:${ZETTEL_VERSION:-VERSION}${ZETTEL_DIGEST:-}
 
 services:
   zettel:
-    image: ghcr.io/jonax1337/zettel-server:VERSION
+    image: *image
     ports:
       - "8420:8420"
     volumes:
       - zettel-daten:/data
+      - zettel-update-auftrag:/update/request
+      - zettel-update-stand:/update/status:ro
     restart: unless-stopped
+
+  selbst-update:
+    image: *image
+    profiles: ["selbst-update"]
+    command: ["update-agent", "--project", "/projekt"]
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - zettel-update-auftrag:/update/request:ro
+      - zettel-update-stand:/update/status
+      - ./:/projekt
+    # Das Image deklariert VOLUME /data; der Updater braucht keine Daten, ein tmpfs hält Docker davon ab, je Container ein anonymes Volume anzulegen.
+    tmpfs:
+      - /data:size=1m,mode=0700
+    restart: unless-stopped
+    # Das HEALTHCHECK des Images fragt den Server, den es hier nicht gibt.
+    healthcheck:
+      disable: true
 
 volumes:
   zettel-daten:
     name: zettel-daten
+  zettel-update-auftrag:
+    name: zettel-update-auftrag
+  zettel-update-stand:
+    name: zettel-update-stand

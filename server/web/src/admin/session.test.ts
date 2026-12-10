@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "$lib/ui/toast.svelte";
-import { COOKIE_NOT_KEPT } from "./admin-state";
-import { session, signIn, signOut } from "./session.svelte";
+import { COOKIE_NOT_KEPT, SIGNED_OUT_NOTICE, UPDATE_RESTART_NOTICE } from "./admin-state";
+import { adminApi, session, signIn, signOut } from "./session.svelte";
+import { rememberUpdate, updateWasRunning } from "./update-memory";
 
 type Answer = { status: number; body?: unknown };
 /** The server as the session sees it: an answer per "METHOD /path"; a missing one is a refused connection. */
@@ -27,6 +28,45 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+/** A session storage that lives in a map, as the tab's would. */
+function tabStorage() {
+  const items = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => items.set(key, value), removeItem: (key: string) => items.delete(key) });
+}
+
+describe("a session that is gone", () => {
+  const LOST = { "GET /api/admin/overview": { status: 401, body: { error: { code: "UNAUTHORIZED", message: "Melde dich an." } } } };
+
+  it("is an expired one, as far as the tab knows", async () => {
+    tabStorage();
+    server(LOST);
+    await adminApi.overview().catch(() => undefined);
+    expect(session).toMatchObject({ phase: "signed-out", notice: SIGNED_OUT_NOTICE });
+  });
+
+  it("says the server restarted for an update when the tab saw a run going", async () => {
+    tabStorage();
+    rememberUpdate(true);
+    server(LOST);
+    await adminApi.overview().catch(() => undefined);
+    expect(session).toMatchObject({ phase: "signed-out", notice: UPDATE_RESTART_NOTICE });
+  });
+
+  it("is forgotten as a reason once the admin has signed in again", async () => {
+    tabStorage();
+    rememberUpdate(true);
+    server({ "POST /api/admin/login": { status: 204 }, "GET /api/admin/state": SIGNED_IN });
+    await signIn("secret");
+    expect(updateWasRunning()).toBe(false);
+  });
+
+  it("works without a session storage the browser lets the page use", () => {
+    vi.stubGlobal("sessionStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } });
+    expect(() => rememberUpdate(true)).not.toThrow();
+    expect(updateWasRunning()).toBe(false);
+  });
 });
 
 describe("signIn", () => {

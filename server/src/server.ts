@@ -13,7 +13,7 @@ import { startAdmin } from "./admin";
 import { AdminEventLog } from "./admin-web/events";
 import { AdminPassword, type ScryptParams } from "./admin-web/password";
 import { SessionStore } from "./admin-web/sessions";
-import { storageProbe } from "./admin-web/storage";
+import { folderBytes, storageProbe } from "./admin-web/storage";
 import { webPages } from "./admin-web/web-pages";
 import { FailureLimiter } from "./attempts";
 import { BackupUpload, freeBytesOf, removeLeftoverUploads, UPLOAD_IDLE_TIMEOUT_MS, type FreeBytes } from "./backup-upload";
@@ -37,11 +37,19 @@ import { DeviceStore } from "./devices";
 import { finishSetupOrLog, type ApiContext } from "./api-kit";
 import { createApi, REQUEST_TIMEOUT_MS, type Api } from "./http";
 import type { Log } from "./log";
+import { Maintenance } from "./maintenance";
 import { PairingCodes } from "./pairing";
 import { error, HttpError } from "./reply";
 import { SETUP_FILE, SetupStore } from "./setup";
 import { SetupLink, setupLinkLines } from "./setup-link";
+import { UpdateChannel } from "./update-channel";
+import type { FeedSource } from "./update-feed-source";
+import { UpdatePreparer } from "./update-prepare";
+import { REQUEST_DIR, STATUS_DIR } from "./update-agent/protocol";
+import type { UpdateTrust } from "./update-agent/update-trust";
+import { retireSnapshot } from "./update-snapshot";
 import { loadCertificate } from "./tls";
+import { UpdateChecker, UPDATES_FILE, type UpdateCheckOptions } from "./update-check";
 import { EMPTY_WEB_ASSETS, type WebAssets } from "./web-assets";
 import { applyRestore, HostProcess, migrateDatabase, type HostLauncher } from "./zettel-host";
 
@@ -92,6 +100,14 @@ export type ServerOptions = {
   freeBytes?: FreeBytes;
   /** How long a request may take to arrive, except the backup upload (`REQUEST_TIMEOUT_MS`); the tests shorten it. */
   requestTimeoutMs?: number;
+  /** How long an update waits for requests of devices that are still running (`DRAIN_TIMEOUT_MS`); the tests shorten it. */
+  updateDrainMs?: number;
+  /**
+   * The self-update (`update-channel.ts`): the two volumes of the updater (`/update/request`, `/update/status`), where the signed feed
+   * comes from and what it is checked against (the key and repository built into the server), and how often the journal is looked
+   * at. The tests name their own folders, trust and source.
+   */
+  selfUpdate?: { requestDir?: string; statusDir?: string; feed?: FeedSource; trust?: UpdateTrust; pollMs?: number; openFlags?: number | null };
   /** How long a backup upload may move no byte (`UPLOAD_IDLE_TIMEOUT_MS`); the tests shorten it. */
   uploadIdleMs?: number;
   /** `--admin-from-anywhere`: the administration answers clients of any address, not only of the own network (plan 3.7). */
@@ -102,6 +118,8 @@ export type ServerOptions = {
   passwordParams?: ScryptParams;
   /** How many addresses the limiter of the administration tracks (`MAX_TRACKED_ADDRESSES`); the tests make it small. */
   adminLimiterCapacity?: number;
+  /** The search for newer releases (`update-check.ts`): the network, the key and whether it runs on a schedule; the command line sets the schedule, tests do not want requests. */
+  updates?: UpdateCheckOptions;
 };
 
 export type RunningServer = {
@@ -113,6 +131,10 @@ export type RunningServer = {
   fingerprint: string | null;
   /** The backups of the data set; null in companion mode, where the desktop app makes them. */
   backups: BackupService | null;
+  /** On while the server is prepared for an update or waits for the updater to confirm it (503 `UPDATING` for devices). */
+  maintenance: Maintenance;
+  /** The server's side of the self-update: the request, the answer to the updater, the lock of an unconfirmed version. */
+  updates: UpdateChannel;
   close(): Promise<void>;
 };
 
@@ -334,6 +356,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // not a server that lets everybody in or forgets what happened (wiring note 10).
   const adminPassword = AdminPassword.open(join(dir.state, "admin-password.json"), options.passwordParams);
   const adminEvents = AdminEventLog.open(join(dir.state, "admin-events.json"));
+  const maintenance = new Maintenance();
+  const updateCheck = UpdateChecker.open(join(dir.state, UPDATES_FILE), {
+    version, now, log, fetch: options.updates?.fetch, publicKey: options.updates?.publicKey, paused: () => maintenance.active,
+  });
   // A desktop app that is paired ended the setup, also when writing that down failed back then.
   if (desktop === undefined && devices.hasRole("desktop")) finishSetupOrLog({ setup, log }, "eine Desktop-App ist schon gekoppelt");
   // The link of an open setup (plan 6.2): in memory only, new with every start, never in companion mode, and never
@@ -364,6 +390,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   );
   const db = database.connect();
   log(`Datenbank: ${dir.database} (Journal ${journalMode(db)})`);
+  // Started normally, this version is the one that runs: the snapshot it took before an update is out of date from here on.
+  const outdated = desktop === undefined ? retireSnapshot(dir, version, new Date(now())) : null;
+  if (outdated) log(`Der Snapshot vor einem Update, der nicht stattfand oder zurückgerollt wurde, ist veraltet und liegt nun in ${outdated}.`);
   setDbDriver(nodeDriver(database.connection));
   if (stagedRestore === "applied") for (const line of describeIntegrity(await checkIntegrity(database.core))) log(line);
   const closeDatabase = () => {
@@ -393,6 +422,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       setupLink,
       backups: null,
       backupUpload: null,
+      updates: null,
+      updateCheck,
       admin: {
         password: adminPassword,
         sessions: new SessionStore(),
@@ -424,8 +455,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       clientAddress: clientAddressFor(options.transport),
       companion: desktop !== undefined,
       changes,
+      maintenance,
       changeHoldMs: options.changeHoldMs ?? CHANGE_HOLD_MS,
     };
+    // Before the server listens: a start into an update the updater has not confirmed keeps devices out from the first request.
+    const selfUpdate = options.selfUpdate ?? {};
+    const updates = new UpdateChannel(
+      ctx,
+      {
+        requestDir: selfUpdate.requestDir ?? REQUEST_DIR,
+        statusDir: selfUpdate.statusDir ?? STATUS_DIR,
+        stateDir: dir.state,
+        feed: selfUpdate.feed ?? updateCheck,
+        trust: selfUpdate.trust,
+        pollMs: selfUpdate.pollMs,
+        openFlags: selfUpdate.openFlags,
+      },
+      version,
+    );
+    ctx.updates = updates;
+    if (desktop === undefined) updates.lockUnconfirmedRun();
     const listener = await createListener(options, dir.tls, createApi(ctx));
     const { server } = listener;
     pairing.fingerprint = listener.fingerprint;
@@ -447,10 +496,32 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const port = await listen(server, options.port, listener.address);
     const listening = publicUrl === null ? listenAddressUrl(listener.address, port) : { url: publicUrl, candidates: null };
     listeningUrl = listening.url;
-    const admin = await startAdmin(ctx, backups, options.adminPort, dir.state).catch(async (e: unknown) => {
+    const running = hostProcess;
+    const update = new UpdatePreparer(ctx, {
+      database,
+      dir,
+      drainTimeoutMs: options.updateDrainMs,
+      measure: async () => {
+        const sizes = await ctx.admin.storage();
+        // The probe sums the documents in the background and may not have the number yet; an update needs the real one.
+        const documents = sizes.documents ?? (await folderBytes(places.documents, backupFolder(places.documents)));
+        return { database: sizes.database, documents, free: sizes.free };
+      },
+    });
+    // The container's health check. It must not queue behind a core call (a backup holds the queue for minutes) or a call of
+    // zettel-host (it answers one request at a time, so a long render would hold it): a server busy is still a server alive.
+    const health = () => {
+      if (!server.listening) throw new Error("Der Server nimmt keine Verbindungen an.");
+      // Not the lock of a new version that waits for the updater's word: it is healthy, and the updater waits for exactly that.
+      if (ctx.maintenance.preparing) throw new Error("Der Server wird gerade aktualisiert und nimmt keine Anfragen von Geräten an.");
+      // A restore closes the database for a moment and opens it again: that is healthy.
+      if (!database.isOpen && database.halt !== "RESTORING") throw new Error("Die Datenbank des Servers ist nicht geöffnet.");
+    };
+    const admin = await startAdmin(ctx, { backups, update, health }, options.adminPort, dir.state).catch(async (e: unknown) => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       throw e;
     });
+    if (desktop === undefined) updates.start(update);
     log(`Bereit auf ${listener.url(port)}`);
     log(
       publicUrl === null && setup.address !== null
@@ -468,9 +539,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const guessed = publicUrl === null && setup.address === null && listening.candidates !== null;
       for (const line of setupLinkLines({ address: pairing.address(), token: setupLink.token, fingerprint: listener.fingerprint, guessed })) log(line);
     }
-    const running = hostProcess;
     const schedule: AutoBackupSchedule | null =
       backups && options.autoBackupEveryMs !== undefined ? scheduleAutoBackups(backups, options.autoBackupEveryMs, log) : null;
+    const updateSchedule = options.updates?.schedule ? updateCheck.schedule() : null;
     return {
       port,
       adminPort: admin.port,
@@ -479,8 +550,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       },
       fingerprint: listener.fingerprint,
       backups,
+      maintenance: ctx.maintenance,
+      updates,
       async close() {
+        updates.stop();
         await schedule?.stop();
+        await updateSchedule?.stop();
         // A waiting poll would hold server.close() until its time is up.
         changes.release();
         await admin.close();

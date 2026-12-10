@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
-  AdminState, AutoBackup, BackupInfo, DeviceInfo, ErrorBody, EventRow, IssuedCode, Overview, RestoreReport, SetupDescription, SetupInfo, SetupSession, Storage,
+  AdminState, AutoBackup, BackupInfo, DeviceInfo, ErrorBody, EventRow, IssuedCode, LastCheck, Overview, RestoreReport, SetupDescription, SetupInfo, SetupSession, Storage, UpdateFeed, UpdateStatus,
 } from "../web/src/contract";
 import { useServer } from "./testing/admin-server";
 import { backupWith } from "./testing/backup-fixture";
 import { SETUP_TEST_PASSWORD } from "./testing/setup-client";
 import type { Session } from "./testing/admin-http";
+import { github, published, release, signer, STABLE } from "./testing/update-feed";
 
 /**
  * The answers of the real routes against the types of the web client (server/web/src/contract.ts): every field the
@@ -21,13 +22,16 @@ const DEVICE = keysOf<DeviceInfo>({ id: true, name: true, role: true, platform: 
 const BACKUP = keysOf<BackupInfo>({ name: true, kind: true, size: true, modified: true });
 const ISSUED = keysOf<IssuedCode>({ code: true, role: true, expiresAt: true, address: true, fingerprint: true, link: true, qrSvg: true });
 const DESCRIPTION = keysOf<SetupDescription>({ name: true, address: true, effectiveAddress: true, addressOverridden: true, state: true, setupLink: true });
-const SETUP_INFO = keysOf<SetupInfo>({ ...(Object.fromEntries(DESCRIPTION.map((key) => [key, true])) as Record<keyof SetupDescription, true>), publicUrl: true, fingerprint: true, backupMaxBytes: true, backupFitsBytes: true, backupFreeBytes: true, adminPasswordSet: true, pairedDevices: true });
+const SETUP_INFO = keysOf<SetupInfo>({ ...(Object.fromEntries(DESCRIPTION.map((key) => [key, true])) as Record<keyof SetupDescription, true>), publicUrl: true, fingerprint: true, backupMaxBytes: true, backupFitsBytes: true, backupFreeBytes: true, adminPasswordSet: true, pairedDevices: true, updateCheck: true });
 const OVERVIEW = keysOf<Overview>({
   name: true, version: true, startedAt: true, effectiveAddress: true, address: true, addressOverridden: true, fingerprint: true, transport: true, companion: true,
-  setupState: true, devices: true, storage: true, lastBackup: true, autoBackup: true,
+  setupState: true, devices: true, storage: true, lastBackup: true, autoBackup: true, update: true,
 });
 const STORAGE = keysOf<Storage>({ database: true, documents: true, backups: true, free: true });
 const AUTO_BACKUP = keysOf<AutoBackup>({ enabled: true, intervalDays: true });
+const UPDATES = keysOf<UpdateStatus>({ installed: true, check: true, channel: true, lastCheck: true, latest: true, available: true });
+const FEED = keysOf<UpdateFeed>({ version: true, image: true, digest: true, composeRevision: true, minSelfUpdateFrom: true, notes: true, pubDate: true });
+const LAST_CHECK = keysOf<LastCheck>({ at: true, ok: true, error: true });
 const EVENT = keysOf<EventRow>({ at: true, action: true, detail: true, address: true, via: true });
 const RESTORE = keysOf<RestoreReport>({ restored: true, kept: true, safetyBackup: true, schema: true, warnings: true, text: true });
 const SESSION = keysOf<SetupSession>({ sessionKey: true, expiresAt: true });
@@ -148,6 +152,34 @@ describe("what the pages read of the administration's answers", () => {
     expect([wrongCurrent.status, wrongCurrent.body.error.code]).toEqual([401, LOGIN_FAILED_CODE]);
     const body: ErrorBody = wrong.body as ErrorBody;
     expect(typeof body.error.message).toBe("string");
+  });
+});
+
+describe("what the page of the updates reads of the answers", () => {
+  // A release far ahead of whatever version the server has, so that the test does not depend on it.
+  const files = published(STABLE, release("99.0.0"));
+  const network = github(files);
+  const s = useServer({ updates: { fetch: network.fetch, publicKey: signer.publicKey } });
+
+  it("has the status with exactly the fields of the type, for the read, the change and the check, and the overview's note of an update", async () => {
+    const session = await s.signIn();
+    const read = await s.call("GET", "/api/admin/updates", { session });
+    expect([read.status, sorted(read.body)]).toEqual([200, UPDATES]);
+    expect(read.body).toMatchObject({ check: false, lastCheck: null, latest: null, available: false });
+    expect((await s.call("GET", "/api/admin/overview", { session })).body.update).toBeNull();
+
+    const changed = await s.call("PUT", "/api/admin/updates/settings", { session, body: { check: true } });
+    expect([changed.status, sorted(changed.body)]).toEqual([200, UPDATES]);
+    const checked = await s.call("POST", "/api/admin/updates/check", { session, body: {} });
+    expect([checked.status, sorted(checked.body), sorted(checked.body.latest), sorted(checked.body.lastCheck)]).toEqual([200, UPDATES, FEED, LAST_CHECK.filter((key) => key !== "error")]);
+    expect(checked.body.available).toBe(true);
+    expect((await s.call("GET", "/api/admin/overview", { session })).body.update).toEqual({ available: true, version: "99.0.0" });
+
+    delete files[STABLE];
+    s.h.clock += 60_000;
+    const failed = await s.call("POST", "/api/admin/updates/check", { session, body: {} });
+    expect([failed.status, sorted(failed.body.lastCheck), failed.body.lastCheck.ok]).toEqual([200, LAST_CHECK, false]);
+    expect(sorted(failed.body.latest)).toEqual(FEED);
   });
 });
 

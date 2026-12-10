@@ -133,6 +133,17 @@ describe("companion mode", () => {
     expect(answers.map((a) => [a.status, a.body.error.code])).toEqual([[409, "COMPANION"], [409, "COMPANION"], [409, "COMPANION"]]);
   });
 
+  it("does not update itself: there is no data set of its own to replace", async () => {
+    server = await start();
+
+    const asked = await client.admin("POST", "/api/update/install", { version: "0.99.0" });
+    const run = await client.admin("GET", "/api/update/run");
+
+    expect(asked).toMatchObject({ status: 409, body: { error: { code: "SELF_UPDATE_OFF" } } });
+    expect(run).toMatchObject({ status: 200, body: { enabled: false } });
+    expect(existsSync(join(dataDir, "state", "update-runs.json"))).toBe(false);
+  });
+
   it("takes no upload from a desktop app either", async () => {
     server = await start();
     const { token } = await client.pairDevice("desktop");

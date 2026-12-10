@@ -145,14 +145,19 @@ export function certificateHint(fingerprint: string | null): string {
 export type SummaryRow = { label: string; value: string };
 
 /** What the last step lists: what the earlier steps settled, in the order of the steps. */
-export function summarize(info: Pick<SetupInfo, "name" | "address" | "publicUrl">, imported: boolean, codes: number, pairedDevices: number): SummaryRow[] {
+export function summarize(info: Pick<SetupInfo, "name" | "address" | "publicUrl" | "updateCheck">, imported: boolean, codes: number, pairedDevices: number): SummaryRow[] {
   return [
     { label: "Passwort für die Verwaltung", value: "Festgelegt. Du meldest dich damit unter /admin an." },
     { label: "Server", value: `${info.name}, erreichbar unter ${info.publicUrl ?? info.address ?? "der Adresse dieser Seite"}` },
+    { label: "Updates", value: updatesText(info.updateCheck) },
     { label: "Daten", value: imported ? "Ein Backup ist eingespielt." : "Leerer Datenbestand: Du fängst von vorn an." },
     { label: "Geräte", value: devicesText(pairedDevices, codes) },
   ];
 }
+
+/** What the question of the server step settled: whether the server looks for newer releases. */
+export const updatesText = (check: boolean): string =>
+  check ? "Der Server sucht einmal am Tag bei GitHub nach neuen Versionen." : "Aus: Der Server fragt nirgends nach neuen Versionen. Einschalten kannst du das in der Verwaltung unter Updates.";
 
 /** What is true of the devices: how many are paired, or that codes exist which no device has used yet. */
 function devicesText(pairedDevices: number, codes: number): string {

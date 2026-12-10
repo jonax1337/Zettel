@@ -9,16 +9,24 @@ import { checkPasswordPolicy, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from ".
 import { FREE_SPACE_RESERVE_BYTES, MAX_BACKUP_UPLOAD_BYTES, requiredFreeBytes } from "../../src/backup-upload";
 import { ADMIN_API_HEADERS, ASSET_HEADERS, PAGE_HEADERS, CONTENT_SECURITY_POLICY } from "../../src/web-headers";
 import * as dev from "../dev/headers.mjs";
-import { CSRF_HEADER, createAdminApi, LOGIN_CSRF_VALUE, LOGIN_FAILED_CODE, NOT_FOUND_CODE, PASSWORD_MISSING_CODE } from "./api";
+import { CSRF_HEADER, createAdminApi, LOGIN_CSRF_VALUE, LOGIN_FAILED_CODE, NOT_FOUND_CODE, PASSWORD_MISSING_CODE, UPDATE_REJECTED_CODE } from "./api";
 import { EVENT_ACTION_LABEL, eventActionLabel, eventDetailText } from "./admin/admin-state";
 import type { EventAction, EventDetail, EventRow } from "./contract";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, passwordProblems } from "./password-rules";
 import { BACKUP_FREE_RESERVE_BYTES, BACKUP_MAX_BYTES, backupLimits } from "./setup/setup-flow";
+import type { UpdateStatus as ServerUpdateStatus } from "../../src/update-check";
+import { REQUEST_PICKUP_MS, type InstallAccepted as ServerInstallAccepted, type UpdateRunSummary as ServerUpdateRunSummary } from "../../src/update-channel";
+import { PHASES } from "../../src/update-agent/journal";
+import type { InstallAccepted, UpdateRunSummary, UpdateStatus } from "./contract";
+import { PICKUP_TIMEOUT_MS, UPDATE_PHASE_LABEL } from "./admin/admin-state";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 // Compile-time: the web's action list and event row are the server's, exactly.
 const sameActions: Same<EventAction, AdminAction> = true;
 const sameRow: Same<EventRow, AdminEvent> = true;
+const sameUpdateStatus: Same<UpdateStatus, ServerUpdateStatus> = true;
+const sameRunSummary: Same<UpdateRunSummary, ServerUpdateRunSummary> = true;
+const sameAccepted: Same<InstallAccepted, ServerInstallAccepted> = true;
 
 const sentHeaders = async (call: (api: ReturnType<typeof createAdminApi>) => Promise<unknown>): Promise<Record<string, string>> => {
   let sent: Record<string, string> = {};
@@ -52,6 +60,18 @@ describe("error codes", () => {
   // The answers carrying them are checked against the real routes in server/src/admin-contract.test.ts, which names the same three.
   it("are the ones the server answers with", () => {
     expect([NOT_FOUND_CODE, PASSWORD_MISSING_CODE, LOGIN_FAILED_CODE]).toEqual(["NOT_FOUND", "ADMIN_PASSWORD_MISSING", "LOGIN_FAILED"]);
+  });
+});
+
+describe("the request of an update", () => {
+  // The server keeps no second request while one waits this long; the page gives up on it at the same moment.
+  it("waits as long for the updater on the page as on the server", () => {
+    expect(PICKUP_TIMEOUT_MS).toBe(REQUEST_PICKUP_MS);
+  });
+
+  // update-channel.test.ts has the server answer a version the feed does not offer with this code.
+  it("is refused with UPDATE_REJECTED when the feed does not offer the version", () => {
+    expect(UPDATE_REJECTED_CODE).toBe("UPDATE_REJECTED");
   });
 });
 
@@ -133,6 +153,11 @@ describe("protocol", () => {
     "backup-downloaded": { detail: { name: "a.zip" }, text: "„a.zip“" },
     "backup-uploaded": { detail: { name: "a.zip" }, text: "„a.zip“" },
     restore: { detail: { result: "ok", name: "a.zip" }, text: "Erfolgreich · „a.zip“" },
+    "update-requested": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
+    "update-completed": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
+    "update-rolled-back": { detail: { from: "0.32.0", to: "0.33.0" }, text: "von 0.32.0 auf 0.33.0" },
+    "update-failed": { detail: { from: "0.32.0", to: "0.33.0", phase: "snapshot" }, text: "von 0.32.0 auf 0.33.0 · Phase snapshot" },
+    "update-settings-changed": { detail: { fields: "check,channel" }, text: "Suche, Kanal" },
   };
 
   it.each(ADMIN_ACTIONS)("reads only fields the server records for %s", (action) => {
@@ -145,5 +170,7 @@ describe("protocol", () => {
     expect(eventDetailText({ action: "restore", detail: { result: "error", name: "a.zip" } })).toBe("Fehlgeschlagen · „a.zip“");
   });
 
-  it("types agree", () => expect([sameActions, sameRow]).toEqual([true, true]));
+  it("types agree", () => expect([sameActions, sameRow, sameUpdateStatus, sameRunSummary, sameAccepted]).toEqual([true, true, true, true, true]));
+
+  it("names every step the updater's journal can be in", () => expect(Object.keys(UPDATE_PHASE_LABEL).sort()).toEqual([...PHASES].sort()));
 });

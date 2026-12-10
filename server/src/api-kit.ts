@@ -8,6 +8,8 @@ import type { BodyKind } from "./admin-web/csrf";
 import type { FailureLimiter } from "./attempts";
 import type { ChangeFeed } from "./changes";
 import type { DesktopUploads } from "./desktop-upload";
+import type { Maintenance } from "./maintenance";
+import type { UpdateChannel } from "./update-channel";
 import { isRole, type Device, type DeviceStore, type Role } from "./devices";
 import type { Log } from "./log";
 import type { ReceiptUploads } from "./mobile-write";
@@ -18,6 +20,7 @@ import type { AdminVia } from "./admin-web/events";
 import { describeSetup, parseSetupChange, type SetupStore } from "./setup";
 import type { BackupUpload } from "./backup-upload";
 import type { SetupLink } from "./setup-link";
+import type { UpdateChecker } from "./update-check";
 
 /** What the routes of the device API share: the context a request runs in, the shape of a route, and the steps several routes take. */
 
@@ -36,6 +39,8 @@ export type ApiContext = {
   backups: BackupService | null;
   /** The backup upload of the setup page (plan 6.3) and of the administration (plan 3.2); null in companion mode. */
   backupUpload: BackupUpload | null;
+  /** The search for newer server releases: off until the owner switches it on (plan: docs/server-updates.md, 2). */
+  updateCheck: UpdateChecker;
   /** The web administration (plan 3.2): the password, the sessions, the event log and what the pages show. */
   admin: AdminWeb;
   /** The setup and administration pages and their assets, as built (plan 4.3). */
@@ -59,6 +64,10 @@ export type ApiContext = {
   companion: boolean;
   /** What changed, for the connected desktop apps (plan 5.10). */
   changes: ChangeFeed;
+  /** On while the server is prepared for an update, or the new version waits for the updater's confirmation: the device API answers 503 `UPDATING`. */
+  maintenance: Maintenance;
+  /** The self-update (`update-channel.ts`); null until the server has wired it, and its requests are refused in companion mode. */
+  updates: UpdateChannel | null;
   /** How long a poll for changes waits when nothing changed. */
   changeHoldMs: number;
 };
@@ -94,6 +103,14 @@ export type Route = {
   judgesPassword?: true;
   /** What the body of an administration route is; without it JSON for a method that sends one, none otherwise. */
   body?: BodyKind;
+  /** A route of the device API that the maintenance mode of an update leaves up: the assets of the setup and administration pages, which a browser loads. */
+  staysOpenInMaintenance?: true;
+  /**
+   * An administration route that writes `state/` or the data set (devices, password, setup, a restore) or starts an update: refused in the
+   * maintenance mode, because a rollback would take the change back unseen. The data set is open while a new version waits for the
+   * updater's confirmation, so a restore is refused there by this flag and not by the database.
+   */
+  changesState?: true;
   handle: (call: Call) => Reply | Promise<Reply>;
 };
 
