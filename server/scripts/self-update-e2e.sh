@@ -244,7 +244,7 @@ run() {
   make_feed "$V2" "$REPO" "$(digest_of "$V2")" test "$E2E/feed-$V2"
   updater_before="$(compose ps -q selbst-update)"
   # The events of the daemon say whether the handoff container ran: its end state (gone) says nothing about that.
-  docker events --filter container=zettel-update-handoff --filter event=start --format '{{.Status}} {{.Actor.Attributes.name}}' > "$E2E/handoff-events.log" 2>&1 &
+  docker events --filter container=zettel-update-handoff --filter event=start --format '{{.Action}} {{.Actor.Attributes.name}}' > "$E2E/handoff-events.log" 2>&1 &
   events_pid=$!
   sleep 2
   install "$V2" "$E2E/feed-$V2"
