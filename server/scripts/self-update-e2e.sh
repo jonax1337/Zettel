@@ -354,7 +354,7 @@ logs() {
 
 cleanup() {
   (cd "$PROJECT" 2>/dev/null && docker compose down --volumes) || true
-  docker rm -f zettel-first zettel-update-handoff "$REGISTRY" > /dev/null 2>&1 || true
+  docker rm -fv zettel-first zettel-update-handoff zettel-update-rollback "$REGISTRY" > /dev/null 2>&1 || true
   docker volume rm zettel-first > /dev/null 2>&1 || true
 }
 
