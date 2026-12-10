@@ -41,6 +41,23 @@ download_pinned() {
   mv "$target.tmp" "$target"
 }
 
+# Unpacks the zip $1 into the current directory with the first extractor that actually runs: unzip,
+# then python3, then python. The Windows runner image has no unzip, and the Store's python3 stub is
+# on PATH but fails to run, so each Python is only accepted after it imports zipfile.
+extract_zip() {
+  local zip="$1"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip"
+  elif command -v python3 >/dev/null 2>&1 && python3 -c 'import zipfile' >/dev/null 2>&1; then
+    python3 -m zipfile -e "$zip" .
+  elif command -v python >/dev/null 2>&1 && python -c 'import zipfile' >/dev/null 2>&1; then
+    python -m zipfile -e "$zip" .
+  else
+    echo "Cannot unpack $zip: install unzip or Python 3 (python3 or python on PATH)." >&2
+    exit 1
+  fi
+}
+
 mkdir -p "$DEST"
 cd "$DEST"
 trap 'rm -f validator.jar.tmp scenarios.zip.tmp' EXIT
@@ -63,7 +80,7 @@ if [[ ! -f scenarios.xml || "$(cat "$SCENARIO_STAMP" 2>/dev/null || true)" != "$
   download_pinned \
     "https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/v${SCENARIO_VERSION}/xrechnung-${SCENARIO_XRECHNUNG_VERSION}-validator-configuration-${SCENARIO_VERSION}.zip" \
     scenarios.zip "$SCENARIO_SHA256"
-  unzip -q scenarios.zip
+  extract_zip scenarios.zip
   # The zip extracts into a versioned subdirectory; flatten it.
   inner="$(find . -maxdepth 1 -type d -name 'xrechnung-*' | head -n1)"
   if [[ -n "$inner" ]]; then
