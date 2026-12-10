@@ -333,7 +333,8 @@ describe("the administration installing the feed of the update search", () => {
   const feed = release(TO, { image: RELEASE_REPOSITORY, composeRevision: COMPOSE_REVISION, minSelfUpdateFrom: "0.31.0" });
   const install = (session: Awaited<ReturnType<typeof s.signIn>>, extra: { csrf?: null } = {}) =>
     s.call("POST", "/api/admin/updates/install", { session, body: { version: TO, adminPassword: s.h.password }, ...extra });
-  const search = (session: Awaited<ReturnType<typeof s.signIn>>, check: boolean) => s.call("PUT", "/api/admin/updates/settings", { session, body: { check } });
+  // The stable channel, whatever version the server runs: its feed is the one the tests publish.
+  const search = (session: Awaited<ReturnType<typeof s.signIn>>, check: boolean) => s.call("PUT", "/api/admin/updates/settings", { session, body: { check, channel: "stable" } });
 
   beforeEach(async () => {
     v.clear();
