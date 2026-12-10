@@ -15,7 +15,7 @@ Without the secrets a tag still builds the desktop release. The `prepare` job th
 | Job | Runner | Result |
 |---|---|---|
 | `android` | ubuntu-22.04 | On a tag: one universal APK (64- and 32-bit ARM), signed with the release key and checked with `apksigner`, attached to the draft release. Elsewhere, or without the key, the job still runs as a check that the minified release build compiles, and it uploads nothing; the release key signs nothing but tags. A failed `android` job does not hold back the desktop release, so the checklist below looks for the APK. |
-| `ios` | macos-15 | Only on tags with the Apple secrets. Builds with `tauri ios build --export-method app-store-connect` and uploads with `xcrun altool --upload-app` to App Store Connect, where the build appears in TestFlight. |
+| `ios` | macos-26 | Only on tags with the Apple secrets. Builds with `tauri ios build --export-method app-store-connect` and uploads with `xcrun altool --upload-app` to App Store Connect, where the build appears in TestFlight. |
 
 On pushes and pull requests to `main`, `android` runs too. Debug builds for every pull request that touches the app come from `mobile.yml`.
 
@@ -92,6 +92,8 @@ Apple asks apps for a privacy manifest (`PrivacyInfo.xcprivacy`) when they or th
 ### Versions
 
 The App Store accepts at most three numbers as a version. The job sets `CFBundleShortVersionString` to the tag without its pre-release part, so `v0.30.0-rc.2` goes up as 0.30.0. It sets `CFBundleVersion` to the workflow run number, so every upload has a higher build number. Once 0.30.0 has been released in the App Store, App Store Connect takes no more builds of 0.30.0; the next upload needs a later version.
+
+App Store Connect accepts only builds made with a current iOS SDK (the iOS 26 SDK now, the iOS 27 SDK from April 2027). Both iOS jobs therefore run on `macos-26`, whose default Xcode provides it; when Apple raises the minimum, move them to the image whose default Xcode has the new SDK.
 
 ### Export compliance
 

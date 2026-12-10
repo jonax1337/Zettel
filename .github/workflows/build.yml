@@ -392,7 +392,9 @@ jobs:
     name: iOS TestFlight
     needs: prepare
     if: github.ref_type == 'tag' && needs.prepare.outputs.has_apple == 'true'
-    runs-on: macos-15
+    # App Store Connect accepts only builds made with a current iOS SDK (iOS 26 now, iOS 27 from April 2027);
+    # this image's default Xcode provides it, macos-15 defaults to Xcode 16.
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}

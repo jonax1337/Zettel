@@ -98,7 +98,8 @@ jobs:
 
   ios:
     name: iOS (simulator)
-    runs-on: macos-15
+    # Same image as the TestFlight job in build.yml, so pull requests build with the SDK the App Store requires.
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
