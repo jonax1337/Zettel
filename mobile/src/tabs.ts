@@ -30,7 +30,7 @@ export const TABS: readonly Tab[] = [
   { path: "/uebersicht", label: "Übersicht", icon: LayoutDashboard, symbol: "square.grid.2x2", page: Overview },
   {
     path: "/einstellungen",
-    label: "Einstellungen",
+    label: "Optionen",
     icon: Settings,
     symbol: "gearshape",
     page: SettingsPage,
