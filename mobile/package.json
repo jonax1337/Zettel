@@ -1,6 +1,6 @@
 {
   "name": "zettel-mobile",
-  "version": "0.32.0-rc.2",
+  "version": "0.32.0-rc.3",
   "private": true,
   "description": "Zettel for Android and iOS: a client of the Zettel Server.",
   "type": "module",
