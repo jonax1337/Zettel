@@ -3,7 +3,7 @@
   import { cn } from "$lib/utils";
   import { TABS } from "../tabs";
 
-  // A tab stays marked on its sub-pages (/mehr/koppeln under /mehr); "/" is only the start page.
+  // A tab stays marked on its sub-pages (/einstellungen/koppeln under /einstellungen); "/" is only the start page.
   const isCurrent = (path: string) =>
     router.location === path || (path !== "/" && router.location.startsWith(`${path}/`));
 </script>

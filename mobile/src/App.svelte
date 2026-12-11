@@ -26,9 +26,9 @@
     "/uebersicht/projekte": Projects,
     "/heute/eintrag": Entry,
     "/heute/eintrag/:id": Entry,
-    "/mehr/koppeln": Pair,
-    "/mehr/ausgangskorb": OutboxPage,
-    "/mehr/ausgangskorb/:opId": Entry,
+    "/einstellungen/koppeln": Pair,
+    "/einstellungen/ausgangskorb": OutboxPage,
+    "/einstellungen/ausgangskorb/:opId": Entry,
   };
 
   void connection.load();

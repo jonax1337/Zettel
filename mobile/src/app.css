@@ -11,12 +11,16 @@
 }
 
 @layer base {
+  html,
+  body {
+    touch-action: manipulation;
+  }
   body {
     font-size: 15px;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
-  /* Below 16 px iOS zooms into a focused field. */
+  /* Bare fields at 16 px; a utility such as text-sm on the shared Input still wins, so the viewport blocks the focus zoom. */
   input,
   select,
   textarea {
