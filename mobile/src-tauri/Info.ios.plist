@@ -4,5 +4,8 @@
 <dict>
   <key>NSCameraUsageDescription</key>
   <string>Zettel liest mit der Kamera den QR-Code, mit dem sich das Telefon an den Zettel Server koppelt, und fotografiert Belege für den Eingang der Desktop-App.</string>
+  <!-- Only TLS to the own Zettel Server (rustls), which is exempt; App Store Connect then skips the export compliance question. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
 </dict>
 </plist>
