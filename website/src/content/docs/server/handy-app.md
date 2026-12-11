@@ -7,7 +7,7 @@ sidebar:
 
 Mit der Handy-App fotografierst du unterwegs Belege und erfasst Zeiten. Sie spricht mit deinem [Zettel Server](/Zettel/server/ueberblick/); was ohne Verbindung entsteht, wartet auf dem Handy und geht beim nächsten Kontakt raus. Rechnungen schreiben, Meldungen, Bank, Einstellungen und Backup bleiben an der Desktop-App.
 
-Die App hat vier Reiter in der unteren Leiste: **Heute**, **Belege**, **Übersicht** und **Mehr**.
+Die App hat vier Reiter in der unteren Leiste: **Heute**, **Belege**, **Übersicht** und **Einstellungen**.
 
 ## App bekommen
 
@@ -22,7 +22,7 @@ Die Handy-App und der Zettel Server müssen zusammenpassen. Ist der Server neuer
 
 Du brauchst einen laufenden [Zettel Server](/Zettel/server/installieren/) und einen Kopplungscode. Den zeigt die Verwaltung des Servers im Browser auf der Seite „Koppeln“ als QR-Code, ebenso die [Einrichtung im Browser](/Zettel/server/einrichten/#einrichtung-im-browser) oder der Befehl `zettel-server pair` ([Geräte koppeln](/Zettel/server/geraete-koppeln/)). Der Code gilt zehn Minuten und einmal.
 
-1. Öffne den Reiter **Mehr** und wähle „Koppeln“. Solange die App nicht gekoppelt ist, steht dort unter „Verbindung“ der Hinweis „Nicht gekoppelt“.
+1. Öffne den Reiter **Einstellungen** und wähle „Koppeln“. Solange die App nicht gekoppelt ist, steht dort unter „Verbindung“ der Hinweis „Nicht gekoppelt“.
 2. Ändere bei Bedarf den „Name dieses Telefons“. So erscheint es in der Geräteverwaltung des Servers.
 3. Wähle „QR-Code scannen“ und halte den QR-Code des Servers ins Bild. Mit „Abbrechen“ brichst du ab.
 
@@ -38,11 +38,11 @@ Geht der QR-Code nicht, trägst du die Angaben unter „Von Hand eingeben“ ein
 - **Code:** zum Beispiel `ABCD-2345`
 - **Fingerabdruck:** Das Feld bleibt leer, wenn der Server hinter einem Reverse Proxy mit öffentlichem Zertifikat steht ([Reverse Proxy](/Zettel/server/netzwerk/#reverse-proxy)). Sonst trägst du die 64 Zeichen des Zertifikat-Fingerabdrucks ein, den die Einrichtung und die Verwaltung zeigen.
 
-Nach dem Koppeln zeigt **Mehr** den Namen des Servers, seine Adresse und den Zustand, etwa „Verbunden, Server“ mit der Version des Servers. „Prüfen“ fragt den Server sofort. Erreicht das Handy den Server nicht, zeigt die App die Fehlermeldung. Im Heimnetz klappt es im selben WLAN; unterwegs hilft ein VPN ([Erreichbarkeit](/Zettel/server/netzwerk/)).
+Nach dem Koppeln zeigt **Einstellungen** den Namen des Servers, seine Adresse und den Zustand, etwa „Verbunden, Server“ mit der Version des Servers. „Prüfen“ fragt den Server sofort. Erreicht das Handy den Server nicht, zeigt die App die Fehlermeldung. Im Heimnetz klappt es im selben WLAN; unterwegs hilft ein VPN ([Erreichbarkeit](/Zettel/server/netzwerk/)).
 
 ### Entkoppeln
 
-Wähle auf **Mehr** „Entkoppeln“ und bestätige. Das Telefon vergisst den Server, sein Token und alles, was es von ihm gelesen hat. Am Server bleibt es eingetragen; sperren lässt es sich dort in der Geräteverwaltung. Was der Server noch nicht bestätigt hat, geht dabei verloren: Das Dialogfeld nennt die Einträge und Belege im Ausgangskorb und einen laufenden Timer.
+Wähle unter **Einstellungen** „Entkoppeln“ und bestätige. Das Telefon vergisst den Server, sein Token und alles, was es von ihm gelesen hat. Am Server bleibt es eingetragen; sperren lässt es sich dort in der Geräteverwaltung. Was der Server noch nicht bestätigt hat, geht dabei verloren: Das Dialogfeld nennt die Einträge und Belege im Ausgangskorb und einen laufenden Timer.
 
 ## Heute: Zeiten erfassen
 
@@ -105,7 +105,7 @@ Oben auf jeder Lese-Seite steht, wie alt der Stand ist („Stand: gerade eben“
 
 Alles, was du auf dem Handy erfasst (Zeiteinträge und Belege), landet zuerst im Ausgangskorb und geht von dort an den Server.
 
-Du findest ihn unter **Mehr → Ausgangskorb**; die Zeile zeigt „Alles gesendet“ oder „n wartend, n abgelehnt“, und am Reiter **Mehr** steht ein Zähler für alles, was noch wartet oder abgelehnt ist. Gesendet wird in der Reihenfolge des Erfassens, wenn die App in den Vordergrund kommt, wenn das Netz wiederkommt und nach jedem neuen Eintrag. Bei Fehlern versucht die App es mit wachsendem Abstand (5 Sekunden bis 5 Minuten) wieder und nennt den nächsten Versuch. „Jetzt senden“ stößt es sofort an.
+Du findest ihn unter **Einstellungen → Ausgangskorb**; die Zeile zeigt „Alles gesendet“ oder „n wartend, n abgelehnt“, und am Reiter **Einstellungen** steht ein Zähler für alles, was noch wartet oder abgelehnt ist. Gesendet wird in der Reihenfolge des Erfassens, wenn die App in den Vordergrund kommt, wenn das Netz wiederkommt und nach jedem neuen Eintrag. Bei Fehlern versucht die App es mit wachsendem Abstand (5 Sekunden bis 5 Minuten) wieder und nennt den nächsten Versuch. „Jetzt senden“ stößt es sofort an.
 
 - **Genau einmal:** Jeder Vorgang trägt eine eindeutige Kennung. Sendet die App ihn zweimal, nimmt der Server ihn nur einmal an.
 - **Zeitzone:** Das Handy schickt Zeitpunkte und Kalendertage; Tagesgrenzen rechnet der Server in seiner Zeitzone, wie die Desktop-App.
@@ -113,15 +113,15 @@ Du findest ihn unter **Mehr → Ausgangskorb**; die Zeile zeigt „Alles gesende
 
 ## Ohne Server ausprobieren (Demo)
 
-Ohne Server lässt sich die App mit Beispieldaten ausprobieren. Wähle „Ohne Server ausprobieren“ auf **Mehr** oder auf einer der Seiten, die sonst „Koppeln“ anbieten.
+Ohne Server lässt sich die App mit Beispieldaten ausprobieren. Wähle „Ohne Server ausprobieren“ unter **Einstellungen** oder auf einer der Seiten, die sonst „Koppeln“ anbieten.
 
 - Die Demo zeigt Beispielkunden, -rechnungen und -zeiten auf dem Telefon. Timer, Einträge von Hand und Belegfotos laufen gegen diese Beispieldaten; nichts geht an einen Server.
-- Ein Banner „Demo · Beispieldaten, nichts geht an einen Server.“ steht über den Seiten. „Beenden“ im Banner oder „Demo beenden“ unter **Mehr** beendet die Demo.
+- Ein Banner „Demo · Beispieldaten, nichts geht an einen Server.“ steht über den Seiten. „Beenden“ im Banner oder „Demo beenden“ unter **Einstellungen** beendet die Demo.
 - Was du in der Demo erfasst, bleibt auf dem Telefon und wird mit der Demo gelöscht. Auch das Koppeln mit einem Server beendet die Demo und löscht ihre Beispieldaten.
 
 ## Darstellung und Version
 
-Unter **Mehr** stellst du die „Darstellung“ auf „System“, „Hell“ oder „Dunkel“. Dort steht auch die „Version“ der App.
+Unter **Einstellungen** stellst du die „Darstellung“ auf „System“, „Hell“ oder „Dunkel“. Dort steht auch die „Version“ der App.
 
 ## Siehe auch
 

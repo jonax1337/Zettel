@@ -11,12 +11,16 @@
 }
 
 @layer base {
+  /* touch-action does not inherit and only combines up to the nearest scroll container, so it must sit on every element. */
+  * {
+    touch-action: manipulation;
+  }
   body {
     font-size: 15px;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
   }
-  /* Below 16 px iOS zooms into a focused field. */
+  /* Bare fields at 16 px; a utility such as text-sm on the shared Input still wins, so the viewport blocks the focus zoom. */
   input,
   select,
   textarea {

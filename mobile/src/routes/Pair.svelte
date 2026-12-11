@@ -9,9 +9,8 @@
   import BackLink from "../components/BackLink.svelte";
   import PageTitle from "../components/PageTitle.svelte";
   import { connection } from "../connection.svelte";
+  import { isAndroid } from "../platform";
   import { openAppSettings, scanQrCode } from "../scanner.svelte";
-
-  const isAndroid = /Android/i.test(navigator.userAgent);
 
   let server = $state("");
   let code = $state("");
@@ -26,7 +25,7 @@
     error = null;
     try {
       await attempt();
-      await push("/mehr");
+      await push("/einstellungen");
     } catch (e) {
       error = errorMessage(e);
       // A pairing that failed after its first step has already ended a running demo.
@@ -58,7 +57,7 @@
   }
 </script>
 
-<BackLink href="/mehr" label="Mehr" />
+<BackLink href="/einstellungen" label="Einstellungen" />
 <PageTitle
   title="Mit Server koppeln"
   subtitle="Den Code zeigt der Zettel Server mit „zettel-server pair“ oder die Verwaltung des Servers im Browser (Seite „Koppeln“)."

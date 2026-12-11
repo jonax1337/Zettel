@@ -175,7 +175,7 @@
           project={op.entry.projectName}
           description={op.entry.description}
           minutes={minutesOf(op.entry)}
-          href={isDiscardable(op) ? `/mehr/ausgangskorb/${op.opId}` : undefined}
+          href={isDiscardable(op) ? `/einstellungen/ausgangskorb/${op.opId}` : undefined}
           badge={OP_STATES[op.state]}
           note={op.error}
         />

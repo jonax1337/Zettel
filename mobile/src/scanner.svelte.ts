@@ -1,5 +1,6 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { Format, cancel, checkPermissions, openAppSettings, requestPermissions, scan } from "@tauri-apps/plugin-barcode-scanner";
+import { isAndroid } from "./platform";
 
 export { openAppSettings };
 
@@ -22,7 +23,8 @@ export async function scanQrCode(): Promise<ScanResult> {
   if (permission !== "granted") return { kind: "no-camera" };
 
   // Without this the back button would navigate the page behind the camera instead of closing it.
-  const backButton = await onBackButtonPress(() => void cancel());
+  // iOS has no back button, and its missing app plugin rejects the listener.
+  const backButton = isAndroid ? await onBackButtonPress(() => void cancel()) : null;
   scanner.active = true;
   document.documentElement.classList.add(SCANNING_CLASS);
   try {
@@ -35,7 +37,7 @@ export async function scanQrCode(): Promise<ScanResult> {
   } finally {
     document.documentElement.classList.remove(SCANNING_CLASS);
     scanner.active = false;
-    await backButton.unregister();
+    await backButton?.unregister();
   }
 }
 

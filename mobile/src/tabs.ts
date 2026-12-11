@@ -3,11 +3,11 @@ import type { IconProps } from "$lib/brand-icons";
 import Clock from "$lib/brand-icons/Clock.svelte";
 import FileInput from "$lib/brand-icons/FileInput.svelte";
 import LayoutDashboard from "$lib/brand-icons/LayoutDashboard.svelte";
-import MoreHorizontal from "$lib/brand-icons/MoreHorizontal.svelte";
+import Settings from "$lib/brand-icons/Settings.svelte";
 import Today from "./routes/Today.svelte";
 import Receipts from "./routes/Receipts.svelte";
 import Overview from "./routes/Overview.svelte";
-import More from "./routes/More.svelte";
+import SettingsPage from "./routes/Settings.svelte";
 import { outbox } from "./outbox.svelte";
 
 export type Tab = {
@@ -24,5 +24,5 @@ export const TABS: readonly Tab[] = [
   { path: "/", label: "Heute", icon: Clock, page: Today },
   { path: "/belege", label: "Belege", icon: FileInput, page: Receipts },
   { path: "/uebersicht", label: "Übersicht", icon: LayoutDashboard, page: Overview },
-  { path: "/mehr", label: "Mehr", icon: MoreHorizontal, page: More, count: () => outbox.unfinished.length },
+  { path: "/einstellungen", label: "Einstellungen", icon: Settings, page: SettingsPage, count: () => outbox.unfinished.length },
 ];
