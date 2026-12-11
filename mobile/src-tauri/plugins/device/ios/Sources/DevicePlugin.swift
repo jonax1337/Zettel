@@ -18,16 +18,54 @@ struct UriArgs: Decodable {
   let uri: String
 }
 
-/// Secrets in the iOS Keychain, readable only on this device and only after its first unlock, and
-/// links handed to the phone's own apps. Called by the app's Rust code, not by the webview.
-class DevicePlugin: Plugin {
+struct TabItemArgs: Decodable {
+  let label: String
+  /// An SF Symbol; the selected tab shows its ".fill" variant.
+  let symbol: String
+}
+
+enum TabBarTheme: String, Decodable {
+  case light
+  case dark
+}
+
+/// What the tab bar shows, sent whole on every change (tab_bar.rs).
+struct TabBarStateArgs: Decodable {
+  let selected: Int?
+  let badges: [String?]
+  let theme: TabBarTheme
+  /// "#rrggbb"
+  let tint: String
+  let hidden: Bool
+}
+
+struct ShowTabBarArgs: Decodable {
+  let items: [TabItemArgs]
+  let state: TabBarStateArgs
+}
+
+struct TabBarShown: Encodable {
+  let height: Double
+}
+
+/// The window event the page listens for, with the index of the tapped tab as its detail.
+private let tabTappedEvent = "zettel-tab"
+
+/// Secrets in the iOS Keychain, readable only on this device and only after its first unlock, links
+/// handed to the phone's own apps, and the system's tab bar under the page. Called by the app's Rust
+/// code, not by the webview.
+class DevicePlugin: Plugin, UITabBarDelegate {
   private let service = "digital.laux.zettel.mobile"
   /// Set in UserDefaults, which an uninstall removes; the Keychain survives it.
   private let installedKey = "zettel.installed"
+  /// Both only touched on the main thread.
+  private weak var webview: WKWebView?
+  private var tabBar: UITabBar?
 
   /// The page lays itself out under the system bars with env(safe-area-inset-*); a scroll view that
   /// insets its content as well leaves an empty band below the tab bar.
   override func load(webview: WKWebView) {
+    self.webview = webview
     webview.scrollView.contentInsetAdjustmentBehavior = .never
     forgetSecretsOfEarlierInstall()
     excludeAppDataFromBackup()
@@ -130,6 +168,94 @@ class DevicePlugin: Plugin {
     } else {
       invoke.reject("Der Schlüsselbund hat das Löschen abgelehnt (\(status)).")
     }
+  }
+
+  /// Puts the tab bar on the webview (again after a reload of the page, then with the same bar) and
+  /// answers with its height, which includes the home indicator's area.
+  @objc public func showTabBar(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(ShowTabBarArgs.self)
+    DispatchQueue.main.async {
+      guard let webview = self.webview else {
+        invoke.reject("Die Seite der App ist noch nicht da.")
+        return
+      }
+      let bar = self.tabBar ?? self.mountTabBar(on: webview)
+      let items = args.items.enumerated().map { index, tab -> UITabBarItem in
+        let item = UITabBarItem(title: tab.label, image: UIImage(systemName: tab.symbol), tag: index)
+        item.selectedImage = UIImage(systemName: "\(tab.symbol).fill")
+        return item
+      }
+      bar.setItems(items, animated: false)
+      self.apply(args.state, to: bar)
+      webview.layoutIfNeeded()
+      let height = bar.frame.height
+      guard height > 0 else {
+        bar.removeFromSuperview()
+        self.tabBar = nil
+        invoke.reject("Die Tab-Leiste ließ sich nicht einrichten.")
+        return
+      }
+      invoke.resolve(TabBarShown(height: Double(height)))
+    }
+  }
+
+  @objc public func updateTabBar(_ invoke: Invoke) throws {
+    let state = try invoke.parseArgs(TabBarStateArgs.self)
+    DispatchQueue.main.async {
+      guard let bar = self.tabBar else {
+        invoke.reject("Die Tab-Leiste ist nicht eingerichtet.")
+        return
+      }
+      self.apply(state, to: bar)
+      invoke.resolve()
+    }
+  }
+
+  /// A subview of the webview itself, so it needs no place in the view controllers of Tauri's
+  /// window. Pinned to the bottom edge, not the safe area: UIKit then extends it under the home
+  /// indicator.
+  private func mountTabBar(on webview: WKWebView) -> UITabBar {
+    let bar = UITabBar()
+    bar.delegate = self
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    webview.addSubview(bar)
+    NSLayoutConstraint.activate([
+      bar.leadingAnchor.constraint(equalTo: webview.leadingAnchor),
+      bar.trailingAnchor.constraint(equalTo: webview.trailingAnchor),
+      bar.bottomAnchor.constraint(equalTo: webview.bottomAnchor),
+    ])
+    tabBar = bar
+    return bar
+  }
+
+  private func apply(_ state: TabBarStateArgs, to bar: UITabBar) {
+    let items = bar.items ?? []
+    for (item, badge) in zip(items, state.badges) {
+      item.badgeValue = badge
+    }
+    bar.selectedItem = state.selected.flatMap { items.indices.contains($0) ? items[$0] : nil }
+    bar.overrideUserInterfaceStyle = state.theme == .dark ? .dark : .light
+    bar.tintColor = color(hex: state.tint)
+    bar.isHidden = state.hidden
+  }
+
+  /// nil, and so the system's tint, for anything but "#rrggbb".
+  private func color(hex: String) -> UIColor? {
+    guard hex.count == 7, hex.hasPrefix("#"), let rgb = UInt32(hex.dropFirst(), radix: 16) else {
+      return nil
+    }
+    return UIColor(
+      red: CGFloat((rgb >> 16) & 0xFF) / 255,
+      green: CGFloat((rgb >> 8) & 0xFF) / 255,
+      blue: CGFloat(rgb & 0xFF) / 255,
+      alpha: 1)
+  }
+
+  /// Also for the tab already selected: from one of its sub-pages the page goes back to the tab's own.
+  func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+    webview?.evaluateJavaScript(
+      "window.dispatchEvent(new CustomEvent('\(tabTappedEvent)', { detail: \(item.tag) }))",
+      completionHandler: nil)
   }
 }
 

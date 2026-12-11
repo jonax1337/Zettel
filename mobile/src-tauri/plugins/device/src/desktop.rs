@@ -3,6 +3,8 @@ use std::marker::PhantomData;
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
+use crate::{TabBarState, TabItem};
+
 pub fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
     _api: PluginApi<R, C>,
@@ -34,5 +36,13 @@ impl<R: Runtime> Device<R> {
     /// No camera, so nothing to remove.
     pub fn discard_camera_photos(&self) -> crate::Result<()> {
         Ok(())
+    }
+
+    pub fn show_tab_bar(&self, _items: &[TabItem], _state: &TabBarState) -> crate::Result<f64> {
+        Err(crate::Error::Unsupported)
+    }
+
+    pub fn update_tab_bar(&self, _state: &TabBarState) -> crate::Result<()> {
+        Err(crate::Error::Unsupported)
     }
 }

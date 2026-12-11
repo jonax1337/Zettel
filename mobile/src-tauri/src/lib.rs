@@ -6,9 +6,11 @@ mod demo;
 mod error;
 mod files;
 mod outbox;
+mod phone;
 mod reads;
 mod receipts;
 mod server;
+mod tab_bar;
 mod timer;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -45,6 +47,8 @@ pub fn run() {
             receipts::queue_receipt,
             files::damaged_files,
             files::drop_damaged_files,
+            tab_bar::show_tab_bar,
+            tab_bar::update_tab_bar,
             timer::phone_timer,
             timer::start_timer,
             timer::stop_timer,

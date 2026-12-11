@@ -1,7 +1,7 @@
 [package]
 name = "tauri-plugin-zettel-device"
 version = "0.0.0"
-description = "The device part of Zettel's phone app: secrets in the system's key store, iOS web view insets."
+description = "The device part of Zettel's phone app: secrets in the system's key store, links to the phone's apps, the iOS web view insets and tab bar."
 authors = ["Jonas Laux"]
 edition = "2021"
 publish = false

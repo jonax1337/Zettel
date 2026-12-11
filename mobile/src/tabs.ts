@@ -14,6 +14,8 @@ export type Tab = {
   path: string;
   label: string;
   icon: Component<IconProps>;
+  /** Its SF Symbol in the iOS tab bar, which shows the ".fill" variant for the selected tab. */
+  symbol: string;
   page: Component;
   /** A number on the tab, shown when above zero. */
   count?: () => number;
@@ -21,8 +23,25 @@ export type Tab = {
 
 /** The four tabs of the bottom bar, in their order; the first is the start page. */
 export const TABS: readonly Tab[] = [
-  { path: "/", label: "Heute", icon: Clock, page: Today },
-  { path: "/belege", label: "Belege", icon: FileInput, page: Receipts },
-  { path: "/uebersicht", label: "Übersicht", icon: LayoutDashboard, page: Overview },
-  { path: "/einstellungen", label: "Einstellungen", icon: Settings, page: SettingsPage, count: () => outbox.unfinished.length },
+  { path: "/", label: "Heute", icon: Clock, symbol: "clock", page: Today },
+  { path: "/belege", label: "Belege", icon: FileInput, symbol: "doc.text", page: Receipts },
+  { path: "/uebersicht", label: "Übersicht", icon: LayoutDashboard, symbol: "square.grid.2x2", page: Overview },
+  {
+    path: "/einstellungen",
+    label: "Einstellungen",
+    icon: Settings,
+    symbol: "gearshape",
+    page: SettingsPage,
+    count: () => outbox.unfinished.length,
+  },
 ];
+
+/** A tab stays marked on its sub-pages (/einstellungen/koppeln under /einstellungen); "/" is only the start page. */
+export const isCurrentTab = (tab: Tab, location: string) =>
+  location === tab.path || (tab.path !== "/" && location.startsWith(`${tab.path}/`));
+
+/** The index of the tab marked at `location`, or null on a page no tab covers. */
+export function currentTabIndex(location: string): number | null {
+  const index = TABS.findIndex((tab) => isCurrentTab(tab, location));
+  return index === -1 ? null : index;
+}

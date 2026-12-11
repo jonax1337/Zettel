@@ -6,7 +6,10 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_zettel_device::DeviceExt;
 use url::form_urlencoded;
 
-use crate::error::{AppError, ErrorCode};
+use crate::{
+    error::{AppError, ErrorCode},
+    phone::ask_phone,
+};
 
 /// Apple Maps opens its own links; Android hands `geo:` to the map app the user chose.
 #[cfg(target_os = "ios")]
@@ -80,16 +83,7 @@ fn invalid(message: &str) -> AppError {
 #[tauri::command]
 pub async fn open_contact<R: Runtime>(app: AppHandle<R>, contact: Contact) -> Result<(), AppError> {
     let uri = contact.uri()?;
-    // The phone answers through its main thread; the call blocks until it has.
-    tauri::async_runtime::spawn_blocking(move || app.device().open_uri(&uri))
-        .await
-        .map_err(|e| {
-            AppError::new(
-                ErrorCode::Device,
-                format!("Das Telefon antwortet nicht: {e}"),
-            )
-        })?
-        .map_err(|e| AppError::new(ErrorCode::Device, e.to_string()))
+    ask_phone(move || app.device().open_uri(&uri)).await
 }
 
 #[cfg(test)]
