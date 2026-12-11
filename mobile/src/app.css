@@ -11,8 +11,8 @@
 }
 
 @layer base {
-  html,
-  body {
+  /* touch-action does not inherit and only combines up to the nearest scroll container, so it must sit on every element. */
+  * {
     touch-action: manipulation;
   }
   body {

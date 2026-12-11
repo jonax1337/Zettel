@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const unregister = vi.fn();
-const onBackButtonPress = vi.fn(async () => ({ unregister }));
+const cancel = vi.fn();
+const onBackButtonPress = vi.fn(async (_onPress: () => void) => ({ unregister }));
 
 vi.mock("@tauri-apps/api/app", () => ({ onBackButtonPress }));
 vi.mock("@tauri-apps/plugin-barcode-scanner", () => ({
   Format: { QRCode: "QR_CODE" },
-  cancel: vi.fn(),
+  cancel,
   checkPermissions: async () => "granted",
   openAppSettings: vi.fn(),
   requestPermissions: async () => "granted",
@@ -27,10 +28,13 @@ describe("scanQrCode", () => {
     vi.clearAllMocks();
   });
 
-  it("registers and releases the back-button listener on Android", async () => {
+  it("registers the back-button listener on Android, cancels the scan when it fires, and releases it", async () => {
     const result = await scanWithUserAgent("Mozilla/5.0 (Linux; Android 15)");
     expect(result).toEqual({ kind: "scanned", content: "zettel://pair" });
     expect(onBackButtonPress).toHaveBeenCalledOnce();
+    const [onPress] = onBackButtonPress.mock.calls[0];
+    onPress();
+    expect(cancel).toHaveBeenCalledOnce();
     expect(unregister).toHaveBeenCalledOnce();
   });
 
