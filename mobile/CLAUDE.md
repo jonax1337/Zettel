@@ -18,6 +18,7 @@ Gilt für `mobile/`. Projektweite Regeln stehen in der Root-`CLAUDE.md`; Plan in
 - Ein Vorgang mit `attempted` (vielleicht schon angekommen, `OpFailure::may_have_arrived`) wird nicht geändert, nur mit derselben `opId` erneut gesendet; eine neue `opId` darf nur ein Vorgang bekommen, den der Server sicher nicht aufgezeichnet hat.
 - Belege in `mobile/src-tauri/src/receipts.rs`: Der Webview übergibt die Datei in Base64-Stücken (`append_receipt_part`; Android-IPC ist nur JSON, `Uint8Array` würde ein Zahlen-Array) in `receipts/<opId>.part`, `queue_receipt` macht daraus `<opId>.<ext>` und den Vorgang `receipt.upload` in einem Schritt; aufbereitet werden Fotos in `mobile/src/receipt-capture.ts`.
 - „Foto aufnehmen“ ist `<input capture>`; wry startet die Kamera-App nur, wenn das Manifest `IMAGE_CAPTURE` unter `<queries>` nennt, sonst kommt still die Fotoauswahl.
+- `onBackButtonPress` (`@tauri-apps/api/app`) nur unter Android anmelden (`isAndroid` aus `mobile/src/platform.ts`): iOS hat kein natives App-Plugin dafür, und der Ersatzaufruf von `addPluginListener` scheitert dort an der ACL, das bricht den QR-Scan ab.
 - Projektauswahl auf dem Handy ist ein natives `<select>` (`NativeSelect.svelte`), nicht der Select aus `src/lib/ui`.
 
 ## Demo-Modus
