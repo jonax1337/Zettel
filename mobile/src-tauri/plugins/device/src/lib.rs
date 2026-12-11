@@ -1,7 +1,7 @@
 //! The device part of Zettel's phone app: secrets in the system's key store (Android Keystore,
 //! iOS Keychain), which the webview cannot reach, and links handed to the phone's own apps (phone,
 //! mail, maps); only the app's Rust code calls it. On iOS it also lets the page draw under the
-//! system bars.
+//! system bars and puts the system's tab bar under it.
 
 use tauri::{
     plugin::{Builder, TauriPlugin},
@@ -13,12 +13,14 @@ mod desktop;
 mod error;
 #[cfg(mobile)]
 mod mobile;
+mod tab_bar;
 
 #[cfg(desktop)]
 pub use desktop::Device;
 pub use error::{Error, Result};
 #[cfg(mobile)]
 pub use mobile::Device;
+pub use tab_bar::{TabBarState, TabItem, Theme};
 
 /// Access to the device part from the app, its windows and handles.
 pub trait DeviceExt<R: Runtime> {
