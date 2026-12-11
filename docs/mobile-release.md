@@ -97,7 +97,7 @@ App Store Connect accepts only builds made with a current iOS SDK (the iOS 26 SD
 
 ### Export compliance
 
-Zettel encrypts only the TLS connection to the user's own Zettel Server (rustls). App Store Connect asks about encryption for every build until `Info.ios.plist` answers it with `ITSAppUsesNonExemptEncryption`. Settle the answer once in App Store Connect, then add the key so later builds go straight to TestFlight.
+Zettel encrypts only the TLS connection to the user's own Zettel Server (rustls). That TLS is exempt encryption, so `Info.ios.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, and App Store Connect no longer asks about encryption for each build. If the app ever encrypts anything beyond that connection, revisit this answer before the next upload.
 
 ## App Store information
 

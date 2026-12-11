@@ -4,5 +4,7 @@
 <dict>
   <key>NSCameraUsageDescription</key>
   <string>Zettel liest mit der Kamera den QR-Code, mit dem sich das Telefon an den Zettel Server koppelt, und fotografiert Belege für den Eingang der Desktop-App.</string>
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
 </dict>
 </plist>
