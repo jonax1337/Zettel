@@ -15,6 +15,7 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 - **Tab-Leiste des Systems auf dem iPhone.** Unter iOS zeigt die Handy-App ihre vier Reiter in der Tab-Leiste von iOS (ab iOS 26 im Liquid-Glass-Stil) statt einer nachgebauten. Sie folgt dem hellen oder dunklen Design der App, trägt am Reiter **Einstellungen** die Zahl aus dem Ausgangskorb und verschwindet, solange die Kamera einen QR-Code sucht; ein Tipp auf den Reiter einer Unterseite führt zu dessen erster Seite zurück. Android und der Browser behalten die bisherige Leiste, ebenso ein iPhone, auf dem sich die Leiste des Systems nicht einrichten lässt.
 
 ### Fixed
+- **Der Reiter „Heute“ der Handy-App bleibt beim Erfassen und Bearbeiten eines Eintrags markiert.** Bisher war auf diesen Seiten kein Reiter markiert.
 - **QR-Code scannen am iPhone.** Das Koppeln per Kamera brach auf iOS mit „Command plugin:app|registerListener not allowed by ACL“ ab, weil die App den Zurück-Knopf auch dort anmeldete, den es nur unter Android gibt. Auf dem iPhone scannt sie jetzt ohne ihn.
 - **Handy-App zoomt nicht mehr.** Zwei Finger vergrößerten die Seite, und ein Feld mit Fokus zoomte sie heran, weil Hilfsklassen wie `text-sm` die 16 Pixel der Felder überschrieben. Zoomen ist abgeschaltet, auch das doppelte Tippen.
 - **Der Reiter „Mehr“ der Handy-App heißt „Einstellungen“** und trägt das Zahnrad-Symbol; die Adressen darunter (Koppeln, Ausgangskorb) beginnen mit `/einstellungen`.

@@ -17,13 +17,15 @@ export type Tab = {
   /** Its SF Symbol in the iOS tab bar, which shows the ".fill" variant for the selected tab. */
   symbol: string;
   page: Component;
+  /** Where its sub-pages start when not under `path`. */
+  subPagesUnder?: string;
   /** A number on the tab, shown when above zero. */
   count?: () => number;
 };
 
 /** The four tabs of the bottom bar, in their order; the first is the start page. */
 export const TABS: readonly Tab[] = [
-  { path: "/", label: "Heute", icon: Clock, symbol: "clock", page: Today },
+  { path: "/", label: "Heute", icon: Clock, symbol: "clock", page: Today, subPagesUnder: "/heute" },
   { path: "/belege", label: "Belege", icon: FileInput, symbol: "doc.text", page: Receipts },
   { path: "/uebersicht", label: "Übersicht", icon: LayoutDashboard, symbol: "square.grid.2x2", page: Overview },
   {
@@ -36,9 +38,11 @@ export const TABS: readonly Tab[] = [
   },
 ];
 
-/** A tab stays marked on its sub-pages (/einstellungen/koppeln under /einstellungen); "/" is only the start page. */
-export const isCurrentTab = (tab: Tab, location: string) =>
-  location === tab.path || (tab.path !== "/" && location.startsWith(`${tab.path}/`));
+/** A tab stays marked on its sub-pages: /einstellungen/koppeln under /einstellungen, /heute/eintrag under the start page "/". */
+export function isCurrentTab(tab: Tab, location: string): boolean {
+  const parent = tab.subPagesUnder ?? tab.path;
+  return location === tab.path || (parent !== "/" && location.startsWith(`${parent}/`));
+}
 
 /** The index of the tab marked at `location`, or null on a page no tab covers. */
 export function currentTabIndex(location: string): number | null {

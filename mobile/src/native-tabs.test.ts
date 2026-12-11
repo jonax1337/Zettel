@@ -16,9 +16,14 @@ describe("currentTabIndex", () => {
     expect(currentTabIndex("/einstellungen/koppeln")).toBe(3);
   });
 
+  it("marks Heute on the pages of an entry, which live under /heute", () => {
+    expect(currentTabIndex("/heute/eintrag")).toBe(0);
+    expect(currentTabIndex("/heute/eintrag/7")).toBe(0);
+  });
+
   it("marks no tab on a page none of them covers", () => {
     expect(currentTabIndex("/belegex")).toBeNull();
-    expect(currentTabIndex("/heute/eintrag")).toBeNull();
+    expect(currentTabIndex("/heutex")).toBeNull();
   });
 });
 
