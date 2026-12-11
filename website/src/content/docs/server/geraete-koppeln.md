@@ -17,7 +17,7 @@ zettel-server pair --data <Datenverzeichnis>
 
 - **Was erscheint:** ein QR-Code mit Adresse, Einmal-Code und Fingerabdruck des Zertifikats, darunter dasselbe als Text.
 - **Code:** zehn Minuten gültig, nur einmal verwendbar.
-- **Koppeln:** In der Handy-App unter **Einstellungen → Koppeln** den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
+- **Koppeln:** In der Handy-App unter **Optionen → Koppeln** den QR-Code scannen. Sie vertraut danach genau diesem Zertifikat und bekommt ein eigenes Token.
 
 ## Rollen: Handy und Desktop
 

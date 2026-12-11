@@ -108,7 +108,7 @@ describe("showNativeTabBar", () => {
         { label: "Heute", symbol: "clock" },
         { label: "Belege", symbol: "doc.text" },
         { label: "Übersicht", symbol: "square.grid.2x2" },
-        { label: "Einstellungen", symbol: "gearshape" },
+        { label: "Optionen", symbol: "gearshape" },
       ],
       state,
     });
