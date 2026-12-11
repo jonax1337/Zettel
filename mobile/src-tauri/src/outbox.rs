@@ -366,7 +366,7 @@ pub async fn requeue_entry<R: Runtime>(
     let operation = Operation::TimeCreate { entry };
     operation.check()?;
     let _timer = timer_lock.0.lock().await;
-    outbox
+    let requeued = outbox
         .change(&app, |ops| {
             let op = find(ops, &op_id)?;
             if op.operation.is_receipt() {
@@ -384,7 +384,9 @@ pub async fn requeue_entry<R: Runtime>(
             op.attempted = false;
             Ok(op.clone())
         })
-        .await
+        .await;
+    timer::show_stored_activity(&app).await;
+    requeued
 }
 
 #[tauri::command]
@@ -395,9 +397,9 @@ pub async fn discard_op<R: Runtime>(
     op_id: String,
 ) -> Result<(), AppError> {
     let _timer = timer_lock.0.lock().await;
-    let dropped = outbox
-        .change(&app, |ops| discard(&app, ops, &op_id))
-        .await?;
+    let dropped = outbox.change(&app, |ops| discard(&app, ops, &op_id)).await;
+    timer::show_stored_activity(&app).await;
+    let dropped = dropped?;
     if let Operation::ReceiptUpload { receipt } = &dropped.operation {
         // Should removing fail, the next run's sweep takes the file.
         let _ = receipts::remove(&receipts::dir(&app)?, &op_id, receipt);

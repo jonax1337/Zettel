@@ -422,50 +422,19 @@ jobs:
         with:
           workspaces: mobile/src-tauri
 
-      # The App Store takes at most three numbers as the version (CFBundleShortVersionString), so
-      # 0.30.0-rc.2 goes up as 0.30.0; the run number tells its builds apart (CFBundleVersion).
-      - name: App Store version
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
-        run: |
-          node -e '
-            const fs = require("fs");
-            const path = "mobile/src-tauri/tauri.conf.json";
-            const conf = JSON.parse(fs.readFileSync(path, "utf8"));
-            conf.version = conf.version.replace(/-.*$/, "");
-            conf.bundle.iOS = { ...conf.bundle.iOS, bundleVersion: process.env.BUILD_NUMBER };
-            fs.writeFileSync(path, JSON.stringify(conf, null, 2));
-            console.log(conf.version, conf.bundle.iOS.bundleVersion);
-          '
-
-      - name: Generate the Xcode project
-        working-directory: mobile
-        run: pnpm tauri ios init --ci
-
-      # The Xcode project's asset catalog comes from the template; Zettel's icons replace it (opaque, as the
-      # App Store requires).
-      - name: App icons
-        run: |
-          set -euo pipefail
-          icons=mobile/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
-          test -d "$icons"
-          cp mobile/src-tauri/icons/ios/*.png "$icons/"
-
-      # Automatic signing through the App Store Connect API key; the key file lives only on the runner.
-      - name: App Store Connect key
+      # Version and build number for the App Store, the Xcode project with the Live Activity extension,
+      # automatic signing through the App Store Connect API key (the key file lives only on the runner);
+      # mobile.yml's ios-app-store job runs the same script.
+      - name: Build for the App Store
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/private_keys"
-          printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/private_keys/AuthKey_$APPLE_API_KEY.p8"
-          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/private_keys/AuthKey_$APPLE_API_KEY.p8" >> "$GITHUB_ENV"
-          echo "API_PRIVATE_KEYS_DIR=$RUNNER_TEMP/private_keys" >> "$GITHUB_ENV"
-
-      - name: Build for the App Store
-        working-directory: mobile
-        run: pnpm tauri ios build --export-method app-store-connect --ci
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: bash mobile/scripts/ios-app-store.sh
 
       - name: Upload to TestFlight
+        env:
+          # Where ios-app-store.sh put the key.
+          API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/private_keys
         run: |
           set -euo pipefail
           ipa="$(find mobile/src-tauri/gen/apple/build -name '*.ipa' | head -n1)"

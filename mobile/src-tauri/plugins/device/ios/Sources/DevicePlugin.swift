@@ -5,6 +5,10 @@ import Tauri
 import UIKit
 import WebKit
 
+#if canImport(ActivityKit)
+  import ActivityKit
+#endif
+
 struct KeyArgs: Decodable {
   let key: String
 }
@@ -48,12 +52,26 @@ struct TabBarShown: Encodable {
   let height: Double
 }
 
+/// A phone timer as timer_activity.rs sends it.
+struct TimerActivityArgs: Decodable {
+  let timerId: String
+  let projectName: String
+  let description: String
+  /// Unix seconds.
+  let startedAt: Double
+}
+
+struct SyncTimerActivityArgs: Decodable {
+  /// nil while no timer runs on the phone.
+  let timer: TimerActivityArgs?
+}
+
 /// The window event the page listens for, with the index of the tapped tab as its detail.
 private let tabTappedEvent = "zettel-tab"
 
 /// Secrets in the iOS Keychain, readable only on this device and only after its first unlock, links
-/// handed to the phone's own apps, and the system's tab bar under the page. Called by the app's Rust
-/// code, not by the webview.
+/// handed to the phone's own apps, the system's tab bar under the page and the phone timer's Live
+/// Activity. Called by the app's Rust code, not by the webview.
 class DevicePlugin: Plugin, UITabBarDelegate {
   private let service = "digital.laux.zettel.mobile"
   /// Set in UserDefaults, which an uninstall removes; the Keychain survives it.
@@ -213,6 +231,23 @@ class DevicePlugin: Plugin, UITabBarDelegate {
     }
   }
 
+  /// Brings the Live Activity in line with the phone timer and answers once it is, so calls in a row
+  /// keep their order. Without Live Activities (turned off, iOS before 16.2) nothing shows; a start
+  /// ActivityKit refuses goes to the log. Either way the call succeeds: only the display is lost.
+  @objc public func syncTimerActivity(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SyncTimerActivityArgs.self)
+    #if canImport(ActivityKit)
+      if #available(iOS 16.2, *) {
+        Task {
+          await TimerLiveActivity.sync(with: args.timer)
+          invoke.resolve()
+        }
+        return
+      }
+    #endif
+    invoke.resolve()
+  }
+
   /// A subview of the webview itself, so it needs no place in the view controllers of Tauri's
   /// window. Pinned to the bottom edge, not the safe area: UIKit then extends it under the home
   /// indicator.
@@ -260,6 +295,41 @@ class DevicePlugin: Plugin, UITabBarDelegate {
       completionHandler: nil)
   }
 }
+
+#if canImport(ActivityKit)
+  /// The Live Activities of TimerActivityAttributes; the widget extension draws them.
+  @available(iOS 16.2, *)
+  enum TimerLiveActivity {
+    /// Keeps one active activity for `timer` and ends every other at once; starts one when the
+    /// timer has none.
+    static func sync(with timer: TimerActivityArgs?) async {
+      var shown = false
+      for activity in Activity<TimerActivityAttributes>.activities {
+        // One the system ended (after eight hours) makes way for a new one.
+        if !shown, activity.activityState == .active, activity.attributes.timerId == timer?.timerId {
+          shown = true
+        } else {
+          await activity.end(nil, dismissalPolicy: .immediate)
+        }
+      }
+      guard let timer = timer, !shown, ActivityAuthorizationInfo().areActivitiesEnabled else {
+        return
+      }
+      let attributes = TimerActivityAttributes(
+        timerId: timer.timerId,
+        projectName: timer.projectName,
+        description: timer.description,
+        startedAt: Date(timeIntervalSince1970: timer.startedAt))
+      do {
+        _ = try Activity<TimerActivityAttributes>.request(
+          attributes: attributes,
+          content: ActivityContent(state: TimerActivityAttributes.ContentState(), staleDate: nil))
+      } catch {
+        NSLog("Zettel: the timer's Live Activity did not start: \(error)")
+      }
+    }
+  }
+#endif
 
 @_cdecl("init_plugin_zettel_device")
 public func initPlugin() -> Plugin {

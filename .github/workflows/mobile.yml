@@ -125,23 +125,44 @@ jobs:
 
       # The Xcode project is generated here; it cannot be generated on Windows, where the app is developed.
       - name: Generate the Xcode project
-        working-directory: mobile
-        run: pnpm tauri ios init --ci
-
-      # The Xcode project's asset catalog comes from the template; Zettel's icons replace it (opaque, as the
-      # App Store requires).
-      - name: App icons
-        run: |
-          set -euo pipefail
-          icons=mobile/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
-          test -d "$icons"
-          cp mobile/src-tauri/icons/ios/*.png "$icons/"
+        run: bash mobile/scripts/ios-project.sh
 
       # A simulator build needs no signing. The Xcode project's build phase asks the running Tauri CLI
       # for its options, so the build goes through `tauri ios build`, not xcodebuild alone.
       - name: Build for the simulator
         working-directory: mobile
         run: pnpm tauri ios build --debug --target aarch64-sim --ci
+
+      # The Live Activity extension (mobile/src-tauri/ios) is embedded with the app's version, which App
+      # Store Connect requires; ActivityKit exists from iOS 16.1 on, so the app links it weakly.
+      - name: Extension and ActivityKit
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          app=mobile/src-tauri/gen/apple/build/arm64-sim/Zettel.app
+          extensions=("$app"/PlugIns/*.appex)
+          if [ "${#extensions[@]}" -eq 0 ]; then
+            echo "::error::Zettel.app enthält keine App-Erweiterung (PlugIns/*.appex)."
+            exit 1
+          fi
+          for appex in "${extensions[@]}"; do
+            for key in CFBundleShortVersionString CFBundleVersion; do
+              expected="$(plutil -extract "$key" raw "$app/Info.plist")"
+              actual="$(plutil -extract "$key" raw "$appex/Info.plist")"
+              echo "$key: Zettel.app $expected, $(basename "$appex") $actual"
+              if [ "$expected" != "$actual" ]; then
+                echo "::error::$(basename "$appex") hat $key $actual, die App $expected."
+                exit 1
+              fi
+            done
+          done
+          binary="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          activity_kit="$(otool -L "$binary" | grep ActivityKit || true)"
+          echo "${activity_kit:-ActivityKit: not linked}"
+          if [[ "$activity_kit" != *weak* ]]; then
+            echo "::error::Zettel bindet ActivityKit nicht schwach ein; vor iOS 16.1 startet die App dann nicht."
+            exit 1
+          fi
 
       - name: Start in the simulator
         run: |
@@ -150,7 +171,10 @@ jobs:
           app=mobile/src-tauri/gen/apple/build/arm64-sim/Zettel.app
           ls "$app"
           plutil -p "$app/Info.plist" | grep -E 'CFBundle(Identifier|Executable|ShortVersionString|Version)|MinimumOSVersion|CFBundleSupportedPlatforms' -A1 || true
-          # Simulator apps still need a signature; an ad-hoc one does.
+          # Simulator apps still need a signature; an ad-hoc one does, inside out.
+          for appex in "$app"/PlugIns/*.appex; do
+            codesign --force --sign - --timestamp=none "$appex"
+          done
           codesign --force --sign - --timestamp=none "$app"
           device="$(xcrun simctl list devices available -j | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")).devices; const all=Object.entries(d).filter(([r])=>r.includes("iOS")).flatMap(([,v])=>v); console.log(all.find((x)=>x.name.startsWith("iPhone")).udid)')"
           xcrun simctl boot "$device"
@@ -169,3 +193,56 @@ jobs:
           path: ${{ runner.temp }}/screens/*.png
           if-no-files-found: error
           retention-days: 14
+
+  # The App Store build of build.yml's TestFlight job, signed and exported but not uploaded, so a change
+  # to signing (a new extension, a new capability) shows before a tag. Only when started by hand: it
+  # needs the APPLE_* secrets, which pull requests do not get.
+  ios-app-store:
+    name: iOS App Store (signed, no upload)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      - name: Build for the App Store
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: bash mobile/scripts/ios-app-store.sh
+
+      # Every bundle in the IPA carries a valid signature, the extension with its own identifier.
+      - name: Signatures in the IPA
+        run: |
+          set -euo pipefail
+          ipa="$(find mobile/src-tauri/gen/apple/build -name '*.ipa' | head -n1)"
+          test -n "$ipa"
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa"
+          app="$RUNNER_TEMP/ipa/Payload/Zettel.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          for bundle in "$app" "$app"/PlugIns/*.appex; do
+            codesign --display --verbose=2 "$bundle" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier)='
+          done

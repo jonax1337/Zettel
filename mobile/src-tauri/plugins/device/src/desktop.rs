@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
-use crate::{TabBarState, TabItem};
+use crate::{TabBarState, TabItem, TimerActivity};
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
@@ -44,5 +44,10 @@ impl<R: Runtime> Device<R> {
 
     pub fn update_tab_bar(&self, _state: &TabBarState) -> crate::Result<f64> {
         Err(crate::Error::Unsupported)
+    }
+
+    /// No Live Activities, so nothing to show.
+    pub fn sync_timer_activity(&self, _timer: Option<&TimerActivity>) -> crate::Result<()> {
+        Ok(())
     }
 }
