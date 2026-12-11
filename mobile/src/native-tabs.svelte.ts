@@ -23,6 +23,16 @@ export type TabBarState = {
 /** The system's tab bar on iOS: its height in CSS pixels once it is mounted. Until then the web TabBar stays. */
 export const nativeTabBar = $state<{ height: number | null }>({ height: null });
 
+/** Bits UI puts these roles on a dialog's content; `data-state` stays "closed" while it animates out. */
+const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+
+/** Whether a dialog is open under `root`; the bar sits above the web view, so it has to step aside for one. */
+export function hasOpenDialog(root: Pick<ParentNode, "querySelectorAll">): boolean {
+  return [...root.querySelectorAll(DIALOG_SELECTOR)].some((dialog) => dialog.getAttribute("data-state") === "open");
+}
+
+let dialogOpen = $state(false);
+
 const TAB_ITEMS = TABS.map(({ label, symbol }) => ({ label, symbol }));
 
 export function badgeText(tab: Tab): string | null {
@@ -60,7 +70,7 @@ export function updateNativeTabBar(state: TabBarState): Promise<unknown> {
   return sending;
 }
 
-/** On iOS: puts the native bar under the page and keeps it in step with route, outbox, theme and scanner. Call from a component's setup. */
+/** On iOS: puts the native bar under the page and keeps it in step with route, outbox, theme, scanner and open dialogs. Call from a component's setup. */
 export function useNativeTabBar() {
   $effect(() => {
     const openTappedTab = (event: Event) => {
@@ -72,8 +82,12 @@ export function useNativeTabBar() {
     };
     window.addEventListener(TAB_TAPPED_EVENT, openTappedTab);
     window.addEventListener("resize", remeasure);
+    const watchDialogs = new MutationObserver(() => (dialogOpen = hasOpenDialog(document)));
+    watchDialogs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state"] });
+    dialogOpen = hasOpenDialog(document);
     void showNativeTabBar(untrack(currentState));
     return () => {
+      watchDialogs.disconnect();
       window.removeEventListener(TAB_TAPPED_EVENT, openTappedTab);
       window.removeEventListener("resize", remeasure);
     };
@@ -96,6 +110,6 @@ function currentState(): TabBarState {
     badges: TABS.map(badgeText),
     theme: theme.resolved,
     tint: getComputedStyle(document.documentElement).getPropertyValue("--primary").trim(),
-    hidden: scanner.active,
+    hidden: scanner.active || dialogOpen,
   };
 }

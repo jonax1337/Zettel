@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "./connection.svelte";
 import {
   badgeText,
+  hasOpenDialog,
   nativeTabBar,
   showNativeTabBar,
   tappedTabPath,
@@ -60,6 +61,24 @@ describe("badgeText", () => {
   it("shows nothing for zero or a tab without a count", () => {
     expect(badgeText({ ...TABS[3], count: () => 0 })).toBeNull();
     expect(badgeText(TABS[0])).toBeNull();
+  });
+});
+
+describe("hasOpenDialog", () => {
+  const element = (state: string) => ({ getAttribute: (name: string) => (name === "data-state" ? state : null) });
+  const root = (...dialogs: ReturnType<typeof element>[]) => ({ querySelectorAll: () => dialogs as unknown as NodeListOf<Element> });
+
+  it("sees an open dialog", () => {
+    expect(hasOpenDialog(root(element("open")))).toBe(true);
+  });
+
+  it("ignores a dialog that is closing or absent", () => {
+    expect(hasOpenDialog(root(element("closed")))).toBe(false);
+    expect(hasOpenDialog(root())).toBe(false);
+  });
+
+  it("sees an open one among closed ones", () => {
+    expect(hasOpenDialog(root(element("closed"), element("open")))).toBe(true);
   });
 });
 
