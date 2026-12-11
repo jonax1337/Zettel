@@ -42,7 +42,7 @@ impl<R: Runtime> Device<R> {
         Err(crate::Error::Unsupported)
     }
 
-    pub fn update_tab_bar(&self, _state: &TabBarState) -> crate::Result<()> {
+    pub fn update_tab_bar(&self, _state: &TabBarState) -> crate::Result<f64> {
         Err(crate::Error::Unsupported)
     }
 }

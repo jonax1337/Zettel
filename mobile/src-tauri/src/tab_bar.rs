@@ -7,7 +7,7 @@ use tauri_plugin_zettel_device::{DeviceExt, TabBarState, TabItem};
 
 use crate::{error::AppError, phone::ask_phone};
 
-/// Puts the bar under the page and answers with its height in CSS pixels.
+/// Puts the bar under the page; both commands answer with its height in CSS pixels.
 #[tauri::command]
 pub async fn show_tab_bar<R: Runtime>(
     app: AppHandle<R>,
@@ -21,7 +21,7 @@ pub async fn show_tab_bar<R: Runtime>(
 pub async fn update_tab_bar<R: Runtime>(
     app: AppHandle<R>,
     state: TabBarState,
-) -> Result<(), AppError> {
+) -> Result<f64, AppError> {
     ask_phone(move || app.device().update_tab_bar(&state)).await
 }
 

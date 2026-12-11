@@ -40,12 +40,24 @@ export function tappedTabPath(index: unknown, location: string): string | null {
 /** Mounts the native bar; on any failure the web TabBar simply stays. */
 export async function showNativeTabBar(state: TabBarState): Promise<void> {
   try {
-    const height = await call<number>("show_tab_bar", { items: TAB_ITEMS, state });
-    document.documentElement.style.setProperty(HEIGHT_VAR, `${height}px`);
-    nativeTabBar.height = height;
+    placeBar(await call<number>("show_tab_bar", { items: TAB_ITEMS, state }));
   } catch (error) {
     console.warn("The native tab bar is unavailable; the web one stays.", error);
   }
+}
+
+let sending: Promise<unknown> = Promise.resolve();
+
+/**
+ * Sends a change once the one before has arrived, so a quick hide and show of the scanner cannot arrive
+ * the wrong way round. The answer is the bar's height, which turning the phone changes.
+ */
+export function updateNativeTabBar(state: TabBarState): Promise<unknown> {
+  sending = sending
+    .then(() => call<number>("update_tab_bar", { state }))
+    .then(placeBar)
+    .catch((error) => console.warn("The native tab bar did not take the change.", error));
+  return sending;
 }
 
 /** On iOS: puts the native bar under the page and keeps it in step with route, outbox, theme and scanner. Call from a component's setup. */
@@ -55,20 +67,27 @@ export function useNativeTabBar() {
       const path = tappedTabPath((event as CustomEvent<unknown>).detail, router.location);
       if (path !== null) void push(path);
     };
+    const remeasure = () => {
+      if (nativeTabBar.height !== null) void updateNativeTabBar(currentState());
+    };
     window.addEventListener(TAB_TAPPED_EVENT, openTappedTab);
+    window.addEventListener("resize", remeasure);
     void showNativeTabBar(untrack(currentState));
-    return () => window.removeEventListener(TAB_TAPPED_EVENT, openTappedTab);
+    return () => {
+      window.removeEventListener(TAB_TAPPED_EVENT, openTappedTab);
+      window.removeEventListener("resize", remeasure);
+    };
   });
 
-  // One after the other, so a quick hide and show of the scanner cannot arrive the wrong way round.
-  let sending: Promise<unknown> = Promise.resolve();
   $effect(() => {
     const state = currentState();
-    if (nativeTabBar.height === null) return;
-    sending = sending
-      .then(() => call("update_tab_bar", { state }))
-      .catch((error) => console.warn("The native tab bar did not take the change.", error));
+    if (nativeTabBar.height !== null) void updateNativeTabBar(state);
   });
+}
+
+function placeBar(height: number) {
+  document.documentElement.style.setProperty(HEIGHT_VAR, `${height}px`);
+  nativeTabBar.height = height;
 }
 
 function currentState(): TabBarState {

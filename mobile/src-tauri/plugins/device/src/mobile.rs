@@ -100,9 +100,11 @@ impl<R: Runtime> Device<R> {
             .height)
     }
 
-    pub fn update_tab_bar(&self, state: &TabBarState) -> crate::Result<()> {
-        self.0
-            .run_mobile_plugin::<serde_json::Value>("updateTabBar", state)?;
-        Ok(())
+    /// Answers with the height again, which turning the phone changes.
+    pub fn update_tab_bar(&self, state: &TabBarState) -> crate::Result<f64> {
+        Ok(self
+            .0
+            .run_mobile_plugin::<TabBarShown>("updateTabBar", state)?
+            .height)
     }
 }

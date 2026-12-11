@@ -199,6 +199,7 @@ class DevicePlugin: Plugin, UITabBarDelegate {
     }
   }
 
+  /// Answers with the height as well: turning the phone changes the home indicator's area.
   @objc public func updateTabBar(_ invoke: Invoke) throws {
     let state = try invoke.parseArgs(TabBarStateArgs.self)
     DispatchQueue.main.async {
@@ -207,7 +208,8 @@ class DevicePlugin: Plugin, UITabBarDelegate {
         return
       }
       self.apply(state, to: bar)
-      invoke.resolve()
+      bar.superview?.layoutIfNeeded()
+      invoke.resolve(TabBarShown(height: Double(bar.frame.height)))
     }
   }
 

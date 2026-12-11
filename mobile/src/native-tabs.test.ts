@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "./connection.svelte";
-import { badgeText, nativeTabBar, showNativeTabBar, tappedTabPath, type TabBarState } from "./native-tabs.svelte";
+import {
+  badgeText,
+  nativeTabBar,
+  showNativeTabBar,
+  tappedTabPath,
+  updateNativeTabBar,
+  type TabBarState,
+} from "./native-tabs.svelte";
 import { TABS, currentTabIndex } from "./tabs";
 
 vi.mock("./connection.svelte", async (importOriginal) => ({
@@ -56,10 +63,10 @@ describe("badgeText", () => {
   });
 });
 
-describe("showNativeTabBar", () => {
-  const state: TabBarState = { selected: 0, badges: [null, null, null, "2"], theme: "light", tint: "#b84332", hidden: false };
-  const setProperty = vi.fn();
+const state: TabBarState = { selected: 0, badges: [null, null, null, "2"], theme: "light", tint: "#b84332", hidden: false };
+const setProperty = vi.fn();
 
+function stubDocument() {
   beforeEach(() => {
     vi.stubGlobal("document", { documentElement: { style: { setProperty } } });
   });
@@ -69,6 +76,10 @@ describe("showNativeTabBar", () => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
+}
+
+describe("showNativeTabBar", () => {
+  stubDocument();
 
   it("hands over the tabs and pads the page by the bar's height", async () => {
     vi.mocked(call).mockResolvedValue(83);
@@ -92,5 +103,30 @@ describe("showNativeTabBar", () => {
     await showNativeTabBar(state);
     expect(nativeTabBar.height).toBeNull();
     expect(setProperty).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateNativeTabBar", () => {
+  stubDocument();
+
+  it("pads the page by the height the bar has now, which turning the phone changes", async () => {
+    vi.mocked(call).mockResolvedValue(70);
+    await updateNativeTabBar(state);
+    expect(call).toHaveBeenCalledWith("update_tab_bar", { state });
+    expect(nativeTabBar.height).toBe(70);
+    expect(setProperty).toHaveBeenCalledWith("--native-tab-bar-height", "70px");
+  });
+
+  it("sends a change only after the one before has arrived", async () => {
+    let arrive = () => {};
+    vi.mocked(call).mockImplementationOnce(() => new Promise((resolve) => (arrive = () => resolve(83))));
+    vi.mocked(call).mockResolvedValue(83);
+    const hide = updateNativeTabBar({ ...state, hidden: true });
+    const show = updateNativeTabBar(state);
+    await Promise.resolve();
+    expect(call).toHaveBeenCalledTimes(1);
+    arrive();
+    await Promise.all([hide, show]);
+    expect(vi.mocked(call).mock.calls.map(([, args]) => (args as { state: TabBarState }).state.hidden)).toEqual([true, false]);
   });
 });
