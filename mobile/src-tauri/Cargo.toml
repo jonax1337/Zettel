@@ -27,6 +27,7 @@ zettel-client = { path = "../../src-tauri/client" }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.23.1"
+tokio = { version = "1", features = ["time"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-barcode-scanner = "2"

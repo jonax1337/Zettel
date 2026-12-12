@@ -4,7 +4,7 @@ use tauri::{
     AppHandle, Runtime,
 };
 
-use crate::{TabBarState, TabItem};
+use crate::{TabBarState, TabItem, TimerActivity};
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_zettel_device);
@@ -52,6 +52,11 @@ struct ShowTabBar<'a> {
 #[derive(Deserialize)]
 struct TabBarShown {
     height: f64,
+}
+
+#[derive(Serialize)]
+struct SyncTimerActivity<'a> {
+    timer: Option<&'a TimerActivity>,
 }
 
 impl<R: Runtime> Device<R> {
@@ -106,5 +111,15 @@ impl<R: Runtime> Device<R> {
             .0
             .run_mobile_plugin::<TabBarShown>("updateTabBar", state)?
             .height)
+    }
+
+    /// Shows the running phone timer as a Live Activity, or none for `None` (iOS; Android has no
+    /// such command).
+    pub fn sync_timer_activity(&self, timer: Option<&TimerActivity>) -> crate::Result<()> {
+        self.0.run_mobile_plugin::<serde_json::Value>(
+            "syncTimerActivity",
+            SyncTimerActivity { timer },
+        )?;
+        Ok(())
     }
 }

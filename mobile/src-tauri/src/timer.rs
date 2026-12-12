@@ -1,22 +1,32 @@
 //! A timer started on the phone lives on the phone; stopping it puts a finished entry into the
-//! outbox. One at a time; starting, stopping and discarding take turns.
+//! outbox. One at a time; starting, stopping and discarding take turns. On iOS a Live Activity shows
+//! it on the Lock Screen and in the Dynamic Island while it runs.
 
 use std::fs;
+use std::future::Future;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Runtime, State};
+use tauri_plugin_zettel_device::{DeviceExt, TimerActivity};
 
 use crate::connection;
 use crate::day::Day;
 use crate::error::{AppError, ErrorCode};
 use crate::files::{self, storage_error, write_atomically};
 use crate::outbox::{self, NewEntry, Op, Operation, Outbox};
+use crate::phone::ask_phone;
 
 /// `phone-timer.json`, with its half-written and set-aside copies.
 const STEM: &str = "phone-timer";
 const SECONDS_PER_MINUTE: u64 = 60;
+/// Only iOS shows Live Activities; elsewhere no thread waits for the device plugin.
+const HAS_LIVE_ACTIVITIES: bool = cfg!(target_os = "ios");
+/// How long a timer command waits for the Live Activity. ActivityKit answers within moments; a call
+/// that hangs must not keep the `TimerLock`, and with it every other timer command.
+const ACTIVITY_WAIT: Duration = Duration::from_secs(3);
 
 /// Held while the timer file is read and changed. Whoever also changes the outbox takes this one
 /// first, as `stop_timer` does.
@@ -52,6 +62,15 @@ impl PhoneTimer {
             started_at,
             ended_at,
             description: self.description.clone(),
+        }
+    }
+
+    fn activity(&self) -> TimerActivity {
+        TimerActivity {
+            timer_id: self.op_id.clone(),
+            project_name: self.project_name.clone(),
+            description: self.description.clone(),
+            started_at: self.started_at,
         }
     }
 }
@@ -91,7 +110,10 @@ pub async fn phone_timer<R: Runtime>(
     lock: State<'_, TimerLock>,
 ) -> Result<Option<PhoneTimer>, AppError> {
     let _turn = lock.0.lock().await;
-    load(&app)
+    let timer = load(&app)?;
+    // The page loads the timer at start-up, so the activity matches it again after the app was closed.
+    show_activity(&app, timer.as_ref()).await;
+    Ok(timer)
 }
 
 #[tauri::command]
@@ -126,6 +148,7 @@ pub async fn start_timer<R: Runtime>(
         &serde_json::to_vec(&timer).expect("a timer serialises"),
     )
     .map_err(storage_error)?;
+    show_activity(&app, Some(&timer)).await;
     Ok(timer)
 }
 
@@ -148,6 +171,7 @@ pub async fn stop_timer<R: Runtime>(
         .add_once(&app, timer.op_id, Operation::TimeCreate { entry })
         .await?;
     remove(&app)?;
+    show_activity(&app, None).await;
     Ok(op)
 }
 
@@ -174,7 +198,56 @@ pub async fn discard_timer<R: Runtime>(
             })
             .await?;
     }
-    remove(&app)
+    remove(&app)?;
+    show_activity(&app, None).await;
+    Ok(())
+}
+
+/// Shows `timer` as the iOS Live Activity, or none. The caller holds the `TimerLock`, so the activity
+/// follows the timer file in its order. A refusal or no answer within `ACTIVITY_WAIT` costs only the
+/// display, never the timer command, so it goes to the log.
+pub(crate) async fn show_activity<R: Runtime>(app: &AppHandle<R>, timer: Option<&PhoneTimer>) {
+    if !HAS_LIVE_ACTIVITIES {
+        return;
+    }
+    let activity = timer.map(PhoneTimer::activity);
+    let app = app.clone();
+    let synced = ask_phone(move || app.device().sync_timer_activity(activity.as_ref()));
+    if let Err(error) = within(ACTIVITY_WAIT, synced).await {
+        log_activity_error(&error);
+    }
+}
+
+/// The Live Activity after a change that may have dropped the timer (`drop_if_entry`). The caller
+/// holds the `TimerLock`.
+pub(crate) async fn show_stored_activity<R: Runtime>(app: &AppHandle<R>) {
+    if !HAS_LIVE_ACTIVITIES {
+        return;
+    }
+    match load(app) {
+        Ok(timer) => show_activity(app, timer.as_ref()).await,
+        Err(error) => log_activity_error(&error),
+    }
+}
+
+/// The answer of `call`, or an error once `limit` has passed; the call itself runs on.
+async fn within<T>(
+    limit: Duration,
+    call: impl Future<Output = Result<T, AppError>>,
+) -> Result<T, AppError> {
+    tokio::time::timeout(limit, call).await.unwrap_or_else(|_| {
+        Err(AppError::new(
+            ErrorCode::Device,
+            format!(
+                "Das Telefon hat nach {} Sekunden nicht geantwortet.",
+                limit.as_secs()
+            ),
+        ))
+    })
+}
+
+fn log_activity_error(error: &AppError) {
+    eprintln!("Zettel: the timer's Live Activity was not updated: {error}");
 }
 
 /// Drops the timer; a set-aside copy stays for its notice. The caller holds the `TimerLock`.
@@ -235,6 +308,33 @@ mod tests {
             (None, None, Some(120))
         );
         assert_eq!(entry.date, day("2026-12-06"));
+    }
+
+    /// The keys are the names `TimerActivityArgs` in DevicePlugin.swift decodes.
+    #[test]
+    fn the_live_activity_gets_the_timer_under_its_id() {
+        assert_eq!(
+            serde_json::to_value(timer().activity()).unwrap(),
+            serde_json::json!({
+                "timerId": "op",
+                "projectName": "Shop",
+                "description": "Kasse",
+                "startedAt": 1_000,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn waiting_for_the_live_activity_gives_up_after_its_limit() {
+        let hung = std::future::pending::<Result<(), AppError>>();
+        let error = within(Duration::from_millis(20), hung).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Device);
+    }
+
+    #[tokio::test]
+    async fn an_answer_within_the_limit_passes_through() {
+        let answered = async { Ok::<_, AppError>(7) };
+        assert_eq!(within(ACTIVITY_WAIT, answered).await, Ok(7));
     }
 
     #[test]

@@ -167,6 +167,7 @@ async fn forget_pairing_data<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppEr
     reads::forget(app).await?;
     app.state::<Outbox>().clear(app).await?;
     timer::remove_with_copies(app)?;
+    timer::show_activity(app, None).await;
     // A camera copy left behind goes with the next receipt; it does not hold up the pairing.
     let _ = app.device().discard_camera_photos();
     Ok(())
