@@ -1,8 +1,9 @@
-# Zettel's Xcode project: the iOS template of Tauri CLI 2.12.6
-# (crates/tauri-cli/templates/mobile/ios/project.yml at tag tauri-cli-v2.12.6) plus the blocks marked
-# "Zettel:", which add the Live Activity extension. mobile/scripts/ios-project.sh hands it to
-# `tauri ios init` (bundle > iOS > template). After a CLI update, take over its new template and keep
-# the "Zettel:" blocks.
+# Zettel's Xcode project: the iOS template of the Tauri CLI named below
+# (crates/tauri-cli/templates/mobile/ios/project.yml at its tag) plus the blocks marked "Zettel:",
+# which add the Live Activity extension. mobile/scripts/ios-project.sh hands it to `tauri ios init`
+# (bundle > iOS > template) and stops when the installed CLI is another one. After a CLI update, take
+# over its new template, keep the "Zettel:" blocks and update this line:
+# tauri-cli: 2.12.6
 name: {{app.name}}
 options:
   bundleIdPrefix: {{app.identifier}}
@@ -55,6 +56,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: {{app.identifier}}.TimerActivity
         SKIP_INSTALL: YES
+        SWIFT_VERSION: "5.0"
         {{#if apple.development-team}}
         DEVELOPMENT_TEAM: {{apple.development-team}}
         {{/if}}

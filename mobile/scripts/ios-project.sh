@@ -6,9 +6,18 @@ set -euo pipefail
 
 mobile="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$mobile"
+template="$mobile/src-tauri/ios/project.yml"
+
+# The template is a copy of one CLI version's own; another version may expect another one.
+expected="$(sed -n 's/^# tauri-cli: //p' "$template")"
+installed="$(pnpm exec tauri --version)"
+if [ "${installed##* }" != "$expected" ]; then
+  echo "::error::$installed ist installiert, src-tauri/ios/project.yml stammt aus tauri-cli $expected. Template der neuen CLI übernehmen (Kopfkommentar dort)."
+  exit 1
+fi
 
 # Tauri reads the template path relative to the working directory, so it goes in whole.
-pnpm tauri ios init --ci --config "{\"bundle\":{\"iOS\":{\"template\":\"$mobile/src-tauri/ios/project.yml\"}}}"
+pnpm tauri ios init --ci --config "{\"bundle\":{\"iOS\":{\"template\":\"$template\"}}}"
 
 # The asset catalog comes with the template's icon; Zettel's replace it (opaque, as the App Store
 # requires).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the phone app for the App Store, signed automatically through the App Store Connect API key,
-# and exports the IPA under mobile/src-tauri/gen/apple/build: the TestFlight job in build.yml and the
-# signing check in mobile.yml. Takes the APPLE_* secrets (docs/mobile-release.md) and BUILD_NUMBER;
+# and exports the IPA under mobile/src-tauri/gen/apple/build; registers missing bundle IDs first. Used
+# by the TestFlight job in build.yml and the signing check in mobile.yml. Takes the APPLE_* secrets (docs/mobile-release.md) and BUILD_NUMBER;
 # the key file stays in $RUNNER_TEMP/private_keys, where altool looks for it as well. macOS only.
 set -euo pipefail
 
@@ -32,5 +32,8 @@ keys="$RUNNER_TEMP/private_keys"
 mkdir -p "$keys"
 printf '%s' "$APPLE_API_KEY_P8" > "$keys/AuthKey_$APPLE_API_KEY.p8"
 export APPLE_API_KEY_PATH="$keys/AuthKey_$APPLE_API_KEY.p8"
+
+# Exporting creates the profiles but cannot register a new bundle ID, such as an extension's.
+node "$mobile/scripts/ios-register-bundle-ids.mjs"
 
 pnpm tauri ios build --export-method app-store-connect --ci

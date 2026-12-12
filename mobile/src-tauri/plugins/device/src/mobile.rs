@@ -114,11 +114,8 @@ impl<R: Runtime> Device<R> {
     }
 
     /// Shows the running phone timer as a Live Activity, or none for `None` (iOS; Android has no
-    /// such command, so nothing happens there).
+    /// such command).
     pub fn sync_timer_activity(&self, timer: Option<&TimerActivity>) -> crate::Result<()> {
-        if cfg!(target_os = "android") {
-            return Ok(());
-        }
         self.0.run_mobile_plugin::<serde_json::Value>(
             "syncTimerActivity",
             SyncTimerActivity { timer },
