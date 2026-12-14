@@ -96,7 +96,7 @@ fn write_entries(
     let mut add = |zip: &mut ZipWriter<File>, name: &str, bytes: &[u8]| -> Result<(), String> {
         zip.start_file(name, options).map_err(|e| e.to_string())?;
         zip.write_all(bytes).map_err(|e| e.to_string())?;
-        checksums.push_str(&format!("{:x}  {name}\n", Sha256::digest(bytes)));
+        checksums.push_str(&format!("{}  {name}\n", hex::encode(Sha256::digest(bytes))));
         Ok(())
     };
 
