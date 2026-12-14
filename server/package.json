@@ -22,7 +22,7 @@
     "@internationalized/date": "^3.12.4",
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.12",
     "bits-ui": "^2.24.0",
     "clsx": "^2.1.1",
     "postject": "1.0.0-alpha.6",
