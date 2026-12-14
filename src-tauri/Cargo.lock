@@ -7158,6 +7158,7 @@ dependencies = [
  "argon2",
  "dirs",
  "futures-core",
+ "hex",
  "rand 0.10.4",
  "rusqlite",
  "serde",

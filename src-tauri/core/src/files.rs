@@ -382,7 +382,7 @@ pub fn import_logo(ctx: &Context, src_path: &str) -> Result<String, String> {
     let ext = logo_extension(&data).ok_or("Das Logo ist kein PNG-, JPG- oder SVG-Bild.")?;
     let dir = ctx.documents_root()?.join(LOGO_DIR);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let hash = format!("{:x}", Sha256::digest(&data));
+    let hash = hex::encode(Sha256::digest(&data));
     let logo = dir.join(format!("{LOGO_STEM}-{}.{ext}", &hash[..LOGO_HASH_DIGITS]));
     if !logo.is_file() {
         fs::write(&logo, &data).map_err(|e| format!("Logo nicht gespeichert: {e}"))?;
@@ -789,6 +789,18 @@ mod tests {
             Some(ctx.documents_root().unwrap().join(LOGO_DIR).as_path())
         );
         assert_eq!(logo.extension().unwrap(), "png");
+        let hash = logo
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .rsplit('-')
+            .next()
+            .unwrap();
+        assert_eq!(hash.len(), LOGO_HASH_DIGITS);
+        assert!(hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
         assert_eq!(fs::read(&logo).unwrap(), PNG);
         let again = import_logo(&ctx, &picked.to_string_lossy()).unwrap();
         assert_eq!(PathBuf::from(again), logo);
