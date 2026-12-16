@@ -6,6 +6,9 @@ Versionen folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Changed
+- **E-Rechnungen prüft Zettel ohne Java (Machbarkeitsnachweis).** Statt des KoSIT-Validators prüft die Rust-Bibliothek [Notar](https://github.com/jjjsood/notar) mit denselben Prüfregeln (Konfiguration 2026-08-31). Eine abgelehnte Rechnung zeigt jetzt jeden Verstoß mit Regel, deutschem Text und Stelle, und die Factur-X-Profile BASIC und EXTENDED werden mit ihren eigenen Regeln geprüft. KoSIT und die Java-Runtime liegen den Installern noch bei.
+
 ## [0.32.0]
 
 ### Added

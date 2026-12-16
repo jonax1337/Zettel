@@ -96,9 +96,12 @@ Die Versionen weichen teils von den Tabellen oben ab, weil hier die installierte
 | `zip` | 9.5.1 | MIT | Backup-Archiv |
 | `walkdir` | 2.5.0 | Unlicense/MIT | Verzeichnisse durchlaufen (Backup) |
 | `dirs` | 7.0.0 | MIT OR Apache-2.0 | Dokumente-Ordner ermitteln |
+| [`notar`](https://github.com/jjjsood/notar) | 0.1.0 (Git-Tag `v0.1.0`) | MPL-2.0 (Quelltext unter dem Link, unverändert) | Prüfung von E-Rechnungen, mit eingebetteten Prüfregeln (siehe unten) |
 | `rcgen` | 0.14.11 | MIT OR Apache-2.0 | Selbst signiertes TLS-Zertifikat des Zettel Servers (`zettel-host tls-cert`, Backend `ring`) |
 
 Vollständige Auflistung inkl. transitiver Crates: `cargo tree --manifest-path src-tauri/Cargo.toml` bzw. `cargo about generate`.
+
+**In `notar` eingebettete Prüfregeln:** die Stylesheets der XRechnung-Prüfkonfiguration 2026-08-31 (Apache-2.0) mit dem Schematron der EN 16931, Release 1.3.16 (EUPL-1.2, Text in `tools/licenses/EUPL-1.2.txt`), die Stylesheets, Codelisten und Schemas von Factur-X 1.09.2 / ZUGFeRD 2.5.2 (FeRD, Apache-2.0) sowie die XML-Schemas von UBL 2.1 (OASIS Notices; darin W3C- und ETSI-Schemas) und UN/CEFACT CII D16B. Herkunft, Prüfsummen und Lizenztexte je Datei stehen in `crates/notar-rules/packs/*/NOTICE` und `LICENSES/` des Notar-Repositorys. Wiedergabe der EN 16931 mit Erlaubnis von CEN und DIN als Inhaber des Copyrights.
 
 ## Python-Sidecar (`sidecar/requirements.txt`)
 
