@@ -158,7 +158,8 @@ jobs:
           xcrun simctl launch "$device" digital.laux.zettel.mobile
           sleep 20
           # The app must still run after start-up, not have crashed.
-          xcrun simctl spawn "$device" launchctl list | grep -q 'digital.laux.zettel.mobile'
+          # Drain launchctl's output so pipefail cannot mistake SIGPIPE for an app crash.
+          xcrun simctl spawn "$device" launchctl list | grep -F 'digital.laux.zettel.mobile' >/dev/null
           mkdir -p "$RUNNER_TEMP/screens"
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/screens/ios-start.png"
 

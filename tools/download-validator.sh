@@ -63,7 +63,12 @@ if [[ ! -f scenarios.xml || "$(cat "$SCENARIO_STAMP" 2>/dev/null || true)" != "$
   download_pinned \
     "https://github.com/itplr-kosit/validator-configuration-xrechnung/releases/download/v${SCENARIO_VERSION}/xrechnung-${SCENARIO_XRECHNUNG_VERSION}-validator-configuration-${SCENARIO_VERSION}.zip" \
     scenarios.zip "$SCENARIO_SHA256"
-  unzip -q scenarios.zip
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q scenarios.zip
+  else
+    # Windows runners ship Python but no longer include unzip.
+    python -m zipfile -e scenarios.zip .
+  fi
   # The zip extracts into a versioned subdirectory; flatten it.
   inner="$(find . -maxdepth 1 -type d -name 'xrechnung-*' | head -n1)"
   if [[ -n "$inner" ]]; then

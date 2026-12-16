@@ -12,12 +12,12 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/markdown-satteri": "^0.4.10",
-    "@astrojs/starlight": "^0.43.2",
+    "@astrojs/markdown-satteri": "^0.5.0",
+    "@astrojs/starlight": "^0.43.3",
     "@fontsource/nunito": "^5.3.1",
     "@fontsource/nunito-sans": "^5.3.1",
-    "astro": "^7.4.14",
+    "astro": "^7.5.0",
     "sharp": "^0.35.6",
-    "starlight-links-validator": "^0.27.1"
+    "starlight-links-validator": "^0.27.2"
   }
 }

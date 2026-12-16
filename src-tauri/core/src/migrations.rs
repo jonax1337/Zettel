@@ -1,7 +1,7 @@
 //! The migration registry, shared by the desktop app (tauri-plugin-sql) and
 //! `zettel-host migrate`.
 //!
-//! The app hands these to tauri-plugin-sql 2.6, which turns each into
+//! The app hands these to tauri-plugin-sql, which turns each into
 //! `sqlx::migrate::Migration::new(version, description, ReversibleUp, sql,
 //! no_tx = false)` and runs a `Migrator` over a pool. [`migrate`] does the
 //! same, so `_sqlx_migrations` (version, description, SHA-384 checksum of the
@@ -19,7 +19,7 @@ use rusqlite::{OpenFlags, OptionalExtension};
 use sqlx::error::BoxDynError;
 use sqlx::migrate::{MigrateDatabase, Migration, MigrationSource, MigrationType, Migrator};
 use sqlx::sqlite::SqlitePool;
-use sqlx::Sqlite;
+use sqlx::{SqlSafeStr, Sqlite};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MigrationDef {
@@ -148,7 +148,7 @@ pub fn build_migrations() -> Vec<MigrationDef> {
     ]
 }
 
-/// The conversion tauri-plugin-sql 2.6 does in `MigrationSource for MigrationList`.
+/// The conversion tauri-plugin-sql does in `MigrationSource for MigrationList`.
 #[derive(Debug)]
 struct Registry;
 
@@ -163,7 +163,7 @@ fn sqlx_migration(m: MigrationDef) -> Migration {
         m.version,
         Cow::Borrowed(m.description),
         MigrationType::ReversibleUp,
-        Cow::Borrowed(m.sql),
+        m.sql.into_sql_str(),
         false,
     )
 }
@@ -500,6 +500,22 @@ mod tests {
     }
 
     #[test]
+    fn migration_checksums_match_existing_sqlx_08_databases() {
+        use sha2::{Digest, Sha384};
+
+        for migration in build_migrations() {
+            let expected = Sha384::digest(migration.sql.as_bytes());
+            assert_eq!(
+                sqlx_migration(migration).checksum.as_ref(),
+                expected.as_slice(),
+                "migration {} ({})",
+                migration.version,
+                migration.description
+            );
+        }
+    }
+
+    #[test]
     fn migrations_set_the_user_version_matching_their_registry_version() {
         for migration in build_migrations() {
             let pragma = format!("PRAGMA user_version = {};", migration.version);
@@ -513,7 +529,7 @@ mod tests {
         }
     }
 
-    fn pragma(db: &Path, name: &str) -> String {
+    fn pragma(db: &Path, query: &'static str) -> String {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -522,10 +538,7 @@ mod tests {
             let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(db))
                 .await
                 .unwrap();
-            let row: (String,) = sqlx::query_as(&format!("SELECT CAST(({}) AS TEXT)", name))
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+            let row: (String,) = sqlx::query_as(query).fetch_one(&pool).await.unwrap();
             pool.close().await;
             row.0
         })
@@ -540,7 +553,10 @@ mod tests {
         let applied = migrate(&db).unwrap();
         assert_eq!(applied, (1..=latest).collect::<Vec<_>>());
         assert_eq!(
-            pragma(&db, "SELECT user_version FROM pragma_user_version"),
+            pragma(
+                &db,
+                "SELECT CAST(user_version AS TEXT) FROM pragma_user_version"
+            ),
             latest.to_string()
         );
         assert_eq!(

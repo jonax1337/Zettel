@@ -4,7 +4,7 @@ version = "0.31.0"
 description = "Zettel's host logic without Tauri: files of the data set, shared by the desktop app and zettel-host"
 authors = ["Jonas Laux"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.94"
 publish = false
 
 [dependencies]
@@ -15,10 +15,10 @@ ureq = "3"
 # Exactly the sqlx that tauri-plugin-sql pulls (see Cargo.lock): the bookkeeping
 # in _sqlx_migrations must match the plugin's (src/migrations.rs). Every feature
 # here is one the plugin already enables, so the app's sqlx stays as it was.
-sqlx = { version = "=0.8.6", default-features = false, features = ["sqlite", "migrate", "runtime-tokio"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["sqlite", "migrate", "runtime-tokio"] }
 tokio = { version = "1", features = ["rt"] }
 futures-core = "0.3"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 # The Jahresarchiv: the versions and features of the desktop app's own (src-tauri/Cargo.toml).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.11"
