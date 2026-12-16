@@ -3,7 +3,7 @@
 # which add the Live Activity extension. mobile/scripts/ios-project.sh hands it to `tauri ios init`
 # (bundle > iOS > template) and stops when the installed CLI is another one. After a CLI update, take
 # over its new template, keep the "Zettel:" blocks and update this line:
-# tauri-cli: 2.12.6
+# tauri-cli: 2.13.0
 name: {{app.name}}
 options:
   bundleIdPrefix: {{app.identifier}}
