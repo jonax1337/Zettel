@@ -424,7 +424,7 @@ function documentFormatsSection({ settings, generatedAt }: ProcedureDocFacts): s
     "",
     ...numberTable(settings, generatedAt),
     "",
-    "- Zettel kann erzeugte E-Rechnungen mit dem KoSIT-Validator prüfen (Auswertungen → „E-Rechnung prüfen“ bzw. „Validieren“ im Rechnungsdetail).",
+    "- Zettel kann erzeugte E-Rechnungen gegen die Regeln der KoSIT-Prüfkonfiguration prüfen (Auswertungen → „E-Rechnung prüfen“ bzw. „Validieren“ im Rechnungsdetail).",
     "",
   ];
 }

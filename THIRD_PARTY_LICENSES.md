@@ -101,7 +101,7 @@ Die Versionen weichen teils von den Tabellen oben ab, weil hier die installierte
 
 Vollständige Auflistung inkl. transitiver Crates: `cargo tree --manifest-path src-tauri/Cargo.toml` bzw. `cargo about generate`.
 
-**In `notar` eingebettete Prüfregeln:** die Stylesheets der XRechnung-Prüfkonfiguration 2026-08-31 (Apache-2.0) mit dem Schematron der EN 16931, Release 1.3.16 (EUPL-1.2, Text in `tools/licenses/EUPL-1.2.txt`), die Stylesheets, Codelisten und Schemas von Factur-X 1.09.2 / ZUGFeRD 2.5.2 (FeRD, Apache-2.0) sowie die XML-Schemas von UBL 2.1 (OASIS Notices; darin W3C- und ETSI-Schemas) und UN/CEFACT CII D16B. Herkunft, Prüfsummen und Lizenztexte je Datei stehen in `crates/notar-rules/packs/*/NOTICE` und `LICENSES/` des Notar-Repositorys. Wiedergabe der EN 16931 mit Erlaubnis von CEN und DIN als Inhaber des Copyrights.
+**In `notar` eingebettete Prüfregeln:** die Stylesheets der XRechnung-Prüfkonfiguration 2026-08-31 (Apache-2.0) mit dem Schematron der EN 16931, Release 1.3.16 (EUPL-1.2, Text in `tools/licenses/EUPL-1.2.txt`), die Stylesheets, Codelisten und Schemas von Factur-X 1.09.2 / ZUGFeRD 2.5.2 (FeRD, Apache-2.0) sowie die XML-Schemas von UBL 2.1 (OASIS Notices; darin ein W3C-Schema unter der W3C-Lizenz und zwei ETSI-Schemas, für die keine Lizenz angegeben ist) und UN/CEFACT CII D16B (Hinweis im Dateikopf). Dazu kommen Zeichentabellen von Unicode (Unicode-3.0, `crates/notar-xpath/LICENSE-UNICODE`). Herkunft, Prüfsummen und Lizenztexte je Datei stehen in `crates/notar-rules/packs/*/NOTICE` und `LICENSES/` des Notar-Repositorys. Wiedergabe der EN 16931 mit Erlaubnis von CEN und DIN als Inhaber des Copyrights.
 
 ## Python-Sidecar (`sidecar/requirements.txt`)
 

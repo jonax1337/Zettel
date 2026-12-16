@@ -113,7 +113,7 @@ export async function findCorrectedInvoice(invoice: Invoice): Promise<CorrectedI
 }
 
 /**
- * Soft-gate: the validator being unavailable (Java or jar missing, no XML in
+ * Soft-gate: the validator being unavailable (it crashed, no XML in
  * the PDF) never blocks PDF release; it is recorded as "unavailable" so the UI
  * can surface it.
  */

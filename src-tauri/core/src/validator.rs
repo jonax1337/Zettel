@@ -9,11 +9,12 @@
 //!
 //! The desktop app's commands and `zettel-host` call these functions with their [`Context`].
 
-use std::fs;
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::OnceLock;
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use notar::{Finding, Language, Options, Severity, Stage, Validator, Verdict};
@@ -29,7 +30,9 @@ const SEVERITY_INFO: &str = "info";
 /// The only argument of the child process.
 const CHILD_ARGUMENT: &str = "--validate-einvoice-from-stdin";
 const CHILD_TIMEOUT: Duration = Duration::from_secs(60);
-/// The folder in the cache where validations worked when they ran in a child process;
+/// The scenarios of the Factur-X profiles that are no full invoice in the sense of EN 16931.
+const INCOMPLETE_PROFILES: [&str; 2] = ["Factur-X 1.09.2 MINIMUM", "Factur-X 1.09.2 BASIC-WL"];
+/// The folder in the cache where earlier versions, which ran KoSIT, put the invoice and its report;
 /// `zettel-host` keeps devices out of it.
 pub const WORK_ROOT_DIR: &str = "zettel-validator";
 
@@ -66,6 +69,14 @@ static OWN_PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 pub fn run_as_child() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|arg| arg == CHILD_ARGUMENT) && args.next().is_none() {
+        // Ends the process before the abort, whose core dump would hold the customer's invoice. The
+        // panic message may quote the invoice too, so only the place in the code is told.
+        std::panic::set_hook(Box::new(|panic| {
+            if let Some(place) = panic.location() {
+                eprintln!("{place}");
+            }
+            std::process::exit(101);
+        }));
         return Some(match answer(io::stdin().lock(), io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -76,20 +87,21 @@ pub fn run_as_child() -> Option<ExitCode> {
     None
 }
 
-fn answer(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
-    let mut xml = Vec::new();
-    input.read_to_end(&mut xml)?;
-    serde_json::to_writer(&mut output, &validate_here(&xml))?;
+fn answer(input: impl Read, mut output: impl Write) -> io::Result<()> {
+    serde_json::to_writer(&mut output, &validate_here(input))?;
     output.flush()
 }
 
-fn validate(xml: &[u8]) -> Result<ValidationReport, String> {
+fn validate(xml: impl Read + Send + 'static) -> Result<ValidationReport, String> {
     match OWN_PROGRAM.get() {
         Some(program) => validate_in(
             background_command(program).arg(CHILD_ARGUMENT),
             xml,
             CHILD_TIMEOUT,
         ),
+        None if cfg!(panic = "abort") => {
+            Err("Die Prüfung ist in diesem Programm nicht eingerichtet (run_as_child).".into())
+        }
         None => validate_here(xml),
     }
 }
@@ -97,18 +109,19 @@ fn validate(xml: &[u8]) -> Result<ValidationReport, String> {
 /// Validates in the child process `command`. However it ends, this process goes on.
 fn validate_in(
     command: &mut Command,
-    xml: &[u8],
+    mut xml: impl Read + Send + 'static,
     timeout: Duration,
 ) -> Result<ValidationReport, String> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Die Prüfung konnte nicht gestartet werden: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        // Fails when the child is already gone; how it ended says more than this error.
-        let _ = stdin.write_all(xml);
+        // On a thread, so that the timeout also ends a child that does not read. Writing fails when
+        // the child is gone; how it ended says more than that error.
+        thread::spawn(move || io::copy(&mut xml, &mut stdin));
     }
     let output = output_within(child, timeout)
         .map_err(|e| format!("Auf die Prüfung konnte nicht gewartet werden: {e}"))?
@@ -119,16 +132,23 @@ fn validate_in(
             )
         })?;
     if !output.status.success() {
+        let cause: String = String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
         return Err(format!(
-            "Die Prüfung ist abgestürzt ({}). Die Datei wurde nicht geprüft.",
+            "Die Prüfung ist abgestürzt ({}). Die Datei wurde nicht geprüft. {cause}",
             output.status
-        ));
+        )
+        .trim_end()
+        .to_string());
     }
     serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("Die Antwort der Prüfung ist nicht lesbar: {e}"))?
 }
 
-/// Loading the rules takes far longer than a validation, so they are loaded once, on first use.
+/// The rules, loaded on first use. A child process validates once; the tests share them.
 fn validator() -> Result<&'static Validator, String> {
     static VALIDATOR: OnceLock<Result<Validator, String>> = OnceLock::new();
     VALIDATOR
@@ -157,7 +177,7 @@ pub fn validate_einvoice_xml(ctx: &Context, xml_path: &str) -> Result<Validation
         return Err(format!("Eingabedatei nicht gefunden: {xml_path}"));
     }
     remove_old_work_dir(ctx);
-    validate(&fs::read(input).map_err(|e| format!("Eingabedatei nicht lesbar: {e}"))?)
+    validate(File::open(input).map_err(|e| format!("Eingabedatei nicht lesbar: {e}"))?)
 }
 
 /// Validates the XML embedded in a PDF; `sidecar` reads it out.
@@ -179,7 +199,7 @@ pub fn validate_einvoice_pdf(
         .and_then(|v| v.as_str())
         .ok_or("Sidecar lieferte kein XML zurück.")?;
     remove_old_work_dir(ctx);
-    validate(xml.as_bytes())
+    validate(Cursor::new(xml.to_string()))
 }
 
 /// Earlier versions worked in this folder, and a crash left the invoice XML of a customer in it.
@@ -188,19 +208,40 @@ fn remove_old_work_dir(ctx: &Context) {
     let _ = fs::remove_dir_all(ctx.cache_dir.join(WORK_ROOT_DIR));
 }
 
-fn validate_here(xml: &[u8]) -> Result<ValidationReport, String> {
+fn validate_here(input: impl Read) -> Result<ValidationReport, String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     let mut options = Options::default();
     options.set_clock(now.cast_signed());
     options.language = Language::German;
+    // Invoices with thousands of lines need more than the default; `CHILD_TIMEOUT` is the limit.
+    options.step_budget = u64::MAX;
+
+    // One byte more than Notar takes, so that it refuses a larger file instead of reading a part.
+    let mut xml = Vec::new();
+    input
+        .take(u64::from(options.parse.max_input_bytes) + 1)
+        .read_to_end(&mut xml)
+        .map_err(|e| format!("Eingabedatei nicht lesbar: {e}"))?;
 
     // An error is a validation that could not be finished (a limit on size or steps); an invalid
     // document and one that is no XML are reports.
     let report = validator()?
-        .validate(xml, &options)
+        .validate(&xml, &options)
         .map_err(|e| format!("Die E-Rechnung konnte nicht geprüft werden: {e}"))?;
+
+    // Notar does not read windows-1252, for instance. That is no fault of the invoice.
+    if let Some(unread) = report
+        .findings
+        .iter()
+        .find(|f| report.stage == Stage::WellFormedness && f.text.contains("unsupported encoding"))
+    {
+        return Err(format!(
+            "Die Zeichenkodierung der E-Rechnung wird nicht unterstützt: {}",
+            unread.text
+        ));
+    }
 
     let mut findings: Vec<ValidationFinding> = report.findings.into_iter().map(finding).collect();
     if report.stage == Stage::Scenario {
@@ -211,8 +252,20 @@ fn validate_here(xml: &[u8]) -> Result<ValidationReport, String> {
             location: None,
         });
     }
+    let incomplete = report
+        .scenario
+        .as_deref()
+        .is_some_and(|scenario| INCOMPLETE_PROFILES.contains(&scenario));
+    if incomplete {
+        findings.push(ValidationFinding {
+            severity: SEVERITY_ERROR.into(),
+            code: None,
+            message: "Die Profile MINIMUM und BASIC WL enthalten keine vollständige Rechnung nach EN 16931.".into(),
+            location: None,
+        });
+    }
     Ok(ValidationReport {
-        valid: report.verdict != Verdict::Invalid,
+        valid: report.verdict != Verdict::Invalid && !incomplete,
         scenario: report.scenario,
         findings,
     })
@@ -253,6 +306,8 @@ fn without_each(text: &str, open: &str, close: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
     use crate::sidecar::repository_root;
     use crate::testutil::TempDir;
 
@@ -260,6 +315,10 @@ mod tests {
 
     fn golden(name: &str) -> String {
         fs::read_to_string(repository_root().join("sidecar/tests/goldens").join(name)).unwrap()
+    }
+
+    fn check(xml: &str) -> Result<ValidationReport, String> {
+        validate(Cursor::new(xml.to_string()))
     }
 
     fn context(root: &Path) -> Context {
@@ -276,7 +335,7 @@ mod tests {
 
     #[test]
     fn an_xrechnung_passes_the_xrechnung_rules() {
-        let report = validate(golden("08-xrechnung-standard-19.xml").as_bytes()).unwrap();
+        let report = check(&golden("08-xrechnung-standard-19.xml")).unwrap();
 
         assert!(report.valid, "{report:?}");
         assert_eq!(report.scenario.as_deref(), Some("EN16931 XRechnung (CII)"));
@@ -288,7 +347,7 @@ mod tests {
         let xml = golden("08-xrechnung-standard-19.xml");
         let start = xml.find(BUYER_REFERENCE).unwrap();
         let end = xml.find("</ram:BuyerReference>").unwrap() + "</ram:BuyerReference>".len();
-        let report = validate(format!("{}{}", &xml[..start], &xml[end..]).as_bytes()).unwrap();
+        let report = check(&format!("{}{}", &xml[..start], &xml[end..])).unwrap();
 
         assert!(!report.valid);
         assert_eq!(report.findings.len(), 1, "{report:?}");
@@ -306,7 +365,7 @@ mod tests {
     fn the_en_16931_rules_answer_in_german_too() {
         let xml = golden("01-standard-19.xml")
             .replace("</ram:GrandTotalAmount>", "1</ram:GrandTotalAmount>");
-        let report = validate(xml.as_bytes()).unwrap();
+        let report = check(&xml).unwrap();
 
         let finding = report
             .findings
@@ -319,16 +378,52 @@ mod tests {
     #[test]
     fn the_factur_x_profiles_outside_the_kosit_configuration_have_rules() {
         for name in ["06-basic.xml", "07-extended.xml"] {
-            let report = validate(golden(name).as_bytes()).unwrap();
+            let report = check(&golden(name)).unwrap();
             assert!(report.scenario.is_some(), "{name}: {report:?}");
             assert!(report.valid, "{name}: {report:?}");
+
+            let wrong = golden(name).replace("</ram:GrandTotalAmount>", "1</ram:GrandTotalAmount>");
+            let report = check(&wrong).unwrap();
+            assert!(!report.valid, "{name}: {report:?}");
+            assert!(
+                report.findings.iter().any(|f| f.code.is_some()),
+                "{report:?}"
+            );
         }
+    }
+
+    #[test]
+    fn the_profiles_without_a_full_invoice_are_not_valid() {
+        for profile in ["minimum", "basicwl"] {
+            let xml = golden("06-basic.xml").replace(
+                "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic",
+                &format!("urn:factur-x.eu:1p0:{profile}"),
+            );
+            let report = check(&xml).unwrap();
+            assert!(!report.valid, "{profile}");
+            let last = report.findings.last().unwrap();
+            assert!(
+                last.message.contains("keine vollständige Rechnung"),
+                "{report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_encoding_notar_cannot_read_is_no_verdict_on_the_invoice() {
+        let xml = golden("01-standard-19.xml");
+        let (_, document) = xml.split_once("?>").unwrap();
+        let xml = format!("<?xml version=\"1.0\" encoding=\"windows-1252\"?>{document}");
+
+        let err = check(&xml).unwrap_err();
+
+        assert!(err.contains("Zeichenkodierung"), "{err}");
     }
 
     #[test]
     fn what_is_no_e_invoice_is_invalid_and_says_why() {
         for input in ["<a/>", "%PDF-1.7", ""] {
-            let report = validate(input.as_bytes()).unwrap();
+            let report = check(input).unwrap();
             assert!(!report.valid, "{input:?}");
             assert_eq!(report.scenario, None, "{input:?}");
             assert!(
@@ -382,16 +477,21 @@ mod tests {
         // More than a pipe holds, so that writing it meets a child that is gone.
         let xml = vec![b'x'; 1 << 20];
         let run = |script: &str, timeout| {
-            validate_in(Command::new("sh").args(["-c", script]), &xml, timeout).unwrap_err()
+            let xml = Cursor::new(xml.clone());
+            validate_in(Command::new("sh").args(["-c", script]), xml, timeout).unwrap_err()
         };
         let long = Duration::from_secs(20);
 
         assert!(run("kill -ABRT $$", long).contains("abgestürzt"));
-        assert!(run("cat >/dev/null; exit 101", long).contains("abgestürzt"));
+        assert!(run("echo parse.rs:7 >&2; exit 101", long).contains("parse.rs:7"));
         assert!(run("cat >/dev/null; echo hallo", long).contains("nicht lesbar"));
-        let hung = run("cat >/dev/null; exec sleep 30", Duration::from_millis(200));
+        // This one does not read either, so the pipe stays full.
+        let started = Instant::now();
+        let hung = run("exec sleep 30", Duration::from_millis(200));
         assert!(hung.contains("nicht innerhalb"), "{hung}");
-        let absent = validate_in(&mut Command::new("/gibt/es/nicht"), &xml, long).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let absent =
+            validate_in(&mut Command::new("/gibt/es/nicht"), io::empty(), long).unwrap_err();
         assert!(absent.contains("nicht gestartet"), "{absent}");
     }
 

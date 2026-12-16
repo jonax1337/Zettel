@@ -158,7 +158,7 @@ Weitere Wege zu einer Rechnung:
 | Lieferanten | `L-NNNN` (fest) | `L-0001` |
 | Vorgänge, Pauschalen, Anlagen | `VG-NNNN`, `PA-NNNN`, `AV-NNNN` (fest) | `VG-0001` |
 
-- Zettel kann erzeugte E-Rechnungen mit dem KoSIT-Validator prüfen (Auswertungen → „E-Rechnung prüfen“ bzw. „Validieren“ im Rechnungsdetail).
+- Zettel kann erzeugte E-Rechnungen gegen die Regeln der KoSIT-Prüfkonfiguration prüfen (Auswertungen → „E-Rechnung prüfen“ bzw. „Validieren“ im Rechnungsdetail).
 
 ### 3.3 Unveränderbarkeit ausgestellter Rechnungen
 

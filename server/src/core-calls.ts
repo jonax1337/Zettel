@@ -32,7 +32,7 @@ const UNSEEN_CHANGES = new Map<string, readonly ChangeTopic[]>([
 type CoreCall = { module: string; name: string; fn: CoreFunction; args: never[] };
 
 /**
- * Calls that take long and write nothing to the database (the validator's JVM takes 8 to 9 seconds, the
+ * Calls that take long and write nothing to the database (the validator loads its rules for each check, the
  * Jahresarchiv packs every file of a year): they run in `read`, so the write lock stays free for the desktop app
  * and the CLI on the same file instead of failing them with "database is locked" after five seconds. `read` runs
  * with `query_only`, so a call that starts to write fails instead of writing unprotected.
