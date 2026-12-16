@@ -1,5 +1,5 @@
-//! KoSIT Validator: Tauri commands over `zettel_core::validator`, which runs the validator and
-//! parses its report (where the tools are found is described there).
+//! E-invoice validation: Tauri commands over `zettel_core::validator`, which runs the validator in a
+//! child process of its own.
 
 use tauri::{AppHandle, State};
 use zettel_core::validator::{self, ValidationReport, ValidatorStatus};

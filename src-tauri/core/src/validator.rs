@@ -1,28 +1,39 @@
-//! E-invoice validation with [Notar](https://github.com/jjjsood/notar), in this process: XML schema
-//! and business rules of EN 16931, XRechnung (the KoSIT configuration) and Factur-X/ZUGFeRD, all
-//! embedded in the binary. Nothing is installed, started or downloaded for it.
+//! E-invoice validation with [Notar](https://github.com/jjjsood/notar): XML schema and business
+//! rules of EN 16931, XRechnung (the KoSIT configuration) and Factur-X/ZUGFeRD, all embedded in the
+//! binary. Nothing is installed or downloaded for it.
+//!
+//! Each validation runs in a child process, which is this same program started with
+//! [`CHILD_ARGUMENT`]: the XML on stdin, the report on stdout. The release build aborts on a panic
+//! (`panic = "abort"`), so a file that crashes the validator, overflows its stack or keeps it busy
+//! would otherwise take the app or the server with it.
 //!
 //! The desktop app's commands and `zettel-host` call these functions with their [`Context`].
 
 use std::fs;
-use std::path::Path;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use notar::{Finding, Language, Options, Severity, Stage, Validator, Verdict};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::process::{background_command, output_within};
 use crate::sidecar::SidecarLaunch;
 use crate::Context;
 
 const SEVERITY_ERROR: &str = "error";
 const SEVERITY_WARNING: &str = "warning";
 const SEVERITY_INFO: &str = "info";
+/// The only argument of the child process.
+const CHILD_ARGUMENT: &str = "--validate-einvoice-from-stdin";
+const CHILD_TIMEOUT: Duration = Duration::from_secs(60);
 /// The folder in the cache where validations worked when they ran in a child process;
 /// `zettel-host` keeps devices out of it.
 pub const WORK_ROOT_DIR: &str = "zettel-validator";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ValidationFinding {
     pub severity: String,
     pub code: Option<String>,
@@ -30,7 +41,7 @@ pub struct ValidationFinding {
     pub location: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ValidationReport {
     pub valid: bool,
     pub scenario: Option<String>,
@@ -43,6 +54,78 @@ pub struct ValidatorStatus {
     pub validator_dir: String,
     pub has_java: bool,
     pub java_version: Option<String>,
+}
+
+/// This program, once its `main` has called [`run_as_child`].
+static OWN_PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// The first call in the `main` of each program that validates. In the child process it does the
+/// validation and returns the exit code to end with; otherwise it returns `None`, and from then on
+/// validations run in a child process. Test programs do not call it: they validate in their own
+/// process, since starting them again would run their tests.
+pub fn run_as_child() -> Option<ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == CHILD_ARGUMENT) && args.next().is_none() {
+        return Some(match answer(io::stdin().lock(), io::stdout().lock()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        });
+    }
+    // Without a path the start of the child fails, rather than the validation losing its process.
+    let _ = OWN_PROGRAM.set(std::env::current_exe().unwrap_or_default());
+    None
+}
+
+fn answer(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
+    let mut xml = Vec::new();
+    input.read_to_end(&mut xml)?;
+    serde_json::to_writer(&mut output, &validate_here(&xml))?;
+    output.flush()
+}
+
+fn validate(xml: &[u8]) -> Result<ValidationReport, String> {
+    match OWN_PROGRAM.get() {
+        Some(program) => validate_in(
+            background_command(program).arg(CHILD_ARGUMENT),
+            xml,
+            CHILD_TIMEOUT,
+        ),
+        None => validate_here(xml),
+    }
+}
+
+/// Validates in the child process `command`. However it ends, this process goes on.
+fn validate_in(
+    command: &mut Command,
+    xml: &[u8],
+    timeout: Duration,
+) -> Result<ValidationReport, String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Die Prüfung konnte nicht gestartet werden: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // Fails when the child is already gone; how it ended says more than this error.
+        let _ = stdin.write_all(xml);
+    }
+    let output = output_within(child, timeout)
+        .map_err(|e| format!("Auf die Prüfung konnte nicht gewartet werden: {e}"))?
+        .ok_or_else(|| {
+            format!(
+                "Die Prüfung hat nicht innerhalb von {} Sekunden geantwortet und wurde beendet.",
+                timeout.as_secs()
+            )
+        })?;
+    if !output.status.success() {
+        return Err(format!(
+            "Die Prüfung ist abgestürzt ({}). Die Datei wurde nicht geprüft.",
+            output.status
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("Die Antwort der Prüfung ist nicht lesbar: {e}"))?
 }
 
 /// Loading the rules takes far longer than a validation, so they are loaded once, on first use.
@@ -105,7 +188,7 @@ fn remove_old_work_dir(ctx: &Context) {
     let _ = fs::remove_dir_all(ctx.cache_dir.join(WORK_ROOT_DIR));
 }
 
-fn validate(xml: &[u8]) -> Result<ValidationReport, String> {
+fn validate_here(xml: &[u8]) -> Result<ValidationReport, String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
@@ -281,6 +364,35 @@ mod tests {
         let err = validate_einvoice_xml(&context(dir.path()), "fehlt.xml").unwrap_err();
 
         assert_eq!(err, "Eingabedatei nicht gefunden: fehlt.xml");
+    }
+
+    #[test]
+    fn the_child_answers_with_the_report() {
+        let mut output = Vec::new();
+
+        answer(golden("01-standard-19.xml").as_bytes(), &mut output).unwrap();
+
+        let report: Result<ValidationReport, String> = serde_json::from_slice(&output).unwrap();
+        assert_eq!(report.unwrap().scenario.as_deref(), Some("EN16931 (CII)"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_crashes_hangs_or_babbles_is_an_error_of_the_validation_only() {
+        // More than a pipe holds, so that writing it meets a child that is gone.
+        let xml = vec![b'x'; 1 << 20];
+        let run = |script: &str, timeout| {
+            validate_in(Command::new("sh").args(["-c", script]), &xml, timeout).unwrap_err()
+        };
+        let long = Duration::from_secs(20);
+
+        assert!(run("kill -ABRT $$", long).contains("abgestürzt"));
+        assert!(run("cat >/dev/null; exit 101", long).contains("abgestürzt"));
+        assert!(run("cat >/dev/null; echo hallo", long).contains("nicht lesbar"));
+        let hung = run("cat >/dev/null; exec sleep 30", Duration::from_millis(200));
+        assert!(hung.contains("nicht innerhalb"), "{hung}");
+        let absent = validate_in(&mut Command::new("/gibt/es/nicht"), &xml, long).unwrap_err();
+        assert!(absent.contains("nicht gestartet"), "{absent}");
     }
 
     #[test]
