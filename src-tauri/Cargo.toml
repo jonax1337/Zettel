@@ -4,8 +4,8 @@ version = "0.32.0"
 description = "Zettel — Offline-first invoice generator"
 authors = ["Jonas Laux"]
 edition = "2021"
-# keyring 4 needs 1.88.
-rust-version = "1.88"
+# SQLx 0.9 and tauri-plugin-sql 2.7 require Rust 1.94.
+rust-version = "1.94"
 
 [workspace]
 members = [".", "core", "host", "client"]
@@ -19,7 +19,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # does not see it.
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rcgen = "0.14"
 
 [build-dependencies]
@@ -29,11 +29,11 @@ tauri-build = { version = "2", features = [] }
 zettel-core = { path = "core" }
 zettel-client = { path = "client" }
 tauri = { version = "2", features = [] }
-tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-sql = { version = "2.7", features = ["sqlite"] }
 # The webview's database is opened here, not by the plugin (src/local_db.rs): the plugin's sqlx, whose
 # pool it is handed, and SQLite's C API for the authorizer on each connection.
-sqlx = { version = "=0.8.6", default-features = false, features = ["sqlite", "runtime-tokio"] }
-libsqlite3-sys = { version = "0.30", default-features = false }
+sqlx = { version = "=0.9.1", default-features = false, features = ["sqlite", "runtime-tokio"] }
+libsqlite3-sys = { version = "0.39", default-features = false }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
@@ -42,12 +42,12 @@ tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
-sha2 = "0.10"
+sha2 = "0.11"
 rand = "0.10"
 zeroize = "1.7"
 libloading = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 keyring = "4.2"
 url = "2"
 # Reads the version a Zettel Server names and the one an update pins (the version Tauri's updater uses).
@@ -57,8 +57,8 @@ semver = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 
 [target.'cfg(windows)'.dependencies]
-# Text recognition for receipts (Windows.Media.Ocr); the version Tauri already uses.
-windows = { version = "0.62", features = [
+# Text recognition for receipts (Windows.Media.Ocr).
+windows = { version = "0.101", features = [
   "Data_Pdf",
   "Foundation",
   "Foundation_Collections",

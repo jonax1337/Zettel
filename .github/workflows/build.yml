@@ -119,7 +119,8 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     env:
-      # Only whether both are set, never their values.
+      # PRs build the installers without access to the release signing key.
+      SIGNING_FLAGS: ${{ github.event_name == 'pull_request' && '--no-sign' || '' }}
       HAS_ERIC: ${{ secrets.ERIC_DEPLOY_KEY != '' && secrets.ERIC_HERSTELLER_ID != '' }}
 
     steps:
@@ -258,11 +259,11 @@ jobs:
       - name: Build Tauri app (Linux — .deb only)
         if: matrix.os == 'ubuntu-22.04'
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           # Compiled in for filing through ERiC (src-tauri/src/eric); a build without it hides the feature.
           ERIC_HERSTELLER_ID: ${{ secrets.ERIC_HERSTELLER_ID }}
-        run: pnpm tauri build --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }} --bundles deb,updater
+        run: pnpm tauri build ${{ env.SIGNING_FLAGS }} --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }} --bundles deb,updater
 
       # MSI (WiX) rejects non-numeric pre-release versions such as 0.23.0-rc.1,
       # so release candidates ship the NSIS installer only — it is also what
@@ -270,20 +271,20 @@ jobs:
       - name: Build Tauri app (Windows release candidate — NSIS only)
         if: matrix.os == 'windows-latest' && needs.prepare.outputs.prerelease == 'true'
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           # Compiled in for filing through ERiC (src-tauri/src/eric); a build without it hides the feature.
           ERIC_HERSTELLER_ID: ${{ secrets.ERIC_HERSTELLER_ID }}
-        run: pnpm tauri build --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }} --bundles nsis
+        run: pnpm tauri build ${{ env.SIGNING_FLAGS }} --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }} --bundles nsis
 
       - name: Build Tauri app
         if: matrix.os != 'ubuntu-22.04' && !(matrix.os == 'windows-latest' && needs.prepare.outputs.prerelease == 'true')
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           # Compiled in for filing through ERiC (src-tauri/src/eric); a build without it hides the feature.
           ERIC_HERSTELLER_ID: ${{ secrets.ERIC_HERSTELLER_ID }}
-        run: pnpm tauri build --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }}
+        run: pnpm tauri build ${{ env.SIGNING_FLAGS }} --config src-tauri/tauri.bundle.conf.json --target ${{ matrix.rust-target }}
 
       # ---------- Upload ----------
 

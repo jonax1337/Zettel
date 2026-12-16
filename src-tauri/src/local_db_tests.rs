@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use rusqlite::Connection;
 use serde_json::json;
-use sqlx::SqlitePool;
+use sqlx::{AssertSqlSafe, SqlitePool};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::Manager;
 use tauri_plugin_sql::{DbInstances, DbPool, Migration, MigrationKind};
@@ -93,7 +93,8 @@ fn opened(db: &Path) -> Result<(), String> {
 }
 
 async fn run(pool: &SqlitePool, sql: &str) -> Result<(), String> {
-    sqlx::query(sql)
+    // These test cases deliberately exercise literal paths as well as bind parameters.
+    sqlx::query(AssertSqlSafe(sql))
         .execute(pool)
         .await
         .map(drop)
@@ -327,26 +328,14 @@ mod guard {
     fn sqlites_own_files_stay_where_they_are_and_no_extension_is_loaded() {
         let dir = TempDir::new("guard-pragma");
         let db = dir.path().join("zettel.db");
-        let elsewhere = dir.path().display().to_string();
+        let elsewhere = quoted(dir.path());
 
         let results = with_opened(&db, nothing_handed_out(), async |pool| {
             vec![
-                run(
-                    pool,
-                    &format!("PRAGMA temp_store_directory = '{elsewhere}'"),
-                )
-                .await,
-                run(
-                    pool,
-                    &format!("PRAGMA TEMP_STORE_DIRECTORY = '{elsewhere}'"),
-                )
-                .await,
-                run(
-                    pool,
-                    &format!("PRAGMA data_store_directory = '{elsewhere}'"),
-                )
-                .await,
-                run(pool, &format!("PRAGMA lock_proxy_file = '{elsewhere}'")).await,
+                run(pool, &format!("PRAGMA temp_store_directory = {elsewhere}")).await,
+                run(pool, &format!("PRAGMA TEMP_STORE_DIRECTORY = {elsewhere}")).await,
+                run(pool, &format!("PRAGMA data_store_directory = {elsewhere}")).await,
+                run(pool, &format!("PRAGMA lock_proxy_file = {elsewhere}")).await,
                 run(pool, "SELECT load_extension('zettel_missing_extension')").await,
             ]
         })
@@ -433,7 +422,7 @@ mod guard {
             let mut results = Vec::new();
             for conn in &mut held {
                 results.push(
-                    sqlx::query(&format!("ATTACH {} AS other", quoted(&other)))
+                    sqlx::query(AssertSqlSafe(format!("ATTACH {} AS other", quoted(&other))))
                         .execute(&mut **conn)
                         .await
                         .map(drop)

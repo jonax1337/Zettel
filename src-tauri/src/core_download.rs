@@ -423,7 +423,7 @@ mod tests {
             let _ = socket.read(&mut request);
             let _ = socket.write_all(&raw);
         });
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = zettel_client::tls::client_config(None, provider).unwrap();
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(config)

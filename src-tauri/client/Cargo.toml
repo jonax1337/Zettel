@@ -7,14 +7,14 @@ edition = "2021"
 rust-version = "1.82"
 publish = false
 
-# Each app brings its crypto provider: ring on the desktop, aws-lc-rs on the phone.
+# Each app supplies the crypto provider.
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["std"] }
 webpki-roots = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 url = "2"
 
 [dev-dependencies]
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rcgen = "0.14"

@@ -270,7 +270,7 @@ mod windows_ocr {
         let result = engine.RecognizeAsync(bitmap)?.join()?;
         let mut lines = Vec::new();
         for line in result.Lines()? {
-            lines.push(line.Text()?.to_string());
+            lines.push(line.Text()?.to_string_lossy());
         }
         Ok(lines.join("\n"))
     }
