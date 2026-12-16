@@ -14,6 +14,8 @@
   import OutboxPage from "./routes/OutboxPage.svelte";
   import Pair from "./routes/Pair.svelte";
   import Projects from "./routes/Projects.svelte";
+  import { useNativeTabBar } from "./native-tabs.svelte";
+  import { isIOS } from "./platform";
   import { scanner } from "./scanner.svelte";
   import { TABS } from "./tabs";
   import { matchSystemBarIcons } from "./system-bars";
@@ -26,9 +28,9 @@
     "/uebersicht/projekte": Projects,
     "/heute/eintrag": Entry,
     "/heute/eintrag/:id": Entry,
-    "/mehr/koppeln": Pair,
-    "/mehr/ausgangskorb": OutboxPage,
-    "/mehr/ausgangskorb/:opId": Entry,
+    "/einstellungen/koppeln": Pair,
+    "/einstellungen/ausgangskorb": OutboxPage,
+    "/einstellungen/ausgangskorb/:opId": Entry,
   };
 
   void connection.load();
@@ -46,10 +48,12 @@
   });
 
   $effect(() => matchSystemBarIcons(theme.resolved));
+
+  if (isIOS) useNativeTabBar();
 </script>
 
 <div class="flex h-full flex-col">
-  <main class="min-h-0 flex-1 overflow-y-auto px-4 pt-[calc(var(--inset-top)+16px)] pb-6">
+  <main class="min-h-0 flex-1 overflow-y-auto px-4 pt-[calc(var(--inset-top)+16px)] pb-[calc(var(--native-tab-bar-height,0px)+24px)]">
     {#if connection.info?.demo}
       <DemoBanner />
     {/if}

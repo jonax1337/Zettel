@@ -3,6 +3,7 @@ import { DEFAULT_ADMIN_PORT } from "./admin";
 import type { DesktopFiles } from "./data-dir";
 import { isRole, type Role } from "./devices";
 import type { Transport } from "./server";
+import { PROJECT_DIR } from "./update-agent/protocol";
 
 export const DEFAULT_PORT = 8420;
 /** All interfaces: with its own certificate the server is meant to be reached from the network. */
@@ -20,6 +21,12 @@ export const USAGE = [
   "  zettel-server backups --data <Verzeichnis>",
   "  zettel-server backup --data <Verzeichnis>",
   "  zettel-server restore --data <Verzeichnis> --file <Backup aus dem Backup-Ordner | Pfad>   (Passwort: Umgebungsvariable ZETTEL_BACKUP_PASSWORD)",
+  "  zettel-server update-prepare --data <Verzeichnis> --to <Version>   (Wartungsmodus, Backup und Kopie der Daten vor einem Update)",
+  "  zettel-server update-rollback --data <Verzeichnis>   (bei gestopptem Server: stellt die Kopie vor dem Update wieder her)",
+  "  zettel-server health --data <Verzeichnis>   (Exit 0 nur, wenn der laufende Server bereit ist)",
+  "  zettel-server update --data <Verzeichnis> --to <Version> [--feed <server.json>] [--confirm-failed]   (bittet den Updater um ein Selbst-Update; --feed: der signierte Feed daneben als .sig)",
+  "  zettel-server update-status --data <Verzeichnis>   (Updater und Stand des letzten Updates)",
+  "  zettel-server update-agent [--project <Ordner der Compose-Datei, im Container /projekt>]   (der Updater des Compose-Profils selbst-update; update-agent handoff löst ihn ab)",
 ].join("\n");
 
 export type ServeArgs = {
@@ -42,6 +49,13 @@ export type AdminPasswordArgs = { command: "admin-password"; dataDir: string };
 export type BackupsArgs = { command: "backups"; dataDir: string };
 export type BackupArgs = { command: "backup"; dataDir: string };
 export type RestoreArgs = { command: "restore"; dataDir: string; file: string };
+export type UpdatePrepareArgs = { command: "update-prepare"; dataDir: string; to: string };
+export type UpdateRollbackArgs = { command: "update-rollback"; dataDir: string };
+export type HealthArgs = { command: "health"; dataDir: string };
+export type UpdateArgs = { command: "update"; dataDir: string; to: string; feed: string | undefined; confirmFailed: boolean };
+export type UpdateStatusArgs = { command: "update-status"; dataDir: string };
+/** The updater (`update-agent/`): no data directory, it works on the Docker of its host and the project folder. */
+export type UpdateAgentArgs = { command: "update-agent"; project: string; handoff: boolean };
 export type DevicesArgs = { command: "devices"; dataDir: string; lock: { id: string; locked: boolean } | undefined };
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -52,7 +66,22 @@ function parsePort(value: string | undefined, fallback: number): number {
 }
 
 /** One of the commands with its options; behind a proxy the address is fixed to 127.0.0.1. */
-export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminPasswordArgs | DevicesArgs | BackupsArgs | BackupArgs | RestoreArgs {
+export function parseCommand(
+  argv: string[],
+):
+  | ServeArgs
+  | PairArgs
+  | AdminPasswordArgs
+  | DevicesArgs
+  | BackupsArgs
+  | BackupArgs
+  | RestoreArgs
+  | UpdatePrepareArgs
+  | UpdateRollbackArgs
+  | HealthArgs
+  | UpdateArgs
+  | UpdateStatusArgs
+  | UpdateAgentArgs {
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -70,11 +99,19 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminPasswo
       lock: { type: "string" },
       unlock: { type: "string" },
       file: { type: "string" },
+      to: { type: "string" },
+      feed: { type: "string" },
+      project: { type: "string" },
+      "confirm-failed": { type: "boolean" },
       "no-auto-backup": { type: "boolean" },
       "admin-from-anywhere": { type: "boolean" },
     },
   });
-  const [command] = positionals;
+  const [command, subcommand] = positionals;
+  if (command === "update-agent") {
+    if (positionals.length > 2 || (subcommand !== undefined && subcommand !== "handoff")) throw new Error(USAGE);
+    return { command, project: values.project ?? PROJECT_DIR, handoff: subcommand === "handoff" };
+  }
   if (positionals.length !== 1) throw new Error(USAGE);
   if (!values.data) throw new Error(USAGE);
   if (command === "pair") {
@@ -82,7 +119,17 @@ export function parseCommand(argv: string[]): ServeArgs | PairArgs | AdminPasswo
     if (!isRole(role)) throw new Error(`Unbekannte Rolle: ${role} (phone oder desktop)`);
     return { command, dataDir: values.data, role };
   }
-  if (command === "backups" || command === "backup" || command === "admin-password") return { command, dataDir: values.data };
+  if (command === "backups" || command === "backup" || command === "admin-password" || command === "update-rollback" || command === "health" || command === "update-status") {
+    return { command, dataDir: values.data };
+  }
+  if (command === "update-prepare") {
+    if (!values.to) throw new Error("update-prepare braucht --to: die Version, auf die aktualisiert wird, etwa 0.33.0.");
+    return { command, dataDir: values.data, to: values.to };
+  }
+  if (command === "update") {
+    if (!values.to) throw new Error("update braucht --to: die Version, auf die aktualisiert wird, etwa 0.33.0.");
+    return { command, dataDir: values.data, to: values.to, feed: values.feed, confirmFailed: values["confirm-failed"] ?? false };
+  }
   if (command === "restore") {
     if (!values.file) throw new Error("restore braucht --file: den Namen eines Backups aus dem Backup-Ordner (zettel-server backups) oder einen Pfad.");
     return { command, dataDir: values.data, file: values.file };

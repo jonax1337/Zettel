@@ -2,7 +2,8 @@ import { errorMessage } from "$lib/utils/error-message";
 import { toast } from "$lib/ui/toast.svelte";
 import { ApiError, createAdminApi, PASSWORD_MISSING_CODE } from "../api";
 import type { AdminState } from "../contract";
-import { COOKIE_NOT_KEPT, SIGNED_OUT_NOTICE } from "./admin-state";
+import { COOKIE_NOT_KEPT, SIGNED_OUT_NOTICE, UPDATE_RESTART_NOTICE } from "./admin-state";
+import { rememberUpdate, updateWasRunning } from "./update-memory";
 
 export type SessionPhase = "loading" | "failed" | "blocked" | "no-password" | "signed-out" | "signed-in";
 
@@ -23,7 +24,8 @@ function signOutLocally(notice: string | null) {
   session.notice = notice;
 }
 
-export const adminApi = createAdminApi(() => session.csrf, () => signOutLocally(SIGNED_OUT_NOTICE));
+/** A session that is gone while an update was running most likely went with the restart of the server, not with the clock. */
+export const adminApi = createAdminApi(() => session.csrf, () => signOutLocally(updateWasRunning() ? UPDATE_RESTART_NOTICE : SIGNED_OUT_NOTICE));
 
 function apply(state: AdminState) {
   if (!state.passwordSet) session.phase = "no-password";
@@ -31,6 +33,7 @@ function apply(state: AdminState) {
     session.phase = "signed-in";
     session.csrf = state.csrf;
     session.notice = null;
+    rememberUpdate(false);
   } else signOutLocally(session.notice);
 }
 

@@ -26,7 +26,7 @@
   const waiting = $derived(outbox.ops.some((op) => op.state === "waiting" || op.state === "sending"));
 </script>
 
-<BackLink href="/mehr" label="Mehr" />
+<BackLink href="/einstellungen" label="Einstellungen" />
 <PageTitle
   title="Ausgangskorb"
   subtitle="Was auf dem Telefon erfasst wurde, in der Reihenfolge des Erfassens. Gesendetes bleibt sieben Tage sichtbar."
@@ -51,7 +51,7 @@
             project={op.entry.projectName}
             description={`${formatDate(fromIsoDate(op.entry.date))}${op.entry.description ? ` · ${op.entry.description}` : ""}`}
             minutes={minutesOf(op.entry)}
-            href={isDiscardable(op) ? `/mehr/ausgangskorb/${op.opId}` : undefined}
+            href={isDiscardable(op) ? `/einstellungen/ausgangskorb/${op.opId}` : undefined}
             badge={OP_STATES[op.state]}
             note={op.error}
           />

@@ -28,6 +28,11 @@ export const ADMIN_ACTIONS = [
   "backup-downloaded",
   "backup-uploaded",
   "restore",
+  "update-requested",
+  "update-completed",
+  "update-rolled-back",
+  "update-failed",
+  "update-settings-changed",
 ] as const;
 export type AdminAction = (typeof ADMIN_ACTIONS)[number];
 export type AdminVia = "web" | "cli" | "setup";
@@ -60,6 +65,11 @@ const DETAIL_FIELDS: Record<AdminAction, readonly string[]> = {
   "backup-downloaded": ["name"],
   "backup-uploaded": ["name"],
   restore: ["result", "name"],
+  "update-requested": ["from", "to"],
+  "update-completed": ["from", "to"],
+  "update-rolled-back": ["from", "to"],
+  "update-failed": ["from", "to", "phase"],
+  "update-settings-changed": ["fields"],
 };
 
 /** The line of the server log for an event, in German. Built from the stored fields only, which never hold a secret. */
@@ -78,6 +88,15 @@ const device =
   (event) =>
     `Verwaltung: Gerät${subject(event)} ${text} ${origin(event)}.`;
 
+/** "Update von 0.32.0 auf 0.33.0 angefordert über …"; a version that is not recorded is left out. */
+const update =
+  (text: string, note: (event: AdminEvent) => string = () => ""): LineBuilder =>
+  (event) => {
+    const { from, to } = event.detail;
+    const versions = [typeof from === "string" ? ` von ${from}` : "", typeof to === "string" ? ` auf ${to}` : ""].join("");
+    return `Verwaltung: Update${versions} ${text}${note(event)} ${origin(event)}.`;
+  };
+
 const LINES: Record<AdminAction, LineBuilder> = {
   login: simple("Anmeldung"),
   "login-failed": simple("Anmeldung fehlgeschlagen"),
@@ -92,11 +111,16 @@ const LINES: Record<AdminAction, LineBuilder> = {
   "device-removed": device("entfernt"),
   "code-issued": (event) => `Verwaltung: Kopplungscode${typeof event.detail.role === "string" ? ` für ${event.detail.role}` : ""} erstellt ${origin(event)}.`,
   "setup-changed": simple("Servereinstellungen geändert"),
+  "update-settings-changed": simple("Einstellungen der Update-Suche geändert"),
   "setup-done": simple("Einrichtung abgeschlossen"),
   "backup-created": simple("Sicherung erstellt"),
   "backup-downloaded": simple("Sicherung heruntergeladen"),
   "backup-uploaded": simple("Sicherung hochgeladen"),
   restore: (event) => `Verwaltung: Wiederherstellung ${event.detail.result === "ok" ? "abgeschlossen" : "fehlgeschlagen"} ${origin(event)}.`,
+  "update-requested": update("angefordert"),
+  "update-completed": update("abgeschlossen"),
+  "update-rolled-back": update("zurückgerollt"),
+  "update-failed": update("fehlgeschlagen", ({ detail }) => (typeof detail.phase === "string" ? ` (Phase ${detail.phase})` : "")),
 };
 
 export const eventLogLine = (event: AdminEvent) => LINES[event.action](event);

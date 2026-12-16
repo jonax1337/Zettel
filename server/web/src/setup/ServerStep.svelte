@@ -2,6 +2,7 @@
   import { tick, untrack } from "svelte";
   import { ArrowRight, Loader2 } from "$lib/brand-icons";
   import Button from "$lib/ui/Button.svelte";
+  import CheckField from "$lib/ui/CheckField.svelte";
   import Field from "$lib/ui/Field.svelte";
   import { focusFirstInvalid } from "$lib/ui/field-a11y";
   import FormSection from "$lib/ui/FormSection.svelte";
@@ -35,6 +36,7 @@
   let address = $state(untrack(() => proposedAddress(info, location.origin)));
   let nameProblem = $state<string | null>(null);
   let addressError = $state<string | null>(null);
+  let updateCheck = $state(untrack(() => info.updateCheck));
   let formError = $state<string | null>(null);
   let busy = $state(false);
   let form = $state<HTMLFormElement>();
@@ -53,7 +55,9 @@
     }
     busy = true;
     try {
-      onDone(await api.change({ name: name.trim(), ...(mode === "free" ? { address: address.trim() } : {}) }));
+      let saved = await api.change({ name: name.trim(), ...(mode === "free" ? { address: address.trim() } : {}) });
+      if (updateCheck !== saved.updateCheck) saved = await api.setUpdateCheck(updateCheck);
+      onDone(saved);
     } catch (e) {
       formError = fail(e);
     } finally {
@@ -73,6 +77,14 @@
       </Field>
       {#if warnAboutAddress}<Notice tone="warning">{LOCALHOST_WARNING}</Notice>{/if}
     </div>
+  </FormSection>
+
+  <FormSection title="Updates" description="Der Server kann nachsehen, ob es eine neuere Version von ihm gibt, damit du ihn vor den Desktop-Apps aktualisieren kannst.">
+    <CheckField
+      bind:checked={updateCheck}
+      label="Nach neuen Versionen suchen"
+      hint="Dafür lädt der Server einmal am Tag eine kleine, signierte Datei von github.com, ohne Kennung; GitHub sieht nur die Adresse deines Servers im Netz. Ohne Haken schickt er nichts. Du kannst das später in der Verwaltung unter Updates ändern."
+    />
   </FormSection>
 
   <FormSection title="Zertifikat" description={certificateHint(info.fingerprint)}>

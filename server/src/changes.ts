@@ -129,6 +129,11 @@ export class ChangeFeed {
     this.wake();
   }
 
+  /** Answers every waiting poll now, without closing the feed: a later poll waits as before. */
+  interrupt(): void {
+    this.wake();
+  }
+
   private answer(topics: ChangeTopic[]): Changes {
     return { cursor: `${this.start}.${this.count}`, topics };
   }

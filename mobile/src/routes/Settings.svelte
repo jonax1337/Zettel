@@ -69,7 +69,7 @@
   }
 </script>
 
-<PageTitle title="Mehr" />
+<PageTitle title="Einstellungen" />
 
 <section class="mb-4 divide-y rounded-xl bg-surface" aria-label="Verbindung">
   {#if !connection.info}
@@ -79,7 +79,7 @@
         <p class="text-sm text-muted-foreground">Nicht gekoppelt</p>
       </div>
       {#if connection.loaded}
-        <Button href="/mehr/koppeln">Koppeln</Button>
+        <Button href="/einstellungen/koppeln">Koppeln</Button>
       {/if}
     </div>
     {#if connection.loaded}
@@ -97,7 +97,7 @@
       </p>
     </div>
     <div class="flex gap-2 px-4 py-3">
-      <Button href="/mehr/koppeln">Koppeln</Button>
+      <Button href="/einstellungen/koppeln">Koppeln</Button>
       <Button variant="outline" onclick={unpair}>Demo beenden</Button>
     </div>
     {#if unpairError}
@@ -128,7 +128,7 @@
 
 {#if connection.info}
   <ul class="mb-4 divide-y rounded-xl bg-surface">
-    <NavRow href="/mehr/ausgangskorb" label="Ausgangskorb" detail={outboxDetail} />
+    <NavRow href="/einstellungen/ausgangskorb" label="Ausgangskorb" detail={outboxDetail} />
   </ul>
 {/if}
 

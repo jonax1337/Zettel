@@ -13,7 +13,7 @@
 {#if connection.info}
   {@render children()}
 {:else if connection.loaded}
-  <EmptyState {message} actionLabel="Koppeln" onAction={() => push("/mehr/koppeln")} />
+  <EmptyState {message} actionLabel="Koppeln" onAction={() => push("/einstellungen/koppeln")} />
   <div class="mt-4">
     <StartDemo />
   </div>

@@ -19,6 +19,7 @@ Jeder Inhalt hat genau ein Zuhause. Anderswo steht ein Link, nie eine Kopie.
 |---|---|---|
 | [`architecture.md`](./architecture.md) | Referenz | Bausteine, wie sie zusammenhängen, Datenhaltung, wo man im Code anfängt. |
 | [`server-und-mobile.md`](./server-und-mobile.md) | Plan | Zettel Server, Desktop-App als Client und Handy-App: Entscheidungen, die drei Grenzen, Phasen, Arbeitspakete. |
+| [`server-updates.md`](./server-updates.md) | Plan | Update-Sperre der verbundenen App, Update-Hinweis und Selbst-Update des Servers (0.32). |
 | [`roadmap-1.0.md`](./roadmap-1.0.md) | Plan | Weg bis 1.0 (Zettel schließt die Steuer ab): Lücken, Reihenfolge, Entscheidungen und Arbeitsannahmen. |
 | [`reference-years.md`](./reference-years.md) | Referenz | Zwei von Hand gerechnete Testmandanten für 2025, Maßstab für das 1.0-Kriterium; maschinenlesbar in `src/lib/reference-years/`. |
 | [`elster-eric.md`](./elster-eric.md) | Referenz | Direktversand an ELSTER über ERiC: Aufbau, Testmerker, Hersteller-ID, Bündelung, Tests. |

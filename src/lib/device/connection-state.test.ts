@@ -13,6 +13,7 @@ const PROBLEMS = [
   { state: "locked", message: "Diese Desktop-App ist am Zettel Server gesperrt." },
   { state: "unpaired", message: "Der Zettel Server kennt diese Desktop-App nicht mehr. Bitte neu koppeln." },
   { state: "refused", message: "Zu viele Fehlversuche. Später erneut versuchen." },
+  { state: "versionMismatch", message: "Der Zettel Server hat Version 1.1.0, diese Desktop-App Version 1.0.0.", serverVersion: "1.1.0" },
 ] as const satisfies readonly ConnectionView[];
 
 function statusOf(view: ConnectionView) {
@@ -34,6 +35,10 @@ describe("nextProbeDelay", () => {
   it("asks a server out of reach again soon and a connected one now and then", () => {
     expect(nextProbeDelay({ state: "unreachable", message: "" })).toBe(5_000);
     expect(nextProbeDelay(CONNECTED)).toBe(30_000);
+  });
+
+  it("asks a server of another version every minute: the token is fine and an update ends the mismatch", () => {
+    expect(nextProbeDelay({ state: "versionMismatch", message: "", serverVersion: "1.1.0" })).toBe(60_000);
   });
 
   it.each(["locked", "unpaired", "refused", "checking"] as const)("leaves %s to the user: asking again would only be turned away", (state) => {

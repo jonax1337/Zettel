@@ -99,5 +99,5 @@ export const AUTH_ROUTES: Route[] = [
   { method: "POST", path: /^\/api\/admin\/login$/, access: "admin-entry", judgesPassword: true, handle: login },
   { method: "POST", path: /^\/api\/admin\/logout$/, access: "admin", handle: logout },
   { method: "POST", path: /^\/api\/admin\/sessions\/revoke$/, access: "admin", handle: revokeSessions },
-  { method: "PUT", path: /^\/api\/admin\/password$/, access: "admin", judgesPassword: true, handle: changePassword },
+  { method: "PUT", path: /^\/api\/admin\/password$/, access: "admin", judgesPassword: true, changesState: true, handle: changePassword },
 ];

@@ -56,28 +56,58 @@
   import ReportsHub from "./routes/ReportsHub.svelte";
   import NotFound from "./routes/NotFound.svelte";
   import { onMount } from "svelte";
-  import { checkForUpdate, isTauri } from "$lib/device/updater";
+  import { checkForUpdate, currentUpdateTarget, isTauri } from "$lib/device/updater";
+  import { updateCheckReady } from "$lib/device/update-gate";
+  import { runningConnectionMode } from "$lib/device/connection-mode";
+  import { connectionWatch } from "$lib/device/connection-watch.svelte";
+  import { versionLabel } from "$lib/utils/version-order";
   import { toast, PERSISTENT_TOAST } from "$lib/ui";
 
   const UPDATE_CHECK_DELAY_MS = 10_000;
 
   async function offerUpdateIfAvailable() {
     try {
-      const result = await checkForUpdate();
+      const target = await currentUpdateTarget();
+      const result = await checkForUpdate(target);
       if (!result.available) return;
+      const { install } = result;
+      if (!install) {
+        toast.show(`${versionLabel(result.version)} verfügbar: zuerst den Zettel Server aktualisieren`, {
+          description: result.notice ?? undefined,
+          duration: PERSISTENT_TOAST,
+        });
+        return;
+      }
+      const forServer = target.kind === "exact";
       toast.action(
-        `Update v${result.version} verfügbar`,
-        { label: "Installieren", onClick: () => result.install() },
-        { description: "Klick zum Herunterladen und Neustarten.", duration: PERSISTENT_TOAST },
+        forServer ? `Server läuft mit ${versionLabel(result.version)}: Zettel aktualisieren` : `Update ${versionLabel(result.version)} verfügbar`,
+        { label: "Installieren", onClick: () => install() },
+        {
+          description: forServer
+            ? "Mit der Version des Zettel Servers lässt sich die Verbindung wieder nutzen. Klick zum Herunterladen und Neustarten."
+            : "Klick zum Herunterladen und Neustarten.",
+          duration: PERSISTENT_TOAST,
+        },
       );
     } catch {
       // Silent: offline, dev build without pubkey, etc.
     }
   }
 
+  let startupDelayPassed = $state(false);
+  let offered = false;
+
+  // Once: after the start-up delay, and for a connected app once its server has told its version, so a
+  // server that was out of reach at the start is not skipped for the whole run.
+  $effect(() => {
+    if (offered || !startupDelayPassed || !updateCheckReady(runningConnectionMode(), connectionWatch.view)) return;
+    offered = true;
+    void offerUpdateIfAvailable();
+  });
+
   onMount(() => {
     if (!isTauri()) return;
-    const timer = setTimeout(offerUpdateIfAvailable, UPDATE_CHECK_DELAY_MS);
+    const timer = setTimeout(() => (startupDelayPassed = true), UPDATE_CHECK_DELAY_MS);
     return () => clearTimeout(timer);
   });
 

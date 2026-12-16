@@ -5,7 +5,7 @@ One-time setup and release steps for the phone app (`mobile/`, plan `docs/server
 ## TL;DR
 
 1. Create the Android release key and add it as three GitHub secrets.
-2. Create the app in App Store Connect and an App Store Connect API key, then add four GitHub secrets.
+2. Register the bundle ID, create the app in App Store Connect and an App Store Connect API key, then add four GitHub secrets.
 3. Tag a release as usual (`docs/auto-update-setup.md`). The draft release gets `Zettel_<version>_android.apk`, and the iOS build goes to TestFlight.
 
 Without the secrets a tag still builds the desktop release. The `prepare` job then warns that the APK and the TestFlight upload are missing.
@@ -15,9 +15,9 @@ Without the secrets a tag still builds the desktop release. The `prepare` job th
 | Job | Runner | Result |
 |---|---|---|
 | `android` | ubuntu-22.04 | On a tag: one universal APK (64- and 32-bit ARM), signed with the release key and checked with `apksigner`, attached to the draft release. Elsewhere, or without the key, the job still runs as a check that the minified release build compiles, and it uploads nothing; the release key signs nothing but tags. A failed `android` job does not hold back the desktop release, so the checklist below looks for the APK. |
-| `ios` | macos-15 | Only on tags with the Apple secrets. Builds with `tauri ios build --export-method app-store-connect` and uploads with `xcrun altool --upload-app` to App Store Connect, where the build appears in TestFlight. |
+| `ios` | macos-26 | Only on tags with the Apple secrets. Builds with `mobile/scripts/ios-app-store.sh` (`tauri ios build --export-method app-store-connect`) and uploads with `xcrun altool --upload-app` to App Store Connect, where the build appears in TestFlight. |
 
-On pushes and pull requests to `main`, `android` runs too. Debug builds for every pull request that touches the app come from `mobile.yml`.
+On pushes and pull requests to `main`, `android` runs too. Debug builds for every pull request that touches the app come from `mobile.yml`. Started by hand, `mobile.yml` also runs `ios-app-store`, which builds and signs the App Store IPA with the same script as `ios` and checks its signatures, but uploads nothing (see [Live Activity extension](#live-activity-extension)).
 
 ## Android
 
@@ -70,8 +70,9 @@ The app has no updater. A new APK installs over the old one and keeps the pairin
 ### Accounts
 
 1. Join the Apple Developer Program.
-2. In App Store Connect, create the app (Apps → +) with the bundle ID `digital.laux.zettel.mobile`. The record has to exist before the first upload. Automatic signing registers the bundle ID in the developer account.
-3. Under Users and Access → Integrations → App Store Connect API, create a team key with the Admin role, which automatic signing needs for certificates and profiles. Download the `.p8` file; it can be downloaded only once.
+2. Under Certificates, Identifiers & Profiles → Identifiers, register an App ID (type App, explicit) with the bundle ID `digital.laux.zettel.mobile`. No capabilities are needed. App Store Connect offers only registered bundle IDs when you create an app. The Live Activity extension's ID, `digital.laux.zettel.mobile.TimerActivity`, needs no step here: the build registers it through the API (see [Live Activity extension](#live-activity-extension)).
+3. In App Store Connect, create the app (Apps → +) with that bundle ID. The record has to exist before the first upload. App Store Connect refuses new apps until the account holder has accepted the current Paid Applications agreement and, for the EU, entered the DAC7 information (both under Business). The name "Zettel" is taken in the App Store, so the record is called "Zettel – Rechnungen".
+4. Under Users and Access → Integrations → App Store Connect API, create a team key with the Admin role, which automatic signing needs for certificates and profiles. Download the `.p8` file; it can be downloaded only once.
 
 ### GitHub secrets
 
@@ -84,17 +85,30 @@ The app has no updater. A new APK installs over the old one and keeps the pairin
 
 The job writes the key to the runner's temporary folder only and passes it as `APPLE_API_KEY_PATH`.
 
-The Xcode project is generated in CI (`tauri ios init`), so its asset catalog starts with the template icon. Both `build.yml` and `mobile.yml` copy `mobile/src-tauri/icons/ios/` over it. These icons have no alpha channel, because App Store Connect rejects a transparent app icon; after regenerating them, check that again.
+The Xcode project is generated in CI by `mobile/scripts/ios-project.sh`, which every iOS job runs (`tauri ios init` with Zettel's template, see below). Its asset catalog starts with the template icon, so the script copies `mobile/src-tauri/icons/ios/` over it. These icons have no alpha channel, because App Store Connect rejects a transparent app icon; after regenerating them, check that again.
 
 Apple asks apps for a privacy manifest (`PrivacyInfo.xcprivacy`) when they or their libraries use certain APIs (file timestamps, `UserDefaults`, disk space). Whether the generated project needs one shows only on the first upload: App Store Connect then names the missing reasons by e-mail. Add the file to the Xcode project in that case.
 
 ### Versions
 
-The App Store accepts at most three numbers as a version. The job sets `CFBundleShortVersionString` to the tag without its pre-release part, so `v0.30.0-rc.2` goes up as 0.30.0. It sets `CFBundleVersion` to the workflow run number, so every upload has a higher build number. Once 0.30.0 has been released in the App Store, App Store Connect takes no more builds of 0.30.0; the next upload needs a later version.
+The App Store accepts at most three numbers as a version. `mobile/scripts/ios-app-store.sh` sets `CFBundleShortVersionString` to the tag without its pre-release part, so `v0.30.0-rc.2` goes up as 0.30.0. It sets `CFBundleVersion` to the workflow run number, so every upload has a higher build number. The Live Activity extension gets the same two values, as App Store Connect requires of an embedded extension. Once 0.30.0 has been released in the App Store, App Store Connect takes no more builds of 0.30.0; the next upload needs a later version.
+
+App Store Connect accepts only builds made with a current iOS SDK (the iOS 26 SDK now, the iOS 27 SDK from April 2027). All three iOS jobs (`ios` in `build.yml`, `ios` and `ios-app-store` in `mobile.yml`) therefore run on `macos-26`, whose default Xcode provides it; when Apple raises the minimum, move them to the image whose default Xcode has the new SDK.
+
+### Live Activity extension
+
+While a timer started on the phone runs, iOS shows it as a Live Activity on the Lock Screen and in the Dynamic Island (from iOS 16.2). That takes a widget extension, `TimerActivity` with the bundle ID `digital.laux.zettel.mobile.TimerActivity`, embedded in the app under `PlugIns/`:
+
+- `mobile/src-tauri/ios/project.yml` is the XcodeGen template that `ios-project.sh` passes to `tauri ios init` (`bundle > iOS > template`): Tauri CLI's own template plus the blocks marked `Zettel:`, which add the extension target and link ActivityKit weakly. Its header names the CLI version it was copied from (`# tauri-cli: <version>`), and `ios-project.sh` stops when the installed CLI is another one. After a Tauri CLI update, take over the new CLI's template, keep these blocks and update that line.
+- The extension's code is in `mobile/src-tauri/ios/TimerActivity/`. Its attributes type, `TimerActivityAttributes.swift`, lives in the device plugin (`mobile/src-tauri/plugins/device/ios/Sources/`) and is compiled into both.
+- The template gives the extension the app's version, build number and development team. Signing is automatic for both. With the API key, `tauri ios build` archives unsigned and signs only while exporting the IPA, where `xcodebuild -allowProvisioningUpdates` creates the profiles. It cannot register a bundle ID there ("Automatic signing cannot register bundle identifier"), so `ios-app-store.sh` first runs `mobile/scripts/ios-register-bundle-ids.mjs`: for every `PRODUCT_BUNDLE_IDENTIFIER` in the template it asks the App Store Connect API (`GET /v1/bundleIds`, compared exactly, since the filter also matches longer IDs) and registers a missing one as an iOS bundle ID (`POST /v1/bundleIds`, named "Zettel <target>"). The Admin key may do that. A new extension therefore needs no step in the developer portal.
+- `Info.ios.plist` sets `NSSupportsLiveActivities`.
+
+The simulator job in `mobile.yml` fails when the app has no extension, when the extension's version or build number differs from the app's, or when the app links ActivityKit strongly (it would then not start before iOS 16.1). Whether signing works shows only with the real keys: before the first tag with a change to the extension or its signing, run the Mobile workflow by hand on the branch (Actions → Mobile → Run workflow, or `gh workflow run mobile.yml --ref <branch>`). Its `ios-app-store` job runs `ios-app-store.sh` like the TestFlight job, then verifies the signatures of the app and the extension in the IPA, without an upload.
 
 ### Export compliance
 
-Zettel encrypts only the TLS connection to the user's own Zettel Server (rustls). App Store Connect asks about encryption for every build until `Info.ios.plist` answers it with `ITSAppUsesNonExemptEncryption`. Settle the answer once in App Store Connect, then add the key so later builds go straight to TestFlight.
+Zettel encrypts only the TLS connection to the user's own Zettel Server (rustls). That TLS is exempt encryption, so `Info.ios.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, and App Store Connect no longer asks about encryption for each build. If the app ever encrypts anything beyond that connection, revisit this answer before the next upload.
 
 ## App Store information
 

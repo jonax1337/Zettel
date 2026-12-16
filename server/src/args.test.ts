@@ -87,6 +87,32 @@ describe("parseCommand", () => {
     expect(() => parseCommand(["restore", "--data", "d"])).toThrow("restore braucht --file");
   });
 
+  it("prepares an update for a version, rolls it back and asks for the health, each with a data directory", () => {
+    expect(parseCommand(["update-prepare", "--data", "d", "--to", "0.33.0"])).toEqual({ command: "update-prepare", dataDir: "d", to: "0.33.0" });
+    expect(() => parseCommand(["update-prepare", "--data", "d"])).toThrow("update-prepare braucht --to");
+    expect(parseCommand(["update-rollback", "--data", "d"])).toEqual({ command: "update-rollback", dataDir: "d" });
+    expect(parseCommand(["health", "--data", "/data"])).toEqual({ command: "health", dataDir: "/data" });
+    for (const command of ["update-prepare", "update-rollback", "health"]) {
+      expect(() => parseCommand([command])).toThrow(USAGE);
+      expect(USAGE).toContain(`zettel-server ${command} --data`);
+    }
+  });
+
+  it("asks the control channel for an update and for the state of the run", () => {
+    expect(parseCommand(["update", "--data", "d", "--to", "0.33.0"])).toMatchObject({ command: "update", dataDir: "d", to: "0.33.0" });
+    expect(parseCommand(["update", "--data", "d", "--to", "0.33.0", "--feed", "server.json", "--confirm-failed"])).toMatchObject({ feed: "server.json", confirmFailed: true });
+    expect(() => parseCommand(["update", "--data", "d"])).toThrow("update braucht --to");
+    expect(parseCommand(["update-status", "--data", "d"])).toEqual({ command: "update-status", dataDir: "d" });
+    for (const command of ["update", "update-status"]) expect(USAGE).toContain(`zettel-server ${command} --data`);
+  });
+
+  it("runs the updater without a data directory: it works on the project folder", () => {
+    expect(parseCommand(["update-agent"])).toMatchObject({ command: "update-agent", project: "/projekt", handoff: false });
+    expect(parseCommand(["update-agent", "--project", "/p"])).toMatchObject({ project: "/p" });
+    expect(parseCommand(["update-agent", "handoff"])).toMatchObject({ handoff: true });
+    expect(USAGE).toContain("zettel-server update-agent");
+  });
+
   it("refuses a missing data directory, another command and an invalid port", () => {
     expect(() => parseCommand(["serve"])).toThrow(USAGE);
     expect(() => parseCommand(["launch", "--data", "d"])).toThrow(USAGE);

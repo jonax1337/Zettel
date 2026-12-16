@@ -6397,7 +6397,7 @@ dependencies = [
 
 [[package]]
 name = "zettel"
-version = "0.31.0"
+version = "0.32.0"
 dependencies = [
  "keyring",
  "libloading",
@@ -6407,6 +6407,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -6430,7 +6431,7 @@ dependencies = [
 
 [[package]]
 name = "zettel-client"
-version = "0.31.0"
+version = "0.32.0"
 dependencies = [
  "hex",
  "rcgen",
@@ -6442,7 +6443,7 @@ dependencies = [
 
 [[package]]
 name = "zettel-core"
-version = "0.31.0"
+version = "0.32.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -6464,7 +6465,7 @@ dependencies = [
 
 [[package]]
 name = "zettel-host"
-version = "0.31.0"
+version = "0.32.0"
 dependencies = [
  "rcgen",
  "serde",

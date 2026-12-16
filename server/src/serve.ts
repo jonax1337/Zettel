@@ -21,6 +21,7 @@ export async function serve(args: ServeArgs, zettelHost: HostLauncher, web: WebA
     desktop: args.desktop,
     autoBackupEveryMs: args.autoBackup ? AUTO_BACKUP_CHECK_MS : undefined,
     adminFromAnywhere: args.adminFromAnywhere,
+    updates: { schedule: true },
     web,
     log: stdoutLog,
   });

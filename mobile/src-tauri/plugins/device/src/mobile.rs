@@ -4,6 +4,8 @@ use tauri::{
     AppHandle, Runtime,
 };
 
+use crate::{TabBarState, TabItem, TimerActivity};
+
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_zettel_device);
 
@@ -41,6 +43,22 @@ struct Secret {
     value: Option<String>,
 }
 
+#[derive(Serialize)]
+struct ShowTabBar<'a> {
+    items: &'a [TabItem],
+    state: &'a TabBarState,
+}
+
+#[derive(Deserialize)]
+struct TabBarShown {
+    height: f64,
+}
+
+#[derive(Serialize)]
+struct SyncTimerActivity<'a> {
+    timer: Option<&'a TimerActivity>,
+}
+
 impl<R: Runtime> Device<R> {
     /// Keeps `value` under `key` in the system's key store, replacing what was there.
     pub fn set_secret(&self, key: &str, value: &str) -> crate::Result<()> {
@@ -75,6 +93,33 @@ impl<R: Runtime> Device<R> {
     pub fn discard_camera_photos(&self) -> crate::Result<()> {
         self.0
             .run_mobile_plugin::<serde_json::Value>("discardCameraPhotos", ())?;
+        Ok(())
+    }
+
+    /// Puts the system's tab bar under the page (iOS; Android has no such command) and answers
+    /// with its height in points, the home indicator's area included.
+    pub fn show_tab_bar(&self, items: &[TabItem], state: &TabBarState) -> crate::Result<f64> {
+        Ok(self
+            .0
+            .run_mobile_plugin::<TabBarShown>("showTabBar", ShowTabBar { items, state })?
+            .height)
+    }
+
+    /// Answers with the height again, which turning the phone changes.
+    pub fn update_tab_bar(&self, state: &TabBarState) -> crate::Result<f64> {
+        Ok(self
+            .0
+            .run_mobile_plugin::<TabBarShown>("updateTabBar", state)?
+            .height)
+    }
+
+    /// Shows the running phone timer as a Live Activity, or none for `None` (iOS; Android has no
+    /// such command).
+    pub fn sync_timer_activity(&self, timer: Option<&TimerActivity>) -> crate::Result<()> {
+        self.0.run_mobile_plugin::<serde_json::Value>(
+            "syncTimerActivity",
+            SyncTimerActivity { timer },
+        )?;
         Ok(())
     }
 }

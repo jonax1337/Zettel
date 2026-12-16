@@ -25,7 +25,7 @@ Einrichtung im Browser: https://192.168.1.10:8420/setup#token=…
 Öffne den Link im Browser, ohne Terminal und ohne Kopplung. Die Einrichtung hat fünf Schritte, einen je Bildschirm:
 
 1. **Passwort für die Verwaltung.** Pflicht: mindestens 12 Zeichen, zweimal eingeben. Mit ihm meldest du dich später unter `/admin` an. Solange es fehlt, nimmt der Server nichts anderes an (kein Backup, keine Codes, kein „Fertig“). Ein Server ohne Passwort wäre für den ersten Besucher der Verwaltung offen. Für Administratoren: Der Server antwortet dann mit dem HTTP-Statuscode 409 und dem Fehlercode `ADMIN_PASSWORD_MISSING`. (HTTP-Statuscodes sind die dreistelligen Antwortnummern des Servers wie 404 oder 409; du siehst sie vor allem in Fehlermeldungen, im Protokoll und bei einem Reverse Proxy.)
-2. **Server.** Name des Servers, Adresse für Geräte und der Fingerabdruck seines Zertifikats.
+2. **Server.** Name des Servers, Adresse für Geräte und der Fingerabdruck seines Zertifikats. Dazu die Frage „Nach neuen Versionen suchen“, standardmäßig ohne Haken: Ohne Haken fragt der Server nirgends nach; mit Haken lädt er einmal am Tag eine kleine, signierte Datei von GitHub (siehe [Server aktualisieren](/Zettel/server/aktualisieren/)). Du kannst das später unter **Updates** in der Verwaltung ändern.
 3. **Daten übernehmen** (optional). Das Einspielen eines Backups, oder „Überspringen“.
 4. **Geräte koppeln.** Handy: QR-Code und Code; Desktop-App: Link zum Einfügen unter **Einstellungen → Zettel Server**.
 5. **Abschluss.** „Fertig“ schließt die Einrichtung. Danach steht dort „Die Einrichtung ist abgeschlossen.“ mit „Zur Verwaltung“ (`/admin`).

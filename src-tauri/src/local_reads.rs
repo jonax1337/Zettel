@@ -318,6 +318,13 @@ mod tests {
         ),
         ("pair_core_server", "link", TEXT),
         ("pair_core_server", "device_name", TEXT),
+        (
+            "check_for_update",
+            "version",
+            Rule::NoPath(
+                "a version, parsed as semver by updates.rs before it names a release feed",
+            ),
+        ),
         ("download_server_file", "path", SERVER_PATH),
         ("download_server_preview", "path", SERVER_PATH),
         ("open_server_file", "path", SERVER_PATH),

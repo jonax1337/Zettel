@@ -11,9 +11,12 @@ export type ServerInfo = {
 };
 
 /**
- * How the paired server is doing. Only "unreachable" is worth asking again by itself; a locked or
- * unknown device ("unpaired") is turned away and counted against the address's failed attempts each time.
+ * How the paired server is doing. Only "unreachable" and "versionMismatch" are worth asking again by
+ * themselves; a locked or unknown device ("unpaired") is turned away and counted against the address's
+ * failed attempts each time.
  */
 export type ConnectionState =
   | { state: "connected"; info: ServerInfo }
-  | { state: "unreachable" | "locked" | "unpaired" | "refused"; message: string };
+  | { state: "unreachable" | "locked" | "unpaired" | "refused"; message: string }
+  /** The server runs another version than this app and turns its calls away; `serverVersion` is a strict semver version. */
+  | { state: "versionMismatch"; message: string; serverVersion: string };

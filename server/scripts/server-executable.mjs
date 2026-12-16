@@ -19,12 +19,15 @@ export function requireShippedNode() {
   }
 }
 
-/** Builds the bundle and writes the executable to `target`, using `work` for what it needs on the way. */
-export async function buildServerExecutable({ work, target }) {
+/**
+ * Builds the bundle and writes the executable to `target`, using `work` for what it needs on the way. `trust` (the key and the
+ * repository an update is checked against) is the release's unless the end-to-end test of the self-update names its own.
+ */
+export async function buildServerExecutable({ work, target, trust }) {
   requireShippedNode();
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  await build(serverBuildConfig(join(work, "bundle")));
+  await build(serverBuildConfig(join(work, "bundle"), { web: "required", trust }));
   const blob = join(work, "sea-prep.blob");
   const seaConfig = join(work, "sea-config.json");
   writeFileSync(

@@ -1,14 +1,22 @@
 import { errorMessage } from "$lib/utils/error-message";
+import { versionLabel } from "$lib/utils/version-order";
 import { Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { version as appVersion } from "../../../package.json";
 import { device } from "./commands";
+import { runningConnectionMode } from "./connection-mode";
+import { connectionWatch } from "./connection-watch.svelte";
+import { updateTarget, type UpdateTarget } from "./update-gate";
 
 export type UpdateChannel = "stable" | "beta";
 
+/**
+ * What a check found. `install` is null where the update is only to be told about (the app may not
+ * take it); `notice` says why, or what the app does instead.
+ */
 export type UpdateCheck =
-  | { available: false }
-  | { available: true; version: string; notes?: string; install: () => Promise<void> };
+  | { available: false; notice: string | null }
+  | { available: true; version: string; notes?: string; install: (() => Promise<void>) | null; notice: string | null };
 
 const CHANNEL_STORAGE_KEY = "zettel.update_channel";
 
@@ -47,20 +55,38 @@ export function setUpdateChannel(channel: UpdateChannel): void {
 
 export type UpdateMetadata = ConstructorParameters<typeof Update>[0];
 
-export async function checkForUpdate(): Promise<UpdateCheck> {
-  if (!isTauri()) return { available: false };
-  const metadata = await device.call("check_for_update", {
-    channel: getUpdateChannel(),
-  });
-  if (!metadata) return { available: false };
+/** The target for what the app is now: a connected app waits for the server's version first. */
+export async function currentUpdateTarget(): Promise<UpdateTarget> {
+  const mode = runningConnectionMode();
+  const view = mode === "connected" ? await connectionWatch.known() : connectionWatch.view;
+  return updateTarget(mode, view, appVersion);
+}
+
+/**
+ * Asks for the update `target` allows. An exact target pins the check to the server's version, whatever
+ * channel is chosen; a target that holds the app back asks nothing.
+ */
+export async function checkForUpdate(target: UpdateTarget): Promise<UpdateCheck> {
+  if (!isTauri()) return { available: false, notice: null };
+  if (target.kind === "hold") return { available: false, notice: target.reason };
+  const exact = target.kind === "exact" ? target.version : null;
+  const metadata = await device.call("check_for_update", { channel: getUpdateChannel(), version: exact });
+  if (!metadata) {
+    const notice = exact === null ? null : `Der Zettel Server läuft mit ${versionLabel(exact)}, dazu gibt es noch kein Update.`;
+    return { available: false, notice };
+  }
   const update = new Update(metadata);
+  const installable = target.kind !== "inform";
   return {
     available: true,
     version: update.version,
     notes: update.body ?? undefined,
-    install: async () => {
-      await update.downloadAndInstall();
-      await relaunch();
-    },
+    install: installable
+      ? async () => {
+          await update.downloadAndInstall();
+          await relaunch();
+        }
+      : null,
+    notice: target.kind === "inform" ? target.reason : null,
   };
 }

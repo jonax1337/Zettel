@@ -3,7 +3,7 @@ import { existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readdirSync, r
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeJsonAtomic } from "./atomic-file";
+import { writeFileAtomic, writeJsonAtomic } from "./atomic-file";
 
 // The real functions, watched: the tests below assert how the file gets onto the disk.
 vi.mock("node:fs", async (importOriginal) => {
@@ -128,5 +128,43 @@ describe("writeJsonAtomic", () => {
     writeJsonAtomic(file, { version: 1 });
 
     expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("writeFileAtomic with an owner", () => {
+  it("hands the new file to the owner on the open file, before it replaces the old one", () => {
+    writeFileSync(file, "alt");
+    const seen: { fd: number; uid: number; gid: number; target: string }[] = [];
+    const chown = (fd: number, uid: number, gid: number) => seen.push({ fd, uid, gid, target: readFileSync(file, "utf8") });
+
+    writeFileAtomic(file, "neu", 0o640, { owner: { uid: 1001, gid: 1002 }, chown });
+
+    expect(seen).toEqual([{ fd: expect.any(Number), uid: 1001, gid: 1002, target: "alt" }]);
+    expect(readFileSync(file, "utf8")).toBe("neu");
+    expect(readdirSync(dir)).toEqual(["state.json"]);
+  });
+
+  it("leaves the file with the writing process when no owner is named", () => {
+    const chown = vi.fn();
+
+    writeFileAtomic(file, "neu", 0o600, { chown });
+
+    expect(chown).not.toHaveBeenCalled();
+  });
+
+  it("keeps the old file and no temporary one when the owner cannot be set", () => {
+    writeFileSync(file, "alt");
+
+    expect(() =>
+      writeFileAtomic(file, "neu", 0o600, {
+        owner: { uid: 1, gid: 1 },
+        chown: () => {
+          throw new Error("EPERM");
+        },
+      }),
+    ).toThrow("EPERM");
+
+    expect(readFileSync(file, "utf8")).toBe("alt");
+    expect(readdirSync(dir)).toEqual(["state.json"]);
   });
 });

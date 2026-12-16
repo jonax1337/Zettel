@@ -1,6 +1,6 @@
 [package]
 name = "zettel"
-version = "0.31.0"
+version = "0.32.0"
 description = "Zettel — Offline-first invoice generator"
 authors = ["Jonas Laux"]
 edition = "2021"
@@ -50,6 +50,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 keyring = "4.2"
 url = "2"
+# Reads the version a Zettel Server names and the one an update pins (the version Tauri's updater uses).
+semver = "1"
 # The pause between polls of a Zettel Server's change feed and the wake that ends it; the runtime
 # Tauri already brings.
 tokio = { version = "1", features = ["time", "sync"] }

@@ -7,7 +7,7 @@ sidebar:
 
 Mit der Handy-App fotografierst du unterwegs Belege und erfasst Zeiten. Sie spricht mit deinem [Zettel Server](/Zettel/server/ueberblick/); was ohne Verbindung entsteht, wartet auf dem Handy und geht beim nächsten Kontakt raus. Rechnungen schreiben, Meldungen, Bank, Einstellungen und Backup bleiben an der Desktop-App.
 
-Die App hat vier Reiter in der unteren Leiste: **Heute**, **Belege**, **Übersicht** und **Mehr**.
+Die App hat vier Reiter in der unteren Leiste: **Heute**, **Belege**, **Übersicht** und **Optionen**.
 
 ## App bekommen
 
@@ -22,7 +22,7 @@ Die Handy-App und der Zettel Server müssen zusammenpassen. Ist der Server neuer
 
 Du brauchst einen laufenden [Zettel Server](/Zettel/server/installieren/) und einen Kopplungscode. Den zeigt die Verwaltung des Servers im Browser auf der Seite „Koppeln“ als QR-Code, ebenso die [Einrichtung im Browser](/Zettel/server/einrichten/#einrichtung-im-browser) oder der Befehl `zettel-server pair` ([Geräte koppeln](/Zettel/server/geraete-koppeln/)). Der Code gilt zehn Minuten und einmal.
 
-1. Öffne den Reiter **Mehr** und wähle „Koppeln“. Solange die App nicht gekoppelt ist, steht dort unter „Verbindung“ der Hinweis „Nicht gekoppelt“.
+1. Öffne den Reiter **Optionen** und wähle „Koppeln“. Solange die App nicht gekoppelt ist, steht dort unter „Verbindung“ der Hinweis „Nicht gekoppelt“.
 2. Ändere bei Bedarf den „Name dieses Telefons“. So erscheint es in der Geräteverwaltung des Servers.
 3. Wähle „QR-Code scannen“ und halte den QR-Code des Servers ins Bild. Mit „Abbrechen“ brichst du ab.
 
@@ -38,11 +38,11 @@ Geht der QR-Code nicht, trägst du die Angaben unter „Von Hand eingeben“ ein
 - **Code:** zum Beispiel `ABCD-2345`
 - **Fingerabdruck:** Das Feld bleibt leer, wenn der Server hinter einem Reverse Proxy mit öffentlichem Zertifikat steht ([Reverse Proxy](/Zettel/server/netzwerk/#reverse-proxy)). Sonst trägst du die 64 Zeichen des Zertifikat-Fingerabdrucks ein, den die Einrichtung und die Verwaltung zeigen.
 
-Nach dem Koppeln zeigt **Mehr** den Namen des Servers, seine Adresse und den Zustand, etwa „Verbunden, Server“ mit der Version des Servers. „Prüfen“ fragt den Server sofort. Erreicht das Handy den Server nicht, zeigt die App die Fehlermeldung. Im Heimnetz klappt es im selben WLAN; unterwegs hilft ein VPN ([Erreichbarkeit](/Zettel/server/netzwerk/)).
+Nach dem Koppeln zeigt **Optionen** den Namen des Servers, seine Adresse und den Zustand, etwa „Verbunden, Server“ mit der Version des Servers. „Prüfen“ fragt den Server sofort. Erreicht das Handy den Server nicht, zeigt die App die Fehlermeldung. Im Heimnetz klappt es im selben WLAN; unterwegs hilft ein VPN ([Erreichbarkeit](/Zettel/server/netzwerk/)).
 
 ### Entkoppeln
 
-Wähle auf **Mehr** „Entkoppeln“ und bestätige. Das Telefon vergisst den Server, sein Token und alles, was es von ihm gelesen hat. Am Server bleibt es eingetragen; sperren lässt es sich dort in der Geräteverwaltung. Was der Server noch nicht bestätigt hat, geht dabei verloren: Das Dialogfeld nennt die Einträge und Belege im Ausgangskorb und einen laufenden Timer.
+Wähle unter **Optionen** „Entkoppeln“ und bestätige. Das Telefon vergisst den Server, sein Token und alles, was es von ihm gelesen hat. Am Server bleibt es eingetragen; sperren lässt es sich dort in der Geräteverwaltung. Was der Server noch nicht bestätigt hat, geht dabei verloren: Das Dialogfeld nennt die Einträge und Belege im Ausgangskorb und einen laufenden Timer.
 
 ## Heute: Zeiten erfassen
 
@@ -56,6 +56,8 @@ Der Reiter **Heute** zeigt das Datum und die Einträge von heute mit der Summe.
 4. Wähle später „Stoppen“. Die gemessene Zeit wird als fertiger Eintrag in den [Ausgangskorb](/Zettel/server/handy-app/#ausgangskorb-und-arbeiten-ohne-verbindung) gelegt und geht von dort an den Server.
 
 „Verwerfen“ beendet den Timer ohne zu speichern; Zettel fragt vorher „Timer verwerfen?“ („Die gemessene Zeit wird nicht gespeichert.“). Ein Timer, den du am Handy startest, lebt auf dem Handy. Läuft ein Timer am Rechner, zeigt ihn die App als „Läuft am Rechner seit …“. Den kannst du mit „Stoppen“ beenden, wenn das Handy den Server erreicht.
+
+Auf dem iPhone (ab iOS 16.2) zeigt iOS einen Timer, den du am Handy gestartet hast, als Live-Aktivität auf dem Sperrbildschirm und in der Dynamic Island: Projekt, Beschreibung und die laufende Zeit. Ein Tipp darauf öffnet die App. „Stoppen“ und „Verwerfen“ beenden die Live-Aktivität. Nach acht Stunden beendet iOS sie von selbst; auf dem Sperrbildschirm bleibt sie danach noch höchstens vier Stunden stehen. Der Timer läuft trotzdem weiter. Hat iOS die Live-Aktivität beendet oder hast du sie weggewischt, erscheint sie wieder, sobald die App den Timer das nächste Mal liest, etwa beim Start der App. Ein Timer, der am Rechner läuft, bekommt keine Live-Aktivität. Abschalten kannst du sie in den Einstellungen des iPhones unter „Zettel“.
 
 ### Eintrag von Hand
 
@@ -105,7 +107,7 @@ Oben auf jeder Lese-Seite steht, wie alt der Stand ist („Stand: gerade eben“
 
 Alles, was du auf dem Handy erfasst (Zeiteinträge und Belege), landet zuerst im Ausgangskorb und geht von dort an den Server.
 
-Du findest ihn unter **Mehr → Ausgangskorb**; die Zeile zeigt „Alles gesendet“ oder „n wartend, n abgelehnt“, und am Reiter **Mehr** steht ein Zähler für alles, was noch wartet oder abgelehnt ist. Gesendet wird in der Reihenfolge des Erfassens, wenn die App in den Vordergrund kommt, wenn das Netz wiederkommt und nach jedem neuen Eintrag. Bei Fehlern versucht die App es mit wachsendem Abstand (5 Sekunden bis 5 Minuten) wieder und nennt den nächsten Versuch. „Jetzt senden“ stößt es sofort an.
+Du findest ihn unter **Optionen → Ausgangskorb**; die Zeile zeigt „Alles gesendet“ oder „n wartend, n abgelehnt“, und am Reiter **Optionen** steht ein Zähler für alles, was noch wartet oder abgelehnt ist. Gesendet wird in der Reihenfolge des Erfassens, wenn die App in den Vordergrund kommt, wenn das Netz wiederkommt und nach jedem neuen Eintrag. Bei Fehlern versucht die App es mit wachsendem Abstand (5 Sekunden bis 5 Minuten) wieder und nennt den nächsten Versuch. „Jetzt senden“ stößt es sofort an.
 
 - **Genau einmal:** Jeder Vorgang trägt eine eindeutige Kennung. Sendet die App ihn zweimal, nimmt der Server ihn nur einmal an.
 - **Zeitzone:** Das Handy schickt Zeitpunkte und Kalendertage; Tagesgrenzen rechnet der Server in seiner Zeitzone, wie die Desktop-App.
@@ -113,15 +115,15 @@ Du findest ihn unter **Mehr → Ausgangskorb**; die Zeile zeigt „Alles gesende
 
 ## Ohne Server ausprobieren (Demo)
 
-Ohne Server lässt sich die App mit Beispieldaten ausprobieren. Wähle „Ohne Server ausprobieren“ auf **Mehr** oder auf einer der Seiten, die sonst „Koppeln“ anbieten.
+Ohne Server lässt sich die App mit Beispieldaten ausprobieren. Wähle „Ohne Server ausprobieren“ unter **Optionen** oder auf einer der Seiten, die sonst „Koppeln“ anbieten.
 
 - Die Demo zeigt Beispielkunden, -rechnungen und -zeiten auf dem Telefon. Timer, Einträge von Hand und Belegfotos laufen gegen diese Beispieldaten; nichts geht an einen Server.
-- Ein Banner „Demo · Beispieldaten, nichts geht an einen Server.“ steht über den Seiten. „Beenden“ im Banner oder „Demo beenden“ unter **Mehr** beendet die Demo.
+- Ein Banner „Demo · Beispieldaten, nichts geht an einen Server.“ steht über den Seiten. „Beenden“ im Banner oder „Demo beenden“ unter **Optionen** beendet die Demo.
 - Was du in der Demo erfasst, bleibt auf dem Telefon und wird mit der Demo gelöscht. Auch das Koppeln mit einem Server beendet die Demo und löscht ihre Beispieldaten.
 
 ## Darstellung und Version
 
-Unter **Mehr** stellst du die „Darstellung“ auf „System“, „Hell“ oder „Dunkel“. Dort steht auch die „Version“ der App.
+Unter **Optionen** stellst du die „Darstellung“ auf „System“, „Hell“ oder „Dunkel“. Dort steht auch die „Version“ der App.
 
 ## Siehe auch
 

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { defineConfig, type InlineConfig, type Plugin } from "vite";
 import { coreHostSwap } from "./core-host-swap.ts";
+import { RELEASE_REPOSITORY, type UpdateTrust } from "./src/update-agent/update-trust.ts";
 
 const here = import.meta.dirname;
 const repoRoot = resolve(here, "..");
@@ -60,15 +61,27 @@ export function webAssets(mode: WebMode, dist = WEB_DIST): Plugin {
 }
 
 /**
- * The server as one CommonJS file with the core of `src/lib` inside (`ssr.noExternal`), for Node and
- * later as a single executable (3.7). Only Node's own modules stay outside.
+ * What a release trusts an update to be (`update-trust.ts`): the key of the app's updater, which signs the update feed too
+ * (`plugins.updater.pubkey` of tauri.conf.json), and the repository of the image on GHCR.
  */
-export function serverBuildConfig(outDir = resolve(here, "dist"), { web }: { web: WebMode } = { web: "required" }): InlineConfig {
+export function releaseUpdateTrust(): UpdateTrust {
+  const config = JSON.parse(readFileSync(resolve(repoRoot, "src-tauri/tauri.conf.json"), "utf8")) as { plugins: { updater: { pubkey: string } } };
+  return { publicKey: config.plugins.updater.pubkey, repository: RELEASE_REPOSITORY };
+}
+
+/**
+ * The server as one CommonJS file with the core of `src/lib` inside (`ssr.noExternal`), for Node and
+ * later as a single executable (3.7). Only Node's own modules stay outside. `trust` is what the self-update checks an update against;
+ * left out it is the release's (`releaseUpdateTrust`). Only the end-to-end test of the self-update names another, and only through
+ * `package.mjs`, which refuses that unless it is told this is a test build.
+ */
+export function serverBuildConfig(outDir = resolve(here, "dist"), { web, trust }: { web: WebMode; trust?: UpdateTrust } = { web: "required" }): InlineConfig {
   return {
     configFile: false,
     root: repoRoot,
     logLevel: "warn",
     resolve: { alias: { $lib: resolve(repoRoot, "src/lib") } },
+    define: { __ZETTEL_UPDATE_TRUST__: JSON.stringify(JSON.stringify(trust ?? releaseUpdateTrust())) },
     plugins: [coreHostSwap(repoRoot), webAssets(web)],
     build: {
       ssr: resolve(here, "src/main.ts"),

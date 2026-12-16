@@ -35,7 +35,7 @@
 
   const serverEntry = $derived(day.data?.entries.find((entry) => String(entry.id) === params.id) ?? null);
   const queued = $derived(outbox.ops.filter(isTimeOp).find((op) => op.opId === params.opId) ?? null);
-  const backHref = $derived(params.opId ? "/mehr/ausgangskorb" : "/");
+  const backHref = $derived(params.opId ? "/einstellungen/ausgangskorb" : "/");
   const isNew = $derived(!params.id && !params.opId);
   /** Which entry the form holds; it is filled once per entry, so a later reading does not overwrite input. */
   const key = $derived(params.id ? `id:${params.id}` : params.opId ? `op:${params.opId}` : "new");
