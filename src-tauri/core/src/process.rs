@@ -1,4 +1,4 @@
-//! Spawning helpers for the console child processes (`java.exe`, the sidecar), shared by the
+//! Spawning helpers for the child processes (the sidecar, a validation), shared by the
 //! desktop app and `zettel-host`.
 
 use std::ffi::OsStr;

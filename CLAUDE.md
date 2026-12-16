@@ -32,7 +32,7 @@ Regeln, die außerhalb ihres Ordners gebrochen werden:
 | Frontend | Svelte 5 (runes), TypeScript strict, Vite, Tailwind v4, Bits UI 2 (Node ≥ 22.12), `svelte-spa-router` (hash) |
 | Persistenz | `@tauri-apps/plugin-sql` (SQLite); Drizzle nur als Type-Source (`schema.ts`) |
 | PDF/XML | WeasyPrint + Jinja2 oder Typst (`typst`-Paket, Wahl `settings.pdf_renderer`), `factur-x` + `lxml` (Sidecar) |
-| E-Rechnung-Validierung | KoSIT-Validator (`validator.jar`, **Java**) auf gebundelter jlink-JRE, von Rust als CLI gespawnt |
+| E-Rechnung-Validierung | Notar (Rust-Bibliothek, Regeln eingebettet) in `zettel-core`; KoSIT (`validator.jar`, **Java**) ist die Referenz der Tests |
 | Tests | Vitest (inkl. echte SQLite-DB via `src/lib/db/sqlite-test-db.ts` über den Server-Treiber `driver-node.ts`; Zeitzone in `vite.config.ts` auf Europe/Berlin gepinnt; drei Projekte: `unit`, `transport`, das die DB-Tests mit kodierten Kern-Aufrufen wiederholt (`src/lib/testing/transport.ts`), und `server` für `server/src`), Pytest (`sidecar/tests/`), `cargo test --workspace` (in `src-tauri/`) |
 
 `pnpm tauri:dev` (App) · `pnpm dev` (nur Frontend, DB-Calls schlagen fehl) · `pnpm check` · `pnpm test` · `pnpm tauri:build` (mit `tauri.bundle.conf.json`-Overlay) · `pnpm server:dev` (Server auf `server/.data`, baut vorher `zettel-host`) · `cd sidecar && pytest`.

@@ -55,7 +55,7 @@ Der CLI repliziert bewusst die App-Logik aus `src/lib/db/{invoices,offers,remind
   `Versionen/<stem>__<mtime>.pdf` verschoben (wie `archive_pdf_version`); ein
   bisher in einem anderen Ordner gespeichertes PDF wandert samt Versionen mit.
   Scheitert das Rendern, kommt das verschobene PDF zurück an seinen Platz (wie `restore_pdf_version`)
-- **PDF-Validierung**: der CLI validiert nicht (KoSIT läuft über die App); ein neu
+- **PDF-Validierung**: der CLI validiert nicht (das macht die App); ein neu
   erzeugtes PDF setzt `last_validation_*` zurück, statt den Status des alten PDFs stehen zu lassen
 - **Parität**: `sidecar/tests/fixtures/invoice-parity.json` (Summen, Nummern, EUR-Gegenwert,
   Zahlungsziel-Text) prüfen Vitest (`src/lib/utils/invoice-parity.test.ts`) und Pytest

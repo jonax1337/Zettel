@@ -1,7 +1,7 @@
 // What the smoke tests ask of `zettel-host serve`, the interface the server uses for its files, the
 // sidecar and the validator. The frozen sidecar that ships beside it renders an invoice as a PDF/A-3
-// with its Factur-X XML and reads that XML back; it writes an XRechnung, which the KoSIT validator that
-// ships beside it checks on the JRE that ships beside it; and the Jahresarchiv packs the invoice with
+// with its Factur-X XML and reads that XML back; it writes an XRechnung, which
+// zettel-host checks; and the Jahresarchiv packs the invoice with
 // its XRechnung, the invoice named relative to the documents folder like a filing protocol.
 //   node server/scripts/smoke-host.mjs request <PDF path as zettel-host sees it>
 //       prints the requests, one JSON line each, for `zettel-host serve --data <dir>`

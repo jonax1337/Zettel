@@ -7,7 +7,7 @@ export type SidecarSuccess = {
   pdfPath: string;
   validationWarnings: string[];
   validationErrors: string[];
-  /** KoSIT report. null = validator unavailable (Java/jar missing). */
+  /** Report of the validator. null = the check could not be done. */
   kositReport?: ValidationReport | null;
 };
 
