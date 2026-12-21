@@ -16,7 +16,7 @@
     "@astrojs/starlight": "^0.43.3",
     "@fontsource/nunito": "^5.3.1",
     "@fontsource/nunito-sans": "^5.3.1",
-    "astro": "^7.5.0",
+    "astro": "^7.5.2",
     "sharp": "^0.35.6",
     "starlight-links-validator": "^0.27.2"
   }
