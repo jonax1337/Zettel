@@ -83,7 +83,7 @@ Eine neue Migration `000N_<name>.sql` heißt **immer vier Stellen gleichzeitig a
 Zettel soll die Steuer abschließen können, nicht nur vorbereiten. Lücken, Reihenfolge und Arbeitsannahmen stehen in `docs/roadmap-1.0.md`; schließt eine Änderung dort eine Lücke oder kippt eine Annahme, die Roadmap mitziehen. Die Tabelle „Entscheidungen“ dort trennt Entschiedenes von Arbeitsannahmen; Arbeitsannahmen nicht als Regel behandeln. Bis eine Abgabe gebaut ist, sagen UI und Doku weiter „bereitet vor“.
 
 ## Don't
-- Keine Backend-HTTP-Server in der Desktop-App — dort ist alles Tauri-Commands oder direkt SQLite. Einziger HTTP-Dienst ist der Zettel Server (`server/`, nur als Container-Image, in keinem Installer), dessen Client die Desktop-App und die Handy-App werden; Plan in `docs/server-und-mobile.md`. Neuer Code ruft Tauri und `client.ts` nicht mehr direkt aus Routen und Komponenten, sondern über `src/lib`. Keine Telemetrie.
+- Keine Backend-HTTP-Server in der Desktop-App — dort ist alles Tauri-Commands oder direkt SQLite. Einziger HTTP-Dienst ist der Zettel Server (`server/`, nur als Container-Image, in keinem Installer), dessen Clients die Desktop-App und die Handy-App sind; Plan in `docs/server-und-mobile.md`. Routen und Komponenten rufen Tauri und `client.ts` nie direkt, sondern über `src/lib`. Keine Telemetrie.
 - Kein React, kein SvelteKit, kein styled-components.
 - Money niemals als float.
 - Kein Tesseract und kein anderes mitgeliefertes OCR; Texterkennung für Belege nur über das Betriebssystem (Roadmap 2.4).
