@@ -33,8 +33,8 @@ RUN test -n "${VERSION}" || { echo "Das Build-Argument VERSION fehlt (--build-ar
  && mkdir -p /update/request /update/status \
  && chown zettel /update/request
 
-# zettel-host finds the sidecar, the validator and the JRE in the folder beside it. The image has no
-# Java of its own: a validation that works here ran on the bundled JRE.
+# zettel-host finds the sidecar in the folder beside it. It validates on its own and does not use the
+# validator and the JRE any more.
 COPY zettel-server zettel-host /opt/zettel/
 COPY sidecar /opt/zettel/sidecar/
 COPY kosit-validator /opt/zettel/kosit-validator/

@@ -12,7 +12,7 @@ Zettel ist eine Offline-first-App für Rechnungen und Steuer deutscher Selbstst�
 | Kern | `src/lib/` (Liste in `src/lib/core/manifest.ts`) | TypeScript | Fachlogik: Rechnungen, Steuer, Auswertungen, Exporte; SQL als parametrisierte Queries in den Modulen unter `src/lib/db/` (`invoices.ts`, `expenses.ts`, …), Schema-Typen in `src/lib/db/schema.ts` (Drizzle, nur zur Übersetzungszeit) |
 | Rust | `src-tauri/` | Tauri 2, Cargo-Workspace | Tauri-Commands: Dateien, Backup und Restore, Migrationen, Sidecar und Validator starten, Mail-Übergabe, Updater, ELSTER-Versand über ERiC |
 | Python-Sidecar | `sidecar/` | Jinja2, WeasyPrint oder Typst, `factur-x`, `lxml`, `pypdf` | PDF/A-3 mit ZUGFeRD-XML, XRechnung, Extraktion aus eingehenden PDFs (`factur-x.extract`, `pypdf`), Kontoauszüge (CAMT.053, MT940) |
-| KoSIT-Validator | `tools/` (dev), Ressourcen der App | Java auf gebündelter JRE | prüft E-Rechnungen |
+| Validator | `src-tauri/core/src/validator.rs` | Notar (Rust-Bibliothek, Regeln eingebettet) | prüft E-Rechnungen |
 | CLI | `cli/` | Python | headless-Zugriff auf dieselbe Datenbank, spiegelt Teile der App-Logik |
 | Zettel Server | `server/`, Weboberfläche in `server/web/` | Node, `zettel-host` (Rust), Sidecar und Validator im Container-Image | hält Datenbank und Belege für Handy und verbundene Desktop-App |
 | Handy-App | `mobile/` | Tauri Mobile (Android, iOS) | liest Übersicht, Kunden, Rechnungen, Projekte und Zeiten, erfasst Zeiten, lädt Belege hoch |
@@ -26,7 +26,7 @@ flowchart LR
     Kern --> DB[("SQLite<br/>lokal")]
     Kern -->|host.call| Rust["Rust<br/>src-tauri"]
     Rust --> Sidecar["Python-Sidecar"]
-    Rust --> Validator["KoSIT-Validator"]
+    Rust --> Validator["Notar (Bibliothek)"]
   end
   CLI["CLI<br/>cli/zettel.py"] --> DB
   CLI --> Sidecar

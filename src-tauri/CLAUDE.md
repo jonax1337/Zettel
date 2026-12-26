@@ -11,7 +11,7 @@ Host-Logik mit `Context` (Verzeichnisse) statt `AppHandle`:
 - `src-tauri/core/src/migrations.rs` (Migrations-Registry, `migrate`).
 - `src-tauri/core/src/process.rs` (Kindprozesse ohne Konsolenfenster, mit Zeitlimit).
 - `src-tauri/core/src/sidecar.rs` (`SidecarLaunch`: Start und Aufruf des Python-Sidecars, ein Prozess je Anfrage; Methoden heißen wie die Tauri-Commands).
-- `src-tauri/core/src/validator.rs` (KoSIT-Validator: Werkzeuge suchen, `java -jar`, Bericht lesen; Suchreihenfolge in `sidecar/CLAUDE.md`, Validator (dev)).
+- `src-tauri/core/src/validator.rs` (E-Rechnungen mit der Rust-Bibliothek Notar prüfen, je Prüfung in einem Kindprozess desselben Programms, weil `panic = "abort"` sonst App oder Server beendet: `run_as_child` steht als Erstes in jedem `main`; der Vergleich mit KoSIT steht in `sidecar/CLAUDE.md`, Validator (dev)).
 - `src-tauri/core/src/year_archive.rs` (Jahresarchiv-ZIP).
 - `src-tauri/core/src/backup.rs` + `src-tauri/core/src/crypto.rs` (Backup und Restore, verschlüsselte Backups; die Schnappschuss-Ablage legt `Context::snapshot_dir` fest).
 

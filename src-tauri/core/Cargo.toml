@@ -28,3 +28,6 @@ aes-gcm = "0.11"
 argon2 = "0.6"
 rand = "0.10"
 zeroize = "1.7"
+# The e-invoice validator with the rules of the KoSIT configuration and of Factur-X (src/validator.rs).
+# Not on crates.io. Without the Peppol rules, the pack loader and the HTML report, which Zettel does not use.
+notar = { git = "https://github.com/jjjsood/notar", tag = "v0.1.0", default-features = false, features = ["xsd", "rules-en16931", "rules-xrechnung", "rules-facturx", "i18n-de"] }

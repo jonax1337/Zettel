@@ -26,6 +26,9 @@
 //! `applied` is false when nothing was staged. A restore that cannot be applied prints
 //! the error to stderr and exits with 1.
 //!
+//! A validation starts `zettel-host` once more, as the child process described in
+//! `zettel_core::validator`.
+//!
 //! `tls-cert` writes a new self-signed certificate as `cert.pem` and `key.pem` into a directory and
 //! fails, changing nothing, if one of them exists (`tls.rs`).
 
@@ -33,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::json;
-use zettel_core::{backup, migrations, tenants};
+use zettel_core::{backup, migrations, tenants, validator};
 use zettel_core::{Context, Documents};
 
 mod tls;
@@ -112,6 +115,9 @@ fn executable_folder() -> Option<PathBuf> {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = validator::run_as_child() {
+        return code;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--version") => {
