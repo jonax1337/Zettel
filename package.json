@@ -37,7 +37,7 @@
     "@phosphor-icons/core": "2.1.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@typescript/native": "npm:typescript@7.0.2",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
